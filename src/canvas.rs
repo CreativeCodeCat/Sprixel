@@ -5,7 +5,7 @@ use crate::app::App;
 use crate::core::{mix, rgba_to_u32, Rect};
 use crate::platform::CursorStyle;
 use crate::tools::Tool;
-use crate::ui::{Ctx, ACCENT, BORDER, CANVAS_BG, CHECK_A, CHECK_B, WHITE};
+use crate::ui::{Ctx, WHITE};
 
 /// Zoom factors (screen pixels per sprite pixel). Levels below 1 halve, so
 /// every sprite pixel still starts on an exact screen pixel.
@@ -79,7 +79,8 @@ impl App {
 }
 
 pub(crate) fn canvas_view(app: &mut App, c: &mut Ctx, r: Rect) {
-    c.cv.panel(r, 6, CANVAS_BG, BORDER);
+    let th = c.th;
+    c.cv.panel(r, 6, th.canvas, th.border);
     let view = r.inset(1);
     // The sprite works in physical pixels so each sprite pixel covers whole
     // screen pixels at any UI scale.
@@ -135,6 +136,7 @@ pub(crate) fn canvas_view(app: &mut App, c: &mut Ctx, r: Rect) {
 
 /// Draws the sprite in physical pixels (`view` is physical too).
 fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
+    let th = c.th;
     let z = app.zoom;
     let (ox, oy) = app.origin();
     let (w, h) = (app.doc.w as i32, app.doc.h as i32);
@@ -166,9 +168,9 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
         let mut col = if !app.show_transparent {
             WHITE
         } else if ((x / cell) + (y / cell)) % 2 == 0 {
-            CHECK_A
+            th.checker_light
         } else {
-            CHECK_B
+            th.checker_dark
         };
         let i = (y * w + x) as usize;
         if let Some(o) = &onion {
@@ -244,13 +246,13 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
     if app.mirror_x {
         let ax = ox + (w as f32 * z / 2.0) as i32;
         for y in (sprite.y..sprite.bottom()).step_by(6) {
-            c.cv.blend_fill_p(Rect::new(ax, y, 1, 3), ACCENT, accent_a);
+            c.cv.blend_fill_p(Rect::new(ax, y, 1, 3), th.accent, accent_a);
         }
     }
     if app.mirror_y {
         let ay = oy + (h as f32 * z / 2.0) as i32;
         for x in (sprite.x..sprite.right()).step_by(6) {
-            c.cv.blend_fill_p(Rect::new(x, ay, 3, 1), ACCENT, accent_a);
+            c.cv.blend_fill_p(Rect::new(x, ay, 3, 1), th.accent, accent_a);
         }
     }
 

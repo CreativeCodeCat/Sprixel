@@ -24,10 +24,13 @@ Sprixel is a pixel-art and animation editor written in Rust. It draws its own in
 - **View:** zoom from 0.25× to 64× (mouse wheel zooms at the pointer), fit to window, and pan.
   - Pixel grid with a stronger line every 8 pixels.
   - Transparency checkerboard can be turned off.
-  - Interface scale of 100%, 125%, 150% or 200% for high-DPI screens (View menu). The sprite itself always maps to whole screen pixels.
+  - Interface scale of 100%, 125%, 150% or 200% for high-DPI screens (View menu or Preferences). The sprite itself always maps to whole screen pixels.
 - **Files:** native `.sprixel` projects and PNG import. Exports are PNG (current frame), a horizontal sprite sheet and an animated GIF with a scale factor. File › Open lists your recent files.
-- **Safety:** unsaved work is copied to a recovery file every 30 seconds and when Sprixel closes. If Sprixel crashes or closes with unsaved changes, it offers to restore them the next time it starts.
-- **Settings:** grid, transparency, onion skin, loop, panel layout, brush and fill options, interface scale, window size, palette and recent files are remembered between sessions.
+- **Themes:** Dark and Light built in, plus your own theme files (see [Themes](#themes)).
+- **Workspace:** drag the gaps between the canvas and the panels to resize the panel column and the Layers, Frames and Palette panels. Frame thumbnails grow with the Frames panel, and the palette scrolls when it's short. Double-click a gap to reset it. The Window menu saves named layouts, switches between them and resets the layout.
+- **Preferences** (Edit › Preferences, `Ctrl+,`): theme, interface size, reopening the last file at startup, the autosave interval and how many undo steps to keep.
+- **Safety:** unsaved work is copied to a recovery file every 30 seconds (adjustable in Preferences) and when Sprixel closes. If Sprixel crashes or closes with unsaved changes, it offers to restore them the next time it starts.
+- **Settings:** grid, transparency, onion skin, loop, panel layout and saved layouts, brush and fill options, theme, interface scale, window size, palette, recent files and the last open file are remembered between sessions.
 
 ## Requirements
 
@@ -90,6 +93,7 @@ Press `F1` inside Sprixel for the full list.
 | New / duplicate / delete frame | `Alt+N` / `Alt+D` / `Alt+Del` |
 | Previous / next, first / last frame | `,` / `.`, `Home` / `End` |
 | Play / pause | `Enter` |
+| Preferences | `Ctrl+,` |
 | Quit | `Ctrl+Q` |
 
 ### Mouse shortcuts
@@ -106,10 +110,37 @@ Closing the window with its title-bar button can't show the save prompt. Sprixel
 
 | What | Where (Linux) |
 |---|---|
-| Settings and recent files | `~/.config/sprixel/settings.conf` (or `$XDG_CONFIG_HOME/sprixel/`) |
+| Settings, recent files and saved layouts | `~/.config/sprixel/settings.conf` (or `$XDG_CONFIG_HOME/sprixel/`) |
+| Custom themes | `~/.config/sprixel/themes/*.theme` |
 | Recovery copy of unsaved work | `~/.local/state/sprixel/recovery.sprixel` and `recovery.txt` (or `$XDG_STATE_HOME/sprixel/`) |
 
-On Windows both are in `%APPDATA%\Sprixel`. The settings file holds plain `key = value` lines and is rewritten when Sprixel exits.
+On Windows these are in `%APPDATA%\Sprixel`. The settings file holds plain `key = value` lines and is rewritten when Sprixel exits.
+
+## Themes
+
+Sprixel comes with a Dark and a Light theme. To add your own, put a `.theme` file in the themes folder above, then restart Sprixel. The theme appears in Edit › Preferences and the View menu.
+
+A theme file has `key = value` lines; lines starting with `#` are comments:
+
+```text
+# Warm paper
+name = Paper
+base = light
+accent = #c0602a
+accent_hover = #d4733a
+canvas = #d9cfc0
+```
+
+- `name` is the name shown in the menus. It defaults to the file name.
+- `base` is `dark` (the default) or `light`. Any colour the file doesn't set comes from it.
+- Every other key is a `#RRGGBB` colour. The keys are:
+  - **Backgrounds:** `background`, `panel`, `popup`, `canvas` (around the sprite), `field` (text boxes).
+  - **Buttons:** `button`, `button_hover`.
+  - **Accent:** `accent`, `accent_hover`, `on_accent` (text and icons on accent).
+  - **Text:** `text`, `dim`, `faint`, `strong` (strongest highlight), `danger` (errors), `menu_text` (top bar), `selection` (selected text).
+  - **Other:** `border`, and `checker_light` and `checker_dark` (the transparency checkerboard).
+
+A theme file with a mistake is skipped, and Sprixel prints the problem and its line number when it starts.
 
 ## File format
 
@@ -141,11 +172,11 @@ The code follows the module plan in [LAYOUT.md](LAYOUT.md), which also lists the
 | [brushes.rs](src/brushes.rs) | Brush shapes and sizes, mirroring, pixel-perfect strokes. |
 | [palette.rs](src/palette.rs) | Default palette, hex and HSV conversion, the colour picker model, palette files. |
 | [formats.rs](src/formats.rs) | `.sprixel` load/save, PNG import/export, sprite sheet and GIF export. |
-| [settings.rs](src/settings.rs) | Settings file, recent files, recovery files. |
+| [settings.rs](src/settings.rs) | Settings file, recent files, recovery files, theme files. |
 | [renderer.rs](src/renderer.rs) | Software renderer with UI scaling: clipping, rounded panels, text (`fontdue`), icons. |
 | [canvas.rs](src/canvas.rs) | The sprite viewport: zoom, pan, drawing the sprite and its overlays, canvas input. |
 | [icons.rs](src/icons.rs) | Icons as small vector drawings, rasterised with anti-aliasing at any size. |
-| [ui.rs](src/ui.rs) | Widgets, panels, menus, popups and dialogs. |
+| [ui.rs](src/ui.rs) | Themes, the workspace layout, widgets, panels, menus, popups and dialogs. |
 
 `cargo test` runs the unit tests for the document operations, tools, history, file round-trips, palettes and settings.
 

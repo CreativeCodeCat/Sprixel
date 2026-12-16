@@ -20,27 +20,27 @@ Sprixel is a pixel-art and animation editor written in Rust. It is inspired by A
 - [x] Custom toolbar
 - [x] Custom status bar
 - [x] Dark theme
-- [ ] Light theme
-- [ ] Custom themes
-- [~] Configurable interface — collapsible panels and interface scale
+- [x] Light theme
+- [x] Custom themes — `.theme` files in the config folder
+- [x] Configurable interface — themes, interface scale, resizable and collapsible panels
 - [ ] Dockable panels
-- [ ] Resizable panels
+- [x] Resizable panels
 - [ ] Floating panels
 - [ ] Multiple document tabs
 - [ ] Multiple editor windows
 - [ ] Fullscreen mode
-- [ ] Workspace layouts
-- [ ] Save workspace layout
-- [ ] Restore workspace layout
+- [x] Workspace layouts
+- [x] Save workspace layout
+- [x] Restore workspace layout
 - [ ] Command search
 - [x] Context menus
 - [x] Tooltips
 - [x] Recent files
 - [ ] Reopen closed documents
-- [~] Application preferences — settings are remembered; no preferences dialog yet
+- [x] Application preferences
 - [x] Autosave
 - [x] Crash recovery
-- [ ] Session restoration
+- [x] Session restoration — reopens the last file
 
 ## 02. Sprite / document management
 
@@ -497,7 +497,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is inspired by A
 - [x] Undo
 - [x] Redo
 - [ ] Unlimited undo history
-- [ ] Configurable history limit
+- [x] Configurable history limit
 - [ ] Non-linear undo
 - [ ] Operation history
 - [ ] History panel
@@ -586,7 +586,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is inspired by A
 - [ ] Tab navigation
 - [ ] Quick preview
 - [ ] Fullscreen canvas
-- [ ] Workspace presets
+- [x] Workspace presets — saved layouts
 
 ## 22. Tablet and input support
 
@@ -665,10 +665,10 @@ Sprixel is a pixel-art and animation editor written in Rust. It is inspired by A
 - [x] UI scaling
 - [~] Custom UI scale — 100%, 125%, 150% and 200%
 - [ ] High contrast theme
-- [ ] Custom UI colours
+- [x] Custom UI colours — custom themes
 - [ ] Custom icon themes
 - [ ] Custom cursor
-- [ ] Custom panel layouts
+- [x] Custom panel layouts
 - [ ] Configurable shortcuts
 - [ ] Keyboard navigation
 - [ ] Screen reader labels where practical

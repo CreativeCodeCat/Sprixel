@@ -6,9 +6,10 @@
 //! `~/.local/state/sprixel/`). On Windows both use `%APPDATA%\Sprixel`.
 
 use crate::app::{App, Modal, ModalKind};
-use crate::core::Rgba;
+use crate::core::{rgba_to_u32, Rgba};
 use crate::formats;
 use crate::palette::{hex, parse_hex};
+use crate::ui::{Theme, WorkspaceLayout};
 use std::path::{Path, PathBuf};
 
 pub const MAX_RECENT: usize = 8;
@@ -42,9 +43,9 @@ pub struct Settings {
     pub show_transparent: bool,
     pub onion: bool,
     pub looping: bool,
-    pub layers_collapsed: bool,
-    pub frames_collapsed: bool,
-    pub palette_collapsed: bool,
+    pub layout: WorkspaceLayout,
+    /// Named layouts saved from the Window menu.
+    pub saved_layouts: Vec<(String, WorkspaceLayout)>,
     pub brush: i32,
     pub pixel_perfect: bool,
     pub contiguous: bool,
@@ -53,6 +54,13 @@ pub struct Settings {
     pub recent: Vec<PathBuf>,
     /// The palette last used, offered to new sprites.
     pub palette: Option<Vec<Rgba>>,
+    pub theme: String,
+    /// Seconds between recovery autosaves; 0 turns the timer off.
+    pub autosave_secs: u32,
+    pub undo_limit: usize,
+    /// Reopen `last_file` at startup.
+    pub restore_session: bool,
+    pub last_file: Option<PathBuf>,
 }
 
 impl Default for Settings {
@@ -62,15 +70,19 @@ impl Default for Settings {
             show_transparent: true,
             onion: false,
             looping: true,
-            layers_collapsed: false,
-            frames_collapsed: false,
-            palette_collapsed: false,
+            layout: WorkspaceLayout::default(),
+            saved_layouts: Vec::new(),
             brush: 1,
             pixel_perfect: false,
             contiguous: true,
             ui_scale: 1.0,
             window: (1280, 820),
             recent: Vec::new(),
+            theme: "Dark".into(),
+            autosave_secs: 30,
+            undo_limit: 200,
+            restore_session: true,
+            last_file: None,
             palette: None,
         }
     }
@@ -88,9 +100,22 @@ impl Settings {
                 "show_transparent" => s.show_transparent = flag,
                 "onion_skin" => s.onion = flag,
                 "loop" => s.looping = flag,
-                "layers_collapsed" => s.layers_collapsed = flag,
-                "frames_collapsed" => s.frames_collapsed = flag,
-                "palette_collapsed" => s.palette_collapsed = flag,
+                // Before layouts existed, collapsed panels were stored one by one.
+                "layers_collapsed" => s.layout.layers_collapsed = flag,
+                "frames_collapsed" => s.layout.frames_collapsed = flag,
+                "palette_collapsed" => s.layout.palette_collapsed = flag,
+                "layout" => {
+                    if let Some(l) = WorkspaceLayout::parse(v) {
+                        s.layout = l;
+                    }
+                }
+                "saved_layout" => {
+                    if let Some((name, l)) = v.split_once('|') {
+                        if let (false, Some(l)) = (name.trim().is_empty(), WorkspaceLayout::parse(l)) {
+                            s.saved_layouts.push((name.trim().to_string(), l));
+                        }
+                    }
+                }
                 "pixel_perfect" => s.pixel_perfect = flag,
                 "contiguous_fill" => s.contiguous = flag,
                 "brush" => {
@@ -110,6 +135,23 @@ impl Settings {
                         }
                     }
                 }
+                "theme" => {
+                    if !v.is_empty() {
+                        s.theme = v.to_string();
+                    }
+                }
+                "autosave_seconds" => {
+                    if let Ok(n) = v.parse::<u32>() {
+                        s.autosave_secs = n.min(3600);
+                    }
+                }
+                "undo_steps" => {
+                    if let Ok(n) = v.parse::<usize>() {
+                        s.undo_limit = n.clamp(1, 1000);
+                    }
+                }
+                "restore_session" => s.restore_session = flag,
+                "last_file" => s.last_file = (!v.is_empty()).then(|| PathBuf::from(v)),
                 "recent" => {
                     if !v.is_empty() && s.recent.len() < MAX_RECENT {
                         s.recent.push(PathBuf::from(v));
@@ -132,9 +174,10 @@ impl Settings {
         kv("show_transparent", self.show_transparent.to_string());
         kv("onion_skin", self.onion.to_string());
         kv("loop", self.looping.to_string());
-        kv("layers_collapsed", self.layers_collapsed.to_string());
-        kv("frames_collapsed", self.frames_collapsed.to_string());
-        kv("palette_collapsed", self.palette_collapsed.to_string());
+        kv("layout", self.layout.to_text());
+        for (name, l) in &self.saved_layouts {
+            kv("saved_layout", format!("{name}|{}", l.to_text()));
+        }
         kv("brush", self.brush.to_string());
         kv("pixel_perfect", self.pixel_perfect.to_string());
         kv("contiguous_fill", self.contiguous.to_string());
@@ -142,6 +185,13 @@ impl Settings {
         kv("window", format!("{}x{}", self.window.0, self.window.1));
         if let Some(p) = &self.palette {
             kv("palette", p.iter().map(|c| hex(*c)).collect::<Vec<_>>().join(","));
+        }
+        kv("theme", self.theme.clone());
+        kv("autosave_seconds", self.autosave_secs.to_string());
+        kv("undo_steps", self.undo_limit.to_string());
+        kv("restore_session", self.restore_session.to_string());
+        if let Some(f) = &self.last_file {
+            kv("last_file", f.display().to_string());
         }
         for r in &self.recent {
             kv("recent", r.display().to_string());
@@ -169,14 +219,17 @@ impl App {
         self.show_transparent = s.show_transparent;
         self.onion = s.onion;
         self.looping = s.looping;
-        self.panels.layers_collapsed = s.layers_collapsed;
-        self.panels.frames_collapsed = s.frames_collapsed;
-        self.panels.palette_collapsed = s.palette_collapsed;
+        self.panels.layout = s.layout;
+        self.saved_layouts = s.saved_layouts.clone();
         self.brush = s.brush;
         self.pixel_perfect = s.pixel_perfect;
         self.contiguous = s.contiguous;
         self.ui_scale = s.ui_scale;
         self.recent = s.recent.clone();
+        self.theme = s.theme.clone();
+        self.autosave_secs = s.autosave_secs as f64;
+        self.undo_limit = s.undo_limit;
+        self.restore_session = s.restore_session;
         if let Some(p) = &s.palette {
             self.palette = p.clone();
             self.palette_sel = self.palette.iter().position(|&c| c == self.primary).unwrap_or(usize::MAX);
@@ -189,15 +242,19 @@ impl App {
             show_transparent: self.show_transparent,
             onion: self.onion,
             looping: self.looping,
-            layers_collapsed: self.panels.layers_collapsed,
-            frames_collapsed: self.panels.frames_collapsed,
-            palette_collapsed: self.panels.palette_collapsed,
+            layout: self.panels.layout,
+            saved_layouts: self.saved_layouts.clone(),
             brush: self.brush,
             pixel_perfect: self.pixel_perfect,
             contiguous: self.contiguous,
             ui_scale: self.ui_scale,
             window,
             recent: self.recent.clone(),
+            theme: self.theme.clone(),
+            autosave_secs: self.autosave_secs as u32,
+            undo_limit: self.undo_limit,
+            restore_session: self.restore_session,
+            last_file: self.file.clone(),
             palette: Some(self.palette.clone()),
         }
     }
@@ -268,6 +325,76 @@ impl App {
     }
 }
 
+/// Built-in themes followed by the `.theme` files in the config folder's
+/// `themes/` directory (sorted by file name). Broken files are skipped with
+/// a warning on stderr.
+pub fn load_themes() -> Vec<(String, Theme)> {
+    let mut themes = vec![("Dark".to_string(), Theme::DARK), ("Light".to_string(), Theme::LIGHT)];
+    let Some(dir) = config_dir().map(|d| d.join("themes")) else { return themes };
+    let Ok(entries) = std::fs::read_dir(&dir) else { return themes };
+    let mut paths: Vec<PathBuf> = entries
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|e| e == "theme"))
+        .collect();
+    paths.sort();
+    for path in paths {
+        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let result = std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| parse_theme(&t, &stem));
+        match result {
+            Ok((name, theme)) => {
+                themes.retain(|(n, _)| *n != name);
+                themes.push((name, theme));
+            }
+            Err(e) => eprintln!("sprixel: theme {}: {e}", path.display()),
+        }
+    }
+    themes
+}
+
+/// Reads a theme file: `key = value` lines, `#` comments. `name` sets the
+/// display name (default `fallback_name`), `base` picks `dark` (default) or
+/// `light` for any colour not given, and every other key is a colour from
+/// `Theme::set` written as `#RRGGBB`.
+pub fn parse_theme(text: &str, fallback_name: &str) -> Result<(String, Theme), String> {
+    let mut name = fallback_name.to_string();
+    let mut base = Theme::DARK;
+    let mut colors = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') && !line.contains('=') {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            return Err(format!("line {}: expected `key = value`", n + 1));
+        };
+        let (key, value) = (key.trim(), value.trim());
+        match key {
+            "name" => name = value.to_string(),
+            "base" => {
+                base = match value {
+                    "dark" => Theme::DARK,
+                    "light" => Theme::LIGHT,
+                    _ => return Err(format!("line {}: base must be `dark` or `light`", n + 1)),
+                }
+            }
+            _ => match parse_hex(value) {
+                Some(c) => colors.push((n + 1, key.to_string(), rgba_to_u32(c))),
+                None => return Err(format!("line {}: `{value}` is not a #RRGGBB colour", n + 1)),
+            },
+        }
+    }
+    let mut theme = base;
+    for (line, key, color) in colors {
+        if !theme.set(&key, color) {
+            return Err(format!("line {line}: unknown colour `{key}`"));
+        }
+    }
+    if name.is_empty() {
+        return Err("the theme has no name".into());
+    }
+    Ok((name, theme))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -308,9 +435,57 @@ mod tests {
             window: (1600, 900),
             recent: vec![PathBuf::from("/a/b c.sprixel"), PathBuf::from("/x.png")],
             palette: Some(vec![[1, 2, 3, 255], [4, 5, 6, 7]]),
+            theme: "Light".into(),
+            autosave_secs: 0,
+            undo_limit: 50,
+            restore_session: false,
+            last_file: Some(PathBuf::from("/art/hero.sprixel")),
             ..Settings::default()
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
+    }
+
+    #[test]
+    fn layouts_in_settings() {
+        let s = Settings {
+            layout: WorkspaceLayout { right_w: 300, palette_collapsed: true, ..Default::default() },
+            saved_layouts: vec![("Big frames".into(), WorkspaceLayout { frames_h: 250, ..Default::default() })],
+            ..Settings::default()
+        };
+        assert_eq!(Settings::parse(&s.to_text()), s);
+        // Settings written before layouts existed still load their collapsed panels.
+        assert!(Settings::parse("frames_collapsed = true").layout.frames_collapsed);
+    }
+
+    #[test]
+    fn theme_files() {
+        let (name, t) = parse_theme("# My theme\nname = Paper\nbase = light\naccent = #ff0000\n", "file").unwrap();
+        assert_eq!(name, "Paper");
+        assert_eq!(t.accent, 0xff0000);
+        assert_eq!(t.panel, Theme::LIGHT.panel);
+        let (name, t) = parse_theme("text = #010203", "night").unwrap();
+        assert_eq!((name.as_str(), t.text, t.panel), ("night", 0x010203, Theme::DARK.panel));
+        assert!(parse_theme("sparkle = #ffffff", "x").unwrap_err().contains("unknown colour"));
+        assert!(parse_theme("panel = blue", "x").unwrap_err().contains("not a #RRGGBB"));
+        assert!(parse_theme("base = sepia", "x").is_err());
+        // The example in the README.
+        let readme =
+            "# Warm paper\nname = Paper\nbase = light\naccent = #c0602a\naccent_hover = #d4733a\ncanvas = #d9cfc0\n";
+        let (name, t) = parse_theme(readme, "x").unwrap();
+        assert_eq!((name.as_str(), t.canvas, t.text), ("Paper", 0xd9cfc0, Theme::LIGHT.text));
+    }
+
+    #[test]
+    fn preferences_dialog_validates() {
+        let mut app = App::new();
+        app.run(crate::app::Cmd::Preferences);
+        app.modal.as_mut().unwrap().fields = vec!["90".into(), "5000".into()];
+        app.modal_accept(0);
+        assert!(app.modal.as_ref().unwrap().error.is_some(), "undo steps over 1000 are refused");
+        app.modal.as_mut().unwrap().fields = vec!["0".into(), "50".into()];
+        app.modal_accept(0);
+        assert!(app.modal.is_none());
+        assert_eq!((app.autosave_secs, app.undo_limit), (0.0, 50));
     }
 
     #[test]

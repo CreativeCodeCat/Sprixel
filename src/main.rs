@@ -54,10 +54,15 @@ fn main() {
     let mut platform = platform::Platform::new(init_w, init_h);
 
     let mut app = app::App::new();
+    app.themes = settings::load_themes();
     app.apply_settings(&settings);
     app.autosave = true;
     if let Some(path) = args.first() {
         app.open_path(std::path::Path::new(path));
+    } else if settings.restore_session {
+        if let Some(last) = settings.last_file.as_ref().filter(|p| p.exists()) {
+            app.open_path(last);
+        }
     }
     app.check_recovery();
     let mut ctx = ui::Ctx::new(renderer::Canvas::new(init_w, init_h, renderer::Fonts::load()));

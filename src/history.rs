@@ -4,7 +4,6 @@ use crate::app::App;
 use crate::core::IRect;
 use crate::doc::Sprite;
 
-const MAX_UNDO: usize = 200;
 const MAX_UNDO_BYTES: usize = 512 << 20;
 
 #[derive(Clone)]
@@ -46,7 +45,7 @@ impl App {
         self.redo.clear();
         self.undo.push(self.snapshot());
         let mut total: usize = self.undo.iter().map(Snapshot::bytes).sum();
-        while self.undo.len() > MAX_UNDO || (total > MAX_UNDO_BYTES && self.undo.len() > 1) {
+        while self.undo.len() > self.undo_limit || (total > MAX_UNDO_BYTES && self.undo.len() > 1) {
             total -= self.undo.remove(0).bytes();
         }
         self.dirty = true;
@@ -77,6 +76,16 @@ impl App {
 mod tests {
     use super::*;
     use crate::app::Cmd;
+
+    #[test]
+    fn undo_limit_is_respected() {
+        let mut app = App::new();
+        app.undo_limit = 3;
+        for _ in 0..5 {
+            app.run(Cmd::LayerNew);
+        }
+        assert_eq!(app.undo.len(), 3);
+    }
 
     #[test]
     fn undo_restores_layers() {

@@ -14,34 +14,130 @@ use crate::tools::Tool;
 
 // ------------------------------------------------------------------ theme
 
-pub const BG: u32 = 0x1b1e25;
-const PANEL: u32 = 0x232833;
-const POPUP: u32 = 0x2a303b;
-const BTN: u32 = 0x2c323e;
-const BTN_HOVER: u32 = 0x38404e;
-pub(crate) const BORDER: u32 = 0x343b48;
-pub(crate) const ACCENT: u32 = 0x3b7be0;
-const ACCENT_HOVER: u32 = 0x4c8bf0;
-const TEXT: u32 = 0xe6e9ef;
-const DIM: u32 = 0x9aa3b2;
-const FAINT: u32 = 0x5d6575;
-const DANGER: u32 = 0xff7a7a;
-pub(crate) const CANVAS_BG: u32 = 0x14171c;
-const FIELD: u32 = 0x1a1e26;
+/// Interface colours (0xRRGGBB). Custom themes override any of these by key
+/// (see `Theme::set` and the README).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Theme {
+    pub background: u32,
+    pub panel: u32,
+    pub popup: u32,
+    pub button: u32,
+    pub button_hover: u32,
+    pub border: u32,
+    pub accent: u32,
+    pub accent_hover: u32,
+    /// Text and icons on accent-coloured backgrounds.
+    pub on_accent: u32,
+    pub text: u32,
+    pub dim: u32,
+    pub faint: u32,
+    /// Strongest emphasis, such as the ring round the selected swatch.
+    pub strong: u32,
+    pub danger: u32,
+    /// Area around the sprite.
+    pub canvas: u32,
+    pub field: u32,
+    /// Highlight behind selected text in fields.
+    pub selection: u32,
+    /// Menu names in the top bar.
+    pub menu_text: u32,
+    /// The two squares of the transparency checkerboard.
+    pub checker_light: u32,
+    pub checker_dark: u32,
+}
+
+impl Theme {
+    pub const DARK: Theme = Theme {
+        background: 0x1b1e25,
+        panel: 0x232833,
+        popup: 0x2a303b,
+        button: 0x2c323e,
+        button_hover: 0x38404e,
+        border: 0x343b48,
+        accent: 0x3b7be0,
+        accent_hover: 0x4c8bf0,
+        on_accent: 0xffffff,
+        text: 0xe6e9ef,
+        dim: 0x9aa3b2,
+        faint: 0x5d6575,
+        strong: 0xffffff,
+        danger: 0xff7a7a,
+        canvas: 0x14171c,
+        field: 0x1a1e26,
+        selection: 0x2f5594,
+        menu_text: 0x9aa6b5,
+        checker_light: 0xf4f5f7,
+        checker_dark: 0xdfe2e7,
+    };
+
+    pub const LIGHT: Theme = Theme {
+        background: 0xe4e7ec,
+        panel: 0xf6f7f9,
+        popup: 0xffffff,
+        button: 0xe3e6eb,
+        button_hover: 0xd3d8e0,
+        border: 0xc6ccd6,
+        accent: 0x2f6fde,
+        accent_hover: 0x4180ee,
+        on_accent: 0xffffff,
+        text: 0x1c212b,
+        dim: 0x56606f,
+        faint: 0xa1a8b4,
+        strong: 0x10131a,
+        danger: 0xc93434,
+        canvas: 0xcfd4dc,
+        field: 0xffffff,
+        selection: 0xb8cff5,
+        menu_text: 0x4b5463,
+        checker_light: 0xf4f5f7,
+        checker_dark: 0xdfe2e7,
+    };
+
+    /// Sets the colour named `key`; returns false for an unknown key.
+    pub fn set(&mut self, key: &str, color: u32) -> bool {
+        let slot = match key {
+            "background" => &mut self.background,
+            "panel" => &mut self.panel,
+            "popup" => &mut self.popup,
+            "button" => &mut self.button,
+            "button_hover" => &mut self.button_hover,
+            "border" => &mut self.border,
+            "accent" => &mut self.accent,
+            "accent_hover" => &mut self.accent_hover,
+            "on_accent" => &mut self.on_accent,
+            "text" => &mut self.text,
+            "dim" => &mut self.dim,
+            "faint" => &mut self.faint,
+            "strong" => &mut self.strong,
+            "danger" => &mut self.danger,
+            "canvas" => &mut self.canvas,
+            "field" => &mut self.field,
+            "selection" => &mut self.selection,
+            "menu_text" => &mut self.menu_text,
+            "checker_light" => &mut self.checker_light,
+            "checker_dark" => &mut self.checker_dark,
+            _ => return false,
+        };
+        *slot = color;
+        true
+    }
+}
+
+/// Pure white, for marks drawn over artwork (selection ants, picker markers).
 pub(crate) const WHITE: u32 = 0xffffff;
-pub(crate) const CHECK_A: u32 = 0xf4f5f7;
-pub(crate) const CHECK_B: u32 = 0xdfe2e7;
 
 const FS: u16 = 14;
 const FS_SMALL: u16 = 12;
 const FS_TITLE: u16 = 15;
 const HEAD: i32 = 36;
-const MENUS: [&str; 7] = ["File", "Edit", "Sprite", "Layer", "Frame", "View", "Help"];
+const MENUS: [&str; 8] = ["File", "Edit", "Sprite", "Layer", "Frame", "View", "Window", "Help"];
 
 pub struct Ctx {
     pub cv: Canvas,
     pub inp: Input,
     pub cursor: CursorStyle,
+    /// Colours for this frame (from the app's current theme).
+    pub th: Theme,
     pub hot: crate::cursor::Hotspots,
     pub cmds: Vec<Cmd>,
     pub time: f64,
@@ -58,6 +154,7 @@ impl Ctx {
             cv,
             inp: Input::default(),
             cursor: CursorStyle::Arrow,
+            th: Theme::DARK,
             hot: Default::default(),
             cmds: Vec::new(),
             time: 0.0,
@@ -125,20 +222,21 @@ impl Ctx {
 // ------------------------------------------------------------------ widgets
 
 fn icon_button(c: &mut Ctx, r: Rect, icon: Icon, selected: bool, enabled: bool, tip: &str) -> bool {
+    let th = c.th;
     let hov = enabled && c.hover(r);
     let bg = match (selected, hov) {
-        (true, true) => ACCENT_HOVER,
-        (true, false) => ACCENT,
-        (false, true) => BTN_HOVER,
-        _ => BTN,
+        (true, true) => th.accent_hover,
+        (true, false) => th.accent,
+        (false, true) => th.button_hover,
+        _ => th.button,
     };
     c.cv.fill_round(r, 5, bg);
     let fg = if !enabled {
-        FAINT
+        th.faint
     } else if selected {
-        WHITE
+        th.on_accent
     } else {
-        TEXT
+        th.text
     };
     c.cv.icon_center(icon, r, 18, fg);
     if !tip.is_empty() {
@@ -149,10 +247,11 @@ fn icon_button(c: &mut Ctx, r: Rect, icon: Icon, selected: bool, enabled: bool, 
 
 /// Borderless button used inside toolbar groups and panel headers.
 fn flat_button(c: &mut Ctx, r: Rect, icon: Icon, size: u16, enabled: bool, tip: &str) -> bool {
+    let th = c.th;
     if enabled && c.hover(r) {
-        c.cv.fill_round(r, 5, BTN_HOVER);
+        c.cv.fill_round(r, 5, th.button_hover);
     }
-    c.cv.icon_center(icon, r, size, if enabled { TEXT } else { FAINT });
+    c.cv.icon_center(icon, r, size, if enabled { th.text } else { th.faint });
     if !tip.is_empty() {
         c.tip(r, tip);
     }
@@ -161,25 +260,27 @@ fn flat_button(c: &mut Ctx, r: Rect, icon: Icon, size: u16, enabled: bool, tip: 
 
 /// Checkbox with a label; returns (clicked, total width).
 fn checkbox(c: &mut Ctx, x: i32, row: Rect, label: &str, checked: bool) -> (bool, i32) {
+    let th = c.th;
     let b = Rect::new(x, row.y + (row.h - 18) / 2, 18, 18);
     let tw = c.cv.measure(label, FS);
     let hit = Rect::new(x - 2, row.y, 18 + 8 + tw + 4, row.h);
     let hov = c.hover(hit);
     if checked {
-        c.cv.fill_round(b, 4, if hov { ACCENT_HOVER } else { ACCENT });
-        c.cv.icon_center(Icon::Check, b, 14, WHITE);
+        c.cv.fill_round(b, 4, if hov { th.accent_hover } else { th.accent });
+        c.cv.icon_center(Icon::Check, b, 14, th.on_accent);
     } else {
-        c.cv.panel(b, 4, if hov { BTN_HOVER } else { BTN }, FAINT);
+        c.cv.panel(b, 4, if hov { th.button_hover } else { th.button }, th.faint);
     }
-    c.cv.text_mid(x + 26, row, label, FS, TEXT);
+    c.cv.text_mid(x + 26, row, label, FS, th.text);
     (c.click(hit), 18 + 8 + tw)
 }
 
 fn dropdown(c: &mut Ctx, r: Rect, label: &str, tip: &str) -> bool {
+    let th = c.th;
     let hov = c.hover(r);
-    c.cv.panel(r, 5, if hov { BTN_HOVER } else { BTN }, BORDER);
-    c.cv.text_mid(r.x + 12, r, label, FS, TEXT);
-    c.cv.icon(Icon::Chevron, r.right() - 24, r.y + (r.h - 16) / 2, 16, TEXT);
+    c.cv.panel(r, 5, if hov { th.button_hover } else { th.button }, th.border);
+    c.cv.text_mid(r.x + 12, r, label, FS, th.text);
+    c.cv.icon(Icon::Chevron, r.right() - 24, r.y + (r.h - 16) / 2, 16, th.text);
     if !tip.is_empty() {
         c.tip(r, tip);
     }
@@ -187,25 +288,27 @@ fn dropdown(c: &mut Ctx, r: Rect, label: &str, tip: &str) -> bool {
 }
 
 fn text_button(c: &mut Ctx, r: Rect, label: &str, primary: bool) -> bool {
+    let th = c.th;
     let hov = c.hover(r);
     let bg = match (primary, hov) {
-        (true, true) => ACCENT_HOVER,
-        (true, false) => ACCENT,
-        (false, true) => BTN_HOVER,
-        _ => BTN,
+        (true, true) => th.accent_hover,
+        (true, false) => th.accent,
+        (false, true) => th.button_hover,
+        _ => th.button,
     };
     c.cv.fill_round(r, 5, bg);
-    c.cv.text_center(r, label, FS, if primary { WHITE } else { TEXT });
+    c.cv.text_center(r, label, FS, if primary { th.on_accent } else { th.text });
     c.click(r)
 }
 
 fn checker(c: &mut Ctx, r: Rect, cell: i32) {
-    c.cv.fill(r, CHECK_A);
+    let th = c.th;
+    c.cv.fill(r, th.checker_light);
     let mut y = 0;
     while y < r.h {
         let mut x = if (y / cell) % 2 == 0 { cell } else { 0 };
         while x < r.w {
-            c.cv.fill(Rect::new(r.x + x, r.y + y, cell.min(r.w - x), cell.min(r.h - y)), CHECK_B);
+            c.cv.fill(Rect::new(r.x + x, r.y + y, cell.min(r.w - x), cell.min(r.h - y)), th.checker_dark);
             x += cell * 2;
         }
         y += cell;
@@ -226,9 +329,9 @@ fn swatch(c: &mut Ctx, r: Rect, col: Rgba) {
 /// Scaled-down preview of a cel (`layer`) or the whole frame (`None`).
 fn thumbnail(c: &mut Ctx, r: Rect, doc: &Sprite, frame: usize, layer: Option<usize>) {
     let s = (r.w as f32 / doc.w as f32).min(r.h as f32 / doc.h as f32);
-    let tw = ((doc.w as f32 * s) as i32).max(1);
-    let th = ((doc.h as f32 * s) as i32).max(1);
-    let t = Rect::new(r.x + (r.w - tw) / 2, r.y + (r.h - th) / 2, tw, th);
+    let fit_w = ((doc.w as f32 * s) as i32).max(1);
+    let fit_h = ((doc.h as f32 * s) as i32).max(1);
+    let t = Rect::new(r.x + (r.w - fit_w) / 2, r.y + (r.h - fit_h) / 2, fit_w, fit_h);
     checker(c, t, 4);
     // Sample at physical resolution so thumbnails stay sharp when scaled.
     let pt = c.cv.sr(t);
@@ -250,6 +353,77 @@ fn thumbnail(c: &mut Ctx, r: Rect, doc: &Sprite, frame: usize, layer: Option<usi
 
 // ------------------------------------------------------------------ layout
 
+/// Panel sizes and collapsed states. The current one is remembered between
+/// sessions; named copies can be saved and restored from the Window menu.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WorkspaceLayout {
+    /// Width of the right-hand panel column.
+    pub right_w: i32,
+    /// Height of the Frames panel; its thumbnails scale with it.
+    pub frames_h: i32,
+    /// Height of the Palette panel; 0 fits all of its colours.
+    pub palette_h: i32,
+    pub layers_collapsed: bool,
+    pub frames_collapsed: bool,
+    pub palette_collapsed: bool,
+}
+
+impl Default for WorkspaceLayout {
+    fn default() -> Self {
+        Self {
+            right_w: RIGHT_W,
+            frames_h: FRAMES_H,
+            palette_h: 0,
+            layers_collapsed: false,
+            frames_collapsed: false,
+            palette_collapsed: false,
+        }
+    }
+}
+
+impl WorkspaceLayout {
+    /// `272,166,0,010`: the three sizes, then one digit per collapsed panel
+    /// (layers, frames, palette).
+    pub fn to_text(self) -> String {
+        let flag = |b: bool| if b { '1' } else { '0' };
+        format!(
+            "{},{},{},{}{}{}",
+            self.right_w,
+            self.frames_h,
+            self.palette_h,
+            flag(self.layers_collapsed),
+            flag(self.frames_collapsed),
+            flag(self.palette_collapsed)
+        )
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        let parts: Vec<&str> = s.trim().split(',').collect();
+        let [w, f, p, flags] = parts[..] else { return None };
+        let flags: Vec<bool> = flags.chars().map(|c| c == '1').collect();
+        let [layers, frames, palette] = flags[..] else { return None };
+        Some(Self {
+            right_w: w.parse().ok()?,
+            frames_h: f.parse().ok()?,
+            palette_h: p.parse().ok()?,
+            layers_collapsed: layers,
+            frames_collapsed: frames,
+            palette_collapsed: palette,
+        })
+    }
+}
+
+/// A panel divider being dragged: which one (0 canvas|panels, 1 layers|frames,
+/// 2 frames|palette), the pointer coordinate it started at, and the sizes then.
+#[derive(Clone, Copy, Debug)]
+pub struct SplitDrag {
+    pub which: u8,
+    pub start: i32,
+    pub right_w: i32,
+    pub frames_h: i32,
+    pub palette_h: i32,
+}
+
 struct Layout {
     menubar: Rect,
     toolbar: Rect,
@@ -260,18 +434,32 @@ struct Layout {
     frames: Rect,
     palette: Rect,
     status: Rect,
+    /// Dividers that can be dragged: canvas|panels, layers|frames, frames|palette.
+    split_v: Rect,
+    split_a: Option<Rect>,
+    split_b: Option<Rect>,
 }
 
 const PAL_COLS: i32 = 7;
 const PAL_GAP: i32 = 5;
 const RIGHT_W: i32 = 272;
+const RIGHT_MIN: i32 = 220;
+const RIGHT_MAX: i32 = 560;
+/// Frames panel chrome: header, padding, controls row and the frame labels.
+const FRAMES_H: i32 = 166;
+const FRAMES_MIN: i32 = 144;
+const FRAMES_MAX: i32 = 256;
+const LAYERS_MIN: i32 = HEAD + 70 + 40;
+/// Canvas space kept free when the panel column is widened.
+const CANVAS_MIN: i32 = 240;
 
-fn swatch_size() -> i32 {
-    (RIGHT_W - 20 - (PAL_COLS - 1) * PAL_GAP) / PAL_COLS
+fn swatch_size(panel_w: i32) -> i32 {
+    (panel_w - 20 - (PAL_COLS - 1) * PAL_GAP) / PAL_COLS
 }
 
 impl Layout {
     fn new(app: &App, w: i32, h: i32) -> Self {
+        let lay = app.panels.layout;
         let menubar = Rect::new(0, 0, w, 48);
         let toolbar = Rect::new(8, menubar.bottom() + 8, w - 16, 44);
         let options = Rect::new(8, toolbar.bottom() + 6, w - 16, 34);
@@ -279,25 +467,107 @@ impl Layout {
         let top = options.bottom() + 8;
         let bottom = status.y - 8;
         let tools = Rect::new(8, top, 52, bottom - top);
-        let right_x = w - 8 - RIGHT_W;
+        let max_right = (w - tools.right() - 24 - CANVAS_MIN).clamp(RIGHT_MIN, RIGHT_MAX);
+        let right_w = lay.right_w.clamp(RIGHT_MIN, max_right);
+        let right_x = w - 8 - right_w;
         let view = Rect::new(tools.right() + 8, top, right_x - 8 - (tools.right() + 8), bottom - top);
 
+        // Palette: fits its colours unless the user set a height; frames: as set.
+        let s = swatch_size(right_w);
         let rows = (app.palette.len() as i32 + 1 + PAL_COLS - 1) / PAL_COLS;
-        let pal_h = if app.panels.palette_collapsed { HEAD } else { HEAD + 10 + rows * (swatch_size() + PAL_GAP) + 6 };
-        let fr_h = if app.panels.frames_collapsed { HEAD } else { HEAD + 8 + 30 + 10 + 74 + 8 };
-        let lay_h =
-            if app.panels.layers_collapsed { HEAD } else { (bottom - top - pal_h - fr_h - 16).max(HEAD + 70 + 40) };
-        let layers = Rect::new(right_x, top, RIGHT_W, lay_h);
-        let frames = Rect::new(right_x, layers.bottom() + 8, RIGHT_W, fr_h);
-        let palette = Rect::new(right_x, frames.bottom() + 8, RIGHT_W, pal_h);
-        Self { menubar, toolbar, options, tools, view, layers, frames, palette, status }
+        let pal_fit = HEAD + 10 + rows * (s + PAL_GAP) + 6;
+        let pal_min = (HEAD + 10 + s + PAL_GAP + 6).min(pal_fit);
+        let mut pal_h = match (lay.palette_collapsed, lay.palette_h) {
+            (true, _) => HEAD,
+            (false, 0) => pal_fit,
+            (false, set) => set.clamp(pal_min, pal_fit),
+        };
+        let mut fr_h = if lay.frames_collapsed { HEAD } else { lay.frames_h.clamp(FRAMES_MIN, FRAMES_MAX) };
+        let lay_min = if lay.layers_collapsed { HEAD } else { LAYERS_MIN };
+        // Not enough room: shrink the palette first, then the frames panel.
+        let avail = bottom - top - 16;
+        let mut over = lay_min + fr_h + pal_h - avail;
+        if over > 0 && !lay.palette_collapsed {
+            let cut = over.min(pal_h - pal_min);
+            pal_h -= cut;
+            over -= cut;
+        }
+        if over > 0 && !lay.frames_collapsed {
+            fr_h -= over.min(fr_h - FRAMES_MIN);
+        }
+        let lay_h = if lay.layers_collapsed { HEAD } else { (avail - fr_h - pal_h).max(lay_min) };
+        let layers = Rect::new(right_x, top, right_w, lay_h);
+        let frames = Rect::new(right_x, layers.bottom() + 8, right_w, fr_h);
+        let palette = Rect::new(right_x, frames.bottom() + 8, right_w, pal_h);
+        let split_v = Rect::new(view.right(), top, 8, bottom - top);
+        let split_a =
+            (!lay.layers_collapsed && !lay.frames_collapsed).then(|| Rect::new(right_x, layers.bottom(), right_w, 8));
+        let split_b =
+            (!lay.frames_collapsed && !lay.palette_collapsed).then(|| Rect::new(right_x, frames.bottom(), right_w, 8));
+        Self { menubar, toolbar, options, tools, view, layers, frames, palette, status, split_v, split_a, split_b }
+    }
+}
+
+/// Dragging the gaps between the canvas and panels resizes them;
+/// double-clicking a gap resets it.
+fn splitters(app: &mut App, c: &mut Ctx, lay: &Layout) {
+    let th = c.th;
+    let style = |which: u8| if which == 0 { CursorStyle::ResizeLeftRight } else { CursorStyle::ResizeUpDown };
+    if let Some(d) = app.panels.split {
+        if c.inp.down[0] {
+            let l = &mut app.panels.layout;
+            match d.which {
+                0 => l.right_w = (d.right_w - (c.inp.mx - d.start)).clamp(RIGHT_MIN, RIGHT_MAX),
+                1 => l.frames_h = (d.frames_h - (c.inp.my - d.start)).clamp(FRAMES_MIN, FRAMES_MAX),
+                _ => {
+                    let dy = c.inp.my - d.start;
+                    l.frames_h = (d.frames_h + dy).clamp(FRAMES_MIN, FRAMES_MAX);
+                    l.palette_h = (d.palette_h - dy).max(1);
+                }
+            }
+        } else {
+            app.panels.split = None;
+            app.settings_dirty = true;
+        }
+    }
+    for (which, r) in [(0u8, Some(lay.split_v)), (1, lay.split_a), (2, lay.split_b)] {
+        let Some(r) = r else { continue };
+        let dragging = app.panels.split.is_some_and(|d| d.which == which);
+        if c.hover(r) || dragging {
+            c.cursor_in(r, style(which), dragging);
+            let line = if which == 0 { Rect::new(r.x + 3, r.y, 2, r.h) } else { Rect::new(r.x, r.y + 3, r.w, 2) };
+            c.cv.fill(line, if dragging { th.accent } else { th.border });
+        }
+        c.tip(r, "Drag to resize · double-click to reset");
+        if c.click(r) {
+            if c.inp.double {
+                let l = &mut app.panels.layout;
+                if which == 0 {
+                    l.right_w = RIGHT_W;
+                } else {
+                    l.frames_h = FRAMES_H;
+                    l.palette_h = 0;
+                }
+                app.settings_dirty = true;
+            } else {
+                app.panels.split = Some(SplitDrag {
+                    which,
+                    start: if which == 0 { c.inp.mx } else { c.inp.my },
+                    right_w: lay.layers.w,
+                    frames_h: lay.frames.h,
+                    palette_h: lay.palette.h,
+                });
+            }
+        }
     }
 }
 
 // ------------------------------------------------------------------ frame
 
 pub fn draw(app: &mut App, c: &mut Ctx) {
-    c.cv.clear(BG);
+    c.th = app.theme();
+    let th = c.th;
+    c.cv.clear(th.background);
     c.cursor = CursorStyle::Arrow;
     c.tooltip = None;
     c.tip_hit = false;
@@ -314,6 +584,7 @@ pub fn draw(app: &mut App, c: &mut Ctx) {
     frames_panel(app, c, lay.frames);
     palette_panel(app, c, lay.palette);
     canvas_view(app, c, lay.view);
+    splitters(app, c, &lay);
     status_bar(app, c, lay.status);
 
     // The menu bar stays live while a menu is open so hovering switches menus.
@@ -336,6 +607,7 @@ pub fn draw(app: &mut App, c: &mut Ctx) {
 }
 
 fn tooltip(c: &mut Ctx, text: &str, mx: i32, my: i32) {
+    let th = c.th;
     let tw = c.cv.measure(text, FS_SMALL);
     let mut r = Rect::new(mx + 14, my + 20, tw + 16, 24);
     let win = c.cv.bounds();
@@ -344,8 +616,8 @@ fn tooltip(c: &mut Ctx, text: &str, mx: i32, my: i32) {
         r.y = my - 30;
     }
     c.cv.blend_fill(Rect::new(r.x + 2, r.y + 3, r.w, r.h), 0, 90);
-    c.cv.panel(r, 5, POPUP, BORDER);
-    c.cv.text_mid(r.x + 8, r, text, FS_SMALL, TEXT);
+    c.cv.panel(r, 5, th.popup, th.border);
+    c.cv.text_mid(r.x + 8, r, text, FS_SMALL, th.text);
 }
 
 // ------------------------------------------------------------------ menus
@@ -382,14 +654,14 @@ fn draw_logo(c: &mut Ctx, x: i32, y: i32, scale: i32) {
 /// Top bar in the style of the original Sprixel starter: a panel strip with
 /// the icon, "SPRIXEL" and upper-case menu names in the 5×7 pixel font.
 fn menubar(app: &mut App, c: &mut Ctx, bar: Rect) {
-    const MUTED: u32 = 0x9aa6b5;
+    let th = c.th;
     const TEXT_Y: i32 = 20; // centres the 7px-tall font in the 48px bar
-    c.cv.fill(bar, PANEL);
-    c.cv.fill(Rect::new(bar.x, bar.bottom(), bar.w, 1), BORDER);
+    c.cv.fill(bar, th.panel);
+    c.cv.fill(Rect::new(bar.x, bar.bottom(), bar.w, 1), th.border);
     let logo_h = LOGO.len() as i32 * 2;
     draw_logo(c, 14, bar.y + (bar.h - logo_h) / 2, 2);
     let name_x = 14 + LOGO[0].len() as i32 * 2 + 10;
-    c.cv.pixel_text(name_x, bar.y + TEXT_Y, "SPRIXEL", 1, TEXT);
+    c.cv.pixel_text(name_x, bar.y + TEXT_Y, "SPRIXEL", 1, th.text);
     let mut x = name_x + c.cv.pixel_text_width("SPRIXEL", 1) + 40;
     let menu_open = matches!(app.popup, Some(Popup { kind: PopupKind::Menu(_), .. }));
     for (i, name) in MENUS.iter().enumerate() {
@@ -399,9 +671,9 @@ fn menubar(app: &mut App, c: &mut Ctx, bar: Rect) {
         let open = matches!(app.popup, Some(Popup { kind: PopupKind::Menu(j), .. }) if j == i);
         let hov = c.hover(r);
         if open || hov {
-            c.cv.fill_round(r, 4, if open { BTN_HOVER } else { BTN });
+            c.cv.fill_round(r, 4, if open { th.button_hover } else { th.button });
         }
-        c.cv.pixel_text(x, bar.y + TEXT_Y, &label, 1, if open || hov { TEXT } else { MUTED });
+        c.cv.pixel_text(x, bar.y + TEXT_Y, &label, 1, if open || hov { th.text } else { th.menu_text });
         let anchor = Popup { kind: PopupKind::Menu(i), x: r.x, y: bar.bottom() + 2 };
         if c.click(r) {
             app.popup = if open { None } else { Some(anchor) };
@@ -469,6 +741,8 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             Sep,
             act("Select All", "Ctrl+A", Cmd::SelectAll, true),
             act("Deselect", "Ctrl+D", Cmd::Deselect, app.has_selection()),
+            Sep,
+            act("Preferences…", "Ctrl+,", Cmd::Preferences, true),
         ],
         PopupKind::Menu(2) => vec![
             act("Canvas Size…", "", Cmd::CanvasSize, true),
@@ -504,21 +778,45 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Next Frame", ".", Cmd::FrameNext, true),
             act("Last Frame", "End", Cmd::FrameLast, true),
         ],
-        PopupKind::Menu(5) => vec![
-            act("Zoom In", "+", Cmd::ZoomIn, true),
-            act("Zoom Out", "−", Cmd::ZoomOut, true),
-            act("Fit to Window", "Ctrl+0", Cmd::ZoomFit, true),
-            act("Actual Size", "Ctrl+1", Cmd::ZoomActual, true),
-            Sep,
-            chk("Grid", "Ctrl+G", Cmd::ToggleGrid, app.show_grid),
-            chk("Show Transparent", "", Cmd::ToggleTransparent, app.show_transparent),
-            chk("Onion Skin", "F3", Cmd::ToggleOnion, app.onion),
-            Sep,
-            chk("Interface 100%", "", Cmd::SetUiScale(1.0), app.ui_scale == 1.0),
-            chk("Interface 125%", "", Cmd::SetUiScale(1.25), app.ui_scale == 1.25),
-            chk("Interface 150%", "", Cmd::SetUiScale(1.5), app.ui_scale == 1.5),
-            chk("Interface 200%", "", Cmd::SetUiScale(2.0), app.ui_scale == 2.0),
-        ],
+        PopupKind::Menu(5) => {
+            let mut v = vec![
+                act("Zoom In", "+", Cmd::ZoomIn, true),
+                act("Zoom Out", "−", Cmd::ZoomOut, true),
+                act("Fit to Window", "Ctrl+0", Cmd::ZoomFit, true),
+                act("Actual Size", "Ctrl+1", Cmd::ZoomActual, true),
+                Sep,
+                chk("Grid", "Ctrl+G", Cmd::ToggleGrid, app.show_grid),
+                chk("Show Transparent", "", Cmd::ToggleTransparent, app.show_transparent),
+                chk("Onion Skin", "F3", Cmd::ToggleOnion, app.onion),
+                Sep,
+                chk("Interface 100%", "", Cmd::SetUiScale(1.0), app.ui_scale == 1.0),
+                chk("Interface 125%", "", Cmd::SetUiScale(1.25), app.ui_scale == 1.25),
+                chk("Interface 150%", "", Cmd::SetUiScale(1.5), app.ui_scale == 1.5),
+                chk("Interface 200%", "", Cmd::SetUiScale(2.0), app.ui_scale == 2.0),
+                Sep,
+            ];
+            for (i, (name, _)) in app.themes.iter().enumerate() {
+                v.push(chk(&format!("{name} Theme"), "", Cmd::SetTheme(i), *name == app.theme));
+            }
+            v
+        }
+        PopupKind::Menu(6) => {
+            let mut v = vec![
+                act("Save Layout As…", "", Cmd::SaveLayout, true),
+                act("Reset Layout", "", Cmd::ResetLayout, true),
+            ];
+            if !app.saved_layouts.is_empty() {
+                v.push(Sep);
+                for (i, (name, _)) in app.saved_layouts.iter().enumerate() {
+                    v.push(chk(name, "", Cmd::UseLayout(i), app.layout_name.as_deref() == Some(name.as_str())));
+                }
+                if let Some(name) = &app.layout_name {
+                    v.push(Sep);
+                    v.push(act(&format!("Delete Layout “{name}”"), "", Cmd::DeleteLayout, true));
+                }
+            }
+            v
+        }
         PopupKind::Menu(_) => {
             vec![act("Keyboard Shortcuts", "F1", Cmd::Shortcuts, true), act("About Sprixel", "", Cmd::About, true)]
         }
@@ -550,6 +848,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
 }
 
 fn popup(app: &mut App, c: &mut Ctx) {
+    let th = c.th;
     let Some(p) = app.popup else { return };
     let items = menu_items(app, p.kind);
     let mut w = 180;
@@ -569,27 +868,27 @@ fn popup(app: &mut App, c: &mut Ctx) {
     let y = if p.y + h > win.h - 4 { (win.h - h - 4).max(0) } else { p.y };
     let r = Rect::new(x, y, w, h);
     c.cv.blend_fill(Rect::new(r.x + 3, r.y + 4, r.w, r.h), 0, 80);
-    c.cv.panel(r, 6, POPUP, BORDER);
+    c.cv.panel(r, 6, th.popup, th.border);
 
     let mut yy = r.y + 4;
     for it in items {
         match it {
             Item::Sep => {
-                c.cv.fill(Rect::new(r.x + 10, yy + 4, r.w - 20, 1), BORDER);
+                c.cv.fill(Rect::new(r.x + 10, yy + 4, r.w - 20, 1), th.border);
                 yy += 9;
             }
             Item::Act { label, key, cmd, enabled, checked } => {
                 let row = Rect::new(r.x + 4, yy, r.w - 8, 28);
                 let hov = enabled && c.hover(row);
                 if hov {
-                    c.cv.fill_round(row, 4, ACCENT);
+                    c.cv.fill_round(row, 4, th.accent);
                 }
                 let fg = if !enabled {
-                    FAINT
+                    th.faint
                 } else if hov {
-                    WHITE
+                    th.on_accent
                 } else {
-                    TEXT
+                    th.text
                 };
                 if checked == Some(true) {
                     c.cv.icon(Icon::Check, row.x + 8, row.y + 7, 14, fg);
@@ -597,7 +896,7 @@ fn popup(app: &mut App, c: &mut Ctx) {
                 c.cv.text_mid(row.x + 30, row, &label, FS, fg);
                 if !key.is_empty() {
                     let kw = c.cv.measure(key, FS_SMALL);
-                    c.cv.text_mid(row.right() - 12 - kw, row, key, FS_SMALL, if hov { WHITE } else { DIM });
+                    c.cv.text_mid(row.right() - 12 - kw, row, key, FS_SMALL, if hov { th.on_accent } else { th.dim });
                 }
                 if enabled && c.click(row) {
                     app.popup = None;
@@ -617,11 +916,12 @@ fn popup(app: &mut App, c: &mut Ctx) {
 // ------------------------------------------------------------------ toolbar
 
 fn toolbar(app: &mut App, c: &mut Ctx, lay: &Layout) {
+    let th = c.th;
     let bar = lay.toolbar;
     let group = |x: i32, n: i32| Rect::new(x, bar.y, 8 + n * 38, bar.h);
 
     let g1 = group(bar.x, 3);
-    c.cv.panel(g1, 6, PANEL, BORDER);
+    c.cv.panel(g1, 6, th.panel, th.border);
     let file = [
         (Icon::New, Cmd::New, "New Sprite (Ctrl+N)"),
         (Icon::Open, Cmd::Open, "Open (Ctrl+O)"),
@@ -635,7 +935,7 @@ fn toolbar(app: &mut App, c: &mut Ctx, lay: &Layout) {
     }
 
     let g2 = group(g1.right() + 8, 2);
-    c.cv.panel(g2, 6, PANEL, BORDER);
+    c.cv.panel(g2, 6, th.panel, th.border);
     let hist = [
         (Icon::Undo, Cmd::Undo, "Undo (Ctrl+Z)", app.can_undo()),
         (Icon::Redo, Cmd::Redo, "Redo (Ctrl+Y)", app.can_redo()),
@@ -648,10 +948,10 @@ fn toolbar(app: &mut App, c: &mut Ctx, lay: &Layout) {
     }
 
     let g3 = Rect::new(g2.right() + 8, bar.y, bar.right() - g2.right() - 8, bar.h);
-    c.cv.panel(g3, 6, PANEL, BORDER);
+    c.cv.panel(g3, 6, th.panel, th.border);
     let old = c.cv.push_clip(g3.inset(1));
     let mut x = g3.x + 14;
-    x += c.cv.text_mid(x, g3, "Zoom:", FS, TEXT) + 10;
+    x += c.cv.text_mid(x, g3, "Zoom:", FS, th.text) + 10;
     let dd = Rect::new(x, bar.y + 7, 84, bar.h - 14);
     if dropdown(c, dd, &zoom_label(app.zoom), "Zoom level") {
         app.popup = Some(Popup { kind: PopupKind::Zoom, x: dd.x, y: dd.bottom() + 2 });
@@ -674,8 +974,9 @@ fn toolbar(app: &mut App, c: &mut Ctx, lay: &Layout) {
 
 /// "Size  [−] 3 [+]"; returns (change, width).
 fn stepper(c: &mut Ctx, x: i32, row: Rect, label: &str, value: i32, tip: &str) -> (i32, i32) {
+    let th = c.th;
     let mut cx = x;
-    cx += c.cv.text_mid(cx, row, label, FS, DIM) + 10;
+    cx += c.cv.text_mid(cx, row, label, FS, th.dim) + 10;
     let bh = 24;
     let by = row.y + (row.h - bh) / 2;
     let minus = Rect::new(cx, by, 26, bh);
@@ -685,8 +986,8 @@ fn stepper(c: &mut Ctx, x: i32, row: Rect, label: &str, value: i32, tip: &str) -
     if icon_button(c, minus, Icon::Minus, false, true, "") {
         delta = -1;
     }
-    c.cv.panel(value_r, 4, FIELD, BORDER);
-    c.cv.text_center(value_r, &value.to_string(), FS, TEXT);
+    c.cv.panel(value_r, 4, th.field, th.border);
+    c.cv.text_center(value_r, &value.to_string(), FS, th.text);
     if icon_button(c, plus, Icon::Plus, false, true, "") {
         delta = 1;
     }
@@ -701,15 +1002,16 @@ fn stepper(c: &mut Ctx, x: i32, row: Rect, label: &str, value: i32, tip: &str) -
 
 /// Context strip under the toolbar with the active tool's settings.
 fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
-    c.cv.panel(r, 6, PANEL, BORDER);
+    let th = c.th;
+    c.cv.panel(r, 6, th.panel, th.border);
     let old = c.cv.push_clip(r.inset(1));
     let tool = app.tool;
     let mut x = r.x + 12;
-    c.cv.icon(tool.icon(), x, r.y + (r.h - 16) / 2, 16, DIM);
+    c.cv.icon(tool.icon(), x, r.y + (r.h - 16) / 2, 16, th.dim);
     x += 26;
     let name = tool.label().split(" (").next().unwrap_or("");
-    x += c.cv.text_mid(x, r, name, FS, TEXT) + 16;
-    c.cv.fill(Rect::new(x, r.y + 8, 1, r.h - 16), BORDER);
+    x += c.cv.text_mid(x, r, name, FS, th.text) + 16;
+    c.cv.fill(Rect::new(x, r.y + 8, 1, r.h - 16), th.border);
     x += 16;
 
     if matches!(tool, Tool::Pencil | Tool::Eraser | Tool::Line | Tool::Rectangle | Tool::Ellipse) {
@@ -764,12 +1066,13 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
         toggle(c, &mut x, "Mirror Y", app.mirror_y, Cmd::ToggleMirrorY, "Mirror across the horizontal centre line");
     }
     if let Some(h) = hint {
-        c.cv.text_mid(x, r, h, FS, DIM);
+        c.cv.text_mid(x, r, h, FS, th.dim);
     }
     c.cv.pop_clip(old);
 }
 
 fn tool_column(app: &mut App, c: &mut Ctx, lay: &Layout) {
+    let th = c.th;
     let col = lay.tools;
     // Buttons shrink (down to 28 units) when the window is short, leaving
     // room for the colour chips below them.
@@ -785,9 +1088,9 @@ fn tool_column(app: &mut App, c: &mut Ctx, lay: &Layout) {
     let y = col.y + n * pitch + 6;
     let sec = Rect::new(col.x + 20, y + 16, 28, 28);
     let pri = Rect::new(col.x + 4, y, 28, 28);
-    c.cv.fill_round(sec.inset(-2), 4, BORDER);
+    c.cv.fill_round(sec.inset(-2), 4, th.border);
     swatch(c, sec, app.secondary);
-    c.cv.fill_round(pri.inset(-2), 4, TEXT);
+    c.cv.fill_round(pri.inset(-2), 4, th.text);
     swatch(c, pri, app.primary);
     c.tip(pri, &format!("Primary {} — click to edit", hex(app.primary)));
     if c.click(pri) {
@@ -805,21 +1108,23 @@ fn tool_column(app: &mut App, c: &mut Ctx, lay: &Layout) {
 
 /// Draws a panel and its header; returns (header clicked, button clicked, button rect).
 fn panel_header(c: &mut Ctx, r: Rect, icon: Icon, title: &str, button: Icon, tip: &str) -> (bool, bool, Rect) {
-    c.cv.panel(r, 6, PANEL, BORDER);
+    let th = c.th;
+    c.cv.panel(r, 6, th.panel, th.border);
     let head = Rect::new(r.x, r.y, r.w, HEAD);
-    c.cv.icon(icon, head.x + 12, head.y + (HEAD - 18) / 2, 18, TEXT);
-    c.cv.text_mid(head.x + 40, head, title, FS_TITLE, TEXT);
+    c.cv.icon(icon, head.x + 12, head.y + (HEAD - 18) / 2, 18, th.text);
+    c.cv.text_mid(head.x + 40, head, title, FS_TITLE, th.text);
     let btn = Rect::new(head.right() - 34, head.y + 6, 26, HEAD - 12);
     let b = flat_button(c, btn, button, 16, true, tip);
     let h = !b && c.click(head);
     if r.h > HEAD {
-        c.cv.fill(Rect::new(r.x + 1, head.bottom() - 1, r.w - 2, 1), BORDER);
+        c.cv.fill(Rect::new(r.x + 1, head.bottom() - 1, r.w - 2, 1), th.border);
     }
     (h, b, btn)
 }
 
 fn layers_panel(app: &mut App, c: &mut Ctx, r: Rect) {
-    let collapsed = app.panels.layers_collapsed;
+    let th = c.th;
+    let collapsed = app.panels.layout.layers_collapsed;
     let (h, b, _) = panel_header(
         c,
         r,
@@ -829,7 +1134,7 @@ fn layers_panel(app: &mut App, c: &mut Ctx, r: Rect) {
         if collapsed { "Expand" } else { "Collapse" },
     );
     if h || b {
-        app.panels.layers_collapsed = !collapsed;
+        app.panels.layout.layers_collapsed = !collapsed;
     }
     if collapsed {
         return;
@@ -872,39 +1177,39 @@ fn layers_panel(app: &mut App, c: &mut Ctx, r: Rect) {
         let sel = li == app.layer;
         let hov = c.hover(vis);
         if sel {
-            c.cv.fill_round(rr, 5, ACCENT);
+            c.cv.fill_round(rr, 5, th.accent);
         } else if hov {
-            c.cv.fill_round(rr, 5, BTN);
+            c.cv.fill_round(rr, 5, th.button);
         }
         let layer = &app.doc.layers[li];
         let eye = Rect::new(rr.x + 4, rr.y + 3, 28, rr.h - 6);
         if c.hover(eye.intersect(&list)) {
-            c.cv.fill_round(eye, 4, if sel { ACCENT_HOVER } else { BTN_HOVER });
+            c.cv.fill_round(eye, 4, if sel { th.accent_hover } else { th.button_hover });
         }
         let eye_col = match (sel, layer.visible) {
-            (true, _) => WHITE,
-            (false, true) => TEXT,
-            (false, false) => FAINT,
+            (true, _) => th.on_accent,
+            (false, true) => th.text,
+            (false, false) => th.faint,
         };
         c.cv.icon_center(if layer.visible { Icon::Eye } else { Icon::EyeOff }, eye, 18, eye_col);
-        let th = Rect::new(rr.x + 38, rr.y + 3, 26, 26);
-        c.cv.fill(th.inset(-1), BORDER);
-        thumbnail(c, th, &app.doc, app.frame, Some(li));
+        let thumb = Rect::new(rr.x + 38, rr.y + 3, 26, 26);
+        c.cv.fill(thumb.inset(-1), th.border);
+        thumbnail(c, thumb, &app.doc, app.frame, Some(li));
         let mut name_right = rr.right() - 6;
         if layer.opacity < 255 {
             let pct = format!("{}%", (layer.opacity as u32 * 100 + 127) / 255);
             let pw = c.cv.measure(&pct, FS_SMALL);
-            c.cv.text_mid(rr.right() - 10 - pw, rr, &pct, FS_SMALL, if sel { TEXT } else { DIM });
+            c.cv.text_mid(rr.right() - 10 - pw, rr, &pct, FS_SMALL, if sel { th.text } else { th.dim });
             name_right -= pw + 10;
         }
         let name_clip = c.cv.push_clip(Rect::new(rr.x, rr.y, name_right - rr.x, rr.h).intersect(&list));
         let name = layer.name.clone();
-        c.cv.text_mid(rr.x + 74, rr, &name, FS, if sel || layer.visible { TEXT } else { DIM });
+        c.cv.text_mid(rr.x + 74, rr, &name, FS, if sel || layer.visible { th.text } else { th.dim });
         c.cv.pop_clip(name_clip);
         if let Some(ro) = reorder.filter(|ro| ro.active && ro.target == li && ro.from != li) {
             // Insertion marker: above the target row when moving up, below when moving down.
             let y = if ro.target > ro.from { rr.y - 1 } else { rr.bottom() };
-            c.cv.fill(Rect::new(rr.x + 2, y - 1, rr.w - 4, 3), ACCENT_HOVER);
+            c.cv.fill(Rect::new(rr.x + 2, y - 1, rr.w - 4, 3), th.accent_hover);
         }
 
         c.tip(eye.intersect(&list), if layer.visible { "Hide layer" } else { "Show layer" });
@@ -959,7 +1264,8 @@ fn track_reorder(
 
 /// "Opacity ——●—— 100%" for the current layer.
 fn opacity_slider(app: &mut App, c: &mut Ctx, row: Rect) {
-    c.cv.text_mid(row.x, row, "Opacity", FS_SMALL, DIM);
+    let th = c.th;
+    c.cv.text_mid(row.x, row, "Opacity", FS_SMALL, th.dim);
     let value_w = 40;
     let track = Rect::new(row.x + 64, row.y + row.h / 2 - 2, row.w - 64 - value_w - 8, 4);
     let hit = Rect::new(track.x - 8, row.y, track.w + 16, row.h);
@@ -978,18 +1284,19 @@ fn opacity_slider(app: &mut App, c: &mut Ctx, row: Rect) {
     }
     let op = app.doc.layers[layer].opacity as i32;
     let kx = track.x + op * track.w / 255;
-    c.cv.fill_round(track, 2, BTN_HOVER);
-    c.cv.fill_round(Rect::new(track.x, track.y, kx - track.x, track.h), 2, ACCENT);
+    c.cv.fill_round(track, 2, th.button_hover);
+    c.cv.fill_round(Rect::new(track.x, track.y, kx - track.x, track.h), 2, th.accent);
     let knob = Rect::new(kx - 7, row.y + row.h / 2 - 7, 14, 14);
-    c.cv.fill_round(knob, 7, if c.hover(hit) || app.panels.opacity_drag { WHITE } else { TEXT });
+    c.cv.fill_round(knob, 7, if c.hover(hit) || app.panels.opacity_drag { th.strong } else { th.text });
     c.tip(hit, "Layer opacity");
     let pct = format!("{}%", (op * 100 + 127) / 255);
     let pw = c.cv.measure(&pct, FS_SMALL);
-    c.cv.text_mid(row.right() - pw, row, &pct, FS_SMALL, TEXT);
+    c.cv.text_mid(row.right() - pw, row, &pct, FS_SMALL, th.text);
 }
 
 fn frames_panel(app: &mut App, c: &mut Ctx, r: Rect) {
-    let collapsed = app.panels.frames_collapsed;
+    let th = c.th;
+    let collapsed = app.panels.layout.frames_collapsed;
     let (h, b, _) = panel_header(
         c,
         r,
@@ -999,7 +1306,7 @@ fn frames_panel(app: &mut App, c: &mut Ctx, r: Rect) {
         if collapsed { "Expand" } else { "Collapse" },
     );
     if h || b {
-        app.panels.frames_collapsed = !collapsed;
+        app.panels.layout.frames_collapsed = !collapsed;
     }
     if collapsed {
         return;
@@ -1030,36 +1337,37 @@ fn frames_panel(app: &mut App, c: &mut Ctx, r: Rect) {
     }
 
     // Thumbnail strip (plus an "add frame" tile), scrolled horizontally.
-    let strip = Rect::new(r.x + 8, ctl.bottom() + 10, r.w - 16, 74);
-    const TILE: i32 = 50;
-    const PITCH: i32 = 56;
-    let max_scroll = ((n as i32 + 1) * PITCH - 6 - strip.w).max(0);
+    let strip = Rect::new(r.x + 8, ctl.bottom() + 10, r.w - 16, r.bottom() - 8 - (ctl.bottom() + 10));
+    // Tiles grow with the panel height, leaving room for the frame numbers.
+    let tile_size = (strip.h - 24).clamp(28, 140);
+    let pitch = tile_size + 6;
+    let max_scroll = ((n as i32 + 1) * pitch - 6 - strip.w).max(0);
     let wheel = c.take_wheel(strip);
-    let mut scroll = app.panels.frame_scroll - (wheel * PITCH as f32) as i32;
+    let mut scroll = app.panels.frame_scroll - (wheel * pitch as f32) as i32;
     if wheel == 0.0 {
         // Keep the current frame in view (e.g. during playback).
-        let fx = app.frame as i32 * PITCH;
+        let fx = app.frame as i32 * pitch;
         if fx < scroll {
             scroll = fx;
-        } else if fx + TILE > scroll + strip.w {
-            scroll = fx + TILE - strip.w;
+        } else if fx + tile_size > scroll + strip.w {
+            scroll = fx + tile_size - strip.w;
         }
     }
     app.panels.frame_scroll = scroll.clamp(0, max_scroll);
     let reorder = track_reorder(app, c, true, |mx, _my, scroll| {
-        ((mx - strip.x + scroll).div_euclid(PITCH)).clamp(0, n as i32 - 1) as usize
+        ((mx - strip.x + scroll).div_euclid(pitch)).clamp(0, n as i32 - 1) as usize
     });
     let old = c.cv.push_clip(strip);
     for i in 0..=n {
-        let tile = Rect::new(strip.x + i as i32 * PITCH - app.panels.frame_scroll, strip.y + 2, TILE, TILE);
+        let tile = Rect::new(strip.x + i as i32 * pitch - app.panels.frame_scroll, strip.y + 2, tile_size, tile_size);
         let vis = tile.intersect(&strip);
         if vis.is_empty() {
             continue;
         }
         let hov = c.hover(vis);
         if i == n {
-            c.cv.fill_round(tile, 5, if hov { BTN_HOVER } else { BTN });
-            c.cv.icon_center(Icon::Plus, tile, 18, if hov { TEXT } else { DIM });
+            c.cv.fill_round(tile, 5, if hov { th.button_hover } else { th.button });
+            c.cv.icon_center(Icon::Plus, tile, 18, if hov { th.text } else { th.dim });
             c.tip(vis, "Add frame at end");
             if c.click(vis) {
                 c.cmds.push(Cmd::FrameLast);
@@ -1069,22 +1377,22 @@ fn frames_panel(app: &mut App, c: &mut Ctx, r: Rect) {
         }
         let sel = i == app.frame;
         if sel {
-            c.cv.fill_round(tile, 6, ACCENT);
-            c.cv.fill_round(tile.inset(2), 4, BTN);
+            c.cv.fill_round(tile, 6, th.accent);
+            c.cv.fill_round(tile.inset(2), 4, th.button);
         } else {
-            c.cv.fill_round(tile, 5, if hov { BTN_HOVER } else { BTN });
+            c.cv.fill_round(tile, 5, if hov { th.button_hover } else { th.button });
         }
         thumbnail(c, tile.inset(5), &app.doc, i, None);
         if let Some(ro) = reorder.filter(|ro| ro.active && ro.target == i && ro.from != i) {
             let x = if ro.target > ro.from { tile.right() + 2 } else { tile.x - 4 };
-            c.cv.fill(Rect::new(x, tile.y, 3, TILE), ACCENT_HOVER);
+            c.cv.fill(Rect::new(x, tile.y, 3, tile_size), th.accent_hover);
         }
-        let label = Rect::new(tile.x, tile.bottom() + 2, TILE, 18);
+        let label = Rect::new(tile.x, tile.bottom() + 2, tile_size, 18);
         if sel {
-            c.cv.panel(label, 4, PANEL, ACCENT);
+            c.cv.panel(label, 4, th.panel, th.accent);
         }
-        c.cv.text_center(label, &(i + 1).to_string(), FS_SMALL, if sel { TEXT } else { DIM });
-        let hit = Rect::new(tile.x, tile.y, TILE, TILE + 20).intersect(&strip);
+        c.cv.text_center(label, &(i + 1).to_string(), FS_SMALL, if sel { th.text } else { th.dim });
+        let hit = Rect::new(tile.x, tile.y, tile_size, tile_size + 20).intersect(&strip);
         c.tip(hit, &format!("Frame {} — {} ms", i + 1, app.doc.frames[i].duration));
         if c.click(hit) {
             c.cmds.push(Cmd::FrameSelect(i));
@@ -1103,27 +1411,40 @@ fn frames_panel(app: &mut App, c: &mut Ctx, r: Rect) {
 }
 
 fn palette_panel(app: &mut App, c: &mut Ctx, r: Rect) {
-    let collapsed = app.panels.palette_collapsed;
+    let th = c.th;
+    let collapsed = app.panels.layout.palette_collapsed;
     let (h, b, btn) = panel_header(c, r, Icon::Palette, "Palette", Icon::Chevron, "Palette options");
     if b {
         app.popup = Some(Popup { kind: PopupKind::Palette, x: btn.right() - 200, y: btn.bottom() + 2 });
     }
     if h {
-        app.panels.palette_collapsed = !collapsed;
+        app.panels.layout.palette_collapsed = !collapsed;
     }
     if collapsed {
         return;
     }
-    let s = swatch_size();
-    let (x0, y0) = (r.x + 10, r.y + HEAD + 10);
+    let s = swatch_size(r.w);
+    // The swatches scroll when the panel is shorter than they need.
+    let area = Rect::new(r.x + 1, r.y + HEAD, r.w - 2, r.h - HEAD - 1);
+    let rows = (app.palette.len() as i32 + 1 + PAL_COLS - 1) / PAL_COLS;
+    let max_scroll = (10 + rows * (s + PAL_GAP) + 6 - area.h).max(0);
+    let wheel = c.take_wheel(area);
+    app.panels.palette_scroll =
+        (app.panels.palette_scroll - (wheel * (s + PAL_GAP) as f32) as i32).clamp(0, max_scroll);
+    let old = c.cv.push_clip(area);
+    let (x0, y0) = (r.x + 10, area.y + 10 - app.panels.palette_scroll);
     for i in 0..=app.palette.len() {
         let col = i as i32 % PAL_COLS;
         let row = i as i32 / PAL_COLS;
-        let sr = Rect::new(x0 + col * (s + PAL_GAP), y0 + row * (s + PAL_GAP), s, s);
+        let full = Rect::new(x0 + col * (s + PAL_GAP), y0 + row * (s + PAL_GAP), s, s);
+        let sr = full.intersect(&area);
+        if sr.is_empty() {
+            continue;
+        }
         if i == app.palette.len() {
             let hov = c.hover(sr);
-            c.cv.fill_round(sr, 4, if hov { BTN_HOVER } else { BTN });
-            c.cv.icon_center(Icon::Plus, sr, 14, if hov { TEXT } else { DIM });
+            c.cv.fill_round(full, 4, if hov { th.button_hover } else { th.button });
+            c.cv.icon_center(Icon::Plus, full, 14, if hov { th.text } else { th.dim });
             c.tip(sr, "Add primary colour to palette");
             if c.click(sr) {
                 c.cmds.push(Cmd::PaletteAdd);
@@ -1133,12 +1454,12 @@ fn palette_panel(app: &mut App, c: &mut Ctx, r: Rect) {
         let colr = app.palette[i];
         let is_primary = colr == app.primary && i == app.palette_sel;
         if is_primary {
-            c.cv.fill_round(sr.inset(-3), 5, WHITE);
-            c.cv.fill_round(sr.inset(-1), 4, PANEL);
+            c.cv.fill_round(full.inset(-3), 5, th.strong);
+            c.cv.fill_round(full.inset(-1), 4, th.panel);
         } else if colr == app.secondary {
-            c.cv.fill_round(sr.inset(-2), 4, FAINT);
+            c.cv.fill_round(full.inset(-2), 4, th.faint);
         }
-        swatch(c, sr, colr);
+        swatch(c, full, colr);
         c.tip(sr, &format!("{} — click: primary, right-click: secondary, double-click: edit", hex(colr)));
         if c.click(sr) {
             app.primary = colr;
@@ -1150,14 +1471,16 @@ fn palette_panel(app: &mut App, c: &mut Ctx, r: Rect) {
             app.secondary = colr;
         }
     }
+    c.cv.pop_clip(old);
 }
 
 // ------------------------------------------------------------------ status
 
 fn status_bar(app: &mut App, c: &mut Ctx, r: Rect) {
-    c.cv.fill(r, BG);
-    c.cv.fill(Rect::new(r.x, r.y, r.w, 1), BORDER);
-    let sep = |c: &mut Ctx, x: i32| c.cv.fill(Rect::new(x, r.y + 8, 1, r.h - 14), FAINT);
+    let th = c.th;
+    c.cv.fill(r, th.background);
+    c.cv.fill(Rect::new(r.x, r.y, r.w, 1), th.border);
+    let sep = |c: &mut Ctx, x: i32| c.cv.fill(Rect::new(x, r.y + 8, 1, r.h - 14), th.faint);
 
     let mut parts = vec![format!("{} × {}", app.doc.w, app.doc.h), zoom_label(app.zoom)];
     if let Some((x, y)) = app.hover_px {
@@ -1172,13 +1495,13 @@ fn status_bar(app: &mut App, c: &mut Ctx, r: Rect) {
             sep(c, x);
             x += 13;
         }
-        x += c.cv.text_mid(x, r, p, FS, TEXT) + 12;
+        x += c.cv.text_mid(x, r, p, FS, th.text) + 12;
     }
     if app.status_age < 6.0 {
         sep(c, x);
         x += 13;
         let msg = app.status.clone();
-        c.cv.text_mid(x, r, &msg, FS, DIM);
+        c.cv.text_mid(x, r, &msg, FS, th.dim);
     }
 
     let right = [
@@ -1191,14 +1514,14 @@ fn status_bar(app: &mut App, c: &mut Ctx, r: Rect) {
         if i > 0 {
             sep(c, x - 13);
         }
-        c.cv.text_mid(x, r, s, FS, TEXT);
+        c.cv.text_mid(x, r, s, FS, th.text);
         x += widths[i] + 25;
     }
 }
 
 // ------------------------------------------------------------------ dialogs
 
-const SHORTCUTS: [(&str, &str); 35] = [
+const SHORTCUTS: [(&str, &str); 36] = [
     ("New sprite", "Ctrl+N"),
     ("Open", "Ctrl+O"),
     ("Save / Save as", "Ctrl+S / Ctrl+Shift+S"),
@@ -1233,6 +1556,7 @@ const SHORTCUTS: [(&str, &str); 35] = [
     ("Previous / Next frame", ", / ."),
     ("First / Last frame", "Home / End"),
     ("Play / Pause", "Enter"),
+    ("Preferences", "Ctrl+,"),
     ("Help", "F1"),
 ];
 
@@ -1241,6 +1565,7 @@ const PICK: i32 = 200;
 /// Saturation/value square, hue and alpha bars, and new/original swatches.
 /// Dragging updates `hex_field`; typing a valid hex updates the controls.
 fn picker_widget(c: &mut Ctx, pk: &mut Picker, hex_field: &mut String, fresh: &mut bool, area: Rect) {
+    let th = c.th;
     use crate::palette::hsv_to_rgb;
     let sv = Rect::new(area.x, area.y, PICK, PICK);
     let hue = Rect::new(sv.right() + 14, area.y, 18, PICK);
@@ -1293,7 +1618,7 @@ fn picker_widget(c: &mut Ctx, pk: &mut Picker, hex_field: &mut String, fresh: &m
         c.cv.blend_fill(Rect::new(alpha.x, alpha.y + j, alpha.w, 1), rgb, a);
     }
     for r in [sv, hue, alpha] {
-        c.cv.stroke(r.inset(-1), BORDER);
+        c.cv.stroke(r.inset(-1), th.border);
     }
 
     // Markers.
@@ -1312,14 +1637,14 @@ fn picker_widget(c: &mut Ctx, pk: &mut Picker, hex_field: &mut String, fresh: &m
     // New / original swatches.
     let sx = alpha.right() + 20;
     let sw = (area.right() - sx).max(40);
-    c.cv.text(sx, area.y + 12, "New", FS_SMALL, DIM);
+    c.cv.text(sx, area.y + 12, "New", FS_SMALL, th.dim);
     let new_r = Rect::new(sx, area.y + 20, sw, 60);
-    c.cv.fill(new_r.inset(-1), BORDER);
+    c.cv.fill(new_r.inset(-1), th.border);
     swatch(c, new_r, pk.rgba());
     let old_r = Rect::new(sx, new_r.bottom(), sw, 60);
-    c.cv.fill(Rect::new(old_r.x - 1, old_r.y, old_r.w + 2, old_r.h + 1), BORDER);
+    c.cv.fill(Rect::new(old_r.x - 1, old_r.y, old_r.w + 2, old_r.h + 1), th.border);
     swatch(c, old_r, pk.original);
-    c.cv.text(sx, old_r.bottom() + 16, "Original", FS_SMALL, DIM);
+    c.cv.text(sx, old_r.bottom() + 16, "Original", FS_SMALL, th.dim);
     c.tip(old_r, "Click to go back to the original colour");
     if c.click(old_r) {
         *hex_field = hex(pk.original);
@@ -1327,7 +1652,83 @@ fn picker_widget(c: &mut Ctx, pk: &mut Picker, hex_field: &mut String, fresh: &m
     }
 }
 
+/// What the Preferences dialog shows from the app.
+struct Prefs {
+    themes: Vec<String>,
+    theme: String,
+    ui_scale: f32,
+    restore_session: bool,
+}
+
+/// Theme, interface size and startup choices at the top of Preferences.
+/// They apply at once (as commands). With `draw` false only measures.
+/// Returns the height used.
+fn prefs_section(c: &mut Ctx, p: &Prefs, r: Rect, y0: i32, draw: bool) -> i32 {
+    let th = c.th;
+    let mut y = y0;
+    let (left, right) = (r.x + 20, r.right() - 20);
+
+    // Buttons laid out in rows; returns the clicked index.
+    let button_rows = |c: &mut Ctx, y: &mut i32, labels: &[String], selected: Option<usize>| -> Option<usize> {
+        let mut x = left;
+        let mut clicked = None;
+        for (i, label) in labels.iter().enumerate() {
+            let w = (c.cv.measure(label, FS) + 32).max(84);
+            if x + w > right && x > left {
+                x = left;
+                *y += 38;
+            }
+            if draw && text_button(c, Rect::new(x, *y, w, 30), label, selected == Some(i)) {
+                clicked = Some(i);
+            }
+            x += w + 8;
+        }
+        *y += 38 + 6;
+        clicked
+    };
+
+    if draw {
+        c.cv.text(left, y + 12, "Theme", FS_SMALL, th.dim);
+    }
+    y += 20;
+    let current = p.themes.iter().position(|n| *n == p.theme);
+    if let Some(i) = button_rows(c, &mut y, &p.themes, current) {
+        c.cmds.push(Cmd::SetTheme(i));
+    }
+
+    if draw {
+        c.cv.text(left, y + 12, "Interface size", FS_SMALL, th.dim);
+    }
+    y += 20;
+    let scales = [1.0, 1.25, 1.5, 2.0];
+    let labels: Vec<String> = scales.iter().map(|s| format!("{}%", (s * 100.0) as i32)).collect();
+    if let Some(i) = button_rows(c, &mut y, &labels, scales.iter().position(|&s| s == p.ui_scale)) {
+        c.cmds.push(Cmd::SetUiScale(scales[i]));
+    }
+
+    if draw {
+        let row = Rect::new(left, y, right - left, 30);
+        let (hit, _) = checkbox(c, left, row, "Reopen the last file when Sprixel starts", p.restore_session);
+        if hit {
+            c.cmds.push(Cmd::ToggleRestoreSession);
+        }
+    }
+    y += 38;
+
+    if draw {
+        let home = std::env::var("HOME").unwrap_or_default();
+        let dir = crate::settings::config_dir()
+            .map(|d| d.join("themes").display().to_string())
+            .map(|d| if !home.is_empty() && d.starts_with(&home) { d.replacen(&home, "~", 1) } else { d })
+            .unwrap_or_else(|| "the themes folder".into());
+        c.cv.text(left, y + 12, &format!("Custom themes: .theme files in {dir}"), FS_SMALL, th.dim);
+    }
+    y += 28;
+    y - y0
+}
+
 fn modal_dialog(app: &mut App, c: &mut Ctx) {
+    let th = c.th;
     c.active = true;
     let full = c.cv.bounds();
     c.cv.blend_fill(full, 0x000000, 130);
@@ -1338,6 +1739,12 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         String::new()
     };
     let primary = app.primary;
+    let prefs = Prefs {
+        themes: app.themes.iter().map(|(n, _)| n.clone()).collect(),
+        theme: app.theme.clone(),
+        ui_scale: app.ui_scale,
+        restore_session: app.restore_session,
+    };
     let Some(m) = app.modal.as_mut() else { return };
 
     let (title, labels, buttons): (&str, Vec<&str>, Vec<&str>) = match &m.kind {
@@ -1349,6 +1756,10 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::GifScale => ("Export Animated GIF", vec!["Scale (1–16×)"], vec!["Export…", "Cancel"]),
         ModalKind::Confirm(_) => ("Unsaved Changes", vec![], vec!["Save", "Don't Save", "Cancel"]),
         ModalKind::Recover => ("Recover Unsaved Work", vec![], vec!["Recover", "Discard"]),
+        ModalKind::Preferences => {
+            ("Preferences", vec!["Autosave every (seconds, 0 = off)", "Undo steps kept"], vec!["Done"])
+        }
+        ModalKind::SaveLayout => ("Save Layout", vec!["Layout name"], vec!["Save", "Cancel"]),
         ModalKind::Shortcuts => ("Keyboard Shortcuts", vec![], vec!["Close"]),
         ModalKind::About => ("About Sprixel", vec![], vec!["Close"]),
     };
@@ -1370,6 +1781,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
     let width = match m.kind {
         ModalKind::Shortcuts => 780,
         ModalKind::EditColor(_) => 460,
+        ModalKind::Preferences => 520,
         _ => 420,
     };
     let presets = m.kind == ModalKind::NewSprite;
@@ -1390,18 +1802,25 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
     if m.kind == ModalKind::Shortcuts {
         height += SHORTCUTS.len().div_ceil(2) as i32 * 22 + 8;
     }
+    if m.kind == ModalKind::Preferences {
+        height += prefs_section(c, &prefs, Rect::new(0, 0, width, 0), 0, false);
+    }
     let r = Rect::new((full.w - width) / 2, ((full.h - height) / 2).max(8), width, height);
     c.cv.blend_fill(Rect::new(r.x + 4, r.y + 6, r.w, r.h), 0, 100);
-    c.cv.panel(r, 8, PANEL, BORDER);
-    c.cv.text(r.x + 20, r.y + 34, title, 16, TEXT);
+    c.cv.panel(r, 8, th.panel, th.border);
+    c.cv.text(r.x + 20, r.y + 34, title, 16, th.text);
     let mut y = r.y + 52;
 
     for line in &body_lines {
-        c.cv.text(r.x + 20, y + 14, line, FS, DIM);
+        c.cv.text(r.x + 20, y + 14, line, FS, th.dim);
         y += 22;
     }
     if !body_lines.is_empty() {
         y += 8;
+    }
+
+    if m.kind == ModalKind::Preferences {
+        y += prefs_section(c, &prefs, r, y, true);
     }
 
     if let Some(pk) = m.picker.as_mut() {
@@ -1416,27 +1835,27 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
             let row = (i % half) as i32;
             let x = r.x + 24 + col * 380;
             let yy = y + row * 22 + 14;
-            c.cv.text(x, yy, what, FS_SMALL + 1, DIM);
-            c.cv.text(x + 190, yy, keys, FS_SMALL + 1, TEXT);
+            c.cv.text(x, yy, what, FS_SMALL + 1, th.dim);
+            c.cv.text(x + 190, yy, keys, FS_SMALL + 1, th.text);
         }
         y += half as i32 * 22 + 8;
     }
 
     for (i, label) in labels.iter().enumerate() {
-        c.cv.text(r.x + 20, y + 12, label, FS_SMALL, DIM);
+        c.cv.text(r.x + 20, y + 12, label, FS_SMALL, th.dim);
         let field_w = if preview { r.w - 40 - 44 } else { r.w - 40 };
         let fr = Rect::new(r.x + 20, y + 20, field_w, 34);
         let focused = m.focus == i;
-        c.cv.panel(fr, 5, FIELD, if focused { ACCENT } else { BORDER });
+        c.cv.panel(fr, 5, th.field, if focused { th.accent } else { th.border });
         let text = m.fields[i].clone();
         let old = c.cv.push_clip(fr.inset(2));
         if focused && m.fresh && !text.is_empty() {
             let sw = c.cv.measure(&text, FS);
-            c.cv.fill_round(Rect::new(fr.x + 8, fr.y + 7, sw + 4, fr.h - 14), 3, 0x2f5594);
+            c.cv.fill_round(Rect::new(fr.x + 8, fr.y + 7, sw + 4, fr.h - 14), 3, th.selection);
         }
-        let tw = c.cv.text_mid(fr.x + 10, fr, &text, FS, TEXT);
+        let tw = c.cv.text_mid(fr.x + 10, fr, &text, FS, th.text);
         if focused && !m.fresh && (c.time * 2.0) as i64 % 2 == 0 {
-            c.cv.fill(Rect::new(fr.x + 11 + tw, fr.y + 8, 1, fr.h - 16), TEXT);
+            c.cv.fill(Rect::new(fr.x + 11 + tw, fr.y + 8, 1, fr.h - 16), th.text);
         }
         c.cv.pop_clip(old);
         c.cursor_in(fr, CursorStyle::Ibeam, false);
@@ -1447,7 +1866,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         if preview {
             let sw = Rect::new(fr.right() + 10, fr.y, 34, 34);
             let col = crate::palette::parse_hex(&m.fields[0]).unwrap_or(primary);
-            c.cv.fill_round(sw.inset(-1), 5, BORDER);
+            c.cv.fill_round(sw.inset(-1), 5, th.border);
             swatch(c, sw, col);
         }
         y += 62;
@@ -1472,7 +1891,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
     }
 
     if let Some(e) = &m.error {
-        c.cv.text(r.x + 20, y + 14, e, FS_SMALL + 1, DANGER);
+        c.cv.text(r.x + 20, y + 14, e, FS_SMALL + 1, th.danger);
     }
 
     // Buttons, right-aligned; the first one is the default action.
@@ -1499,4 +1918,70 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
     }
     // Swallow clicks outside the dialog.
     c.inp.used = true;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn workspace_layout_text_round_trip() {
+        let l = WorkspaceLayout {
+            right_w: 400,
+            frames_h: 200,
+            palette_h: 90,
+            frames_collapsed: true,
+            ..Default::default()
+        };
+        assert_eq!(WorkspaceLayout::parse(&l.to_text()), Some(l));
+        assert_eq!(WorkspaceLayout::parse("1,2"), None);
+        assert_eq!(WorkspaceLayout::parse("a,2,3,000"), None);
+    }
+
+    #[test]
+    fn layout_uses_custom_sizes() {
+        let mut app = App::new();
+        app.panels.layout.right_w = 400;
+        app.panels.layout.frames_h = 220;
+        let lay = Layout::new(&app, 1600, 1000);
+        assert_eq!((lay.layers.w, lay.frames.h), (400, 220));
+        assert_eq!(lay.layers.right(), 1600 - 8);
+        assert!(lay.split_a.is_some() && lay.split_b.is_some());
+    }
+
+    #[test]
+    fn layout_fits_a_small_window() {
+        let mut app = App::new();
+        app.panels.layout.right_w = 560;
+        app.panels.layout.frames_h = FRAMES_MAX;
+        let lay = Layout::new(&app, 700, 600);
+        assert!(lay.view.w >= CANVAS_MIN, "the canvas keeps its minimum width");
+        assert!(lay.layers.h >= LAYERS_MIN);
+        assert!(lay.frames.h < FRAMES_MAX, "frames shrink when space runs out");
+        assert!(lay.palette.bottom() <= 600 - 36);
+    }
+
+    #[test]
+    fn collapsed_panels_hide_their_dividers() {
+        let mut app = App::new();
+        app.panels.layout.frames_collapsed = true;
+        let lay = Layout::new(&app, 1280, 820);
+        assert_eq!(lay.frames.h, HEAD);
+        assert!(lay.split_a.is_none() && lay.split_b.is_none());
+    }
+
+    #[test]
+    fn saved_layouts() {
+        let mut app = App::new();
+        app.panels.layout.right_w = 333;
+        app.run(Cmd::SaveLayout);
+        app.modal.as_mut().unwrap().fields[0] = "Wide".into();
+        app.modal_accept(0);
+        app.run(Cmd::ResetLayout);
+        assert_eq!(app.panels.layout.right_w, RIGHT_W);
+        app.run(Cmd::UseLayout(0));
+        assert_eq!((app.panels.layout.right_w, app.layout_name.as_deref()), (333, Some("Wide")));
+        app.run(Cmd::DeleteLayout);
+        assert!(app.saved_layouts.is_empty());
+    }
 }

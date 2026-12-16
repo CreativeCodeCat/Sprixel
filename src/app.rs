@@ -9,9 +9,9 @@ use crate::palette::{hex, parse_hex, Picker, DEFAULT_PALETTE};
 use crate::platform::{self, Input, Key};
 use crate::selection::Floating;
 use crate::tools::{Drag, Tool};
+use crate::ui::{SplitDrag, Theme, WorkspaceLayout};
 use std::path::{Path, PathBuf};
 
-const AUTOSAVE_SECS: f64 = 30.0;
 pub const MAX_SIDE: usize = 2048;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -64,6 +64,13 @@ pub enum Cmd {
     ZoomActual,
     SetZoom(f32),
     SetUiScale(f32),
+    SetTheme(usize),
+    Preferences,
+    ToggleRestoreSession,
+    ResetLayout,
+    SaveLayout,
+    UseLayout(usize),
+    DeleteLayout,
     ToggleGrid,
     ToggleTransparent,
     ToggleOnion,
@@ -110,6 +117,8 @@ pub enum ModalKind {
     Confirm(Pending),
     /// Offer to restore work found in the recovery files.
     Recover,
+    Preferences,
+    SaveLayout,
     Shortcuts,
     About,
 }
@@ -130,7 +139,14 @@ impl Modal {
         Self { kind, fields, focus: 0, error: None, fresh: true, picker: None }
     }
     pub fn numeric(&self) -> bool {
-        matches!(self.kind, ModalKind::NewSprite | ModalKind::CanvasSize | ModalKind::Duration | ModalKind::GifScale)
+        matches!(
+            self.kind,
+            ModalKind::NewSprite
+                | ModalKind::CanvasSize
+                | ModalKind::Duration
+                | ModalKind::GifScale
+                | ModalKind::Preferences
+        )
     }
 }
 
@@ -164,11 +180,11 @@ pub struct Reorder {
 
 #[derive(Default)]
 pub struct PanelState {
-    pub layers_collapsed: bool,
-    pub frames_collapsed: bool,
-    pub palette_collapsed: bool,
+    pub layout: WorkspaceLayout,
     pub layer_scroll: i32,
     pub frame_scroll: i32,
+    pub palette_scroll: i32,
+    pub split: Option<SplitDrag>,
     pub opacity_drag: bool,
     pub reorder: Option<Reorder>,
 }
@@ -226,6 +242,22 @@ pub struct App {
     /// A recovery copy was found and neither restored nor discarded yet, so
     /// it must not be deleted behind the user's back.
     pub(crate) recovery_unresolved: bool,
+    /// Available themes: the built-in Dark and Light, then custom theme files.
+    pub themes: Vec<(String, Theme)>,
+    /// Name of the theme in use.
+    pub theme: String,
+    /// Seconds between recovery autosaves; 0 turns the timer off.
+    pub autosave_secs: f64,
+    /// Most undo steps kept.
+    pub undo_limit: usize,
+    /// Reopen the last file at startup.
+    pub restore_session: bool,
+    /// File the current document was opened from or last saved to.
+    pub file: Option<PathBuf>,
+    /// Named panel layouts (Window menu).
+    pub saved_layouts: Vec<(String, WorkspaceLayout)>,
+    /// The saved layout last used or saved, if any.
+    pub layout_name: Option<String>,
     pub quit: bool,
 }
 
@@ -278,8 +310,21 @@ impl App {
             autosave: false,
             autosave_age: 0.0,
             recovery_unresolved: false,
+            themes: vec![("Dark".into(), Theme::DARK), ("Light".into(), Theme::LIGHT)],
+            theme: "Dark".into(),
+            autosave_secs: 30.0,
+            undo_limit: 200,
+            restore_session: true,
+            file: None,
+            saved_layouts: Vec::new(),
+            layout_name: None,
             quit: false,
         }
+    }
+
+    /// Colours of the current theme (Dark if its name isn't found).
+    pub fn theme(&self) -> Theme {
+        self.themes.iter().find(|(n, _)| *n == self.theme).map(|(_, t)| *t).unwrap_or(Theme::DARK)
     }
 
     pub fn title(&self) -> String {
@@ -303,7 +348,8 @@ impl App {
     pub fn tick(&mut self, dt_ms: f64) {
         self.status_age += dt_ms / 1000.0;
         self.autosave_age += dt_ms / 1000.0;
-        if self.autosave && self.dirty && self.drag.is_none() && self.autosave_age >= AUTOSAVE_SECS {
+        let due = self.autosave_secs > 0.0 && self.autosave_age >= self.autosave_secs;
+        if self.autosave && self.dirty && self.drag.is_none() && due {
             self.autosave_age = 0.0;
             if let Err(e) = self.write_recovery() {
                 self.set_status(format!("Autosave failed: {e}"));
@@ -325,6 +371,7 @@ impl App {
         self.drag = None;
         self.last_paint = None;
         self.playing = false;
+        self.file = path.clone();
         self.path = path;
         self.name = name;
         self.dirty = false;
@@ -364,6 +411,7 @@ impl App {
                     self.palette_sel = 0;
                 }
                 self.add_recent(&path);
+                self.file = Some(path.clone());
                 self.set_status(format!("Opened {}", path.display()));
             }
             Err(e) => self.set_status(format!("Could not open {}: {e}", path.display())),
@@ -393,6 +441,7 @@ impl App {
                 self.name = Self::stem(&path);
                 self.set_status(format!("Saved {}", path.display()));
                 self.add_recent(&path);
+                self.file = Some(path.clone());
                 self.path = Some(path);
                 self.dirty = false;
                 self.clear_recovery();
@@ -517,6 +566,13 @@ impl App {
                 | ToggleFilled
                 | TogglePixelPerfect
                 | ToggleContiguous
+                | SetTheme(_)
+                | ToggleRestoreSession
+                | Preferences
+                | ResetLayout
+                | SaveLayout
+                | UseLayout(_)
+                | DeleteLayout
         );
         if !keeps_floating {
             self.commit_floating();
@@ -693,7 +749,48 @@ impl App {
             ZoomFit => self.zoom_fit(),
             ZoomActual => self.set_zoom(1.0),
             SetZoom(z) => self.set_zoom(z),
-            SetUiScale(s) => self.ui_scale = s.clamp(1.0, 3.0),
+            SetUiScale(s) => {
+                self.ui_scale = s.clamp(1.0, 3.0);
+                self.settings_dirty = true;
+            }
+            SetTheme(i) => {
+                if let Some((name, _)) = self.themes.get(i) {
+                    self.theme = name.clone();
+                    self.settings_dirty = true;
+                }
+            }
+            ToggleRestoreSession => {
+                self.restore_session = !self.restore_session;
+                self.settings_dirty = true;
+            }
+            Preferences => {
+                let f = vec![(self.autosave_secs as u32).to_string(), self.undo_limit.to_string()];
+                self.modal = Some(Modal::new(ModalKind::Preferences, f));
+            }
+            ResetLayout => {
+                self.panels.layout = WorkspaceLayout::default();
+                self.layout_name = None;
+                self.settings_dirty = true;
+            }
+            SaveLayout => {
+                let name =
+                    self.layout_name.clone().unwrap_or_else(|| format!("Layout {}", self.saved_layouts.len() + 1));
+                self.modal = Some(Modal::new(ModalKind::SaveLayout, vec![name]));
+            }
+            UseLayout(i) => {
+                if let Some((name, layout)) = self.saved_layouts.get(i).cloned() {
+                    self.panels.layout = layout;
+                    self.layout_name = Some(name);
+                    self.settings_dirty = true;
+                }
+            }
+            DeleteLayout => {
+                if let Some(name) = self.layout_name.take() {
+                    self.saved_layouts.retain(|(n, _)| *n != name);
+                    self.set_status(format!("Deleted layout “{name}”"));
+                    self.settings_dirty = true;
+                }
+            }
             ToggleGrid => self.show_grid = !self.show_grid,
             ToggleTransparent => self.show_transparent = !self.show_transparent,
             ToggleOnion => self.onion = !self.onion,
@@ -837,6 +934,31 @@ impl App {
                 }
                 Ok(())
             }
+            ModalKind::Preferences => match (num(&m.fields[0]), num(&m.fields[1])) {
+                (Some(secs @ 0..=3600), Some(steps @ 1..=1000)) => {
+                    self.autosave_secs = secs as f64;
+                    self.undo_limit = steps;
+                    self.settings_dirty = true;
+                    Ok(())
+                }
+                _ => Err("Autosave must be 0–3600 seconds and undo 1–1000 steps".into()),
+            },
+            ModalKind::SaveLayout => {
+                let name = m.fields[0].trim().to_string();
+                if name.is_empty() || name.contains('|') {
+                    Err("Enter a name (without “|”)".into())
+                } else {
+                    let layout = self.panels.layout;
+                    match self.saved_layouts.iter_mut().find(|(n, _)| *n == name) {
+                        Some(entry) => entry.1 = layout,
+                        None => self.saved_layouts.push((name.clone(), layout)),
+                    }
+                    self.set_status(format!("Saved layout “{name}”"));
+                    self.layout_name = Some(name);
+                    self.settings_dirty = true;
+                    Ok(())
+                }
+            }
             ModalKind::Shortcuts | ModalKind::About => Ok(()),
         };
         if let Err(e) = result {
@@ -932,6 +1054,7 @@ impl App {
                 Key::F3 => Some(Cmd::ToggleOnion),
                 Key::Equal | Key::NumPadPlus => Some(Cmd::ZoomIn),
                 Key::Minus | Key::NumPadMinus => Some(Cmd::ZoomOut),
+                Key::Comma if c => Some(Cmd::Preferences),
                 Key::Comma => Some(Cmd::FramePrev),
                 Key::Period => Some(Cmd::FrameNext),
                 Key::Home => Some(Cmd::FrameFirst),
