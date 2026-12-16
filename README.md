@@ -32,7 +32,10 @@ Sprixel is a pixel-art and animation editor written in Rust. It draws its own in
   - Middle-click a tab to close it. Sprite › Duplicate Sprite opens a copy in a new tab.
 - **Command search** (`Ctrl+K`): type part of any menu command or tool name, then press `Enter` to run it. It shows each command's shortcut.
 - **Themes:** Dark and Light built in, plus your own theme files (see [Themes](#themes)).
-- **Workspace:** drag the gaps between the canvas and the panels to resize the panel column and the Layers, Frames and Palette panels. Frame thumbnails grow with the Frames panel, and the palette scrolls when it's short. Double-click a gap to reset it. The Window menu saves named layouts, switches between them and resets the layout.
+- **Workspace:** drag the gaps between the canvas and the panels to resize the panel columns and the Layers, Frames and Palette panels. Frame thumbnails grow with the Frames panel, and the palette scrolls when it's short. Double-click a gap to reset it.
+  - Drag a panel's header to the left or right column to dock it, or out over the canvas to float it. Floating panels are resized from their corner. Click a header to collapse the panel.
+  - The Window menu saves named layouts, switches between them, resets the layout, floats or docks panels, and opens a New Window. Each window is independent (its own tabs and undo history); documents can't be moved between windows yet.
+- **Window:** Sprixel draws its own title bar by default, with minimise, maximise and close in the top bar. Drag the bar to move the window, drag an edge or corner to resize it, and double-click the bar to maximise. Fullscreen is F11 (View menu). Preferences can switch back to the system title bar.
 - **Preferences** (Edit › Preferences, `Ctrl+,`): theme, interface size, reopening your tabs at startup, the autosave interval and how many undo steps to keep.
 - **Safety:** unsaved work in every tab is copied to recovery files every 30 seconds (adjustable in Preferences) and when Sprixel closes. If Sprixel crashes or closes with unsaved changes, it offers to restore them the next time it starts, each in its own tab. Quit asks about each tab with unsaved changes in turn.
 - **Settings:** grid, transparency, onion skin, loop, panel layout and saved layouts, brush and fill options, theme, interface scale, window size, palette, recent files and the open tabs are remembered between sessions.
@@ -40,11 +43,11 @@ Sprixel is a pixel-art and animation editor written in Rust. It draws its own in
 ## Requirements
 
 - Rust 1.88 or later (install via https://rustup.rs)
-- A desktop environment supported by `minifb` (Wayland or X11 on Linux)
+- A desktop with Wayland or X11 (Linux), macOS or Windows
 - On Linux:
   - fontconfig (`fc-match`) to find a UI font.
   - An XDG desktop portal or `zenity` for the Open and Save dialogs.
-  - To build: `pkg-config` and the Wayland client development files (`wayland` on Arch, `libwayland-dev` on Debian and Ubuntu).
+  - Building needs nothing beyond the Rust toolchain: the windowing library loads the desktop's libraries when it starts.
 
 The UI uses your desktop's sans-serif font. To use a different font, set `SPRIXEL_FONT=/path/to/font.ttf`. If no font can be loaded, Sprixel uses a small built-in bitmap font.
 
@@ -167,8 +170,8 @@ The code follows the module plan in [LAYOUT.md](LAYOUT.md), which also lists the
 | Module | Responsibility |
 |---|---|
 | [main.rs](src/main.rs) | Startup, main loop, settings and recovery on exit. |
-| [platform.rs](src/platform.rs) | Window, input and file dialogs; the only module that uses `minifb` and `rfd`. |
-| [cursor.rs](src/cursor.rs) | Corrects the pointer position for cursor hotspots on Wayland, where `minifb` places every cursor by its top-left corner. |
+| [platform.rs](src/platform.rs) | Windows, input, the event loop and file dialogs; the only module that uses `winit`, `softbuffer` and `rfd`. |
+| [cursor.rs](src/cursor.rs) | The cursor styles the UI asks for; `platform.rs` maps them to the system's cursors. |
 | [app.rs](src/app.rs) | Editor state, commands and their dispatch, dialogs, key bindings, opening and saving. |
 | [core.rs](src/core.rs) | Shared types: colours, rectangles, blending. |
 | [doc.rs](src/doc.rs) | The sprite: layers × frames of RGBA cels, compositing with opacity, transforms. |

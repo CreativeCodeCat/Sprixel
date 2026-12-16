@@ -32,11 +32,11 @@ pub fn state_dir() -> Option<PathBuf> {
     base_dir("XDG_STATE_HOME", ".local/state")
 }
 
-/// Recovery files in the state folder: one `recovery-N.sprixel` per unsaved
-/// document, each with a `recovery-N.txt` holding its original path and name.
-/// (Before tabs there was a single `recovery.sprixel` / `recovery.txt`, which
-/// is still found.) Sorted by name, so documents come back in tab order.
-pub fn recovery_files() -> Vec<(PathBuf, PathBuf)> {
+/// Every recovery file in the state folder, as (document, description)
+/// pairs, sorted. A document is `recovery-{tag}-{i}.sprixel` and its
+/// description is the same name with `.txt`; `tag` is `{pid}-{window}`.
+/// Files from older versions (`recovery.sprixel`) have no tag.
+fn all_recovery_files() -> Vec<(PathBuf, PathBuf)> {
     let Some(dir) = state_dir() else { return Vec::new() };
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut files: Vec<(PathBuf, PathBuf)> = entries
@@ -52,6 +52,40 @@ pub fn recovery_files() -> Vec<(PathBuf, PathBuf)> {
         .collect();
     files.sort();
     files
+}
+
+/// The tag in a recovery file's name (`{pid}-{window}`), if it has one.
+fn file_tag(p: &Path) -> Option<String> {
+    let stem = p.file_stem()?.to_string_lossy().into_owned();
+    let rest = stem.strip_prefix("recovery-")?;
+    rest.rsplit_once('-').map(|(tag, _)| tag.to_string())
+}
+
+/// Whether the process that owns `tag` is still running.
+fn window_running(tag: &str) -> bool {
+    let Some(pid) = tag.split('-').next().and_then(|p| p.parse::<u32>().ok()) else { return false };
+    if pid == std::process::id() {
+        return true;
+    }
+    if Path::new("/proc").exists() {
+        return Path::new(&format!("/proc/{pid}")).exists();
+    }
+    std::process::Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// The recovery files of one window.
+pub fn recovery_files_of(tag: &str) -> Vec<(PathBuf, PathBuf)> {
+    all_recovery_files().into_iter().filter(|(p, _)| file_tag(p).as_deref() == Some(tag)).collect()
+}
+
+/// Recovery files whose window is no longer running (or that came from an
+/// older version): the unsaved work of windows that closed without saving.
+pub fn orphaned_recovery_files() -> Vec<(PathBuf, PathBuf)> {
+    all_recovery_files().into_iter().filter(|(p, _)| file_tag(p).is_none_or(|t| !window_running(&t))).collect()
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -81,6 +115,8 @@ pub struct Settings {
     pub last_file: Option<PathBuf>,
     /// Files open in tabs, in order.
     pub open_files: Vec<PathBuf>,
+    /// Sprixel's own title bar instead of the system one.
+    pub custom_title_bar: bool,
 }
 
 impl Default for Settings {
@@ -104,6 +140,7 @@ impl Default for Settings {
             restore_session: true,
             last_file: None,
             open_files: Vec::new(),
+            custom_title_bar: true,
             palette: None,
         }
     }
@@ -172,6 +209,7 @@ impl Settings {
                     }
                 }
                 "restore_session" => s.restore_session = flag,
+                "custom_title_bar" => s.custom_title_bar = flag,
                 "last_file" => s.last_file = (!v.is_empty()).then(|| PathBuf::from(v)),
                 "open_file" => {
                     if !v.is_empty() {
@@ -216,6 +254,7 @@ impl Settings {
         kv("autosave_seconds", self.autosave_secs.to_string());
         kv("undo_steps", self.undo_limit.to_string());
         kv("restore_session", self.restore_session.to_string());
+        kv("custom_title_bar", self.custom_title_bar.to_string());
         if let Some(f) = &self.last_file {
             kv("last_file", f.display().to_string());
         }
@@ -259,6 +298,7 @@ impl App {
         self.autosave_secs = s.autosave_secs as f64;
         self.undo_limit = s.undo_limit;
         self.restore_session = s.restore_session;
+        self.custom_title_bar = s.custom_title_bar;
         if let Some(p) = &s.palette {
             self.palette = p.clone();
             self.palette_sel = self.palette.iter().position(|&c| c == self.primary).unwrap_or(usize::MAX);
@@ -285,6 +325,7 @@ impl App {
             restore_session: self.restore_session,
             last_file: self.file.clone(),
             open_files: self.tab_titles().into_iter().filter_map(|(_, _, f)| f).collect(),
+            custom_title_bar: self.custom_title_bar,
             palette: Some(self.palette.clone()),
         }
     }
@@ -299,43 +340,53 @@ impl App {
 
     /// Saves the document to the recovery location (with its original path
     /// and name alongside).
+    /// Saves this window's unsaved documents to its recovery files.
     pub fn write_recovery(&self) -> Result<(), String> {
         let dir = state_dir().ok_or("No state directory")?;
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        for (doc_path, meta_path) in recovery_files() {
+        for (doc_path, meta_path) in recovery_files_of(&self.recovery_tag) {
             std::fs::remove_file(doc_path).ok();
             std::fs::remove_file(meta_path).ok();
         }
         let unsaved = self.documents().into_iter().filter(|d| d.dirty);
         for (i, d) in unsaved.enumerate() {
-            formats::save_project(&dir.join(format!("recovery-{i}.sprixel")), d.doc, d.palette)?;
+            let stem = format!("recovery-{}-{i}", self.recovery_tag);
+            formats::save_project(&dir.join(format!("{stem}.sprixel")), d.doc, d.palette)?;
             let original = d.path.map(|p| p.display().to_string()).unwrap_or_default();
-            std::fs::write(dir.join(format!("recovery-{i}.txt")), format!("{original}\n{}\n", d.name))
+            std::fs::write(dir.join(format!("{stem}.txt")), format!("{original}\n{}\n", d.name))
                 .map_err(|e| e.to_string())?;
         }
         Ok(())
     }
 
+    /// Removes this window's recovery files (its work is saved or discarded).
     pub fn clear_recovery(&self) {
-        if !self.autosave || self.recovery_unresolved {
+        if !self.autosave {
             return;
         }
-        for (doc_path, meta_path) in recovery_files() {
+        for (doc_path, meta_path) in recovery_files_of(&self.recovery_tag) {
             std::fs::remove_file(doc_path).ok();
             std::fs::remove_file(meta_path).ok();
         }
     }
 
-    /// Asks to restore work left by a crash or an unsaved exit, if any.
+    /// Offers to restore work left by windows that closed unsaved.
     pub fn check_recovery(&mut self) {
-        if !recovery_files().is_empty() {
-            self.recovery_unresolved = true;
+        if !orphaned_recovery_files().is_empty() {
             self.modal = Some(Modal::new(ModalKind::Recover, vec![]));
         }
     }
 
+    /// Deletes the work left by closed windows, without restoring it.
+    pub fn discard_recovery(&self) {
+        for (doc_path, meta_path) in orphaned_recovery_files() {
+            std::fs::remove_file(doc_path).ok();
+            std::fs::remove_file(meta_path).ok();
+        }
+    }
+
     pub fn recovery_name(&self) -> String {
-        let files = recovery_files();
+        let files = orphaned_recovery_files();
         if files.len() > 1 {
             return format!("{} documents", files.len());
         }
@@ -348,8 +399,9 @@ impl App {
         format!("“{name}”")
     }
 
+    /// Opens the work left by closed windows as tabs, then deletes it.
     pub(crate) fn restore_recovery(&mut self) {
-        let files = recovery_files();
+        let files = orphaned_recovery_files();
         let mut restored = 0;
         for (doc_path, meta_path) in &files {
             match formats::load_project(doc_path) {
@@ -365,6 +417,8 @@ impl App {
                     }
                     self.dirty = true;
                     restored += 1;
+                    std::fs::remove_file(doc_path).ok();
+                    std::fs::remove_file(meta_path).ok();
                 }
                 Err(e) => self.set_status(format!("Could not recover {}: {e}", doc_path.display())),
             }
@@ -460,14 +514,28 @@ mod tests {
         app.path = Some(PathBuf::from("/tmp/wizard.sprixel"));
         app.doc.cel_mut(0, 0).set(3, 3, [1, 2, 3, 255]);
         app.dirty = true;
+        app.recovery_tag = format!("{}-1", std::process::id());
         app.write_recovery().unwrap();
-        assert_eq!(app.recovery_name(), "“wizard”");
+        assert_eq!(recovery_files_of(&app.recovery_tag).len(), 1);
 
         // A second unsaved tab: both come back, in order.
         app.run(crate::app::Cmd::DuplicateSprite);
         app.doc.cel_mut(0, 0).set(4, 4, [9, 9, 9, 255]);
         app.write_recovery().unwrap();
 
+        // The window that wrote the files is still open, so nothing is offered.
+        let mut other = App::new();
+        other.check_recovery();
+        assert!(other.modal.is_none(), "running windows' files aren't offered");
+        let mine = app.recovery_tag.clone();
+        // Once it's gone (its tag has a process that no longer exists), they are.
+        app.recovery_tag = "4000000000-0".into();
+        for (p, m) in recovery_files_of(&mine) {
+            let renamed =
+                |f: &Path| f.with_file_name(f.file_name().unwrap().to_string_lossy().replace(&mine, "4000000000-0"));
+            std::fs::rename(&p, renamed(&p)).ok();
+            std::fs::rename(&m, renamed(&m)).ok();
+        }
         let mut next = App::new();
         next.autosave = true;
         next.check_recovery();
@@ -480,8 +548,9 @@ mod tests {
         assert_eq!(next.cel().get(3, 3), [1, 2, 3, 255]);
         assert_eq!(next.path, Some(PathBuf::from("/tmp/wizard.sprixel")));
         assert!(next.dirty);
+        assert!(orphaned_recovery_files().is_empty(), "restoring removes the old files");
         next.clear_recovery();
-        assert!(recovery_files().is_empty());
+        assert!(recovery_files_of(&next.recovery_tag).is_empty());
         std::fs::remove_dir_all(dir).ok();
     }
 
@@ -501,6 +570,7 @@ mod tests {
             restore_session: false,
             last_file: Some(PathBuf::from("/art/hero.sprixel")),
             open_files: vec![PathBuf::from("/art/hero.sprixel"), PathBuf::from("/art/tiles.png")],
+            custom_title_bar: false,
             ..Settings::default()
         };
         assert_eq!(Settings::parse(&s.to_text()), s);

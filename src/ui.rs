@@ -8,7 +8,7 @@ use crate::core::{rgba_to_u32, Rect, Rgba};
 use crate::doc::Sprite;
 use crate::icons::Icon;
 use crate::palette::{hex, Picker};
-use crate::platform::{CursorStyle, Input, Key};
+use crate::platform::{CursorStyle, Edge, Input, Key, WindowRequest};
 use crate::renderer::Canvas;
 use crate::tools::Tool;
 
@@ -138,7 +138,6 @@ pub struct Ctx {
     pub cursor: CursorStyle,
     /// Colours for this frame (from the app's current theme).
     pub th: Theme,
-    pub hot: crate::cursor::Hotspots,
     pub cmds: Vec<Cmd>,
     pub time: f64,
     active: bool,
@@ -155,7 +154,6 @@ impl Ctx {
             inp: Input::default(),
             cursor: CursorStyle::Arrow,
             th: Theme::DARK,
-            hot: Default::default(),
             cmds: Vec::new(),
             time: 0.0,
             active: true,
@@ -190,8 +188,7 @@ impl Ctx {
     /// Shows `style` if its hotspot would be inside `r`. Deciding with the
     /// candidate cursor's own hotspot keeps the choice stable at edges.
     pub(crate) fn cursor_in(&mut self, r: Rect, style: CursorStyle, force: bool) {
-        let (hx, hy) = self.hot.get(style);
-        if force || (self.active && self.cv.sr(r).contains(self.inp.raw_mx + hx, self.inp.raw_my + hy)) {
+        if force || (self.active && self.cv.sr(r).contains(self.inp.pmx, self.inp.pmy)) {
             self.cursor = style;
         }
     }
@@ -353,75 +350,235 @@ fn thumbnail(c: &mut Ctx, r: Rect, doc: &Sprite, frame: usize, layer: Option<usi
 
 // ------------------------------------------------------------------ layout
 
-/// Panel sizes and collapsed states. The current one is remembered between
-/// sessions; named copies can be saved and restored from the Window menu.
+/// The panels that can be docked or floated.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PanelKind {
+    Layers,
+    Frames,
+    Palette,
+}
+
+impl PanelKind {
+    pub const ALL: [PanelKind; 3] = [PanelKind::Layers, PanelKind::Frames, PanelKind::Palette];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            PanelKind::Layers => "Layers",
+            PanelKind::Frames => "Frames",
+            PanelKind::Palette => "Palette",
+        }
+    }
+
+    fn index(self) -> usize {
+        self as usize
+    }
+
+    fn letter(self) -> char {
+        self.name().chars().next().unwrap_or('?')
+    }
+
+    fn from_letter(c: char) -> Option<Self> {
+        PanelKind::ALL.into_iter().find(|k| k.letter() == c)
+    }
+
+    /// Size a panel gets when it's first floated.
+    pub fn float_size(self) -> (i32, i32) {
+        match self {
+            PanelKind::Layers => (RIGHT_W, 280),
+            PanelKind::Frames => (360, FRAMES_H),
+            PanelKind::Palette => (RIGHT_W, 200),
+        }
+    }
+}
+
+/// Where a panel lives: docked in the left or right column, or floating
+/// over the canvas at a position and size (logical units).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Dock {
+    Left,
+    Right,
+    Floating(Rect),
+}
+
+/// Panel placement, sizes and collapsed states. The current one is
+/// remembered between sessions; named copies can be saved and restored from
+/// the Window menu.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WorkspaceLayout {
     /// Width of the right-hand panel column.
     pub right_w: i32,
-    /// Height of the Frames panel; its thumbnails scale with it.
+    /// Width of the left-hand panel column (shown when a panel is docked there).
+    pub left_w: i32,
+    /// Height of the Frames panel when docked; its thumbnails scale with it.
     pub frames_h: i32,
-    /// Height of the Palette panel; 0 fits all of its colours.
+    /// Height of the docked Palette panel; 0 fits all of its colours.
     pub palette_h: i32,
     pub layers_collapsed: bool,
     pub frames_collapsed: bool,
     pub palette_collapsed: bool,
+    /// Where each panel is, indexed by `PanelKind`.
+    pub dock: [Dock; 3],
+    /// Top-to-bottom order of panels within their columns.
+    pub order: [PanelKind; 3],
 }
 
 impl Default for WorkspaceLayout {
     fn default() -> Self {
         Self {
             right_w: RIGHT_W,
+            left_w: RIGHT_W,
             frames_h: FRAMES_H,
             palette_h: 0,
             layers_collapsed: false,
             frames_collapsed: false,
             palette_collapsed: false,
+            dock: [Dock::Right; 3],
+            order: PanelKind::ALL,
         }
     }
 }
 
 impl WorkspaceLayout {
-    /// `272,166,0,010`: the three sizes, then one digit per collapsed panel
-    /// (layers, frames, palette).
+    pub fn collapsed(&self, k: PanelKind) -> bool {
+        match k {
+            PanelKind::Layers => self.layers_collapsed,
+            PanelKind::Frames => self.frames_collapsed,
+            PanelKind::Palette => self.palette_collapsed,
+        }
+    }
+
+    pub fn toggle_collapsed(&mut self, k: PanelKind) {
+        let c = match k {
+            PanelKind::Layers => &mut self.layers_collapsed,
+            PanelKind::Frames => &mut self.frames_collapsed,
+            PanelKind::Palette => &mut self.palette_collapsed,
+        };
+        *c = !*c;
+    }
+
+    pub fn dock_of(&self, k: PanelKind) -> Dock {
+        self.dock[k.index()]
+    }
+
+    /// Docks `k` on `side`, before the `index`-th panel already there.
+    pub fn dock_panel(&mut self, k: PanelKind, side: Dock, index: usize) {
+        self.dock[k.index()] = side;
+        let mut order: Vec<PanelKind> = self.order.iter().copied().filter(|&o| o != k).collect();
+        let there: Vec<usize> = (0..order.len()).filter(|&i| self.dock[order[i].index()] == side).collect();
+        let at = match there.get(index) {
+            Some(&i) => i,
+            None => there.last().map(|&i| i + 1).unwrap_or(order.len()),
+        };
+        order.insert(at, k);
+        self.order = [order[0], order[1], order[2]];
+    }
+
+    /// `272,166,0,010,272,R;R;F:400:160:272:280,LFP`: right width, frames
+    /// height, palette height, a digit per collapsed panel (layers, frames,
+    /// palette), left width, where each panel is (`R`, `L`, or `F:x:y:w:h`),
+    /// and the panel order. Older settings only have the first four parts.
     pub fn to_text(self) -> String {
         let flag = |b: bool| if b { '1' } else { '0' };
+        let dock = |d: Dock| match d {
+            Dock::Left => "L".to_string(),
+            Dock::Right => "R".to_string(),
+            Dock::Floating(r) => format!("F:{}:{}:{}:{}", r.x, r.y, r.w, r.h),
+        };
         format!(
-            "{},{},{},{}{}{}",
+            "{},{},{},{}{}{},{},{},{}",
             self.right_w,
             self.frames_h,
             self.palette_h,
             flag(self.layers_collapsed),
             flag(self.frames_collapsed),
-            flag(self.palette_collapsed)
+            flag(self.palette_collapsed),
+            self.left_w,
+            self.dock.map(dock).join(";"),
+            self.order.iter().map(|k| k.letter()).collect::<String>()
         )
     }
 
     pub fn parse(s: &str) -> Option<Self> {
         let parts: Vec<&str> = s.trim().split(',').collect();
-        let [w, f, p, flags] = parts[..] else { return None };
+        let (w, f, p, flags) = match parts[..] {
+            [w, f, p, flags] | [w, f, p, flags, _, _, _] => (w, f, p, flags),
+            _ => return None,
+        };
         let flags: Vec<bool> = flags.chars().map(|c| c == '1').collect();
         let [layers, frames, palette] = flags[..] else { return None };
-        Some(Self {
+        let mut l = Self {
             right_w: w.parse().ok()?,
             frames_h: f.parse().ok()?,
             palette_h: p.parse().ok()?,
             layers_collapsed: layers,
             frames_collapsed: frames,
             palette_collapsed: palette,
-        })
+            ..Self::default()
+        };
+        if let [_, _, _, _, left, docks, order] = parts[..] {
+            l.left_w = left.parse().ok()?;
+            let docks: Vec<Dock> = docks
+                .split(';')
+                .map(|d| match d {
+                    "L" => Some(Dock::Left),
+                    "R" => Some(Dock::Right),
+                    _ => {
+                        let n: Vec<i32> =
+                            d.strip_prefix("F:")?.split(':').map(|v| v.parse().ok()).collect::<Option<_>>()?;
+                        let [x, y, w, h] = n[..] else { return None };
+                        Some(Dock::Floating(Rect::new(x, y, w, h)))
+                    }
+                })
+                .collect::<Option<_>>()?;
+            l.dock = docks.try_into().ok()?;
+            let order: Vec<PanelKind> = order.chars().map(PanelKind::from_letter).collect::<Option<_>>()?;
+            if PanelKind::ALL.iter().any(|k| !order.contains(k)) {
+                return None;
+            }
+            l.order = order.try_into().ok()?;
+        }
+        Some(l)
     }
 }
 
-/// A panel divider being dragged: which one (0 canvas|panels, 1 layers|frames,
-/// 2 frames|palette), the pointer coordinate it started at, and the sizes then.
+/// A divider: the width of a panel column, or the boundary between two
+/// stacked panels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SplitKind {
+    LeftColumn,
+    RightColumn,
+    Between(PanelKind, PanelKind),
+}
+
+/// A divider being dragged: which one, the pointer coordinate it started at,
+/// and the sizes then.
 #[derive(Clone, Copy, Debug)]
 pub struct SplitDrag {
-    pub which: u8,
+    pub kind: SplitKind,
     pub start: i32,
+    pub left_w: i32,
     pub right_w: i32,
     pub frames_h: i32,
     pub palette_h: i32,
+}
+
+/// A panel header being dragged (to dock or float the panel) or a floating
+/// panel's corner being dragged (to resize it).
+#[derive(Clone, Copy, Debug)]
+pub struct PanelDrag {
+    pub kind: PanelKind,
+    pub start: (i32, i32),
+    /// Pointer position relative to the panel's top-left corner.
+    pub grab: (i32, i32),
+    pub size: (i32, i32),
+    /// Moved far enough to be a drag rather than a click.
+    pub moving: bool,
+    pub resizing: bool,
+}
+
+struct Split {
+    rect: Rect,
+    kind: SplitKind,
 }
 
 struct Layout {
@@ -430,16 +587,15 @@ struct Layout {
     options: Rect,
     tools: Rect,
     view: Rect,
-    layers: Rect,
-    frames: Rect,
-    palette: Rect,
     status: Rect,
     /// Document tabs, above the canvas.
     tabs: Rect,
-    /// Dividers that can be dragged: canvas|panels, layers|frames, frames|palette.
-    split_v: Rect,
-    split_a: Option<Rect>,
-    split_b: Option<Rect>,
+    /// Every panel and where it's drawn, docked ones first, then floating.
+    panels: Vec<(PanelKind, Rect)>,
+    /// The panel columns, when they hold panels.
+    left: Option<Rect>,
+    right: Option<Rect>,
+    splits: Vec<Split>,
 }
 
 const PAL_COLS: i32 = 7;
@@ -453,7 +609,7 @@ const FRAMES_MIN: i32 = 144;
 const FRAMES_MAX: i32 = 256;
 const LAYERS_MIN: i32 = HEAD + 70 + 40;
 const TAB_H: i32 = 32;
-/// Canvas space kept free when the panel column is widened.
+/// Canvas space kept free when the panel columns are widened.
 const CANVAS_MIN: i32 = 240;
 
 fn swatch_size(panel_w: i32) -> i32 {
@@ -462,7 +618,7 @@ fn swatch_size(panel_w: i32) -> i32 {
 
 impl Layout {
     fn new(app: &App, w: i32, h: i32) -> Self {
-        let lay = app.panels.layout;
+        let lay = &app.panels.layout;
         let menubar = Rect::new(0, 0, w, 48);
         let toolbar = Rect::new(8, menubar.bottom() + 8, w - 16, 44);
         let options = Rect::new(8, toolbar.bottom() + 6, w - 16, 34);
@@ -470,60 +626,103 @@ impl Layout {
         let top = options.bottom() + 8;
         let bottom = status.y - 8;
         let tools = Rect::new(8, top, 52, bottom - top);
-        let max_right = (w - tools.right() - 24 - CANVAS_MIN).clamp(RIGHT_MIN, RIGHT_MAX);
-        let right_w = lay.right_w.clamp(RIGHT_MIN, max_right);
-        let right_x = w - 8 - right_w;
-        let view = Rect::new(tools.right() + 8, top, right_x - 8 - (tools.right() + 8), bottom - top);
 
-        // Palette: fits its colours unless the user set a height; frames: as set.
-        let s = swatch_size(right_w);
-        let rows = (app.palette.len() as i32 + 1 + PAL_COLS - 1) / PAL_COLS;
-        let pal_fit = HEAD + 10 + rows * (s + PAL_GAP) + 6;
-        let pal_min = (HEAD + 10 + s + PAL_GAP + 6).min(pal_fit);
-        let mut pal_h = match (lay.palette_collapsed, lay.palette_h) {
-            (true, _) => HEAD,
-            (false, 0) => pal_fit,
-            (false, set) => set.clamp(pal_min, pal_fit),
-        };
-        let mut fr_h = if lay.frames_collapsed { HEAD } else { lay.frames_h.clamp(FRAMES_MIN, FRAMES_MAX) };
-        let lay_min = if lay.layers_collapsed { HEAD } else { LAYERS_MIN };
-        // Not enough room: shrink the palette first, then the frames panel.
-        let avail = bottom - top - 16;
-        let mut over = lay_min + fr_h + pal_h - avail;
-        if over > 0 && !lay.palette_collapsed {
-            let cut = over.min(pal_h - pal_min);
-            pal_h -= cut;
-            over -= cut;
+        let column =
+            |side: Dock| -> Vec<PanelKind> { lay.order.iter().copied().filter(|&k| lay.dock_of(k) == side).collect() };
+        let (left_ps, right_ps) = (column(Dock::Left), column(Dock::Right));
+        let (mut x0, mut x1) = (tools.right() + 8, w - 8);
+        // Column widths, narrowed if the canvas would get too small.
+        let mut right_w = if right_ps.is_empty() { 0 } else { lay.right_w.clamp(RIGHT_MIN, RIGHT_MAX) };
+        let mut left_w = if left_ps.is_empty() { 0 } else { lay.left_w.clamp(RIGHT_MIN, RIGHT_MAX) };
+        let gaps = 8 * (!left_ps.is_empty() as i32 + !right_ps.is_empty() as i32);
+        let mut over = right_w + left_w + gaps + CANVAS_MIN - (x1 - x0);
+        for width in [&mut right_w, &mut left_w] {
+            if over > 0 && *width > 0 {
+                let cut = over.min(*width - RIGHT_MIN);
+                *width -= cut;
+                over -= cut;
+            }
         }
-        if over > 0 && !lay.frames_collapsed {
-            fr_h -= over.min(fr_h - FRAMES_MIN);
+        let mut panels = Vec::new();
+        let mut splits = Vec::new();
+        let left = (!left_ps.is_empty()).then(|| Rect::new(x0, top, left_w, bottom - top));
+        let right = (!right_ps.is_empty()).then(|| Rect::new(x1 - right_w, top, right_w, bottom - top));
+        if let Some(l) = left {
+            splits.push(Split { rect: Rect::new(l.right(), top, 8, bottom - top), kind: SplitKind::LeftColumn });
+            stack_panels(app, l, &left_ps, &mut panels, &mut splits);
+            x0 = l.right() + 8;
         }
-        let lay_h = if lay.layers_collapsed { HEAD } else { (avail - fr_h - pal_h).max(lay_min) };
-        let layers = Rect::new(right_x, top, right_w, lay_h);
-        let frames = Rect::new(right_x, layers.bottom() + 8, right_w, fr_h);
-        let palette = Rect::new(right_x, frames.bottom() + 8, right_w, pal_h);
-        let split_v = Rect::new(view.right(), top, 8, bottom - top);
-        let tabs = Rect::new(view.x, top, view.w, TAB_H);
-        let view = Rect::new(view.x, top + TAB_H + 4, view.w, view.h - TAB_H - 4);
-        let split_a =
-            (!lay.layers_collapsed && !lay.frames_collapsed).then(|| Rect::new(right_x, layers.bottom(), right_w, 8));
-        let split_b =
-            (!lay.frames_collapsed && !lay.palette_collapsed).then(|| Rect::new(right_x, frames.bottom(), right_w, 8));
-        Self {
-            menubar,
-            toolbar,
-            options,
-            tools,
-            view,
-            layers,
-            frames,
-            palette,
-            status,
-            tabs,
-            split_v,
-            split_a,
-            split_b,
+        if let Some(r) = right {
+            splits.push(Split { rect: Rect::new(r.x - 8, top, 8, bottom - top), kind: SplitKind::RightColumn });
+            stack_panels(app, r, &right_ps, &mut panels, &mut splits);
+            x1 = r.x - 8;
         }
+        let tabs = Rect::new(x0, top, x1 - x0, TAB_H);
+        let view = Rect::new(x0, top + TAB_H + 4, x1 - x0, bottom - top - TAB_H - 4);
+
+        // Floating panels stay inside the window.
+        for k in lay.order {
+            if let Dock::Floating(r) = lay.dock_of(k) {
+                let fw = r.w.clamp(RIGHT_MIN, (w - 16).max(RIGHT_MIN));
+                let fh = if lay.collapsed(k) { HEAD } else { r.h.clamp(HEAD + 60, (h - 80).max(HEAD + 60)) };
+                let fx = r.x.clamp(0, (w - 80).max(0));
+                let fy = r.y.clamp(menubar.bottom(), (h - HEAD - 4).max(menubar.bottom()));
+                panels.push((k, Rect::new(fx, fy, fw, fh)));
+            }
+        }
+        Self { menubar, toolbar, options, tools, view, status, tabs, panels, left, right, splits }
+    }
+
+    fn rect_of(&self, k: PanelKind) -> Option<Rect> {
+        self.panels.iter().find(|(p, _)| *p == k).map(|(_, r)| *r)
+    }
+}
+
+/// Stacks docked panels in a column. Layers takes the leftover height,
+/// Frames uses its set height, and the palette fits its colours; when space
+/// runs short the palette shrinks first, then the frames.
+fn stack_panels(app: &App, col: Rect, ps: &[PanelKind], panels: &mut Vec<(PanelKind, Rect)>, splits: &mut Vec<Split>) {
+    let lay = &app.panels.layout;
+    let s = swatch_size(col.w);
+    let rows = (app.palette.len() as i32 + 1 + PAL_COLS - 1) / PAL_COLS;
+    let pal_fit = HEAD + 10 + rows * (s + PAL_GAP) + 6;
+    let pal_min = (HEAD + 10 + s + PAL_GAP + 6).min(pal_fit);
+    let mut heights: Vec<i32> = ps
+        .iter()
+        .map(|&k| match (k, lay.collapsed(k)) {
+            (_, true) => HEAD,
+            (PanelKind::Layers, false) => LAYERS_MIN,
+            (PanelKind::Frames, false) => lay.frames_h.clamp(FRAMES_MIN, FRAMES_MAX),
+            (PanelKind::Palette, false) if lay.palette_h == 0 => pal_fit,
+            (PanelKind::Palette, false) => lay.palette_h.clamp(pal_min, pal_fit),
+        })
+        .collect();
+    let avail = col.h - 8 * (ps.len() as i32 - 1).max(0);
+    let mut over = heights.iter().sum::<i32>() - avail;
+    for (kind, min) in [(PanelKind::Palette, pal_min), (PanelKind::Frames, FRAMES_MIN)] {
+        if let Some(i) = ps.iter().position(|&k| k == kind && !lay.collapsed(k)) {
+            if over > 0 {
+                let cut = over.min(heights[i] - min).max(0);
+                heights[i] -= cut;
+                over -= cut;
+            }
+        }
+    }
+    if let Some(i) = ps.iter().position(|&k| k == PanelKind::Layers && !lay.collapsed(k)) {
+        if over < 0 {
+            heights[i] -= over;
+        }
+    }
+    let mut y = col.y;
+    for (i, &k) in ps.iter().enumerate() {
+        let r = Rect::new(col.x, y, col.w, heights[i]);
+        panels.push((k, r));
+        if let Some(&next) = ps.get(i + 1) {
+            if !lay.collapsed(k) && !lay.collapsed(next) {
+                splits.push(Split { rect: Rect::new(col.x, r.bottom(), col.w, 8), kind: SplitKind::Between(k, next) });
+            }
+        }
+        y = r.bottom() + 8;
     }
 }
 
@@ -607,17 +806,23 @@ fn tab_bar(app: &mut App, c: &mut Ctx, r: Rect) {
 /// double-clicking a gap resets it.
 fn splitters(app: &mut App, c: &mut Ctx, lay: &Layout) {
     let th = c.th;
-    let style = |which: u8| if which == 0 { CursorStyle::ResizeLeftRight } else { CursorStyle::ResizeUpDown };
+    let horizontal = |k: SplitKind| matches!(k, SplitKind::LeftColumn | SplitKind::RightColumn);
     if let Some(d) = app.panels.split {
         if c.inp.down[0] {
             let l = &mut app.panels.layout;
-            match d.which {
-                0 => l.right_w = (d.right_w - (c.inp.mx - d.start)).clamp(RIGHT_MIN, RIGHT_MAX),
-                1 => l.frames_h = (d.frames_h - (c.inp.my - d.start)).clamp(FRAMES_MIN, FRAMES_MAX),
-                _ => {
-                    let dy = c.inp.my - d.start;
-                    l.frames_h = (d.frames_h + dy).clamp(FRAMES_MIN, FRAMES_MAX);
-                    l.palette_h = (d.palette_h - dy).max(1);
+            let (dx, dy) = (c.inp.mx - d.start, c.inp.my - d.start);
+            match d.kind {
+                SplitKind::RightColumn => l.right_w = (d.right_w - dx).clamp(RIGHT_MIN, RIGHT_MAX),
+                SplitKind::LeftColumn => l.left_w = (d.left_w + dx).clamp(RIGHT_MIN, RIGHT_MAX),
+                SplitKind::Between(above, below) => {
+                    // The panels with a set height change; Layers takes up the rest.
+                    for (k, delta) in [(above, dy), (below, -dy)] {
+                        match k {
+                            PanelKind::Frames => l.frames_h = (d.frames_h + delta).clamp(FRAMES_MIN, FRAMES_MAX),
+                            PanelKind::Palette => l.palette_h = (d.palette_h + delta).max(1),
+                            PanelKind::Layers => {}
+                        }
+                    }
                 }
             }
         } else {
@@ -625,34 +830,202 @@ fn splitters(app: &mut App, c: &mut Ctx, lay: &Layout) {
             app.settings_dirty = true;
         }
     }
-    for (which, r) in [(0u8, Some(lay.split_v)), (1, lay.split_a), (2, lay.split_b)] {
-        let Some(r) = r else { continue };
-        let dragging = app.panels.split.is_some_and(|d| d.which == which);
+    for sp in &lay.splits {
+        let r = sp.rect;
+        let dragging = app.panels.split.is_some_and(|d| d.kind == sp.kind);
+        let style = if horizontal(sp.kind) { CursorStyle::ResizeLeftRight } else { CursorStyle::ResizeUpDown };
         if c.hover(r) || dragging {
-            c.cursor_in(r, style(which), dragging);
-            let line = if which == 0 { Rect::new(r.x + 3, r.y, 2, r.h) } else { Rect::new(r.x, r.y + 3, r.w, 2) };
+            c.cursor_in(r, style, dragging);
+            let line =
+                if horizontal(sp.kind) { Rect::new(r.x + 3, r.y, 2, r.h) } else { Rect::new(r.x, r.y + 3, r.w, 2) };
             c.cv.fill(line, if dragging { th.accent } else { th.border });
         }
         c.tip(r, "Drag to resize · double-click to reset");
         if c.click(r) {
+            let l = &mut app.panels.layout;
             if c.inp.double {
-                let l = &mut app.panels.layout;
-                if which == 0 {
-                    l.right_w = RIGHT_W;
-                } else {
-                    l.frames_h = FRAMES_H;
-                    l.palette_h = 0;
+                match sp.kind {
+                    SplitKind::RightColumn => l.right_w = RIGHT_W,
+                    SplitKind::LeftColumn => l.left_w = RIGHT_W,
+                    SplitKind::Between(..) => {
+                        l.frames_h = FRAMES_H;
+                        l.palette_h = 0;
+                    }
                 }
                 app.settings_dirty = true;
             } else {
+                let height = |k| lay.rect_of(k).map(|r| r.h).unwrap_or(0);
                 app.panels.split = Some(SplitDrag {
-                    which,
-                    start: if which == 0 { c.inp.mx } else { c.inp.my },
-                    right_w: lay.layers.w,
-                    frames_h: lay.frames.h,
-                    palette_h: lay.palette.h,
+                    kind: sp.kind,
+                    start: if horizontal(sp.kind) { c.inp.mx } else { c.inp.my },
+                    left_w: lay.left.map(|r| r.w).unwrap_or(l.left_w),
+                    right_w: lay.right.map(|r| r.w).unwrap_or(l.right_w),
+                    frames_h: height(PanelKind::Frames),
+                    palette_h: height(PanelKind::Palette),
                 });
             }
+        }
+    }
+}
+
+/// Where a dragged panel would land: a column and the position in it, or
+/// `None` to float.
+fn drop_target(app: &App, lay: &Layout, k: PanelKind, mx: i32, my: i32) -> Option<(Dock, usize)> {
+    // A column that's empty still accepts panels near its window edge.
+    let left = lay.left.map(|r| r.inset(-12)).unwrap_or(Rect::new(lay.tools.right(), lay.view.y, 64, lay.view.h));
+    let right = lay.right.map(|r| r.inset(-12)).unwrap_or(Rect::new(lay.view.right() - 56, lay.view.y, 64, lay.view.h));
+    let side = if left.contains(mx, my) {
+        Dock::Left
+    } else if right.contains(mx, my) {
+        Dock::Right
+    } else {
+        return None;
+    };
+    let lay_ws = &app.panels.layout;
+    let index = lay_ws
+        .order
+        .iter()
+        .filter(|&&p| p != k && lay_ws.dock_of(p) == side)
+        .filter(|&&p| lay.rect_of(p).is_some_and(|r| r.y + r.h / 2 < my))
+        .count();
+    Some((side, index))
+}
+
+/// Follows a panel header drag (dock, reorder or float the panel), a
+/// floating panel's resize, or a plain click on a header (collapse it).
+fn track_panel_drag(app: &mut App, c: &mut Ctx, lay: &Layout) {
+    let th = c.th;
+    let Some(mut d) = app.panels.panel_drag else { return };
+    let (mx, my) = (c.inp.mx, c.inp.my);
+    let floating = matches!(app.panels.layout.dock_of(d.kind), Dock::Floating(_));
+    if c.inp.down[0] {
+        if !d.moving && (mx - d.start.0).abs() + (my - d.start.1).abs() > 6 {
+            d.moving = true;
+        }
+        if d.resizing {
+            if let Dock::Floating(r) = app.panels.layout.dock_of(d.kind) {
+                let size = (d.size.0 + mx - d.start.0, d.size.1 + my - d.start.1);
+                app.panels.layout.dock[d.kind.index()] = Dock::Floating(Rect::new(r.x, r.y, size.0, size.1));
+            }
+            c.cursor = CursorStyle::ResizeNwSe;
+        } else if d.moving {
+            c.cursor = CursorStyle::ResizeAll;
+            match drop_target(app, lay, d.kind, mx, my) {
+                Some((side, index)) => {
+                    // Show where the panel would dock.
+                    let col = if side == Dock::Left { lay.left } else { lay.right };
+                    let others: Vec<Rect> = app
+                        .panels
+                        .layout
+                        .order
+                        .iter()
+                        .filter(|&&p| p != d.kind && app.panels.layout.dock_of(p) == side)
+                        .filter_map(|&p| lay.rect_of(p))
+                        .collect();
+                    match col {
+                        Some(col) => {
+                            let y = match others.get(index) {
+                                Some(r) => r.y - 4,
+                                None => others.last().map(|r| r.bottom() + 4).unwrap_or(col.y + 2),
+                            };
+                            c.cv.fill_round(Rect::new(col.x, y - 2, col.w, 4), 2, th.accent);
+                        }
+                        None => {
+                            let zone = if side == Dock::Left {
+                                Rect::new(lay.view.x, lay.view.y, RIGHT_W, lay.view.h)
+                            } else {
+                                Rect::new(lay.view.right() - RIGHT_W, lay.view.y, RIGHT_W, lay.view.h)
+                            };
+                            c.cv.blend_fill(zone, th.accent, 60);
+                            c.cv.stroke(zone, th.accent);
+                        }
+                    }
+                }
+                None if floating => {
+                    let r = Rect::new(mx - d.grab.0, my - d.grab.1, d.size.0, d.size.1);
+                    app.panels.layout.dock[d.kind.index()] = Dock::Floating(r);
+                }
+                None => {
+                    let ghost = Rect::new(mx - d.grab.0, my - d.grab.1, d.size.0, d.size.1);
+                    c.cv.blend_fill(ghost, th.accent, 40);
+                    c.cv.stroke(ghost, th.accent);
+                }
+            }
+        }
+        app.panels.panel_drag = Some(d);
+        return;
+    }
+    app.panels.panel_drag = None;
+    let l = &mut app.panels.layout;
+    if d.resizing {
+        app.settings_dirty = true;
+    } else if !d.moving {
+        l.toggle_collapsed(d.kind);
+        app.settings_dirty = true;
+    } else {
+        match drop_target(app, lay, d.kind, mx, my) {
+            Some((side, index)) => app.panels.layout.dock_panel(d.kind, side, index),
+            None if !floating => {
+                let r = Rect::new(mx - d.grab.0, my - d.grab.1, d.size.0, d.size.1);
+                app.panels.layout.dock[d.kind.index()] = Dock::Floating(r);
+            }
+            None => {}
+        }
+        app.settings_dirty = true;
+    }
+}
+
+/// A press on a panel's header: a click collapses it, a drag moves it.
+fn begin_panel_drag(app: &mut App, c: &Ctx, kind: PanelKind, r: Rect) {
+    let size = if app.panels.layout.collapsed(kind) { (r.w, kind.float_size().1) } else { (r.w, r.h) };
+    app.panels.panel_drag = Some(PanelDrag {
+        kind,
+        start: (c.inp.mx, c.inp.my),
+        grab: (c.inp.mx - r.x, c.inp.my - r.y),
+        size,
+        moving: false,
+        resizing: false,
+    });
+}
+
+fn draw_panel(app: &mut App, c: &mut Ctx, kind: PanelKind, r: Rect) {
+    match kind {
+        PanelKind::Layers => layers_panel(app, c, r),
+        PanelKind::Frames => frames_panel(app, c, r),
+        PanelKind::Palette => palette_panel(app, c, r),
+    }
+}
+
+/// Floating panels: drawn over everything else, with a resize grip.
+fn floating_panels(app: &mut App, c: &mut Ctx, lay: &Layout) {
+    let th = c.th;
+    for &(k, r) in &lay.panels {
+        if !matches!(app.panels.layout.dock_of(k), Dock::Floating(_)) {
+            continue;
+        }
+        c.cv.blend_fill(Rect::new(r.x + 4, r.y + 6, r.w, r.h), 0, 90);
+        draw_panel(app, c, k, r);
+        if app.panels.layout.collapsed(k) {
+            continue;
+        }
+        let grip = Rect::new(r.right() - 14, r.bottom() - 14, 12, 12);
+        for i in 0..3 {
+            let o = 3 + i * 3;
+            c.cv.fill(Rect::new(grip.right() - o, grip.bottom() - 3, 2, 2), th.faint);
+            c.cv.fill(Rect::new(grip.right() - 3, grip.bottom() - o, 2, 2), th.faint);
+        }
+        if c.hover(grip) {
+            c.cursor = CursorStyle::ResizeNwSe;
+        }
+        if c.click(grip) {
+            app.panels.panel_drag = Some(PanelDrag {
+                kind: k,
+                start: (c.inp.mx, c.inp.my),
+                grab: (0, 0),
+                size: (r.w, r.h),
+                moving: false,
+                resizing: true,
+            });
         }
     }
 }
@@ -671,17 +1044,29 @@ pub fn draw(app: &mut App, c: &mut Ctx) {
     let lay = Layout::new(app, win.w, win.h);
     let modal = app.modal.is_some();
 
-    c.active = !modal && app.popup.is_none();
+    // Floating panels sit on top, so nothing underneath reacts to the pointer there.
+    let over_floating = lay
+        .panels
+        .iter()
+        .any(|&(k, r)| matches!(app.panels.layout.dock_of(k), Dock::Floating(_)) && r.contains(c.inp.mx, c.inp.my));
+    let base_active = !modal && app.popup.is_none();
+    c.active = base_active && !over_floating;
+    window_edges(app, c);
     toolbar(app, c, &lay);
     tool_options(app, c, lay.options);
     tool_column(app, c, &lay);
-    layers_panel(app, c, lay.layers);
-    frames_panel(app, c, lay.frames);
-    palette_panel(app, c, lay.palette);
+    for &(k, r) in &lay.panels {
+        if !matches!(app.panels.layout.dock_of(k), Dock::Floating(_)) {
+            draw_panel(app, c, k, r);
+        }
+    }
     tab_bar(app, c, lay.tabs);
     canvas_view(app, c, lay.view);
     splitters(app, c, &lay);
     status_bar(app, c, lay.status);
+    c.active = base_active;
+    floating_panels(app, c, &lay);
+    track_panel_drag(app, c, &lay);
 
     // The menu bar stays live while a menu is open so hovering switches menus.
     c.active = !modal;
@@ -732,6 +1117,31 @@ const LOGO: [&str; 10] = [
     "..DDDDDDDD..",
 ];
 
+/// The logo as a 48×48 RGBA window icon.
+pub fn logo_icon() -> (Vec<u8>, u32, u32) {
+    const SIZE: usize = 48;
+    const SCALE: usize = 4;
+    let mut rgba = vec![0u8; SIZE * SIZE * 4];
+    let top = (SIZE - LOGO.len() * SCALE) / 2;
+    for (row, line) in LOGO.iter().enumerate() {
+        for (col, ch) in line.chars().enumerate() {
+            let color: u32 = match ch {
+                'D' => 0x3a2580,
+                'P' => 0x7d55d0,
+                'L' => 0xb48cf0,
+                _ => continue,
+            };
+            for dy in 0..SCALE {
+                for dx in 0..SCALE {
+                    let i = ((top + row * SCALE + dy) * SIZE + col * SCALE + dx) * 4;
+                    rgba[i..i + 4].copy_from_slice(&[(color >> 16) as u8, (color >> 8) as u8, color as u8, 255]);
+                }
+            }
+        }
+    }
+    (rgba, SIZE as u32, SIZE as u32)
+}
+
 /// Draws the logo with its top-left at (x, y), each pixel `scale` px wide.
 fn draw_logo(c: &mut Ctx, x: i32, y: i32, scale: i32) {
     for (row, line) in LOGO.iter().enumerate() {
@@ -777,6 +1187,81 @@ fn menubar(app: &mut App, c: &mut Ctx, bar: Rect) {
             app.popup = Some(anchor);
         }
         x += tw + 18;
+    }
+
+    if !app.custom_title_bar {
+        return;
+    }
+    // Window buttons, then the rest of the bar moves the window.
+    let buttons = [
+        (Icon::WinMinimize, Cmd::Minimize, "Minimise"),
+        (
+            if app.maximized { Icon::WinRestore } else { Icon::WinMaximize },
+            Cmd::ToggleMaximize,
+            if app.maximized { "Restore" } else { "Maximise" },
+        ),
+        (Icon::Close, Cmd::Quit, "Close"),
+    ];
+    let bw = 46;
+    let mut bx = bar.right() - bw * buttons.len() as i32;
+    let controls_x = bx;
+    for (icon, cmd, tip) in buttons {
+        let br = Rect::new(bx, bar.y, bw, bar.h);
+        let hov = c.hover(br);
+        let close = cmd == Cmd::Quit;
+        if hov {
+            c.cv.fill(br, if close { 0xc42b1c } else { th.button_hover });
+        }
+        c.cv.icon_center(icon, br, 16, if hov && close { 0xffffff } else { th.text });
+        c.tip(br, tip);
+        if c.click(br) {
+            c.cmds.push(cmd);
+        }
+        bx += bw;
+    }
+    let drag = [Rect::new(0, bar.y, name_x + 70, bar.h), Rect::new(x, bar.y, controls_x - x, bar.h)];
+    for zone in drag {
+        if c.click(zone) {
+            if c.inp.double {
+                c.cmds.push(Cmd::ToggleMaximize);
+            } else {
+                app.window_requests.push(WindowRequest::DragMove);
+            }
+        }
+    }
+}
+
+/// With Sprixel's own title bar, the window's edges and corners resize it.
+fn window_edges(app: &mut App, c: &mut Ctx) {
+    if !app.custom_title_bar || app.maximized || app.fullscreen || !c.active {
+        return;
+    }
+    const GRIP: i32 = 6;
+    let (x, y, w, h) = (c.inp.pmx, c.inp.pmy, c.cv.w, c.cv.h);
+    if x < 0 || y < 0 {
+        return;
+    }
+    let (left, right, top, bottom) = (x < GRIP, x >= w - GRIP, y < GRIP, y >= h - GRIP);
+    let edge = match (left, right, top, bottom) {
+        (true, _, true, _) => Edge::NorthWest,
+        (_, true, true, _) => Edge::NorthEast,
+        (true, _, _, true) => Edge::SouthWest,
+        (_, true, _, true) => Edge::SouthEast,
+        (true, ..) => Edge::West,
+        (_, true, ..) => Edge::East,
+        (_, _, true, _) => Edge::North,
+        (.., true) => Edge::South,
+        _ => return,
+    };
+    c.cursor = match edge {
+        Edge::West | Edge::East => CursorStyle::ResizeLeftRight,
+        Edge::North | Edge::South => CursorStyle::ResizeUpDown,
+        Edge::NorthWest | Edge::SouthEast => CursorStyle::ResizeNwSe,
+        Edge::NorthEast | Edge::SouthWest => CursorStyle::ResizeNeSw,
+    };
+    if c.inp.pressed[0] && !c.inp.used {
+        c.inp.used = true;
+        app.window_requests.push(WindowRequest::DragResize(edge));
     }
 }
 
@@ -889,6 +1374,8 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
                 chk("Show Transparent", "", Cmd::ToggleTransparent, app.show_transparent),
                 chk("Onion Skin", "F3", Cmd::ToggleOnion, app.onion),
                 Sep,
+                chk("Fullscreen", "F11", Cmd::ToggleFullscreen, app.fullscreen),
+                Sep,
                 chk("Interface 100%", "", Cmd::SetUiScale(1.0), app.ui_scale == 1.0),
                 chk("Interface 125%", "", Cmd::SetUiScale(1.25), app.ui_scale == 1.25),
                 chk("Interface 150%", "", Cmd::SetUiScale(1.5), app.ui_scale == 1.5),
@@ -901,7 +1388,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             v
         }
         PopupKind::Menu(6) => {
-            let mut v = Vec::new();
+            let mut v = vec![act("New Window", "", Cmd::NewWindow, true), Sep];
             for (i, (name, dirty, _)) in app.tab_titles().into_iter().enumerate() {
                 let label = if dirty { format!("{name} •") } else { name };
                 v.push(chk(&label, "", Cmd::SwitchTab(i), i == app.active_tab));
@@ -911,6 +1398,15 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
                 Sep,
                 act("Next Tab", "Ctrl+Tab", Cmd::NextTab, many),
                 act("Previous Tab", "Ctrl+Shift+Tab", Cmd::PrevTab, many),
+                Sep,
+            ]);
+            for k in PanelKind::ALL {
+                let floating = matches!(app.panels.layout.dock_of(k), Dock::Floating(_));
+                let label =
+                    if floating { format!("Dock {} Panel", k.name()) } else { format!("Float {} Panel", k.name()) };
+                v.push(act(&label, "", Cmd::TogglePanelFloat(k), true));
+            }
+            v.extend([
                 Sep,
                 act("Save Layout As…", "", Cmd::SaveLayout, true),
                 act("Reset Layout", "", Cmd::ResetLayout, true),
@@ -1228,6 +1724,7 @@ fn panel_header(c: &mut Ctx, r: Rect, icon: Icon, title: &str, button: Icon, tip
     let btn = Rect::new(head.right() - 34, head.y + 6, 26, HEAD - 12);
     let b = flat_button(c, btn, button, 16, true, tip);
     let h = !b && c.click(head);
+    c.tip(Rect::new(head.x, head.y, btn.x - head.x, head.h), "Click to collapse · drag to move the panel");
     if r.h > HEAD {
         c.cv.fill(Rect::new(r.x + 1, head.bottom() - 1, r.w - 2, 1), th.border);
     }
@@ -1245,8 +1742,10 @@ fn layers_panel(app: &mut App, c: &mut Ctx, r: Rect) {
         if collapsed { Icon::Plus } else { Icon::Minus },
         if collapsed { "Expand" } else { "Collapse" },
     );
-    if h || b {
+    if b {
         app.panels.layout.layers_collapsed = !collapsed;
+    } else if h {
+        begin_panel_drag(app, c, PanelKind::Layers, r);
     }
     if collapsed {
         return;
@@ -1417,8 +1916,10 @@ fn frames_panel(app: &mut App, c: &mut Ctx, r: Rect) {
         if collapsed { Icon::Plus } else { Icon::Minus },
         if collapsed { "Expand" } else { "Collapse" },
     );
-    if h || b {
+    if b {
         app.panels.layout.frames_collapsed = !collapsed;
+    } else if h {
+        begin_panel_drag(app, c, PanelKind::Frames, r);
     }
     if collapsed {
         return;
@@ -1530,7 +2031,7 @@ fn palette_panel(app: &mut App, c: &mut Ctx, r: Rect) {
         app.popup = Some(Popup { kind: PopupKind::Palette, x: btn.right() - 200, y: btn.bottom() + 2 });
     }
     if h {
-        app.panels.layout.palette_collapsed = !collapsed;
+        begin_panel_drag(app, c, PanelKind::Palette, r);
     }
     if collapsed {
         return;
@@ -1633,7 +2134,7 @@ fn status_bar(app: &mut App, c: &mut Ctx, r: Rect) {
 
 // ------------------------------------------------------------------ dialogs
 
-const SHORTCUTS: [(&str, &str); 39] = [
+const SHORTCUTS: [(&str, &str); 40] = [
     ("New sprite", "Ctrl+N"),
     ("Open", "Ctrl+O"),
     ("Save / Save as", "Ctrl+S / Ctrl+Shift+S"),
@@ -1669,6 +2170,7 @@ const SHORTCUTS: [(&str, &str); 39] = [
     ("First / Last frame", "Home / End"),
     ("Play / Pause", "Enter"),
     ("Preferences", "Ctrl+,"),
+    ("Fullscreen", "F11"),
     ("Search commands", "Ctrl+K"),
     ("Close tab / Reopen closed", "Ctrl+W / Ctrl+Shift+T"),
     ("Next / Previous tab", "Ctrl+Tab / Ctrl+Shift+Tab"),
@@ -1773,6 +2275,7 @@ struct Prefs {
     theme: String,
     ui_scale: f32,
     restore_session: bool,
+    custom_title_bar: bool,
 }
 
 /// Theme, interface size and startup choices at the top of Preferences.
@@ -1826,6 +2329,14 @@ fn prefs_section(c: &mut Ctx, p: &Prefs, r: Rect, y0: i32, draw: bool) -> i32 {
         let (hit, _) = checkbox(c, left, row, "Reopen the last file when Sprixel starts", p.restore_session);
         if hit {
             c.cmds.push(Cmd::ToggleRestoreSession);
+        }
+    }
+    y += 38;
+    if draw {
+        let row = Rect::new(left, y, right - left, 30);
+        let label = "Use Sprixel's title bar (window buttons in the top bar)";
+        if checkbox(c, left, row, label, p.custom_title_bar).0 {
+            c.cmds.push(Cmd::ToggleTitleBar);
         }
     }
     y += 38;
@@ -2016,6 +2527,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         theme: app.theme.clone(),
         ui_scale: app.ui_scale,
         restore_session: app.restore_session,
+        custom_title_bar: app.custom_title_bar,
     };
     let Some(m) = app.modal.as_mut() else { return };
 
@@ -2198,18 +2710,37 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
 mod tests {
     use super::*;
 
+    fn rect(lay: &Layout, k: PanelKind) -> Rect {
+        lay.rect_of(k).expect("panel is laid out")
+    }
+
+    fn between(lay: &Layout) -> Vec<(PanelKind, PanelKind)> {
+        lay.splits
+            .iter()
+            .filter_map(|s| match s.kind {
+                SplitKind::Between(a, b) => Some((a, b)),
+                _ => None,
+            })
+            .collect()
+    }
+
     #[test]
     fn workspace_layout_text_round_trip() {
-        let l = WorkspaceLayout {
+        let mut l = WorkspaceLayout {
             right_w: 400,
             frames_h: 200,
             palette_h: 90,
             frames_collapsed: true,
             ..Default::default()
         };
+        l.dock_panel(PanelKind::Palette, Dock::Left, 0);
+        l.dock[PanelKind::Frames.index()] = Dock::Floating(Rect::new(300, 200, 360, 180));
         assert_eq!(WorkspaceLayout::parse(&l.to_text()), Some(l));
         assert_eq!(WorkspaceLayout::parse("1,2"), None);
         assert_eq!(WorkspaceLayout::parse("a,2,3,000"), None);
+        // Settings from before docking still load, with every panel on the right.
+        let old = WorkspaceLayout::parse("300,180,0,010").unwrap();
+        assert_eq!((old.right_w, old.frames_collapsed, old.dock), (300, true, [Dock::Right; 3]));
     }
 
     #[test]
@@ -2218,9 +2749,9 @@ mod tests {
         app.panels.layout.right_w = 400;
         app.panels.layout.frames_h = 220;
         let lay = Layout::new(&app, 1600, 1000);
-        assert_eq!((lay.layers.w, lay.frames.h), (400, 220));
-        assert_eq!(lay.layers.right(), 1600 - 8);
-        assert!(lay.split_a.is_some() && lay.split_b.is_some());
+        assert_eq!((rect(&lay, PanelKind::Layers).w, rect(&lay, PanelKind::Frames).h), (400, 220));
+        assert_eq!(rect(&lay, PanelKind::Layers).right(), 1600 - 8);
+        assert_eq!(between(&lay), [(PanelKind::Layers, PanelKind::Frames), (PanelKind::Frames, PanelKind::Palette)]);
     }
 
     #[test]
@@ -2230,9 +2761,9 @@ mod tests {
         app.panels.layout.frames_h = FRAMES_MAX;
         let lay = Layout::new(&app, 700, 600);
         assert!(lay.view.w >= CANVAS_MIN, "the canvas keeps its minimum width");
-        assert!(lay.layers.h >= LAYERS_MIN);
-        assert!(lay.frames.h < FRAMES_MAX, "frames shrink when space runs out");
-        assert!(lay.palette.bottom() <= 600 - 36);
+        assert!(rect(&lay, PanelKind::Layers).h >= LAYERS_MIN);
+        assert!(rect(&lay, PanelKind::Frames).h < FRAMES_MAX, "frames shrink when space runs out");
+        assert!(rect(&lay, PanelKind::Palette).bottom() <= 600 - 36);
     }
 
     #[test]
@@ -2240,8 +2771,40 @@ mod tests {
         let mut app = App::new();
         app.panels.layout.frames_collapsed = true;
         let lay = Layout::new(&app, 1280, 820);
-        assert_eq!(lay.frames.h, HEAD);
-        assert!(lay.split_a.is_none() && lay.split_b.is_none());
+        assert_eq!(rect(&lay, PanelKind::Frames).h, HEAD);
+        assert!(between(&lay).is_empty());
+    }
+
+    #[test]
+    fn docking_left_adds_a_column() {
+        let mut app = App::new();
+        let before = Layout::new(&app, 1280, 820);
+        app.panels.layout.dock_panel(PanelKind::Layers, Dock::Left, 0);
+        let lay = Layout::new(&app, 1280, 820);
+        let left = lay.left.expect("left column");
+        assert_eq!(rect(&lay, PanelKind::Layers).x, left.x);
+        assert!(lay.view.x > before.view.x, "the canvas moves right of the new column");
+        assert!(lay.splits.iter().any(|s| s.kind == SplitKind::LeftColumn));
+        // The right column keeps the other two, in order.
+        assert_eq!(between(&lay), [(PanelKind::Frames, PanelKind::Palette)]);
+    }
+
+    #[test]
+    fn dock_order_and_floating() {
+        let mut l = WorkspaceLayout::default();
+        l.dock_panel(PanelKind::Palette, Dock::Right, 0);
+        assert_eq!(l.order, [PanelKind::Palette, PanelKind::Layers, PanelKind::Frames]);
+        l.dock_panel(PanelKind::Palette, Dock::Right, 99);
+        assert_eq!(l.order, [PanelKind::Layers, PanelKind::Frames, PanelKind::Palette]);
+
+        let mut app = App::new();
+        app.panels.layout.dock[PanelKind::Frames.index()] = Dock::Floating(Rect::new(5000, 300, 360, 180));
+        let lay = Layout::new(&app, 1280, 820);
+        let f = rect(&lay, PanelKind::Frames);
+        assert!(f.x <= 1280 - 80, "a floating panel is kept inside the window");
+        assert_eq!(between(&lay), [(PanelKind::Layers, PanelKind::Palette)], "the docked panels close up");
+        app.run(Cmd::TogglePanelFloat(PanelKind::Frames));
+        assert_eq!(app.panels.layout.dock_of(PanelKind::Frames), Dock::Right);
     }
 
     #[test]

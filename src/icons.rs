@@ -35,6 +35,9 @@ pub enum Icon {
     Palette,
     Line,
     Close,
+    WinMinimize,
+    WinMaximize,
+    WinRestore,
 }
 
 type P = (f32, f32);
@@ -218,6 +221,13 @@ fn ops(icon: Icon) -> (Vec<Op>, bool, bool) {
             paint(Seg((3.3, 12.7), (1.8, 14.2), 1.3)),
             Op::Clear(Seg((8.6, 7.4), (4.2, 11.8), 0.7)),
         ],
+        Icon::WinMinimize => vec![paint(Seg((3.5, 8.5), (12.5, 8.5), 1.3))],
+        Icon::WinMaximize => rect_stroke(3.5, 3.5, 9.0, 9.0, 1.3),
+        Icon::WinRestore => {
+            let mut v = rect_stroke(3.0, 5.5, 7.5, 7.5, 1.3);
+            v.extend(polyline(&[(5.5, 3.0), (13.0, 3.0), (13.0, 10.5)], 1.3));
+            v
+        }
         Icon::Close => vec![paint(Seg((4.0, 4.0), (12.0, 12.0), 1.7)), paint(Seg((12.0, 4.0), (4.0, 12.0), 1.7))],
         Icon::Line => vec![
             paint(Seg((3.5, 12.5), (12.5, 3.5), 1.6)),

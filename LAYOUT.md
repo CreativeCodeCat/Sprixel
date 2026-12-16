@@ -6,7 +6,7 @@ This is the target module layout for `src/`. Each module owns one area. New code
 src/
 ├── main.rs        entry point: arguments, startup, main loop
 ├── platform.rs    window, input events, timing, clipboard, file dialogs
-├── cursor.rs      cursor styles and the Wayland hotspot correction
+├── cursor.rs      cursor styles the UI asks for
 ├── app.rs         editor state, commands and their dispatch
 ├── core.rs        shared types: Rgba, IRect, Rect, geometry, colour maths
 ├── doc.rs         sprite document: size, layers × frames of cels, compositing
@@ -35,7 +35,7 @@ src/
 | Module | Status | Notes |
 |---|---|---|
 | `main.rs` | exists | startup, main loop, `--screenshot` |
-| `platform.rs` | exists | `minifb` window and input, `rfd` file dialogs; re-exports `Key` and `CursorStyle` |
+| `platform.rs` | exists | `winit` windows and input, `softbuffer` presentation, `rfd` file dialogs |
 | `cursor.rs` | exists | |
 | `app.rs` | exists | `App`, `Cmd`, dialogs and popups, document open/save/export, key bindings |
 | `core.rs` | exists | `Rgba`, `CLEAR`, `IRect`, `Rect`, `over`, `mix`, `rgba_to_u32` |
@@ -66,7 +66,7 @@ Editor behaviour that belongs to a module but needs the whole editor state is wr
 - `core.rs` depends on nothing else in the crate. `doc.rs` depends only on `core.rs`.
 - The document modules (`doc`, `layers`, `animation`, `timeline`, `selection`, `history`, `palette`, `effects`, `tilemap`, `formats`) never draw or read input, so they can be unit-tested without a window.
 - `ui.rs` and `canvas.rs` draw state and turn input into commands; editing goes through `app.rs`.
-- `platform.rs` is the only module that talks to the windowing library (`minifb` today), so it can be swapped for another backend later.
+- `platform.rs` is the only module that talks to the windowing libraries (`winit` and `softbuffer` today), so it can be swapped for another backend later.
 - When a module grows past about 1,500 lines it may become a folder with the same name (for example `ui.rs` plus `ui/panels.rs`). Its job stays the same.
 
 ## Outside `src/`

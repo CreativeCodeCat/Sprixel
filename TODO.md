@@ -15,7 +15,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is inspired by A
 ## 01. Core application
 
 - [x] Application window
-- [ ] Custom title bar
+- [x] Custom title bar — window buttons in the top bar; drag to move; resizable edges (Preferences can switch back to the system bar)
 - [x] Custom menu bar
 - [x] Custom toolbar
 - [x] Custom status bar
@@ -23,12 +23,12 @@ Sprixel is a pixel-art and animation editor written in Rust. It is inspired by A
 - [x] Light theme
 - [x] Custom themes — `.theme` files in the config folder
 - [x] Configurable interface — themes, interface scale, resizable and collapsible panels
-- [ ] Dockable panels
+- [x] Dockable panels — drag a panel header to the left or right column, in any order
 - [x] Resizable panels
-- [ ] Floating panels
+- [x] Floating panels — drag a panel out over the canvas; resize from its corner
 - [x] Multiple document tabs
-- [ ] Multiple editor windows
-- [ ] Fullscreen mode
+- [x] Multiple editor windows — File-independent windows via Window › New Window; each has its own tabs (documents can't move between windows yet)
+- [x] Fullscreen mode — F11 or the View menu
 - [x] Workspace layouts
 - [x] Save workspace layout
 - [x] Restore workspace layout

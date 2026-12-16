@@ -6,10 +6,10 @@ use crate::doc::{Frame, Image, Layer, Sprite};
 use crate::formats;
 use crate::history::Snapshot;
 use crate::palette::{hex, parse_hex, Picker, DEFAULT_PALETTE};
-use crate::platform::{self, Input, Key};
+use crate::platform::{self, Input, Key, WindowRequest};
 use crate::selection::Floating;
 use crate::tools::{Drag, Tool};
-use crate::ui::{SplitDrag, Theme, WorkspaceLayout};
+use crate::ui::{Dock, PanelDrag, PanelKind, SplitDrag, Theme, WorkspaceLayout};
 use std::path::{Path, PathBuf};
 
 pub const MAX_SIDE: usize = 2048;
@@ -79,6 +79,13 @@ pub enum Cmd {
     NextTab,
     PrevTab,
     DuplicateSprite,
+    ToggleFullscreen,
+    ToggleMaximize,
+    Minimize,
+    ToggleTitleBar,
+    /// Float a docked panel, or dock a floating one in the right column.
+    TogglePanelFloat(PanelKind),
+    NewWindow,
     ToggleGrid,
     ToggleTransparent,
     ToggleOnion,
@@ -191,7 +198,7 @@ pub struct Reorder {
     pub active: bool,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct PanelState {
     pub layout: WorkspaceLayout,
     pub layer_scroll: i32,
@@ -199,6 +206,7 @@ pub struct PanelState {
     pub palette_scroll: i32,
     pub tab_scroll: i32,
     pub split: Option<SplitDrag>,
+    pub panel_drag: Option<PanelDrag>,
     pub opacity_drag: bool,
     pub reorder: Option<Reorder>,
 }
@@ -292,9 +300,6 @@ pub struct App {
     /// Write recovery copies of unsaved work (off in tests).
     pub autosave: bool,
     pub(crate) autosave_age: f64,
-    /// A recovery copy was found and neither restored nor discarded yet, so
-    /// it must not be deleted behind the user's back.
-    pub(crate) recovery_unresolved: bool,
     /// Available themes: the built-in Dark and Light, then custom theme files.
     pub themes: Vec<(String, Theme)>,
     /// Name of the theme in use.
@@ -317,6 +322,16 @@ pub struct App {
     pub active_tab: usize,
     /// Recently closed tabs, newest last.
     pub(crate) closed: Vec<Document>,
+    /// Names this window's recovery files (see `settings::recovery_files_of`).
+    pub recovery_tag: String,
+    /// Draw Sprixel's own title bar (window buttons in the top bar, drag to
+    /// move, resizable edges) instead of the system one.
+    pub custom_title_bar: bool,
+    /// The window's state, updated every frame.
+    pub maximized: bool,
+    pub fullscreen: bool,
+    /// Requests for the window, carried out after the frame.
+    pub window_requests: Vec<WindowRequest>,
     pub quit: bool,
 }
 
@@ -368,7 +383,6 @@ impl App {
             settings_dirty: false,
             autosave: false,
             autosave_age: 0.0,
-            recovery_unresolved: false,
             themes: vec![("Dark".into(), Theme::DARK), ("Light".into(), Theme::LIGHT)],
             theme: "Dark".into(),
             autosave_secs: 30.0,
@@ -380,6 +394,11 @@ impl App {
             tabs: vec![None],
             active_tab: 0,
             closed: Vec::new(),
+            recovery_tag: "0-0".into(),
+            custom_title_bar: true,
+            maximized: false,
+            fullscreen: false,
+            window_requests: Vec::new(),
             quit: false,
         }
     }
@@ -812,6 +831,12 @@ impl App {
                 | ToggleContiguous
                 | SetTheme(_)
                 | ToggleRestoreSession
+                | ToggleFullscreen
+                | ToggleMaximize
+                | Minimize
+                | ToggleTitleBar
+                | TogglePanelFloat(_)
+                | NewWindow
                 | Preferences
                 | ResetLayout
                 | SaveLayout
@@ -838,6 +863,25 @@ impl App {
             SwitchTab(i) => self.switch_tab(i),
             NextTab => self.switch_tab((self.active_tab + 1) % self.tabs.len()),
             PrevTab => self.switch_tab((self.active_tab + self.tabs.len() - 1) % self.tabs.len()),
+            ToggleFullscreen => self.window_requests.push(WindowRequest::ToggleFullscreen),
+            ToggleMaximize => self.window_requests.push(WindowRequest::ToggleMaximize),
+            Minimize => self.window_requests.push(WindowRequest::Minimize),
+            NewWindow => self.window_requests.push(WindowRequest::OpenWindow),
+            TogglePanelFloat(k) => {
+                let l = &mut self.panels.layout;
+                if matches!(l.dock_of(k), Dock::Floating(_)) {
+                    l.dock_panel(k, Dock::Right, usize::MAX);
+                } else {
+                    let (w, h) = k.float_size();
+                    l.dock[k as usize] = Dock::Floating(Rect::new(420, 180, w, h));
+                }
+                self.settings_dirty = true;
+            }
+            ToggleTitleBar => {
+                self.custom_title_bar = !self.custom_title_bar;
+                self.window_requests.push(WindowRequest::SetDecorations(!self.custom_title_bar));
+                self.settings_dirty = true;
+            }
             DuplicateSprite => {
                 let (copy, name) = (self.doc.clone(), format!("{} copy", self.name));
                 self.open_tab_slot(true);
@@ -1190,11 +1234,10 @@ impl App {
             }
             ModalKind::Recover => {
                 // 0 = Recover, 1 = Discard
-                self.recovery_unresolved = false;
                 if choice == 0 {
                     self.restore_recovery();
                 } else {
-                    self.clear_recovery();
+                    self.discard_recovery();
                 }
                 Ok(())
             }
@@ -1325,6 +1368,7 @@ impl App {
                 Key::PageDown if c => Some(Cmd::NextTab),
                 Key::P if c && s => Some(Cmd::CommandSearch),
                 Key::F1 => Some(Cmd::Shortcuts),
+                Key::F11 => Some(Cmd::ToggleFullscreen),
                 Key::F2 => Some(Cmd::LayerRename),
                 Key::F3 => Some(Cmd::ToggleOnion),
                 Key::Equal | Key::NumPadPlus => Some(Cmd::ZoomIn),
@@ -1448,6 +1492,20 @@ mod tests {
         assert!(app.dirty, "a reopened tab still has its unsaved changes");
         app.run(Cmd::Undo);
         assert_eq!(app.cel().get(3, 0), CLEAR);
+    }
+
+    #[test]
+    fn window_commands_become_requests() {
+        let mut app = App::new();
+        app.run(Cmd::ToggleFullscreen);
+        app.run(Cmd::ToggleMaximize);
+        assert!(app.custom_title_bar);
+        app.run(Cmd::ToggleTitleBar);
+        assert!(!app.custom_title_bar);
+        assert_eq!(
+            app.window_requests,
+            [WindowRequest::ToggleFullscreen, WindowRequest::ToggleMaximize, WindowRequest::SetDecorations(true)]
+        );
     }
 
     #[test]

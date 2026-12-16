@@ -1,24 +1,44 @@
-//! The platform layer: window, input events, timing and file dialogs.
-//! This is the only module that uses the windowing library (`minifb`)
-//! and the dialog library (`rfd`).
+//! The platform layer: the window, input events, timing and file dialogs.
+//! This is the only module that uses the windowing libraries (`winit` and
+//! `softbuffer`) and the dialog library (`rfd`).
+//!
+//! `winit` owns the event loop, so the editor implements [`Program`] and
+//! [`run`] calls it once per window per frame (about 60 times a second) with
+//! the input gathered since that window's previous frame.
 
+pub use crate::cursor::CursorStyle;
+
+use std::collections::HashSet;
+use std::num::NonZeroU32;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+use winit::application::ApplicationHandler;
+use winit::dpi::PhysicalSize;
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
+use winit::window::{CursorIcon, Fullscreen, Icon, ResizeDirection, Window, WindowId};
+
+/// One frame's input.
 #[derive(Default)]
 pub struct Input {
-    /// Pointer position in logical UI units.
+    /// Pointer position in logical UI units (set by the program, which knows
+    /// the UI scale).
     pub mx: i32,
     pub my: i32,
-    /// Pointer position in physical pixels, corrected for the cursor hotspot.
+    /// Pointer position in physical pixels.
     pub pmx: i32,
     pub pmy: i32,
-    /// Pointer position as reported by the window.
-    pub raw_mx: i32,
-    pub raw_my: i32,
     /// Left, right, middle.
     pub down: [bool; 3],
+    /// Buttons pressed since the last frame (even if already released).
     pub pressed: [bool; 3],
     pub double: bool,
     pub wheel: f32,
+    /// Keys pressed since the last frame, including key repeats.
     pub keys: Vec<Key>,
+    /// Text typed since the last frame.
     pub chars: Vec<char>,
     pub ctrl: bool,
     pub shift: bool,
@@ -34,151 +54,593 @@ impl Input {
     }
 }
 
-pub use minifb::{CursorStyle, Key};
+/// Keys the editor uses, by position on the keyboard (so shortcuts stay in
+/// the same place on any layout).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Key {
+    A,
+    B,
+    C,
+    D,
+    E,
+    F,
+    G,
+    H,
+    I,
+    J,
+    K,
+    L,
+    M,
+    N,
+    O,
+    P,
+    Q,
+    R,
+    S,
+    T,
+    U,
+    V,
+    W,
+    X,
+    Y,
+    Z,
+    Key0,
+    Key1,
+    Key2,
+    Key3,
+    Key4,
+    Key5,
+    Key6,
+    Key7,
+    Key8,
+    Key9,
+    NumPad0,
+    NumPad1,
+    NumPadPlus,
+    NumPadMinus,
+    NumPadEnter,
+    F1,
+    F2,
+    F3,
+    F11,
+    Escape,
+    Enter,
+    Tab,
+    Backspace,
+    Delete,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    Left,
+    Right,
+    Up,
+    Down,
+    Comma,
+    Period,
+    Equal,
+    Minus,
+    LeftBracket,
+    RightBracket,
+    Space,
+    LeftCtrl,
+    RightCtrl,
+    LeftShift,
+    RightShift,
+    LeftAlt,
+    RightAlt,
+}
 
-use crate::cursor::Hotspots;
-use minifb::{InputCallback, KeyRepeat, MouseButton, MouseMode, ScaleMode, Window, WindowOptions};
-use std::cell::RefCell;
-use std::path::PathBuf;
-use std::rc::Rc;
-use std::time::Instant;
+fn map_key(code: KeyCode) -> Option<Key> {
+    use KeyCode as C;
+    Some(match code {
+        C::KeyA => Key::A,
+        C::KeyB => Key::B,
+        C::KeyC => Key::C,
+        C::KeyD => Key::D,
+        C::KeyE => Key::E,
+        C::KeyF => Key::F,
+        C::KeyG => Key::G,
+        C::KeyH => Key::H,
+        C::KeyI => Key::I,
+        C::KeyJ => Key::J,
+        C::KeyK => Key::K,
+        C::KeyL => Key::L,
+        C::KeyM => Key::M,
+        C::KeyN => Key::N,
+        C::KeyO => Key::O,
+        C::KeyP => Key::P,
+        C::KeyQ => Key::Q,
+        C::KeyR => Key::R,
+        C::KeyS => Key::S,
+        C::KeyT => Key::T,
+        C::KeyU => Key::U,
+        C::KeyV => Key::V,
+        C::KeyW => Key::W,
+        C::KeyX => Key::X,
+        C::KeyY => Key::Y,
+        C::KeyZ => Key::Z,
+        C::Digit0 => Key::Key0,
+        C::Digit1 => Key::Key1,
+        C::Digit2 => Key::Key2,
+        C::Digit3 => Key::Key3,
+        C::Digit4 => Key::Key4,
+        C::Digit5 => Key::Key5,
+        C::Digit6 => Key::Key6,
+        C::Digit7 => Key::Key7,
+        C::Digit8 => Key::Key8,
+        C::Digit9 => Key::Key9,
+        C::Numpad0 => Key::NumPad0,
+        C::Numpad1 => Key::NumPad1,
+        C::NumpadAdd => Key::NumPadPlus,
+        C::NumpadSubtract => Key::NumPadMinus,
+        C::NumpadEnter => Key::NumPadEnter,
+        C::F1 => Key::F1,
+        C::F2 => Key::F2,
+        C::F3 => Key::F3,
+        C::F11 => Key::F11,
+        C::Escape => Key::Escape,
+        C::Enter => Key::Enter,
+        C::Tab => Key::Tab,
+        C::Backspace => Key::Backspace,
+        C::Delete => Key::Delete,
+        C::Home => Key::Home,
+        C::End => Key::End,
+        C::PageUp => Key::PageUp,
+        C::PageDown => Key::PageDown,
+        C::ArrowLeft => Key::Left,
+        C::ArrowRight => Key::Right,
+        C::ArrowUp => Key::Up,
+        C::ArrowDown => Key::Down,
+        C::Comma => Key::Comma,
+        C::Period => Key::Period,
+        C::Equal => Key::Equal,
+        C::Minus => Key::Minus,
+        C::BracketLeft => Key::LeftBracket,
+        C::BracketRight => Key::RightBracket,
+        C::Space => Key::Space,
+        C::ControlLeft => Key::LeftCtrl,
+        C::ControlRight => Key::RightCtrl,
+        C::ShiftLeft => Key::LeftShift,
+        C::ShiftRight => Key::RightShift,
+        C::AltLeft => Key::LeftAlt,
+        C::AltRight => Key::RightAlt,
+        _ => return None,
+    })
+}
 
-/// Collects typed characters for text fields.
-struct CharSink(Rc<RefCell<Vec<char>>>);
-
-impl InputCallback for CharSink {
-    fn add_char(&mut self, uni_char: u32) {
-        if let Some(ch) = char::from_u32(uni_char) {
-            self.0.borrow_mut().push(ch);
-        }
+fn cursor_icon(style: CursorStyle) -> CursorIcon {
+    match style {
+        CursorStyle::Arrow => CursorIcon::Default,
+        CursorStyle::Ibeam => CursorIcon::Text,
+        CursorStyle::Crosshair => CursorIcon::Crosshair,
+        CursorStyle::ClosedHand => CursorIcon::Grabbing,
+        CursorStyle::OpenHand => CursorIcon::Grab,
+        CursorStyle::ResizeLeftRight => CursorIcon::EwResize,
+        CursorStyle::ResizeUpDown => CursorIcon::NsResize,
+        CursorStyle::ResizeAll => CursorIcon::Move,
+        CursorStyle::ResizeNwSe => CursorIcon::NwseResize,
+        CursorStyle::ResizeNeSw => CursorIcon::NeswResize,
     }
 }
 
-/// The application window and its input state between frames.
-pub struct Platform {
-    window: Window,
-    chars: Rc<RefCell<Vec<char>>>,
-    start: Instant,
-    last: Instant,
-    prev_down: [bool; 3],
-    last_click: Option<(f64, i32, i32)>,
-    title: String,
-    cursor: CursorStyle,
-    /// Cursor hotspot offsets (see cursor.rs).
-    pub hot: Hotspots,
+/// A window edge or corner, for resizing a window without system decorations.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Edge {
+    North,
+    South,
+    East,
+    West,
+    NorthEast,
+    NorthWest,
+    SouthEast,
+    SouthWest,
 }
 
-impl Platform {
-    pub fn new(w: usize, h: usize) -> Self {
-        let mut window = Window::new(
-            "Sprixel",
-            w,
-            h,
-            WindowOptions { resize: true, scale_mode: ScaleMode::UpperLeft, ..WindowOptions::default() },
-        )
-        .expect("Could not create the Sprixel window");
-        window.set_target_fps(60);
-        window.set_key_repeat_delay(0.35);
-        window.set_key_repeat_rate(0.04);
-        let chars = Rc::new(RefCell::new(Vec::new()));
-        window.set_input_callback(Box::new(CharSink(chars.clone())));
-        let now = Instant::now();
-        Self {
-            window,
-            chars,
-            start: now,
-            last: now,
-            prev_down: [false; 3],
-            last_click: None,
-            title: String::new(),
-            cursor: CursorStyle::Arrow,
-            hot: Hotspots::detect(),
-        }
-    }
+/// Something the editor asks its window to do.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum WindowRequest {
+    Minimize,
+    ToggleMaximize,
+    ToggleFullscreen,
+    /// Start moving the window with the pressed mouse button.
+    DragMove,
+    /// Start resizing the window from an edge with the pressed mouse button.
+    DragResize(Edge),
+    /// Show or hide the system title bar and borders.
+    SetDecorations(bool),
+    /// Open another editor window.
+    OpenWindow,
+}
 
-    pub fn is_open(&self) -> bool {
-        self.window.is_open()
-    }
+/// What [`Program::frame`] can do with its window.
+pub struct Frame<'a> {
+    window: &'a Window,
+    surface: &'a mut softbuffer::Surface<Rc<Window>, Rc<Window>>,
+    title: &'a mut String,
+    cursor: &'a mut CursorStyle,
+    requests: &'a mut Vec<WindowRequest>,
+    exit: &'a mut bool,
+}
 
+impl Frame<'_> {
     /// Window size in physical pixels (at least 1×1).
     pub fn size(&self) -> (usize, usize) {
-        let (w, h) = self.window.get_size();
-        (w.max(1), h.max(1))
+        let s = self.window.inner_size();
+        (s.width.max(1) as usize, s.height.max(1) as usize)
     }
 
-    /// Reads this frame's input. `scale` is the UI scale used to convert
-    /// physical pixels to UI units. Returns the input, seconds since start
-    /// and milliseconds since the previous call.
-    pub fn poll(&mut self, scale: f32) -> (Input, f64, f64) {
-        let now = Instant::now();
-        let dt_ms = now.duration_since(self.last).as_secs_f64() * 1000.0;
-        self.last = now;
-        let t = now.duration_since(self.start).as_secs_f64();
-        let window = &self.window;
-
-        let (raw_mx, raw_my) =
-            window.get_mouse_pos(MouseMode::Pass).map(|(x, y)| (x as i32, y as i32)).unwrap_or((-1, -1));
-        // Point where the visible cursor actually points (see cursor.rs).
-        let (hx, hy) = self.hot.get(self.cursor);
-        let (pmx, pmy) = (raw_mx + hx, raw_my + hy);
-        let (mx, my) = ((pmx as f32 / scale).floor() as i32, (pmy as f32 / scale).floor() as i32);
-        let down = [
-            window.get_mouse_down(MouseButton::Left),
-            window.get_mouse_down(MouseButton::Right),
-            window.get_mouse_down(MouseButton::Middle),
-        ];
-        let pressed = [0, 1, 2].map(|i| down[i] && !self.prev_down[i]);
-        self.prev_down = down;
-        let mut double = false;
-        if pressed[0] {
-            match self.last_click {
-                Some((lt, lx, ly)) if t - lt < 0.4 && (lx - mx).abs() < 5 && (ly - my).abs() < 5 => {
-                    double = true;
-                    self.last_click = None;
-                }
-                _ => self.last_click = Some((t, mx, my)),
-            }
+    /// Shows `buf` (0xRRGGBB pixels, `size()` of them) in the window.
+    pub fn present(&mut self, buf: &[u32]) {
+        let (w, h) = self.size();
+        if buf.len() != w * h {
+            return;
         }
-        let key = |k| window.is_key_down(k);
-        let input = Input {
-            mx,
-            my,
-            pmx,
-            pmy,
-            raw_mx,
-            raw_my,
-            down,
-            pressed,
-            double,
-            wheel: window.get_scroll_wheel().map(|(_, y)| y).unwrap_or(0.0),
-            keys: window.get_keys_pressed(KeyRepeat::Yes),
-            chars: std::mem::take(&mut *self.chars.borrow_mut()),
-            ctrl: key(Key::LeftCtrl) || key(Key::RightCtrl),
-            shift: key(Key::LeftShift) || key(Key::RightShift),
-            alt: key(Key::LeftAlt) || key(Key::RightAlt),
-            space: key(Key::Space),
-            used: false,
-        };
-        (input, t, dt_ms)
-    }
-
-    pub fn present(&mut self, buf: &[u32], w: usize, h: usize) {
-        self.window.update_with_buffer(buf, w, h).expect("Window update failed");
+        let (Some(nw), Some(nh)) = (NonZeroU32::new(w as u32), NonZeroU32::new(h as u32)) else { return };
+        if self.surface.resize(nw, nh).is_err() {
+            return;
+        }
+        let Ok(mut buffer) = self.surface.buffer_mut() else { return };
+        buffer.copy_from_slice(buf);
+        self.window.pre_present_notify();
+        let _ = buffer.present();
     }
 
     pub fn set_title(&mut self, title: &str) {
-        if title != self.title {
+        if *self.title != title {
             self.window.set_title(title);
-            self.title = title.to_string();
+            *self.title = title.to_string();
         }
     }
 
     pub fn set_cursor(&mut self, cursor: CursorStyle) {
-        if cursor != self.cursor {
-            self.window.set_cursor_style(cursor);
-            self.cursor = cursor;
+        if *self.cursor != cursor {
+            self.window.set_cursor(cursor_icon(cursor));
+            *self.cursor = cursor;
         }
     }
+
+    pub fn is_maximized(&self) -> bool {
+        self.window.is_maximized()
+    }
+
+    pub fn is_fullscreen(&self) -> bool {
+        self.window.fullscreen().is_some()
+    }
+
+    /// Asks the platform to do something with this window after the frame.
+    pub fn request(&mut self, r: WindowRequest) {
+        self.requests.push(r);
+    }
+
+    /// Closes this window after the frame.
+    pub fn exit(&mut self) {
+        *self.exit = true;
+    }
+}
+
+/// The program behind the windows. Each window has its own state, which the
+/// program keeps in a slot number of its choosing.
+pub trait Program {
+    /// Creates the state for a new window and returns its slot. `first` is
+    /// true for the window opened at startup.
+    fn open_window(&mut self, first: bool) -> usize;
+    /// One frame for the window in `slot`.
+    fn frame(&mut self, slot: usize, f: &mut Frame, input: Input, time: f64, dt_ms: f64);
+    /// The user asked to close the window; return true to close it now.
+    fn close_requested(&mut self, slot: usize) -> bool;
+    /// The window in `slot` has closed; `size` is its last size.
+    fn window_closed(&mut self, slot: usize, size: (usize, usize));
+}
+
+pub struct WindowOptions {
+    pub size: (usize, usize),
+    /// System title bar and borders.
+    pub decorations: bool,
+    /// Window icon as RGBA pixels with its width and height.
+    pub icon: Option<(Vec<u8>, u32, u32)>,
+}
+
+const FRAME: Duration = Duration::from_micros(16_667);
+const DOUBLE_CLICK: f64 = 0.4;
+
+/// Mouse and keyboard state gathered for one window between its frames.
+#[derive(Default)]
+struct Gathered {
+    mouse: (i32, i32),
+    down: [bool; 3],
+    pressed: [bool; 3],
+    double: bool,
+    wheel: f32,
+    keys: Vec<Key>,
+    chars: Vec<char>,
+    held: HashSet<Key>,
+    mods: ModifiersState,
+    last_click: Option<(f64, i32, i32)>,
+}
+
+impl Gathered {
+    fn event(&mut self, event: WindowEvent, start: Instant) {
+        match event {
+            WindowEvent::CursorMoved { position, .. } => self.mouse = (position.x as i32, position.y as i32),
+            WindowEvent::CursorLeft { .. } => self.mouse = (-1, -1),
+            WindowEvent::MouseInput { state, button, .. } => {
+                let i = match button {
+                    MouseButton::Left => 0,
+                    MouseButton::Right => 1,
+                    MouseButton::Middle => 2,
+                    _ => return,
+                };
+                let pressed = state == ElementState::Pressed;
+                self.down[i] = pressed;
+                if pressed {
+                    self.pressed[i] = true;
+                    if i == 0 {
+                        let t = start.elapsed().as_secs_f64();
+                        let (mx, my) = self.mouse;
+                        match self.last_click {
+                            Some((lt, lx, ly))
+                                if t - lt < DOUBLE_CLICK && (lx - mx).abs() < 5 && (ly - my).abs() < 5 =>
+                            {
+                                self.double = true;
+                                self.last_click = None;
+                            }
+                            _ => self.last_click = Some((t, mx, my)),
+                        }
+                    }
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                self.wheel += match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y,
+                    MouseScrollDelta::PixelDelta(p) => (p.y / 40.0) as f32,
+                };
+            }
+            WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
+            WindowEvent::KeyboardInput { event, .. } => {
+                let key = match event.physical_key {
+                    PhysicalKey::Code(code) => map_key(code),
+                    _ => None,
+                };
+                if event.state == ElementState::Pressed {
+                    if let Some(k) = key {
+                        self.keys.push(k);
+                        self.held.insert(k);
+                    }
+                    // Typed text, but not shortcut letters.
+                    if !self.mods.control_key() && !self.mods.alt_key() {
+                        if let Some(text) = &event.text {
+                            self.chars.extend(text.chars().filter(|c| !c.is_control()));
+                        }
+                    }
+                } else if let Some(k) = key {
+                    self.held.remove(&k);
+                }
+            }
+            WindowEvent::Focused(false) => {
+                // Releases that happen elsewhere never reach us.
+                self.held.clear();
+                self.down = [false; 3];
+                self.mods = ModifiersState::empty();
+            }
+            _ => {}
+        }
+    }
+
+    /// Takes this frame's input, clearing the one-off events.
+    fn take_frame(&mut self) -> Input {
+        Input {
+            mx: self.mouse.0,
+            my: self.mouse.1,
+            pmx: self.mouse.0,
+            pmy: self.mouse.1,
+            down: self.down,
+            pressed: std::mem::take(&mut self.pressed),
+            double: std::mem::take(&mut self.double),
+            wheel: std::mem::take(&mut self.wheel),
+            keys: std::mem::take(&mut self.keys),
+            chars: std::mem::take(&mut self.chars),
+            ctrl: self.mods.control_key(),
+            shift: self.mods.shift_key(),
+            alt: self.mods.alt_key(),
+            space: self.held.contains(&Key::Space),
+            used: false,
+        }
+    }
+}
+
+/// One open window and what it needs to draw.
+struct Win {
+    slot: usize,
+    window: Rc<Window>,
+    surface: softbuffer::Surface<Rc<Window>, Rc<Window>>,
+    // The surface needs the context alive.
+    _context: softbuffer::Context<Rc<Window>>,
+    title: String,
+    cursor: CursorStyle,
+    input: Gathered,
+    exit: bool,
+}
+
+struct Runner<P: Program> {
+    program: P,
+    opts: WindowOptions,
+    wins: Vec<Win>,
+    started: bool,
+    start: Instant,
+    last: Instant,
+    error: Option<String>,
+}
+
+impl<P: Program> Runner<P> {
+    fn open(&mut self, el: &ActiveEventLoop, first: bool) {
+        let slot = self.program.open_window(first);
+        match self.create_window(el, slot) {
+            Ok(win) => self.wins.push(win),
+            Err(e) => {
+                self.error.get_or_insert(format!("could not create a window: {e}"));
+                el.exit();
+            }
+        }
+    }
+
+    fn create_window(&self, el: &ActiveEventLoop, slot: usize) -> Result<Win, String> {
+        let (w, h) = self.opts.size;
+        let mut attrs = Window::default_attributes()
+            .with_title("Sprixel")
+            .with_inner_size(PhysicalSize::new(w as u32, h as u32))
+            .with_min_inner_size(PhysicalSize::new(480u32, 360u32))
+            .with_decorations(self.opts.decorations);
+        if let Some((rgba, iw, ih)) = &self.opts.icon {
+            attrs = attrs.with_window_icon(Icon::from_rgba(rgba.clone(), *iw, *ih).ok());
+        }
+        let window = Rc::new(el.create_window(attrs).map_err(|e| e.to_string())?);
+        let context = softbuffer::Context::new(window.clone()).map_err(|e| e.to_string())?;
+        let surface = softbuffer::Surface::new(&context, window.clone()).map_err(|e| e.to_string())?;
+        Ok(Win {
+            slot,
+            window,
+            surface,
+            _context: context,
+            title: String::new(),
+            cursor: CursorStyle::Arrow,
+            input: Gathered { mouse: (-1, -1), ..Default::default() },
+            exit: false,
+        })
+    }
+
+    fn close(&mut self, el: &ActiveEventLoop, idx: usize) {
+        let w = self.wins.remove(idx);
+        let size = w.window.inner_size();
+        self.program.window_closed(w.slot, (size.width as usize, size.height as usize));
+        if self.wins.is_empty() {
+            el.exit();
+        }
+    }
+
+    fn frame(&mut self, el: &ActiveEventLoop, idx: usize) {
+        let now = Instant::now();
+        let dt_ms = now.duration_since(self.last).as_secs_f64() * 1000.0;
+        self.last = now;
+        let t = now.duration_since(self.start).as_secs_f64();
+
+        let open_new;
+        {
+            let win = &mut self.wins[idx];
+            let input = win.input.take_frame();
+            let mut requests = Vec::new();
+            let mut frame = Frame {
+                window: &win.window,
+                surface: &mut win.surface,
+                title: &mut win.title,
+                cursor: &mut win.cursor,
+                requests: &mut requests,
+                exit: &mut win.exit,
+            };
+            self.program.frame(win.slot, &mut frame, input, t, dt_ms);
+
+            let mut wants_new = false;
+            for r in requests {
+                let window = &win.window;
+                match r {
+                    WindowRequest::OpenWindow => wants_new = true,
+                    WindowRequest::Minimize => window.set_minimized(true),
+                    WindowRequest::ToggleMaximize => window.set_maximized(!window.is_maximized()),
+                    WindowRequest::ToggleFullscreen => {
+                        let full = window.fullscreen().is_some();
+                        window.set_fullscreen((!full).then_some(Fullscreen::Borderless(None)));
+                    }
+                    WindowRequest::DragMove => {
+                        // A button released before the request arrives makes this fail harmlessly.
+                        let _ = window.drag_window();
+                        // The window manager now owns the drag and won't report the release.
+                        win.input.down = [false; 3];
+                    }
+                    WindowRequest::DragResize(edge) => {
+                        let dir = match edge {
+                            Edge::North => ResizeDirection::North,
+                            Edge::South => ResizeDirection::South,
+                            Edge::East => ResizeDirection::East,
+                            Edge::West => ResizeDirection::West,
+                            Edge::NorthEast => ResizeDirection::NorthEast,
+                            Edge::NorthWest => ResizeDirection::NorthWest,
+                            Edge::SouthEast => ResizeDirection::SouthEast,
+                            Edge::SouthWest => ResizeDirection::SouthWest,
+                        };
+                        let _ = window.drag_resize_window(dir);
+                        win.input.down = [false; 3];
+                    }
+                    WindowRequest::SetDecorations(on) => window.set_decorations(on),
+                }
+            }
+            open_new = wants_new;
+        }
+        if open_new {
+            self.open(el, false);
+        }
+        if self.wins[idx].exit {
+            self.close(el, idx);
+        }
+    }
+}
+
+impl<P: Program> ApplicationHandler for Runner<P> {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        if !self.started {
+            self.started = true;
+            self.open(el, true);
+        }
+    }
+
+    fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        let Some(idx) = self.wins.iter().position(|w| w.window.id() == id) else { return };
+        match event {
+            WindowEvent::CloseRequested => {
+                let slot = self.wins[idx].slot;
+                if self.program.close_requested(slot) {
+                    self.close(el, idx);
+                }
+            }
+            WindowEvent::RedrawRequested => self.frame(el, idx),
+            other => {
+                let start = self.start;
+                self.wins[idx].input.event(other, start);
+            }
+        }
+    }
+
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        if self.wins.is_empty() {
+            el.exit();
+            return;
+        }
+        let next = self.last + FRAME;
+        if Instant::now() >= next {
+            for w in &self.wins {
+                w.window.request_redraw();
+            }
+            el.set_control_flow(ControlFlow::Wait);
+        } else {
+            el.set_control_flow(ControlFlow::WaitUntil(next));
+        }
+    }
+
+    fn exiting(&mut self, _el: &ActiveEventLoop) {
+        // Windows still open when the loop stops get their closing call too.
+        for w in std::mem::take(&mut self.wins) {
+            let size = w.window.inner_size();
+            self.program.window_closed(w.slot, (size.width as usize, size.height as usize));
+        }
+    }
+}
+
+/// Opens the first window and runs `program` until every window is closed.
+pub fn run(opts: WindowOptions, program: impl Program) -> Result<(), String> {
+    let event_loop = EventLoop::new().map_err(|e| e.to_string())?;
+    let now = Instant::now();
+    let mut runner = Runner { program, opts, wins: Vec::new(), started: false, start: now, last: now, error: None };
+    event_loop.run_app(&mut runner).map_err(|e| e.to_string())?;
+    runner.error.map_or(Ok(()), Err)
 }
 
 /// Native "open file" dialog; `filters` are (name, extensions) pairs.

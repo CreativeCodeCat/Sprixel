@@ -50,61 +50,123 @@ fn main() {
         return;
     }
     let settings = settings::Settings::load();
-    let (init_w, init_h) = settings.window;
-    let mut platform = platform::Platform::new(init_w, init_h);
-
-    let mut app = app::App::new();
-    app.themes = settings::load_themes();
-    app.apply_settings(&settings);
-    app.autosave = true;
-    if let Some(path) = args.first() {
-        app.open_path(std::path::Path::new(path));
-    } else if settings.restore_session {
-        // Reopen the tabs from last time, then return to the one that was active.
-        for f in settings.open_files.iter().filter(|p| p.exists()) {
-            app.open_path(f);
+    // The first window opens the file named on the command line, or else the
+    // tabs from last time.
+    let startup: Vec<std::path::PathBuf> = match args.first() {
+        Some(path) => vec![path.into()],
+        None if settings.restore_session => {
+            settings.open_files.iter().chain(settings.last_file.iter()).filter(|p| p.exists()).cloned().collect()
         }
-        if let Some(last) = settings.last_file.as_ref().filter(|p| p.exists()) {
-            app.open_path(last);
-        }
+        None => Vec::new(),
+    };
+    let opts = platform::WindowOptions {
+        size: settings.window,
+        decorations: !settings.custom_title_bar,
+        icon: Some(ui::logo_icon()),
+    };
+    let editors = Editors { settings, startup, slots: Vec::new() };
+    if let Err(e) = platform::run(opts, editors) {
+        eprintln!("sprixel: {e}");
+        std::process::exit(1);
     }
-    app.check_recovery();
-    let mut ctx = ui::Ctx::new(renderer::Canvas::new(init_w, init_h, renderer::Fonts::load()));
-    ctx.hot = platform.hot;
+}
 
-    while platform.is_open() && !app.quit {
-        let (w, h) = platform.size();
+/// One editor per window. Each window is an independent `App` (its own
+/// tabs, undo history and layout); a window's slot is its index here.
+struct Editors {
+    settings: settings::Settings,
+    /// Files the first window opens.
+    startup: Vec<std::path::PathBuf>,
+    /// `None` once a window has closed.
+    slots: Vec<Option<Editor>>,
+}
+
+struct Editor {
+    app: app::App,
+    ctx: ui::Ctx,
+}
+
+impl platform::Program for Editors {
+    fn open_window(&mut self, first: bool) -> usize {
+        let slot = self.slots.len();
+        let mut app = app::App::new();
+        app.themes = settings::load_themes();
+        app.apply_settings(&self.settings);
+        app.autosave = true;
+        // Recovery files are named after the window, so windows don't share them.
+        app.recovery_tag = format!("{}-{slot}", std::process::id());
+        if first {
+            for f in &self.startup {
+                app.open_path(f);
+            }
+            app.check_recovery();
+        }
+        let (w, h) = self.settings.window;
+        let ctx = ui::Ctx::new(renderer::Canvas::new(w, h, renderer::Fonts::load()));
+        self.slots.push(Some(Editor { app, ctx }));
+        slot
+    }
+
+    fn frame(&mut self, slot: usize, f: &mut platform::Frame, mut input: platform::Input, time: f64, dt_ms: f64) {
+        let Some(editor) = self.slots[slot].as_mut() else { return };
+        let (app, ctx) = (&mut editor.app, &mut editor.ctx);
+        let (w, h) = f.size();
         ctx.cv.resize(w, h);
-        let (input, t, dt_ms) = platform.poll(ctx.cv.scale);
+        let scale = ctx.cv.scale;
+        input.mx = (input.pmx as f32 / scale).floor() as i32;
+        input.my = (input.pmy as f32 / scale).floor() as i32;
         ctx.inp = input;
-        ctx.time = t;
+        ctx.time = time;
 
         app.handle_keys(&ctx.inp);
         app.tick(dt_ms);
-        ui::draw(&mut app, &mut ctx);
+        ui::draw(app, ctx);
         for cmd in std::mem::take(&mut ctx.cmds) {
             app.run(cmd);
         }
 
-        platform.present(&ctx.cv.buf, w, h);
-        platform.set_title(&app.title());
-        platform.set_cursor(ctx.cursor);
+        f.present(&ctx.cv.buf);
+        f.set_title(&app.title());
+        f.set_cursor(ctx.cursor);
+        for r in app.window_requests.drain(..) {
+            f.request(r);
+        }
+        app.maximized = f.is_maximized();
+        app.fullscreen = f.is_fullscreen();
         if app.settings_dirty {
             app.settings_dirty = false;
-            app.settings(platform.size()).save().ok();
+            app.settings(f.size()).save().ok();
+        }
+        if app.quit {
+            f.exit();
         }
     }
 
-    // Unsaved work (including after closing the window with its title-bar
-    // button, which can't be intercepted) is kept for recovery next time.
-    if app.any_dirty() {
-        if let Err(e) = app.write_recovery() {
-            eprintln!("sprixel: could not keep a recovery copy: {e}");
+    fn close_requested(&mut self, slot: usize) -> bool {
+        let Some(editor) = self.slots[slot].as_mut() else { return true };
+        if editor.app.any_dirty() {
+            // Same as File › Quit: asks about unsaved changes first.
+            editor.app.run(app::Cmd::Quit);
+            false
+        } else {
+            true
         }
-    } else {
-        app.clear_recovery();
     }
-    if let Err(e) = app.settings(platform.size()).save() {
-        eprintln!("sprixel: could not save settings: {e}");
+
+    fn window_closed(&mut self, slot: usize, size: (usize, usize)) {
+        let Some(editor) = self.slots[slot].take() else { return };
+        let app = &editor.app;
+        // Anything still unsaved (for example after a crash of the desktop
+        // session) is kept for recovery next time.
+        if app.any_dirty() {
+            if let Err(e) = app.write_recovery() {
+                eprintln!("sprixel: could not keep a recovery copy: {e}");
+            }
+        } else {
+            app.clear_recovery();
+        }
+        if let Err(e) = app.settings(size).save() {
+            eprintln!("sprixel: could not save settings: {e}");
+        }
     }
 }
