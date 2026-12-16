@@ -248,9 +248,13 @@ Sprixel is a pixel-art and animation editor written in Rust. It is inspired by A
 - [ ] Palette sorting
 - [ ] Palette reordering
 - [ ] Palette resizing
+- [ ] Copy and paste palette colours
+- [ ] Drag and drop palette colours
 - [x] Palette colour editing
+- [ ] Palette editor sliders — RGB, HSV, hex and alpha
 - [ ] Palette colour replacement
 - [x] Palette transparency
+- [ ] Palette entry alpha values
 - [ ] Palette locking
 - [ ] Palette cycling
 - [ ] Palette animation
@@ -290,6 +294,8 @@ Sprixel is a pixel-art and animation editor written in Rust. It is inspired by A
 - [x] Layer visibility control
 - [x] Layer selection
 - [x] Layer duplication across frames
+- [ ] Copy layer
+- [ ] Drag and drop layers in the layers panel
 - [ ] Layer import/export
 - [x] Layer thumbnails
 
@@ -322,6 +328,12 @@ Sprixel is a pixel-art and animation editor written in Rust. It is inspired by A
 - [ ] Onion skin opacity
 - [ ] Onion skin colour
 - [ ] Onion skin range
+- [ ] Onion skin opacity step
+- [ ] Onion skin loop through tag frames
+- [ ] Onion skin current layer only
+- [ ] Onion skin behind or in front of sprite
+- [ ] Onion skin merge frames mode
+- [ ] Onion skin reset to defaults
 - [ ] Onion skin modes
 - [ ] Red/blue onion skin
 - [ ] Frame tags
@@ -339,6 +351,11 @@ Sprixel is a pixel-art and animation editor written in Rust. It is inspired by A
 - [ ] Cel linking
 - [x] Cel thumbnails
 - [ ] Multiple animation sequences
+- [ ] Frame tag properties — name, from, to, colour, animation direction
+- [ ] Frame tag direction — forward, reverse, ping-pong per tag
+- [ ] Multiple frame tags in one file
+- [ ] Preview a single frame tag
+- [ ] Loop playback within a frame tag
 
 ## 11. Timeline
 
@@ -436,8 +453,11 @@ Sprixel is a pixel-art and animation editor written in Rust. It is inspired by A
 - [ ] Layer selection
 - [ ] Tag selection
 - [ ] Texture atlas generation
+- [ ] Pack several animations into one texture atlas
 - [ ] JSON metadata export
 - [ ] Sprite sheet preview
+- [ ] Sprite sheet export dialog — sheet type, visible layers, frame range, save path
+- [ ] Open generated sprite sheet after export
 
 ## 15. Import and export
 
