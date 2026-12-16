@@ -1880,8 +1880,10 @@ fn track_reorder(
 fn opacity_slider(app: &mut App, c: &mut Ctx, row: Rect) {
     let th = c.th;
     c.cv.text_mid(row.x, row, "Opacity", FS_SMALL, th.dim);
-    let value_w = 40;
-    let track = Rect::new(row.x + 64, row.y + row.h / 2 - 2, row.w - 64 - value_w - 8, 4);
+    // Label and value are sized from the text so they never reach the track.
+    let label_w = c.cv.measure("Opacity", FS_SMALL) + 12;
+    let value_w = c.cv.measure("100%", FS_SMALL) + 4;
+    let track = Rect::new(row.x + label_w, row.y + row.h / 2 - 2, row.w - label_w - value_w - 8, 4);
     let hit = Rect::new(track.x - 8, row.y, track.w + 16, row.h);
     let layer = app.layer;
     if c.click(hit) {

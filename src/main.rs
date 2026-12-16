@@ -26,7 +26,7 @@ fn screenshot(out: &std::path::Path, file: Option<&std::path::Path>) {
     if let Some(f) = file {
         app.open_path(f);
     }
-    let mut ctx = ui::Ctx::new(renderer::Canvas::new(1280, 820, renderer::Fonts::load()));
+    let mut ctx = ui::Ctx::new(renderer::Canvas::new(1280, 820));
     ctx.inp.mx = -1;
     ctx.inp.my = -1;
     ctx.inp.pmx = -1;
@@ -102,7 +102,7 @@ impl platform::Program for Editors {
             app.check_recovery();
         }
         let (w, h) = self.settings.window;
-        let ctx = ui::Ctx::new(renderer::Canvas::new(w, h, renderer::Fonts::load()));
+        let ctx = ui::Ctx::new(renderer::Canvas::new(w, h));
         self.slots.push(Some(Editor { app, ctx }));
         slot
     }

@@ -1,97 +1,9 @@
 //! Software renderer: a clipped 0xRRGGBB framebuffer with rectangles,
-//! rounded panels, alpha blending, anti-aliased text and icon masks.
+//! rounded panels, alpha blending, the built-in 5×7 pixel font and icon masks.
 
 use crate::core::{mix, Rect};
 use std::collections::HashMap;
 use std::rc::Rc;
-
-// ---------------------------------------------------------------- fonts
-
-struct Glyph {
-    xmin: i32,
-    ymin: i32,
-    w: usize,
-    h: usize,
-    adv: f32,
-    bitmap: Vec<u8>,
-}
-
-pub struct Fonts {
-    font: Option<fontdue::Font>,
-    cache: HashMap<(char, u16), Rc<Glyph>>,
-}
-
-impl Fonts {
-    /// Loads the desktop's sans-serif font (via fontconfig), falling back to
-    /// common paths and finally to a built-in 5×7 bitmap font.
-    pub fn load() -> Self {
-        let mut candidates: Vec<String> = Vec::new();
-        if let Ok(p) = std::env::var("SPRIXEL_FONT") {
-            candidates.push(p);
-        }
-        for pattern in ["sans-serif:weight=medium", "sans-serif"] {
-            if let Ok(out) = std::process::Command::new("fc-match").args(["-f", "%{file}", pattern]).output() {
-                if out.status.success() {
-                    candidates.push(String::from_utf8_lossy(&out.stdout).into_owned());
-                }
-            }
-        }
-        candidates.extend(
-            [
-                "/usr/share/fonts/noto/NotoSans-Medium.ttf",
-                "/usr/share/fonts/noto/NotoSans-Regular.ttf",
-                "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
-                "/usr/share/fonts/TTF/DejaVuSans.ttf",
-                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-                "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
-                "/System/Library/Fonts/Supplemental/Arial.ttf",
-                "C:\\Windows\\Fonts\\segoeui.ttf",
-            ]
-            .iter()
-            .map(|s| s.to_string()),
-        );
-        let font = candidates.iter().find_map(|path| {
-            let bytes = std::fs::read(path).ok()?;
-            fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).ok()
-        });
-        Self { font, cache: HashMap::new() }
-    }
-
-    fn glyph(&mut self, ch: char, size: u16) -> Rc<Glyph> {
-        if let Some(g) = self.cache.get(&(ch, size)) {
-            return g.clone();
-        }
-        let g = match &self.font {
-            Some(font) => {
-                let (m, bitmap) = font.rasterize(ch, size as f32);
-                Glyph { xmin: m.xmin, ymin: m.ymin, w: m.width, h: m.height, adv: m.advance_width, bitmap }
-            }
-            None => {
-                let rows = bitmap_glyph(ch);
-                let mut bitmap = vec![0u8; 5 * 7];
-                for (y, bits) in rows.iter().enumerate() {
-                    for x in 0..5 {
-                        if bits & (1 << (4 - x)) != 0 {
-                            bitmap[y * 5 + x] = 255;
-                        }
-                    }
-                }
-                Glyph { xmin: 0, ymin: 0, w: 5, h: 7, adv: 6.0, bitmap }
-            }
-        };
-        let g = Rc::new(g);
-        self.cache.insert((ch, size), g.clone());
-        g
-    }
-
-    pub fn measure(&mut self, s: &str, size: u16) -> i32 {
-        let mut w = 0.0;
-        for ch in s.chars() {
-            w += self.glyph(ch, size).adv;
-        }
-        w.round() as i32
-    }
-}
 
 // --------------------------------------------------------------- canvas
 
@@ -106,20 +18,18 @@ pub struct Canvas {
     pub buf: Vec<u32>,
     /// Physical clip rectangle.
     clip: Rect,
-    pub fonts: Fonts,
     icon_cache: HashMap<(u8, u16), Rc<Vec<u8>>>,
     /// UI scale factor (1.0 = 100%).
     pub scale: f32,
 }
 
 impl Canvas {
-    pub fn new(w: usize, h: usize, fonts: Fonts) -> Self {
+    pub fn new(w: usize, h: usize) -> Self {
         Self {
             w: w as i32,
             h: h as i32,
             buf: vec![0; w * h],
             clip: Rect::new(0, 0, w as i32, h as i32),
-            fonts,
             icon_cache: HashMap::new(),
             scale: 1.0,
         }
@@ -281,40 +191,35 @@ impl Canvas {
 
     // ---- text
 
+    /// Every text size is drawn in the same pixel font as the menu bar. The
+    /// size only picks the pixel scale: 2× for headings, 1× for everything else.
+    fn text_scale(size: u16) -> i32 {
+        if size >= 15 {
+            2
+        } else {
+            1
+        }
+    }
+
+    /// Height of a line of capitals in the pixel font, in logical units.
+    fn cap_height(scale: i32) -> i32 {
+        7 * scale
+    }
+
     /// Draws `s` with its baseline at `baseline`; returns the advance width.
     pub fn text(&mut self, x: i32, baseline: i32, s: &str, size: u16, color: u32) -> i32 {
-        let (px, pb, ps) = (self.sv(x), self.sv(baseline), self.font_px(size));
-        let w = self.text_p(px, pb, s, ps, color);
-        (w as f32 / self.scale).round() as i32
+        let scale = Self::text_scale(size);
+        self.pixel_text(x, baseline - Self::cap_height(scale), s, scale, color)
     }
 
-    fn text_p(&mut self, x: i32, baseline: i32, s: &str, size: u16, color: u32) -> i32 {
-        let mut pen = x as f32;
-        for ch in s.chars() {
-            let g = self.fonts.glyph(ch, size);
-            let gx = pen.round() as i32 + g.xmin;
-            let gy = baseline - g.h as i32 - g.ymin;
-            for yy in 0..g.h {
-                for xx in 0..g.w {
-                    let a = g.bitmap[yy * g.w + xx] as u32;
-                    if a > 0 {
-                        self.blend_px(gx + xx as i32, gy + yy as i32, color, a);
-                    }
-                }
-            }
-            pen += g.adv;
-        }
-        (pen - x as f32).round() as i32
+    /// Logical width of `s` at a text size.
+    pub fn measure(&self, s: &str, size: u16) -> i32 {
+        self.pixel_text_width(s, Self::text_scale(size))
     }
 
-    pub fn measure(&mut self, s: &str, size: u16) -> i32 {
-        let ps = self.font_px(size);
-        (self.fonts.measure(s, ps) as f32 / self.scale).round() as i32
-    }
-
-    /// Baseline that vertically centres capital letters inside `r`.
+    /// Baseline that centres a line of text of this size vertically in `r`.
     pub fn mid_baseline(r: Rect, size: u16) -> i32 {
-        r.y + r.h / 2 + (size as f32 * 0.36).round() as i32
+        r.y + (r.h + Self::cap_height(Self::text_scale(size))) / 2
     }
 
     pub fn text_mid(&mut self, x: i32, r: Rect, s: &str, size: u16, color: u32) -> i32 {
@@ -439,6 +344,34 @@ fn bitmap_glyph(ch: char) -> [u8; 7] {
         ')' => [8, 4, 2, 2, 2, 4, 8],
         '×' => [0, 17, 10, 4, 10, 17, 0],
         '…' => [0, 0, 0, 0, 0, 0, 21],
+        '!' => [4, 4, 4, 4, 4, 0, 4],
+        '$' => [4, 15, 20, 14, 5, 30, 4],
+        '&' => [12, 18, 20, 8, 21, 18, 13],
+        '\'' => [4, 4, 8, 0, 0, 0, 0],
+        '*' => [0, 4, 21, 14, 21, 4, 0],
+        ';' => [0, 12, 12, 0, 12, 4, 8],
+        '<' => [2, 4, 8, 16, 8, 4, 2],
+        '=' => [0, 0, 31, 0, 31, 0, 0],
+        '>' => [8, 4, 2, 1, 2, 4, 8],
+        '?' => [14, 17, 1, 2, 4, 0, 4],
+        '@' => [14, 17, 23, 21, 23, 16, 14],
+        '[' => [14, 8, 8, 8, 8, 8, 14],
+        '\\' => [16, 8, 8, 4, 2, 2, 1],
+        ']' => [14, 2, 2, 2, 2, 2, 14],
+        '^' => [4, 10, 17, 0, 0, 0, 0],
+        '_' => [0, 0, 0, 0, 0, 0, 31],
+        '`' => [8, 4, 0, 0, 0, 0, 0],
+        '{' => [6, 8, 8, 16, 8, 8, 6],
+        '|' => [4, 4, 4, 4, 4, 4, 4],
+        '}' => [12, 2, 2, 1, 2, 2, 12],
+        '~' => [0, 0, 8, 21, 2, 0, 0],
+        '"' | '“' | '”' => [10, 10, 0, 0, 0, 0, 0],
+        '–' | '—' | '−' => [0, 0, 0, 31, 0, 0, 0],
+        '°' => [6, 9, 9, 6, 0, 0, 0],
+        '·' => [0, 0, 0, 4, 0, 0, 0],
+        '•' => [0, 0, 12, 12, 0, 0, 0],
+        '●' => [0, 14, 31, 31, 31, 14, 0],
+        '›' => [0, 8, 4, 2, 4, 8, 0],
         ' ' => [0; 7],
         _ => [31, 17, 5, 4, 4, 0, 4],
     }
