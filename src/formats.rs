@@ -7,7 +7,8 @@
 //! frame (duration u32 then one raw RGBA cel per layer, bottom first),
 //! palette length and colours. Version 1 files (no opacity) still load.
 
-use crate::doc::{Frame, Image, Layer, Rgba, Sprite};
+use crate::core::Rgba;
+use crate::doc::{Frame, Image, Layer, Sprite};
 use std::io::{Read, Write};
 use std::path::Path;
 

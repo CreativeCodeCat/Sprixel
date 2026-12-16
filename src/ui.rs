@@ -1,13 +1,16 @@
 //! Immediate-mode UI: lays out and draws every frame, and turns mouse input
 //! into commands (queued in `Ctx::cmds`) or direct state changes.
 
-use crate::app::{
-    hex, zoom_label, App, Cmd, ModalKind, Picker, Popup, PopupKind, Reorder, Tool, DURATIONS, ZOOM_LEVELS,
-};
-use crate::doc::{Rgba, Sprite};
-use crate::gfx::{mix, rgba_to_u32, Canvas, Rect};
+use crate::animation::DURATIONS;
+use crate::app::{App, Cmd, ModalKind, Popup, PopupKind, Reorder};
+use crate::canvas::{canvas_view, zoom_label, ZOOM_LEVELS};
+use crate::core::{rgba_to_u32, Rect, Rgba};
+use crate::doc::Sprite;
 use crate::icons::Icon;
-use minifb::{CursorStyle, Key};
+use crate::palette::{hex, Picker};
+use crate::platform::{CursorStyle, Input};
+use crate::renderer::Canvas;
+use crate::tools::Tool;
 
 // ------------------------------------------------------------------ theme
 
@@ -16,58 +19,24 @@ const PANEL: u32 = 0x232833;
 const POPUP: u32 = 0x2a303b;
 const BTN: u32 = 0x2c323e;
 const BTN_HOVER: u32 = 0x38404e;
-const BORDER: u32 = 0x343b48;
-const ACCENT: u32 = 0x3b7be0;
+pub(crate) const BORDER: u32 = 0x343b48;
+pub(crate) const ACCENT: u32 = 0x3b7be0;
 const ACCENT_HOVER: u32 = 0x4c8bf0;
 const TEXT: u32 = 0xe6e9ef;
 const DIM: u32 = 0x9aa3b2;
 const FAINT: u32 = 0x5d6575;
 const DANGER: u32 = 0xff7a7a;
-const CANVAS_BG: u32 = 0x14171c;
+pub(crate) const CANVAS_BG: u32 = 0x14171c;
 const FIELD: u32 = 0x1a1e26;
-const WHITE: u32 = 0xffffff;
-const CHECK_A: u32 = 0xf4f5f7;
-const CHECK_B: u32 = 0xdfe2e7;
+pub(crate) const WHITE: u32 = 0xffffff;
+pub(crate) const CHECK_A: u32 = 0xf4f5f7;
+pub(crate) const CHECK_B: u32 = 0xdfe2e7;
 
 const FS: u16 = 14;
 const FS_SMALL: u16 = 12;
 const FS_TITLE: u16 = 15;
 const HEAD: i32 = 36;
 const MENUS: [&str; 7] = ["File", "Edit", "Sprite", "Layer", "Frame", "View", "Help"];
-
-// ------------------------------------------------------------------ input
-
-#[derive(Default)]
-pub struct Input {
-    /// Pointer position in logical UI units.
-    pub mx: i32,
-    pub my: i32,
-    /// Pointer position in physical pixels, corrected for the cursor hotspot.
-    pub pmx: i32,
-    pub pmy: i32,
-    /// Pointer position as reported by the window.
-    pub raw_mx: i32,
-    pub raw_my: i32,
-    /// Left, right, middle.
-    pub down: [bool; 3],
-    pub pressed: [bool; 3],
-    pub double: bool,
-    pub wheel: f32,
-    pub keys: Vec<Key>,
-    pub chars: Vec<char>,
-    pub ctrl: bool,
-    pub shift: bool,
-    pub alt: bool,
-    pub space: bool,
-    /// Set once a widget has claimed this frame's mouse press.
-    pub used: bool,
-}
-
-impl Input {
-    fn any_press(&self) -> bool {
-        self.pressed.iter().any(|&p| p)
-    }
-}
 
 pub struct Ctx {
     pub cv: Canvas,
@@ -100,7 +69,7 @@ impl Ctx {
         }
     }
 
-    fn hover(&self, r: Rect) -> bool {
+    pub(crate) fn hover(&self, r: Rect) -> bool {
         self.active && r.contains(self.inp.mx, self.inp.my)
     }
 
@@ -123,14 +92,14 @@ impl Ctx {
 
     /// Shows `style` if its hotspot would be inside `r`. Deciding with the
     /// candidate cursor's own hotspot keeps the choice stable at edges.
-    fn cursor_in(&mut self, r: Rect, style: CursorStyle, force: bool) {
+    pub(crate) fn cursor_in(&mut self, r: Rect, style: CursorStyle, force: bool) {
         let (hx, hy) = self.hot.get(style);
         if force || (self.active && self.cv.sr(r).contains(self.inp.raw_mx + hx, self.inp.raw_my + hy)) {
             self.cursor = style;
         }
     }
 
-    fn take_wheel(&mut self, r: Rect) -> f32 {
+    pub(crate) fn take_wheel(&mut self, r: Rect) -> f32 {
         if self.hover(r) && self.inp.wheel != 0.0 {
             std::mem::take(&mut self.inp.wheel)
         } else {
@@ -1183,222 +1152,6 @@ fn palette_panel(app: &mut App, c: &mut Ctx, r: Rect) {
     }
 }
 
-// ------------------------------------------------------------------ canvas
-
-fn canvas_view(app: &mut App, c: &mut Ctx, r: Rect) {
-    c.cv.panel(r, 6, CANVAS_BG, BORDER);
-    let view = r.inset(1);
-    // The sprite works in physical pixels so each sprite pixel covers whole
-    // screen pixels at any UI scale.
-    let view_p = c.cv.sr(view);
-    app.view = view_p;
-    if app.fit_pending && view.w > 0 && view.h > 0 {
-        app.zoom_fit();
-        app.fit_pending = false;
-    }
-
-    let old = c.cv.push_clip(view.inset(1));
-    draw_sprite(app, c, view_p);
-    c.cv.pop_clip(old);
-
-    // Input.
-    let (mx, my) = (c.inp.pmx, c.inp.pmy);
-    let p = app.screen_to_doc(mx, my);
-    let over = c.hover(view);
-    app.hover_px = (over && app.doc.bounds().contains(p.0, p.1)).then_some(p);
-    let wheel = c.take_wheel(view);
-    if wheel != 0.0 && app.drag.is_none() {
-        let z = app.next_zoom(if wheel > 0.0 { 1 } else { -1 });
-        app.zoom_at(z, mx, my);
-    }
-    match &app.drag {
-        None => {
-            if over && !c.inp.used {
-                if let Some(b) = (0..3).find(|&b| c.inp.pressed[b]) {
-                    c.inp.used = true;
-                    app.canvas_press(b, p, (mx, my), &c.inp);
-                }
-            }
-        }
-        Some(d) => {
-            if c.inp.down[d.button()] {
-                app.canvas_drag(p, (mx, my), c.inp.shift);
-            } else {
-                app.canvas_release();
-            }
-        }
-    }
-
-    use crate::app::Drag;
-    let style = match (&app.drag, app.tool) {
-        (Some(Drag::Pan { .. }), _) => CursorStyle::ClosedHand,
-        (_, Tool::Hand) => CursorStyle::OpenHand,
-        _ if c.inp.space => CursorStyle::OpenHand,
-        (_, Tool::Move) => CursorStyle::ResizeAll,
-        _ => CursorStyle::Crosshair,
-    };
-    c.cursor_in(view, style, app.drag.is_some());
-}
-
-/// Draws the sprite in physical pixels (`view` is physical too).
-fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
-    let z = app.zoom;
-    let (ox, oy) = app.origin();
-    let (w, h) = (app.doc.w as i32, app.doc.h as i32);
-    // Screen position of a sprite-pixel edge (exact for every zoom level).
-    let sx = |d: i32| ox + (d as f32 * z).floor() as i32;
-    let sy = |d: i32| oy + (d as f32 * z).floor() as i32;
-    let sprite = Rect::new(ox, oy, sx(w) - ox, sy(h) - oy);
-    let vis = sprite.intersect(&view);
-    if vis.is_empty() {
-        return;
-    }
-
-    // Drop shadow under the sprite.
-    c.cv.blend_fill_p(Rect::new(ox + 4, oy + 5, sprite.w, sprite.h), 0, 70);
-
-    let comp = app.doc.composite(app.frame);
-    let nf = app.doc.frames.len();
-    let onion = (app.onion && nf > 1)
-        .then(|| match app.frame {
-            0 if app.looping => Some(nf - 1),
-            0 => None,
-            f => Some(f - 1),
-        })
-        .flatten()
-        .map(|f| app.doc.composite(f));
-    // Checker squares stay about 16 screen pixels at every zoom.
-    let cell = ((16.0 / z).round() as i32).max(1);
-    let pixel = |x: i32, y: i32| {
-        let mut col = if !app.show_transparent {
-            WHITE
-        } else if ((x / cell) + (y / cell)) % 2 == 0 {
-            CHECK_A
-        } else {
-            CHECK_B
-        };
-        let i = (y * w + x) as usize;
-        if let Some(o) = &onion {
-            let p = o.px[i];
-            if p[3] > 0 {
-                col = mix(col, rgba_to_u32(p), p[3] as u32 * 30 / 100);
-            }
-        }
-        let p = comp.px[i];
-        if p[3] > 0 {
-            col = mix(col, rgba_to_u32(p), p[3] as u32);
-        }
-        col
-    };
-
-    if z >= 1.0 {
-        // One block of zi×zi screen pixels per visible sprite pixel.
-        let zi = z as i32;
-        let x0 = (vis.x - ox) / zi;
-        let x1 = ((vis.right() - ox + zi - 1) / zi).min(w);
-        let y0 = (vis.y - oy) / zi;
-        let y1 = ((vis.bottom() - oy + zi - 1) / zi).min(h);
-        for y in y0..y1 {
-            for x in x0..x1 {
-                c.cv.fill_p(Rect::new(ox + x * zi, oy + y * zi, zi, zi), pixel(x, y));
-            }
-        }
-
-        // Grid: faint pixel grid when zoomed in, stronger line every 8 pixels.
-        if app.show_grid {
-            let (top, height) = (oy + y0 * zi, (y1 - y0) * zi);
-            let (left, width) = (ox + x0 * zi, (x1 - x0) * zi);
-            for x in x0..=x1 {
-                let a = if x % 8 == 0 {
-                    60
-                } else if zi >= 6 {
-                    22
-                } else {
-                    0
-                };
-                if a > 0 {
-                    c.cv.blend_fill_p(Rect::new(ox + x * zi, top, 1, height), 0x202838, a);
-                }
-            }
-            for y in y0..=y1 {
-                let a = if y % 8 == 0 {
-                    60
-                } else if zi >= 6 {
-                    22
-                } else {
-                    0
-                };
-                if a > 0 {
-                    c.cv.blend_fill_p(Rect::new(left, oy + y * zi, width, 1), 0x202838, a);
-                }
-            }
-        }
-    } else {
-        // Zoomed out: each screen pixel shows the sprite pixel at its top-left
-        // (nearest neighbour keeps pixel art crisp). No grid at this size.
-        let step = (1.0 / z).round() as i32;
-        for py in vis.y..vis.bottom() {
-            let dy = ((py - oy) * step).min(h - 1);
-            for px in vis.x..vis.right() {
-                let dx = ((px - ox) * step).min(w - 1);
-                c.cv.fill_p(Rect::new(px, py, 1, 1), pixel(dx, dy));
-            }
-        }
-    }
-
-    // Mirror axes.
-    let accent_a = 200;
-    if app.mirror_x {
-        let ax = ox + (w as f32 * z / 2.0) as i32;
-        for y in (sprite.y..sprite.bottom()).step_by(6) {
-            c.cv.blend_fill_p(Rect::new(ax, y, 1, 3), ACCENT, accent_a);
-        }
-    }
-    if app.mirror_y {
-        let ay = oy + (h as f32 * z / 2.0) as i32;
-        for x in (sprite.x..sprite.right()).step_by(6) {
-            c.cv.blend_fill_p(Rect::new(x, ay, 3, 1), ACCENT, accent_a);
-        }
-    }
-
-    // Brush preview: every pixel the tool would touch (at least one screen
-    // pixel each, even when zoomed out).
-    if let (Some(p), None) = (app.hover_px, &app.drag) {
-        if matches!(app.tool, Tool::Pencil | Tool::Eraser | Tool::Line | Tool::Rectangle | Tool::Ellipse | Tool::Fill) {
-            let paint = app.tool != Tool::Eraser && app.primary[3] > 0;
-            for (px, py) in app.footprint(p) {
-                if !app.doc.bounds().contains(px, py) {
-                    continue;
-                }
-                let pr = Rect::new(sx(px), sy(py), (sx(px + 1) - sx(px)).max(1), (sy(py + 1) - sy(py)).max(1));
-                if paint {
-                    c.cv.blend_fill_p(pr, rgba_to_u32(app.primary), 170);
-                } else {
-                    c.cv.blend_fill_p(pr, 0x101318, 70);
-                }
-                if z >= 4.0 && app.brush == 1 {
-                    c.cv.stroke_p(pr, 0x101318, 1);
-                }
-            }
-        }
-    }
-
-    // Marching-ants selection.
-    if let Some(s) = app.selection {
-        let r = Rect::new(sx(s.x), sy(s.y), (sx(s.x + s.w) - sx(s.x)).max(1), (sy(s.y + s.h) - sy(s.y)).max(1));
-        let phase = (c.time * 16.0) as i32;
-        let ant = |i: i32| if ((i + phase) / 4) % 2 == 0 { 0x000000 } else { WHITE };
-        for i in 0..r.w {
-            c.cv.fill_p(Rect::new(r.x + i, r.y, 1, 1), ant(i));
-            c.cv.fill_p(Rect::new(r.right() - 1 - i, r.bottom() - 1, 1, 1), ant(i));
-        }
-        for j in 0..r.h {
-            c.cv.fill_p(Rect::new(r.right() - 1, r.y + j, 1, 1), ant(j));
-            c.cv.fill_p(Rect::new(r.x, r.bottom() - 1 - j, 1, 1), ant(j));
-        }
-    }
-}
-
 // ------------------------------------------------------------------ status
 
 fn status_bar(app: &mut App, c: &mut Ctx, r: Rect) {
@@ -1488,14 +1241,14 @@ const PICK: i32 = 200;
 /// Saturation/value square, hue and alpha bars, and new/original swatches.
 /// Dragging updates `hex_field`; typing a valid hex updates the controls.
 fn picker_widget(c: &mut Ctx, pk: &mut Picker, hex_field: &mut String, fresh: &mut bool, area: Rect) {
-    use crate::color::hsv_to_rgb;
+    use crate::palette::hsv_to_rgb;
     let sv = Rect::new(area.x, area.y, PICK, PICK);
     let hue = Rect::new(sv.right() + 14, area.y, 18, PICK);
     let alpha = Rect::new(hue.right() + 12, area.y, 18, PICK);
     let frac = |v: i32, len: i32| (v as f32 / (len - 1) as f32).clamp(0.0, 1.0);
 
     if pk.drag == 0 {
-        if let Some(col) = crate::app::parse_hex(hex_field) {
+        if let Some(col) = crate::palette::parse_hex(hex_field) {
             pk.set(col);
         }
     }
@@ -1693,7 +1446,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         }
         if preview {
             let sw = Rect::new(fr.right() + 10, fr.y, 34, 34);
-            let col = crate::app::parse_hex(&m.fields[0]).unwrap_or(primary);
+            let col = crate::palette::parse_hex(&m.fields[0]).unwrap_or(primary);
             c.cv.fill_round(sw.inset(-1), 5, BORDER);
             swatch(c, sw, col);
         }

@@ -125,22 +125,33 @@ A `.sprixel` file has three parts:
 2. A little-endian `u32` version (currently 2).
 3. A zlib stream holding the sprite size, the layers (visibility, opacity and name), the frames, and the palette. Each frame has its duration, then one raw RGBA cel per layer, bottom layer first.
 
-Version 1 files, which have no layer opacity, still open. [src/io.rs](src/io.rs) has the exact layout.
+Version 1 files, which have no layer opacity, still open. [src/formats.rs](src/formats.rs) has the exact layout.
 
 ## Architecture
 
+The code follows the module plan in [LAYOUT.md](LAYOUT.md), which also lists the modules still to come.
+
 | Module | Responsibility |
 |---|---|
-| [main.rs](src/main.rs) | Window, input gathering, main loop, settings and recovery on exit. |
-| [app.rs](src/app.rs) | Editor state: commands, tools, undo history (whole-document snapshots), selection, clipboard, playback, keyboard shortcuts, dialog logic. |
-| [doc.rs](src/doc.rs) | Sprite model (layers × frames of RGBA cels), compositing with opacity, transforms, brushes, line, rectangle, ellipse and fill. |
-| [ui.rs](src/ui.rs) | Immediate-mode layout, drawing and mouse handling for every panel, menu, popup and dialog. |
-| [gfx.rs](src/gfx.rs) | Software renderer with UI scaling: clipping, rounded panels, blending, font rendering (`fontdue`), icon blitting. |
-| [icons.rs](src/icons.rs) | Icons as small vector drawings, rasterised with anti-aliasing at any size. |
-| [color.rs](src/color.rs) | HSV conversion and palette files (`.gpl`, `.hex`, PNG). |
-| [settings.rs](src/settings.rs) | Settings file, recent files and recovery file locations. |
+| [main.rs](src/main.rs) | Startup, main loop, settings and recovery on exit. |
+| [platform.rs](src/platform.rs) | Window, input and file dialogs; the only module that uses `minifb` and `rfd`. |
 | [cursor.rs](src/cursor.rs) | Corrects the pointer position for cursor hotspots on Wayland, where `minifb` places every cursor by its top-left corner. |
-| [io.rs](src/io.rs) | `.sprixel` load/save, PNG import/export, sprite sheet and GIF export. |
+| [app.rs](src/app.rs) | Editor state, commands and their dispatch, dialogs, key bindings, opening and saving. |
+| [core.rs](src/core.rs) | Shared types: colours, rectangles, blending. |
+| [doc.rs](src/doc.rs) | The sprite: layers × frames of RGBA cels, compositing with opacity, transforms. |
+| [layers.rs](src/layers.rs) | Adding, removing, reordering and merging layers. |
+| [animation.rs](src/animation.rs) | Frame durations and order, playback. |
+| [selection.rs](src/selection.rs) | Selections, floating pixels, cut, copy and paste. |
+| [history.rs](src/history.rs) | Undo and redo (whole-document snapshots). |
+| [tools.rs](src/tools.rs) | What each tool does on the canvas; lines, rectangles, ellipses and fills. |
+| [brushes.rs](src/brushes.rs) | Brush shapes and sizes, mirroring, pixel-perfect strokes. |
+| [palette.rs](src/palette.rs) | Default palette, hex and HSV conversion, the colour picker model, palette files. |
+| [formats.rs](src/formats.rs) | `.sprixel` load/save, PNG import/export, sprite sheet and GIF export. |
+| [settings.rs](src/settings.rs) | Settings file, recent files, recovery files. |
+| [renderer.rs](src/renderer.rs) | Software renderer with UI scaling: clipping, rounded panels, text (`fontdue`), icons. |
+| [canvas.rs](src/canvas.rs) | The sprite viewport: zoom, pan, drawing the sprite and its overlays, canvas input. |
+| [icons.rs](src/icons.rs) | Icons as small vector drawings, rasterised with anti-aliasing at any size. |
+| [ui.rs](src/ui.rs) | Widgets, panels, menus, popups and dialogs. |
 
 `cargo test` runs the unit tests for the document operations, tools, history, file round-trips, palettes and settings.
 

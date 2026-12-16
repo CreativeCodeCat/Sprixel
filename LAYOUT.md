@@ -32,32 +32,34 @@ src/
 
 ## Where things live today
 
-| Target | Status | Code today |
+| Module | Status | Notes |
 |---|---|---|
-| `main.rs` | exists | `src/main.rs` |
-| `platform.rs` | planned | window and input in `main.rs`, dialogs in `app.rs` |
-| `cursor.rs` | exists | `src/cursor.rs` |
-| `app.rs` | exists | `src/app.rs` (also holds tools, history, selection, playback) |
-| `core.rs` | planned | `Rgba`/`IRect` in `doc.rs`, `Rect` in `gfx.rs`, `hex` in `app.rs` |
-| `doc.rs` | exists | `src/doc.rs` |
-| `layers.rs` | planned | layer methods on `Sprite` in `doc.rs`, commands in `app.rs` |
-| `animation.rs` | planned | frame methods in `doc.rs`, playback in `app.rs` |
-| `timeline.rs` | planned | — |
-| `selection.rs` | planned | selection, `Floating` and clipboard in `app.rs` |
-| `history.rs` | planned | snapshots in `app.rs` |
-| `tools.rs` | planned | `canvas_press`/`canvas_drag` in `app.rs`, shapes and fills in `doc.rs` |
-| `brushes.rs` | planned | `brush_offsets` in `doc.rs`, mirroring and pixel-perfect in `app.rs` |
-| `palette.rs` | planned | `src/color.rs` |
-| `effects.rs` | planned | — |
-| `tilemap.rs` | planned | — |
-| `formats.rs` | planned | `src/io.rs` |
-| `settings.rs` | exists | `src/settings.rs` |
-| `scripting.rs` | planned | — |
-| `plugins.rs` | planned | — |
-| `renderer.rs` | planned | `src/gfx.rs` |
-| `canvas.rs` | planned | `canvas_view`/`draw_sprite` in `ui.rs`, zoom and pan in `app.rs` |
-| `icons.rs` | exists | `src/icons.rs` |
-| `ui.rs` | exists | `src/ui.rs` |
+| `main.rs` | exists | startup, main loop, `--screenshot` |
+| `platform.rs` | exists | `minifb` window and input, `rfd` file dialogs; re-exports `Key` and `CursorStyle` |
+| `cursor.rs` | exists | |
+| `app.rs` | exists | `App`, `Cmd`, dialogs and popups, document open/save/export, key bindings |
+| `core.rs` | exists | `Rgba`, `CLEAR`, `IRect`, `Rect`, `over`, `mix`, `rgba_to_u32` |
+| `doc.rs` | exists | `Image`, `Sprite`, and the `Layer` and `Frame` types it contains |
+| `layers.rs` | exists | layer operations on `Sprite`; layer commands are dispatched in `app.rs` |
+| `animation.rs` | exists | frame durations, frame reordering, playback; onion skin is drawn in `canvas.rs` |
+| `timeline.rs` | planned | |
+| `selection.rs` | exists | |
+| `history.rs` | exists | |
+| `tools.rs` | exists | |
+| `brushes.rs` | exists | |
+| `palette.rs` | exists | palette import/export commands are in `app.rs` because they open dialogs |
+| `effects.rs` | planned | |
+| `tilemap.rs` | planned | |
+| `formats.rs` | exists | |
+| `settings.rs` | exists | |
+| `scripting.rs` | planned | |
+| `plugins.rs` | planned | |
+| `renderer.rs` | exists | |
+| `canvas.rs` | exists | |
+| `icons.rs` | exists | |
+| `ui.rs` | exists | |
+
+Editor behaviour that belongs to a module but needs the whole editor state is written as an `impl App` block in that module (for example `canvas_press` in `tools.rs`, `push_undo` in `history.rs`).
 
 ## Boundaries
 

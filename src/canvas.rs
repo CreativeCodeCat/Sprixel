@@ -1,0 +1,318 @@
+//! The sprite viewport: zoom, pan, screen↔sprite mapping, drawing the
+//! sprite with its overlays, and canvas mouse input.
+
+use crate::app::App;
+use crate::core::{mix, rgba_to_u32, Rect};
+use crate::platform::CursorStyle;
+use crate::tools::Tool;
+use crate::ui::{Ctx, ACCENT, BORDER, CANVAS_BG, CHECK_A, CHECK_B, WHITE};
+
+/// Zoom factors (screen pixels per sprite pixel). Levels below 1 halve, so
+/// every sprite pixel still starts on an exact screen pixel.
+pub const ZOOM_LEVELS: [f32; 18] =
+    [0.25, 0.5, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 16.0, 20.0, 24.0, 32.0, 40.0, 48.0, 64.0];
+const MIN_ZOOM: f32 = ZOOM_LEVELS[0];
+const MAX_ZOOM: f32 = ZOOM_LEVELS[ZOOM_LEVELS.len() - 1];
+/// "8x", "0.5x", "0.25x".
+pub fn zoom_label(z: f32) -> String {
+    if z >= 1.0 {
+        format!("{}x", z as i32)
+    } else {
+        format!("{z}x")
+    }
+}
+
+impl App {
+    pub fn set_zoom(&mut self, z: f32) {
+        let z = z.clamp(MIN_ZOOM, MAX_ZOOM);
+        let k = z / self.zoom;
+        self.pan = (self.pan.0 * k, self.pan.1 * k);
+        self.zoom = z;
+    }
+
+    /// Zooms so that the screen point (mx, my) keeps the same document point.
+    pub fn zoom_at(&mut self, z: f32, mx: i32, my: i32) {
+        let z = z.clamp(MIN_ZOOM, MAX_ZOOM);
+        let (vcx, vcy) = (self.view.x as f32 + self.view.w as f32 / 2.0, self.view.y as f32 + self.view.h as f32 / 2.0);
+        let (sx, sy) = (vcx + self.pan.0, vcy + self.pan.1);
+        let k = z / self.zoom;
+        let (nx, ny) = (mx as f32 - (mx as f32 - sx) * k, my as f32 - (my as f32 - sy) * k);
+        self.pan = (nx - vcx, ny - vcy);
+        self.zoom = z;
+    }
+
+    pub fn next_zoom(&self, dir: i32) -> f32 {
+        const EPS: f32 = 1e-4;
+        if dir > 0 {
+            *ZOOM_LEVELS.iter().find(|&&z| z > self.zoom + EPS).unwrap_or(&MAX_ZOOM)
+        } else {
+            *ZOOM_LEVELS.iter().rev().find(|&&z| z < self.zoom - EPS).unwrap_or(&MIN_ZOOM)
+        }
+    }
+
+    pub fn zoom_fit(&mut self) {
+        let (aw, ah) = ((self.view.w - 48).max(1), (self.view.h - 48).max(1));
+        let fit = ZOOM_LEVELS
+            .iter()
+            .rev()
+            .find(|&&z| self.doc.w as f32 * z <= aw as f32 && self.doc.h as f32 * z <= ah as f32)
+            .copied()
+            .unwrap_or(MIN_ZOOM);
+        self.zoom = fit;
+        self.pan = (0.0, 0.0);
+    }
+
+    /// Screen position of the sprite's top-left corner.
+    pub fn origin(&self) -> (i32, i32) {
+        let half = |n: usize| (n as f32 * self.zoom / 2.0).floor() as i32;
+        (
+            self.view.x + self.view.w / 2 - half(self.doc.w) + self.pan.0.round() as i32,
+            self.view.y + self.view.h / 2 - half(self.doc.h) + self.pan.1.round() as i32,
+        )
+    }
+
+    pub fn screen_to_doc(&self, mx: i32, my: i32) -> (i32, i32) {
+        let (ox, oy) = self.origin();
+        let to_doc = |d: i32| (d as f32 / self.zoom).floor() as i32;
+        (to_doc(mx - ox), to_doc(my - oy))
+    }
+}
+
+pub(crate) fn canvas_view(app: &mut App, c: &mut Ctx, r: Rect) {
+    c.cv.panel(r, 6, CANVAS_BG, BORDER);
+    let view = r.inset(1);
+    // The sprite works in physical pixels so each sprite pixel covers whole
+    // screen pixels at any UI scale.
+    let view_p = c.cv.sr(view);
+    app.view = view_p;
+    if app.fit_pending && view.w > 0 && view.h > 0 {
+        app.zoom_fit();
+        app.fit_pending = false;
+    }
+
+    let old = c.cv.push_clip(view.inset(1));
+    draw_sprite(app, c, view_p);
+    c.cv.pop_clip(old);
+
+    // Input.
+    let (mx, my) = (c.inp.pmx, c.inp.pmy);
+    let p = app.screen_to_doc(mx, my);
+    let over = c.hover(view);
+    app.hover_px = (over && app.doc.bounds().contains(p.0, p.1)).then_some(p);
+    let wheel = c.take_wheel(view);
+    if wheel != 0.0 && app.drag.is_none() {
+        let z = app.next_zoom(if wheel > 0.0 { 1 } else { -1 });
+        app.zoom_at(z, mx, my);
+    }
+    match &app.drag {
+        None => {
+            if over && !c.inp.used {
+                if let Some(b) = (0..3).find(|&b| c.inp.pressed[b]) {
+                    c.inp.used = true;
+                    app.canvas_press(b, p, (mx, my), &c.inp);
+                }
+            }
+        }
+        Some(d) => {
+            if c.inp.down[d.button()] {
+                app.canvas_drag(p, (mx, my), c.inp.shift);
+            } else {
+                app.canvas_release();
+            }
+        }
+    }
+
+    use crate::tools::Drag;
+    let style = match (&app.drag, app.tool) {
+        (Some(Drag::Pan { .. }), _) => CursorStyle::ClosedHand,
+        (_, Tool::Hand) => CursorStyle::OpenHand,
+        _ if c.inp.space => CursorStyle::OpenHand,
+        (_, Tool::Move) => CursorStyle::ResizeAll,
+        _ => CursorStyle::Crosshair,
+    };
+    c.cursor_in(view, style, app.drag.is_some());
+}
+
+/// Draws the sprite in physical pixels (`view` is physical too).
+fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
+    let z = app.zoom;
+    let (ox, oy) = app.origin();
+    let (w, h) = (app.doc.w as i32, app.doc.h as i32);
+    // Screen position of a sprite-pixel edge (exact for every zoom level).
+    let sx = |d: i32| ox + (d as f32 * z).floor() as i32;
+    let sy = |d: i32| oy + (d as f32 * z).floor() as i32;
+    let sprite = Rect::new(ox, oy, sx(w) - ox, sy(h) - oy);
+    let vis = sprite.intersect(&view);
+    if vis.is_empty() {
+        return;
+    }
+
+    // Drop shadow under the sprite.
+    c.cv.blend_fill_p(Rect::new(ox + 4, oy + 5, sprite.w, sprite.h), 0, 70);
+
+    let comp = app.doc.composite(app.frame);
+    let nf = app.doc.frames.len();
+    let onion = (app.onion && nf > 1)
+        .then(|| match app.frame {
+            0 if app.looping => Some(nf - 1),
+            0 => None,
+            f => Some(f - 1),
+        })
+        .flatten()
+        .map(|f| app.doc.composite(f));
+    // Checker squares stay about 16 screen pixels at every zoom.
+    let cell = ((16.0 / z).round() as i32).max(1);
+    let pixel = |x: i32, y: i32| {
+        let mut col = if !app.show_transparent {
+            WHITE
+        } else if ((x / cell) + (y / cell)) % 2 == 0 {
+            CHECK_A
+        } else {
+            CHECK_B
+        };
+        let i = (y * w + x) as usize;
+        if let Some(o) = &onion {
+            let p = o.px[i];
+            if p[3] > 0 {
+                col = mix(col, rgba_to_u32(p), p[3] as u32 * 30 / 100);
+            }
+        }
+        let p = comp.px[i];
+        if p[3] > 0 {
+            col = mix(col, rgba_to_u32(p), p[3] as u32);
+        }
+        col
+    };
+
+    if z >= 1.0 {
+        // One block of zi×zi screen pixels per visible sprite pixel.
+        let zi = z as i32;
+        let x0 = (vis.x - ox) / zi;
+        let x1 = ((vis.right() - ox + zi - 1) / zi).min(w);
+        let y0 = (vis.y - oy) / zi;
+        let y1 = ((vis.bottom() - oy + zi - 1) / zi).min(h);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                c.cv.fill_p(Rect::new(ox + x * zi, oy + y * zi, zi, zi), pixel(x, y));
+            }
+        }
+
+        // Grid: faint pixel grid when zoomed in, stronger line every 8 pixels.
+        if app.show_grid {
+            let (top, height) = (oy + y0 * zi, (y1 - y0) * zi);
+            let (left, width) = (ox + x0 * zi, (x1 - x0) * zi);
+            for x in x0..=x1 {
+                let a = if x % 8 == 0 {
+                    60
+                } else if zi >= 6 {
+                    22
+                } else {
+                    0
+                };
+                if a > 0 {
+                    c.cv.blend_fill_p(Rect::new(ox + x * zi, top, 1, height), 0x202838, a);
+                }
+            }
+            for y in y0..=y1 {
+                let a = if y % 8 == 0 {
+                    60
+                } else if zi >= 6 {
+                    22
+                } else {
+                    0
+                };
+                if a > 0 {
+                    c.cv.blend_fill_p(Rect::new(left, oy + y * zi, width, 1), 0x202838, a);
+                }
+            }
+        }
+    } else {
+        // Zoomed out: each screen pixel shows the sprite pixel at its top-left
+        // (nearest neighbour keeps pixel art crisp). No grid at this size.
+        let step = (1.0 / z).round() as i32;
+        for py in vis.y..vis.bottom() {
+            let dy = ((py - oy) * step).min(h - 1);
+            for px in vis.x..vis.right() {
+                let dx = ((px - ox) * step).min(w - 1);
+                c.cv.fill_p(Rect::new(px, py, 1, 1), pixel(dx, dy));
+            }
+        }
+    }
+
+    // Mirror axes.
+    let accent_a = 200;
+    if app.mirror_x {
+        let ax = ox + (w as f32 * z / 2.0) as i32;
+        for y in (sprite.y..sprite.bottom()).step_by(6) {
+            c.cv.blend_fill_p(Rect::new(ax, y, 1, 3), ACCENT, accent_a);
+        }
+    }
+    if app.mirror_y {
+        let ay = oy + (h as f32 * z / 2.0) as i32;
+        for x in (sprite.x..sprite.right()).step_by(6) {
+            c.cv.blend_fill_p(Rect::new(x, ay, 3, 1), ACCENT, accent_a);
+        }
+    }
+
+    // Brush preview: every pixel the tool would touch (at least one screen
+    // pixel each, even when zoomed out).
+    if let (Some(p), None) = (app.hover_px, &app.drag) {
+        if matches!(app.tool, Tool::Pencil | Tool::Eraser | Tool::Line | Tool::Rectangle | Tool::Ellipse | Tool::Fill) {
+            let paint = app.tool != Tool::Eraser && app.primary[3] > 0;
+            for (px, py) in app.footprint(p) {
+                if !app.doc.bounds().contains(px, py) {
+                    continue;
+                }
+                let pr = Rect::new(sx(px), sy(py), (sx(px + 1) - sx(px)).max(1), (sy(py + 1) - sy(py)).max(1));
+                if paint {
+                    c.cv.blend_fill_p(pr, rgba_to_u32(app.primary), 170);
+                } else {
+                    c.cv.blend_fill_p(pr, 0x101318, 70);
+                }
+                if z >= 4.0 && app.brush == 1 {
+                    c.cv.stroke_p(pr, 0x101318, 1);
+                }
+            }
+        }
+    }
+
+    // Marching-ants selection.
+    if let Some(s) = app.selection {
+        let r = Rect::new(sx(s.x), sy(s.y), (sx(s.x + s.w) - sx(s.x)).max(1), (sy(s.y + s.h) - sy(s.y)).max(1));
+        let phase = (c.time * 16.0) as i32;
+        let ant = |i: i32| if ((i + phase) / 4) % 2 == 0 { 0x000000 } else { WHITE };
+        for i in 0..r.w {
+            c.cv.fill_p(Rect::new(r.x + i, r.y, 1, 1), ant(i));
+            c.cv.fill_p(Rect::new(r.right() - 1 - i, r.bottom() - 1, 1, 1), ant(i));
+        }
+        for j in 0..r.h {
+            c.cv.fill_p(Rect::new(r.right() - 1, r.y + j, 1, 1), ant(j));
+            c.cv.fill_p(Rect::new(r.x, r.bottom() - 1 - j, 1, 1), ant(j));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::Cmd;
+
+    #[test]
+    fn zoom_steps_below_one() {
+        let mut app = App::new();
+        app.view = Rect::new(0, 0, 400, 400);
+        app.set_zoom(1.0);
+        app.run(Cmd::ZoomOut);
+        assert_eq!(app.zoom, 0.5);
+        app.run(Cmd::ZoomOut);
+        app.run(Cmd::ZoomOut);
+        assert_eq!(app.zoom, 0.25);
+        // 64 px sprite at 0.25x is 16 screen px, centred in the view.
+        let (ox, oy) = app.origin();
+        assert_eq!((ox, oy), (192, 192));
+        assert_eq!(app.screen_to_doc(ox + 3, oy + 4), (12, 16));
+        assert_eq!(zoom_label(app.zoom), "0.25x");
+        app.run(Cmd::ZoomIn);
+        assert_eq!(app.zoom, 0.5);
+    }
+}

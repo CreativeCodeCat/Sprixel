@@ -1,0 +1,583 @@
+//! Tools: the tool list, what each tool does on the canvas, and the
+//! rasterising they use (lines, rectangles, ellipses, fills).
+
+use crate::app::App;
+use crate::core::{IRect, Rgba, CLEAR};
+use crate::doc::Image;
+use crate::icons::Icon;
+use crate::platform::Input;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tool {
+    Select,
+    Pencil,
+    Eraser,
+    Fill,
+    Picker,
+    Line,
+    Rectangle,
+    Ellipse,
+    Move,
+    Hand,
+}
+
+impl Tool {
+    pub const ALL: [Tool; 10] = [
+        Tool::Select,
+        Tool::Pencil,
+        Tool::Eraser,
+        Tool::Fill,
+        Tool::Picker,
+        Tool::Line,
+        Tool::Rectangle,
+        Tool::Ellipse,
+        Tool::Move,
+        Tool::Hand,
+    ];
+    pub fn icon(self) -> Icon {
+        match self {
+            Tool::Select => Icon::Select,
+            Tool::Pencil => Icon::Pencil,
+            Tool::Eraser => Icon::Eraser,
+            Tool::Fill => Icon::Fill,
+            Tool::Picker => Icon::Picker,
+            Tool::Line => Icon::Line,
+            Tool::Rectangle => Icon::Rectangle,
+            Tool::Ellipse => Icon::Ellipse,
+            Tool::Move => Icon::Move,
+            Tool::Hand => Icon::Hand,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Tool::Select => "Rectangle Select (M)",
+            Tool::Pencil => "Pencil (B)",
+            Tool::Eraser => "Eraser (E)",
+            Tool::Fill => "Fill (G)",
+            Tool::Picker => "Eyedropper (I)",
+            Tool::Line => "Line (L)",
+            Tool::Rectangle => "Rectangle (U)",
+            Tool::Ellipse => "Ellipse (O)",
+            Tool::Move => "Move (V)",
+            Tool::Hand => "Hand (H)",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum ShapeKind {
+    Line,
+    Rect,
+    Ellipse,
+}
+
+pub enum Drag {
+    /// Pencil/eraser stroke. With pixel-perfect on, `base` is the cel before
+    /// the stroke and `trail` the recent points, so L-shaped corners can be undone.
+    Paint {
+        color: Rgba,
+        last: (i32, i32),
+        button: usize,
+        trail: Vec<(i32, i32)>,
+        base: Option<Image>,
+    },
+    Shape {
+        kind: ShapeKind,
+        start: (i32, i32),
+        base: Image,
+        color: Rgba,
+        button: usize,
+    },
+    Select {
+        start: (i32, i32),
+        button: usize,
+    },
+    Move {
+        start: (i32, i32),
+        orig: (i32, i32),
+        button: usize,
+    },
+    Pan {
+        start: (i32, i32),
+        pan0: (f32, f32),
+        button: usize,
+    },
+    Pick {
+        secondary: bool,
+        button: usize,
+    },
+}
+
+impl Drag {
+    pub fn button(&self) -> usize {
+        match self {
+            Drag::Paint { button, .. }
+            | Drag::Shape { button, .. }
+            | Drag::Select { button, .. }
+            | Drag::Move { button, .. }
+            | Drag::Pan { button, .. }
+            | Drag::Pick { button, .. } => *button,
+        }
+    }
+}
+
+/// Bresenham line through integer points, calling `plot` for each.
+pub fn line(a: (i32, i32), b: (i32, i32), mut plot: impl FnMut(i32, i32)) {
+    let (mut x0, mut y0) = a;
+    let dx = (b.0 - x0).abs();
+    let sx = if x0 < b.0 { 1 } else { -1 };
+    let dy = -(b.1 - y0).abs();
+    let sy = if y0 < b.1 { 1 } else { -1 };
+    let mut err = dx + dy;
+    loop {
+        plot(x0, y0);
+        if x0 == b.0 && y0 == b.1 {
+            break;
+        }
+        let e2 = 2 * err;
+        if e2 >= dy {
+            err += dy;
+            x0 += sx;
+        }
+        if e2 <= dx {
+            err += dx;
+            y0 += sy;
+        }
+    }
+}
+
+pub fn rect_outline(r: IRect, mut plot: impl FnMut(i32, i32)) {
+    if r.is_empty() {
+        return;
+    }
+    let (x1, y1) = (r.x + r.w - 1, r.y + r.h - 1);
+    for x in r.x..=x1 {
+        plot(x, r.y);
+        plot(x, y1);
+    }
+    for y in r.y..=y1 {
+        plot(r.x, y);
+        plot(x1, y);
+    }
+}
+
+/// Ellipse outline inscribed in `r`, sampled per column and per row so the
+/// outline stays connected for any aspect ratio.
+pub fn ellipse_outline(r: IRect, mut plot: impl FnMut(i32, i32)) {
+    if r.is_empty() {
+        return;
+    }
+    let (x0, y0) = (r.x as f32, r.y as f32);
+    let (x1, y1) = ((r.x + r.w - 1) as f32, (r.y + r.h - 1) as f32);
+    let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+    let (rx, ry) = ((x1 - x0) / 2.0, (y1 - y0) / 2.0);
+    if rx < 0.5 || ry < 0.5 {
+        rect_outline(r, plot);
+        return;
+    }
+    for x in r.x..r.x + r.w {
+        let t = ((x as f32 - cx) / rx).clamp(-1.0, 1.0);
+        let o = ry * (1.0 - t * t).sqrt();
+        plot(x, (cy - o + 0.5).floor() as i32);
+        plot(x, (cy + o - 0.5).ceil() as i32);
+    }
+    for y in r.y..r.y + r.h {
+        let t = ((y as f32 - cy) / ry).clamp(-1.0, 1.0);
+        let o = rx * (1.0 - t * t).sqrt();
+        plot((cx - o + 0.5).floor() as i32, y);
+        plot((cx + o - 0.5).ceil() as i32, y);
+    }
+}
+
+/// 4-connected flood fill of the region matching the colour at (x, y).
+/// Every fully transparent colour counts as the same colour.
+pub fn flood_fill(img: &mut Image, x: i32, y: i32, color: Rgba, limit: Option<IRect>) {
+    let bounds = img_bounds(img);
+    let inside = move |px: i32, py: i32| bounds.contains(px, py) && limit.is_none_or(|r| r.contains(px, py));
+    if !inside(x, y) {
+        return;
+    }
+    let same = |a: Rgba, b: Rgba| a == b || (a[3] == 0 && b[3] == 0);
+    let target = img.get(x, y);
+    if same(target, color) {
+        return;
+    }
+    let mut seen = vec![false; img.w * img.h];
+    let mut stack = vec![(x, y)];
+    while let Some((px, py)) = stack.pop() {
+        if !inside(px, py) {
+            continue;
+        }
+        let i = py as usize * img.w + px as usize;
+        if seen[i] || !same(img.px[i], target) {
+            continue;
+        }
+        seen[i] = true;
+        img.px[i] = color;
+        stack.extend([(px + 1, py), (px - 1, py), (px, py + 1), (px, py - 1)]);
+    }
+}
+
+/// Replaces every pixel matching the colour at (x, y), anywhere in the image
+/// (inside `limit` if given). Fully transparent colours all match each other.
+pub fn replace_color(img: &mut Image, x: i32, y: i32, color: Rgba, limit: Option<IRect>) {
+    if !img.in_bounds(x, y) || limit.is_some_and(|r| !r.contains(x, y)) {
+        return;
+    }
+    let target = img.get(x, y);
+    let same = |a: Rgba| a == target || (a[3] == 0 && target[3] == 0);
+    let w = img.w;
+    for (i, p) in img.px.iter_mut().enumerate() {
+        let (px, py) = ((i % w) as i32, (i / w) as i32);
+        if same(*p) && limit.is_none_or(|r| r.contains(px, py)) {
+            *p = color;
+        }
+    }
+}
+
+/// For a closed outline, the horizontal span (y, min x, max x) of each row.
+pub fn row_spans(points: &[(i32, i32)]) -> Vec<(i32, i32, i32)> {
+    let mut rows: std::collections::BTreeMap<i32, (i32, i32)> = std::collections::BTreeMap::new();
+    for &(x, y) in points {
+        let e = rows.entry(y).or_insert((x, x));
+        e.0 = e.0.min(x);
+        e.1 = e.1.max(x);
+    }
+    rows.into_iter().map(|(y, (a, b))| (y, a, b)).collect()
+}
+
+/// Constrains the end point of a line from `a` to horizontal, vertical or 45°.
+pub fn snap_45(a: (i32, i32), b: (i32, i32)) -> (i32, i32) {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let (ax, ay) = (dx.abs(), dy.abs());
+    if ax > 2 * ay {
+        (b.0, a.1)
+    } else if ay > 2 * ax {
+        (a.0, b.1)
+    } else {
+        let m = ax.max(ay);
+        (a.0 + m * dx.signum(), a.1 + m * dy.signum())
+    }
+}
+
+pub fn line_points(a: (i32, i32), b: (i32, i32)) -> Vec<(i32, i32)> {
+    let mut v = Vec::new();
+    line(a, b, |x, y| v.push((x, y)));
+    v
+}
+
+fn img_bounds(img: &Image) -> IRect {
+    IRect::new(0, 0, img.w as i32, img.h as i32)
+}
+
+impl App {
+    pub(crate) fn layer_hidden(&mut self) -> bool {
+        let hidden = !self.doc.layers[self.layer].visible;
+        if hidden {
+            self.set_status("The current layer is hidden");
+        }
+        hidden
+    }
+
+    pub(crate) fn pick(&mut self, p: (i32, i32), secondary: bool) {
+        if !self.doc.bounds().contains(p.0, p.1) {
+            return;
+        }
+        let c = self.doc.sample(self.frame, p.0, p.1);
+        if secondary {
+            self.secondary = c;
+        } else {
+            self.primary = c;
+            if let Some(i) = self.palette.iter().position(|&q| q == c) {
+                self.palette_sel = i;
+            }
+        }
+    }
+
+    pub(crate) fn shape_rect(start: (i32, i32), p: (i32, i32), square: bool) -> IRect {
+        let mut end = p;
+        if square {
+            let (dx, dy) = (p.0 - start.0, p.1 - start.1);
+            let m = dx.abs().max(dy.abs());
+            let sx = if dx < 0 { -1 } else { 1 };
+            let sy = if dy < 0 { -1 } else { 1 };
+            end = (start.0 + m * sx, start.1 + m * sy);
+        }
+        IRect::from_points(start, end)
+    }
+
+    /// Mouse button pressed over the canvas. `button`: 0 left, 1 right, 2 middle.
+    pub fn canvas_press(&mut self, button: usize, p: (i32, i32), mouse: (i32, i32), inp: &Input) {
+        if button == 2 || self.tool == Tool::Hand || inp.space {
+            self.drag = Some(Drag::Pan { start: mouse, pan0: self.pan, button });
+            return;
+        }
+        if self.tool != Tool::Move {
+            self.commit_floating();
+        }
+        let color = if button == 0 { self.primary } else { self.secondary };
+        let tool = if inp.alt
+            && matches!(self.tool, Tool::Pencil | Tool::Fill | Tool::Line | Tool::Rectangle | Tool::Ellipse)
+        {
+            Tool::Picker
+        } else {
+            self.tool
+        };
+        match tool {
+            Tool::Pencil | Tool::Eraser => {
+                if self.layer_hidden() {
+                    return;
+                }
+                self.push_undo();
+                let c = if tool == Tool::Eraser { CLEAR } else { color };
+                let base = (tool == Tool::Pencil && self.pixel_perfect && self.brush == 1).then(|| self.cel().clone());
+                let pts = match self.last_paint {
+                    Some(last) if inp.shift => line_points(last, p),
+                    _ => vec![p],
+                };
+                let mut trail = Vec::new();
+                self.paint_points(&pts, c, &mut trail, base.as_ref());
+                self.drag = Some(Drag::Paint { color: c, last: p, button, trail, base });
+            }
+            Tool::Fill => {
+                if self.layer_hidden() {
+                    return;
+                }
+                self.push_undo();
+                let limit = self.selection;
+                let (f, l) = (self.frame, self.layer);
+                for (x, y) in self.mirrored(p.0, p.1) {
+                    let cel = self.doc.cel_mut(f, l);
+                    if self.contiguous {
+                        flood_fill(cel, x, y, color, limit);
+                    } else {
+                        replace_color(cel, x, y, color, limit);
+                    }
+                }
+            }
+            Tool::Picker => {
+                self.pick(p, button == 1);
+                self.drag = Some(Drag::Pick { secondary: button == 1, button });
+            }
+            Tool::Line | Tool::Rectangle | Tool::Ellipse => {
+                if self.layer_hidden() {
+                    return;
+                }
+                self.push_undo();
+                let base = self.cel().clone();
+                let kind = match tool {
+                    Tool::Line => ShapeKind::Line,
+                    Tool::Rectangle => ShapeKind::Rect,
+                    _ => ShapeKind::Ellipse,
+                };
+                self.drag = Some(Drag::Shape { kind, start: p, base, color, button });
+                self.canvas_drag(p, mouse, inp.shift);
+            }
+            Tool::Select => {
+                self.selection = None;
+                self.drag = Some(Drag::Select { start: p, button });
+            }
+            Tool::Move => {
+                if self.floating.is_none() && !self.lift() {
+                    return;
+                }
+                let f = self.floating.as_ref().unwrap();
+                self.drag = Some(Drag::Move { start: p, orig: (f.x, f.y), button });
+            }
+            Tool::Hand => {}
+        }
+    }
+
+    pub fn canvas_drag(&mut self, p: (i32, i32), mouse: (i32, i32), shift: bool) {
+        let Some(mut drag) = self.drag.take() else { return };
+        match &mut drag {
+            Drag::Paint { color, last, trail, base, .. } => {
+                if *last != p {
+                    let pts = line_points(*last, p);
+                    self.paint_points(&pts[1..], *color, trail, base.as_ref());
+                    *last = p;
+                }
+            }
+            Drag::Shape { kind, start, base, color, .. } => {
+                *self.cel_mut() = base.clone();
+                let c = *color;
+                if *kind == ShapeKind::Line {
+                    let end = if shift { snap_45(*start, p) } else { p };
+                    for (x, y) in line_points(*start, end) {
+                        self.stamp(x, y, c);
+                    }
+                } else {
+                    let r = Self::shape_rect(*start, p, shift);
+                    let mut outline = Vec::new();
+                    if *kind == ShapeKind::Ellipse {
+                        ellipse_outline(r, |x, y| outline.push((x, y)));
+                    } else {
+                        rect_outline(r, |x, y| outline.push((x, y)));
+                    }
+                    if self.fill_shapes {
+                        for (y, x0, x1) in row_spans(&outline) {
+                            for x in x0..=x1 {
+                                self.put(x, y, c);
+                            }
+                        }
+                    }
+                    for (x, y) in outline {
+                        self.stamp(x, y, c);
+                    }
+                }
+            }
+            Drag::Select { start, .. } => {
+                let r = IRect::from_points(*start, p).intersect(&self.doc.bounds());
+                self.selection = if p == *start || r.is_empty() { None } else { Some(r) };
+            }
+            Drag::Move { start, orig, .. } => {
+                if let Some(f) = &mut self.floating {
+                    f.x = orig.0 + p.0 - start.0;
+                    f.y = orig.1 + p.1 - start.1;
+                }
+                self.apply_floating();
+            }
+            Drag::Pan { start, pan0, .. } => {
+                self.pan = (pan0.0 + (mouse.0 - start.0) as f32, pan0.1 + (mouse.1 - start.1) as f32);
+            }
+            Drag::Pick { secondary, .. } => {
+                let s = *secondary;
+                self.pick(p, s);
+            }
+        }
+        self.drag = Some(drag);
+    }
+
+    pub fn canvas_release(&mut self) {
+        if let Some(Drag::Paint { last, .. }) = self.drag {
+            self.last_paint = Some(last);
+        }
+        if let Some(Drag::Pick { .. }) = self.drag {
+            if self.tool == Tool::Picker {
+                self.set_status("Colour picked");
+            }
+        }
+        self.drag = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::Cmd;
+
+    fn input() -> Input {
+        Input::default()
+    }
+
+    #[test]
+    fn pencil_stroke_is_continuous_and_undoable() {
+        let mut app = App::new();
+        app.canvas_press(0, (0, 0), (0, 0), &input());
+        app.canvas_drag((5, 0), (0, 0), false);
+        app.canvas_release();
+        for x in 0..=5 {
+            assert_eq!(app.cel().get(x, 0), app.primary);
+        }
+        app.run(Cmd::Undo);
+        assert_eq!(app.cel().get(3, 0), CLEAR);
+    }
+
+    #[test]
+    fn rectangle_preview_replaces_previous_drag() {
+        let mut app = App::new();
+        app.tool = Tool::Rectangle;
+        app.canvas_press(0, (2, 2), (0, 0), &input());
+        app.canvas_drag((10, 10), (0, 0), false);
+        app.canvas_drag((5, 5), (0, 0), false);
+        app.canvas_release();
+        assert_eq!(app.cel().get(5, 5), app.primary);
+        assert_eq!(app.cel().get(10, 10), CLEAR);
+        assert_eq!(app.cel().get(3, 3), CLEAR);
+    }
+
+    #[test]
+    fn pixel_perfect_removes_l_corners() {
+        let mut app = App::new();
+        app.pixel_perfect = true;
+        // (0,0) -> (1,0) -> (1,1) makes an L; the corner (1,0) is dropped.
+        app.canvas_press(0, (0, 0), (0, 0), &input());
+        app.canvas_drag((1, 0), (0, 0), false);
+        app.canvas_drag((1, 1), (0, 0), false);
+        app.canvas_release();
+        assert_eq!(app.cel().get(1, 0), CLEAR);
+        assert_eq!(app.cel().get(1, 1), app.primary);
+    }
+
+    #[test]
+    fn mirror_and_brush_size() {
+        let mut app = App::new();
+        app.mirror_x = true;
+        app.brush = 2;
+        app.canvas_press(0, (0, 0), (0, 0), &input());
+        app.canvas_release();
+        // 2px brush at (0,0) covers (0..=1, 0..=1); mirrored to x 62..=63.
+        assert_eq!(app.cel().get(1, 1), app.primary);
+        assert_eq!(app.cel().get(62, 0), app.primary);
+        assert_eq!(app.cel().get(63, 1), app.primary);
+    }
+
+    #[test]
+    fn filled_rectangle_and_line_tool() {
+        let mut app = App::new();
+        app.tool = Tool::Rectangle;
+        app.fill_shapes = true;
+        app.canvas_press(0, (2, 2), (0, 0), &input());
+        app.canvas_drag((5, 5), (0, 0), false);
+        app.canvas_release();
+        assert_eq!(app.cel().get(3, 4), app.primary);
+        app.tool = Tool::Line;
+        app.canvas_press(0, (10, 10), (0, 0), &input());
+        app.canvas_drag((20, 12), (0, 0), true);
+        app.canvas_release();
+        assert_eq!(app.cel().get(20, 10), app.primary, "shift snaps to horizontal");
+        assert_eq!(app.cel().get(20, 12), CLEAR);
+    }
+
+    #[test]
+    fn drawing_is_clipped_to_selection() {
+        let mut app = App::new();
+        app.selection = Some(IRect::new(0, 0, 3, 3));
+        app.tool = Tool::Fill;
+        app.canvas_press(0, (1, 1), (0, 0), &input());
+        assert_eq!(app.cel().get(2, 2), app.primary);
+        assert_eq!(app.cel().get(3, 3), CLEAR);
+    }
+
+    #[test]
+    fn fill_respects_limit() {
+        let mut img = Image::new(4, 4);
+        flood_fill(&mut img, 0, 0, [9, 9, 9, 255], Some(IRect::new(0, 0, 2, 2)));
+        assert_eq!(img.px.iter().filter(|p| p[3] == 255).count(), 4);
+    }
+
+    #[test]
+    fn global_replace_ignores_connectivity() {
+        let mut img = Image::new(3, 1);
+        img.set(1, 0, [1, 1, 1, 255]);
+        replace_color(&mut img, 0, 0, [9, 9, 9, 255], None);
+        assert_eq!(img.get(2, 0), [9, 9, 9, 255]);
+        assert_eq!(img.get(1, 0), [1, 1, 1, 255]);
+    }
+
+    #[test]
+    fn line_snapping() {
+        assert_eq!(snap_45((0, 0), (10, 2)), (10, 0));
+        assert_eq!(snap_45((0, 0), (1, 9)), (0, 9));
+        assert_eq!(snap_45((0, 0), (6, -5)), (6, -6));
+    }
+
+    #[test]
+    fn ellipse_is_symmetric() {
+        let mut pts = Vec::new();
+        ellipse_outline(IRect::new(0, 0, 9, 6), |x, y| pts.push((x, y)));
+        for &(x, y) in &pts {
+            assert!(pts.contains(&(8 - x, y)) && pts.contains(&(x, 5 - y)));
+        }
+    }
+}

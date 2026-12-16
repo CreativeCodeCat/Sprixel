@@ -5,9 +5,11 @@
 //! unsaved work lives in `$XDG_STATE_HOME/sprixel/` (default
 //! `~/.local/state/sprixel/`). On Windows both use `%APPDATA%\Sprixel`.
 
-use crate::app::{hex, parse_hex};
-use crate::doc::Rgba;
-use std::path::PathBuf;
+use crate::app::{App, Modal, ModalKind};
+use crate::core::Rgba;
+use crate::formats;
+use crate::palette::{hex, parse_hex};
+use std::path::{Path, PathBuf};
 
 pub const MAX_RECENT: usize = 8;
 
@@ -161,9 +163,140 @@ impl Settings {
     }
 }
 
+impl App {
+    pub fn apply_settings(&mut self, s: &Settings) {
+        self.show_grid = s.show_grid;
+        self.show_transparent = s.show_transparent;
+        self.onion = s.onion;
+        self.looping = s.looping;
+        self.panels.layers_collapsed = s.layers_collapsed;
+        self.panels.frames_collapsed = s.frames_collapsed;
+        self.panels.palette_collapsed = s.palette_collapsed;
+        self.brush = s.brush;
+        self.pixel_perfect = s.pixel_perfect;
+        self.contiguous = s.contiguous;
+        self.ui_scale = s.ui_scale;
+        self.recent = s.recent.clone();
+        if let Some(p) = &s.palette {
+            self.palette = p.clone();
+            self.palette_sel = self.palette.iter().position(|&c| c == self.primary).unwrap_or(usize::MAX);
+        }
+    }
+
+    pub fn settings(&self, window: (usize, usize)) -> Settings {
+        Settings {
+            show_grid: self.show_grid,
+            show_transparent: self.show_transparent,
+            onion: self.onion,
+            looping: self.looping,
+            layers_collapsed: self.panels.layers_collapsed,
+            frames_collapsed: self.panels.frames_collapsed,
+            palette_collapsed: self.panels.palette_collapsed,
+            brush: self.brush,
+            pixel_perfect: self.pixel_perfect,
+            contiguous: self.contiguous,
+            ui_scale: self.ui_scale,
+            window,
+            recent: self.recent.clone(),
+            palette: Some(self.palette.clone()),
+        }
+    }
+
+    pub(crate) fn add_recent(&mut self, path: &Path) {
+        let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        self.recent.retain(|p| p != &path);
+        self.recent.insert(0, path);
+        self.recent.truncate(MAX_RECENT);
+        self.settings_dirty = true;
+    }
+
+    /// Saves the document to the recovery location (with its original path
+    /// and name alongside).
+    pub fn write_recovery(&self) -> Result<(), String> {
+        let (doc_path, meta_path) = recovery_paths().ok_or("No state directory")?;
+        if let Some(dir) = doc_path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        formats::save_project(&doc_path, &self.doc, &self.palette)?;
+        let original = self.path.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
+        std::fs::write(meta_path, format!("{original}\n{}\n", self.name)).map_err(|e| e.to_string())
+    }
+
+    pub fn clear_recovery(&self) {
+        if !self.autosave || self.recovery_unresolved {
+            return;
+        }
+        if let Some((doc_path, meta_path)) = recovery_paths() {
+            std::fs::remove_file(doc_path).ok();
+            std::fs::remove_file(meta_path).ok();
+        }
+    }
+
+    /// Asks to restore work left by a crash or an unsaved exit, if any.
+    pub fn check_recovery(&mut self) {
+        if recovery_paths().is_some_and(|(p, _)| p.exists()) {
+            self.recovery_unresolved = true;
+            self.modal = Some(Modal::new(ModalKind::Recover, vec![]));
+        }
+    }
+
+    pub fn recovery_name(&self) -> String {
+        recovery_paths()
+            .and_then(|(_, meta)| std::fs::read_to_string(meta).ok())
+            .and_then(|t| t.lines().nth(1).map(str::to_string))
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| "Untitled".into())
+    }
+
+    pub(crate) fn restore_recovery(&mut self) {
+        let Some((doc_path, meta_path)) = recovery_paths() else { return };
+        match formats::load_project(&doc_path) {
+            Ok((doc, palette)) => {
+                let meta = std::fs::read_to_string(meta_path).unwrap_or_default();
+                let mut lines = meta.lines();
+                let path = lines.next().filter(|l| !l.is_empty()).map(PathBuf::from);
+                let name = lines.next().filter(|l| !l.is_empty()).unwrap_or("Untitled").to_string();
+                self.reset_document(doc, path, name);
+                if let Some(p) = palette {
+                    self.palette = p;
+                }
+                self.dirty = true;
+                self.set_status("Recovered unsaved work — save it to keep it");
+            }
+            Err(e) => self.set_status(format!("Could not recover: {e}")),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recovery_round_trip() {
+        // Point the state directory at a throwaway folder for this test.
+        let dir = std::env::temp_dir().join(format!("sprixel-recovery-{}", std::process::id()));
+        std::env::set_var("XDG_STATE_HOME", &dir);
+        let mut app = App::new();
+        app.autosave = true;
+        app.name = "wizard".into();
+        app.path = Some(PathBuf::from("/tmp/wizard.sprixel"));
+        app.doc.cel_mut(0, 0).set(3, 3, [1, 2, 3, 255]);
+        app.write_recovery().unwrap();
+
+        let mut next = App::new();
+        next.autosave = true;
+        next.check_recovery();
+        assert!(matches!(next.modal, Some(ref m) if m.kind == ModalKind::Recover));
+        assert_eq!(next.recovery_name(), "wizard");
+        next.modal_accept(0);
+        assert_eq!(next.cel().get(3, 3), [1, 2, 3, 255]);
+        assert_eq!(next.path, Some(PathBuf::from("/tmp/wizard.sprixel")));
+        assert!(next.dirty);
+        next.clear_recovery();
+        assert!(!dir.join("sprixel/recovery.sprixel").exists());
+        std::fs::remove_dir_all(dir).ok();
+    }
 
     #[test]
     fn settings_round_trip() {

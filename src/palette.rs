@@ -1,4 +1,5 @@
-//! Colour conversion and palette files.
+//! Palettes: the default palette, colour conversion (hex, HSV), the colour
+//! picker model, and palette files.
 //!
 //! Palette formats:
 //! - `.gpl` (GIMP palette): `GIMP Palette` header, optional `Name:`/`Columns:`
@@ -6,7 +7,7 @@
 //! - `.hex` (Lospec): one `RRGGBB` (or `RRGGBBAA`) per line, `#` optional.
 //! - `.png` (import only): the image's distinct opaque colours, in reading order.
 
-use crate::doc::Rgba;
+use crate::core::Rgba;
 use std::path::Path;
 
 /// HSV with hue in degrees (0..360) and saturation/value in 0..=1.
@@ -50,7 +51,7 @@ const MAX_COLORS: usize = 256;
 pub fn load_palette(path: &Path) -> Result<Vec<Rgba>, String> {
     let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     let colors = if ext == "png" {
-        let img = crate::io::load_png(path)?;
+        let img = crate::formats::load_png(path)?;
         let mut v: Vec<Rgba> = Vec::new();
         for &p in &img.px {
             if p[3] > 0 && !v.contains(&p) {
@@ -106,7 +107,7 @@ fn parse_gpl(text: &str) -> Result<Vec<Rgba>, String> {
 fn format_gpl(colors: &[Rgba], name: &str) -> String {
     let mut s = format!("GIMP Palette\nName: {name}\nColumns: 7\n#\n");
     for c in colors {
-        s.push_str(&format!("{:3} {:3} {:3}\t{}\n", c[0], c[1], c[2], crate::app::hex(*c)));
+        s.push_str(&format!("{:3} {:3} {:3}\t{}\n", c[0], c[1], c[2], hex(*c)));
     }
     s
 }
@@ -118,7 +119,7 @@ fn parse_hex_list(text: &str) -> Result<Vec<Rgba>, String> {
         if line.is_empty() || line.starts_with(';') || line.starts_with("//") {
             continue;
         }
-        match crate::app::parse_hex(line) {
+        match parse_hex(line) {
             Some(c) => v.push(c),
             None => return Err(format!("Line {}: \"{line}\" is not a hex colour", n + 1)),
         }
@@ -127,12 +128,92 @@ fn parse_hex_list(text: &str) -> Result<Vec<Rgba>, String> {
 }
 
 fn format_hex_list(colors: &[Rgba]) -> String {
-    colors.iter().map(|c| crate::app::hex(*c).trim_start_matches('#').to_lowercase() + "\n").collect()
+    colors.iter().map(|c| hex(*c).trim_start_matches('#').to_lowercase() + "\n").collect()
+}
+
+pub const DEFAULT_PALETTE: [Rgba; 14] = [
+    [0x2d, 0x1b, 0x69, 255],
+    [0x5b, 0x3f, 0xa8, 255],
+    [0x9b, 0x6b, 0xdf, 255],
+    [0x3a, 0x4f, 0xd8, 255],
+    [0x4f, 0xb3, 0xf0, 255],
+    [0xf2, 0xc1, 0x4e, 255],
+    [0xec, 0x6b, 0x3c, 255],
+    [0x4a, 0x2a, 0x20, 255],
+    [0xf4, 0xc9, 0xa8, 255],
+    [0xe8, 0x6a, 0x92, 255],
+    [0x4c, 0xaf, 0x50, 255],
+    [0x1f, 0x51, 0x30, 255],
+    [0x6b, 0x72, 0x80, 255],
+    [0xe5, 0xe7, 0xeb, 255],
+];
+
+pub fn hex(c: Rgba) -> String {
+    if c[3] == 255 {
+        format!("#{:02X}{:02X}{:02X}", c[0], c[1], c[2])
+    } else {
+        format!("#{:02X}{:02X}{:02X}{:02X}", c[0], c[1], c[2], c[3])
+    }
+}
+
+pub fn parse_hex(s: &str) -> Option<Rgba> {
+    let s = s.trim().trim_start_matches('#');
+    let byte = |i: usize| u8::from_str_radix(s.get(i..i + 2)?, 16).ok();
+    match s.len() {
+        6 => Some([byte(0)?, byte(2)?, byte(4)?, 255]),
+        8 => Some([byte(0)?, byte(2)?, byte(4)?, byte(6)?]),
+        _ => None,
+    }
+}
+
+/// Colour picker state: hue in degrees, saturation/value 0..=1.
+#[derive(Clone, Copy, Debug)]
+pub struct Picker {
+    pub h: f32,
+    pub s: f32,
+    pub v: f32,
+    pub a: u8,
+    pub original: Rgba,
+    /// Control being dragged: 0 none, 1 saturation/value, 2 hue, 3 alpha.
+    pub drag: u8,
+}
+
+impl Picker {
+    pub fn new(c: Rgba) -> Self {
+        let (h, s, v) = rgb_to_hsv(c);
+        Self { h, s, v, a: c[3], original: c, drag: 0 }
+    }
+
+    pub fn rgba(&self) -> Rgba {
+        hsv_to_rgb(self.h, self.s, self.v, self.a)
+    }
+
+    /// Follows a colour typed into the hex field, keeping the hue for greys.
+    pub fn set(&mut self, c: Rgba) {
+        if c == self.rgba() {
+            return;
+        }
+        let (h, s, v) = rgb_to_hsv(c);
+        if s > 0.0 && v > 0.0 {
+            self.h = h;
+        }
+        self.s = s;
+        self.v = v;
+        self.a = c[3];
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hex_round_trip() {
+        for c in [[1, 2, 3, 255], [255, 0, 128, 64]] {
+            assert_eq!(parse_hex(&hex(c)), Some(c));
+        }
+        assert_eq!(parse_hex("#12345"), None);
+    }
 
     #[test]
     fn hsv_round_trip() {

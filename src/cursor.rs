@@ -8,7 +8,7 @@
 //! (same theme, size and file lookup as `wayland-cursor`) and shift the pointer
 //! position by the hotspot of the cursor being shown.
 
-use minifb::CursorStyle;
+use crate::platform::CursorStyle;
 
 pub const STYLES: [CursorStyle; 8] = [
     CursorStyle::Arrow,
