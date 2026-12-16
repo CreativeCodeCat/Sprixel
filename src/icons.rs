@@ -1,0 +1,344 @@
+//! UI icons described as tiny vector drawings on a 16×16 grid and
+//! rasterised (4×4 supersampled) into alpha masks at any pixel size.
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum Icon {
+    New,
+    Open,
+    Save,
+    Undo,
+    Redo,
+    Chevron,
+    Check,
+    Select,
+    Pencil,
+    Eraser,
+    Fill,
+    Picker,
+    Rectangle,
+    Ellipse,
+    Move,
+    Hand,
+    Layers,
+    Plus,
+    Minus,
+    Up,
+    Down,
+    Eye,
+    EyeOff,
+    Play,
+    Pause,
+    First,
+    Forward,
+    Loop,
+    Palette,
+}
+
+type P = (f32, f32);
+
+enum Shape {
+    Seg(P, P, f32),
+    Poly(Vec<P>),
+    Circle(P, f32),
+    Ring(P, f32, f32),
+    /// Centre, radius, start/end angle (degrees, y down), width.
+    Arc(P, f32, f32, f32, f32),
+    /// Centre, radii, stroke width.
+    EllipseRing(P, f32, f32, f32),
+    Ellipse(P, f32, f32),
+}
+
+impl Shape {
+    fn hit(&self, p: P) -> bool {
+        match self {
+            Shape::Seg(a, b, w) => seg_dist(p, *a, *b) <= w * 0.5,
+            Shape::Poly(pts) => {
+                let mut inside = false;
+                let n = pts.len();
+                let mut j = n - 1;
+                for i in 0..n {
+                    let (xi, yi) = pts[i];
+                    let (xj, yj) = pts[j];
+                    if (yi > p.1) != (yj > p.1) && p.0 < (xj - xi) * (p.1 - yi) / (yj - yi) + xi {
+                        inside = !inside;
+                    }
+                    j = i;
+                }
+                inside
+            }
+            Shape::Circle(c, r) => dist(p, *c) <= *r,
+            Shape::Ring(c, r, w) => (dist(p, *c) - r).abs() <= w * 0.5,
+            Shape::Arc(c, r, a0, a1, w) => {
+                let d = dist(p, *c);
+                let mut ang = (p.1 - c.1).atan2(p.0 - c.0).to_degrees();
+                while ang < *a0 {
+                    ang += 360.0;
+                }
+                let on_band = (d - r).abs() <= w * 0.5 && ang <= *a1;
+                let cap = |deg: f32| {
+                    let t = deg.to_radians();
+                    dist(p, (c.0 + r * t.cos(), c.1 + r * t.sin())) <= w * 0.5
+                };
+                on_band || cap(*a0) || cap(*a1)
+            }
+            Shape::EllipseRing(c, rx, ry, w) => {
+                let outer = ((p.0 - c.0) / (rx + w * 0.5)).powi(2) + ((p.1 - c.1) / (ry + w * 0.5)).powi(2);
+                let inner = ((p.0 - c.0) / (rx - w * 0.5)).powi(2) + ((p.1 - c.1) / (ry - w * 0.5)).powi(2);
+                outer <= 1.0 && inner >= 1.0
+            }
+            Shape::Ellipse(c, rx, ry) => ((p.0 - c.0) / rx).powi(2) + ((p.1 - c.1) / ry).powi(2) <= 1.0,
+        }
+    }
+}
+
+fn dist(a: P, b: P) -> f32 {
+    ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
+}
+
+fn seg_dist(p: P, a: P, b: P) -> f32 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let len2 = dx * dx + dy * dy;
+    let t = if len2 == 0.0 { 0.0 } else { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len2).clamp(0.0, 1.0) };
+    dist(p, (a.0 + t * dx, a.1 + t * dy))
+}
+
+/// One drawing operation: paint a shape at an intensity, or erase it.
+enum Op {
+    Paint(Shape, f32),
+    Clear(Shape),
+}
+
+fn paint(s: Shape) -> Op {
+    Op::Paint(s, 1.0)
+}
+
+fn polyline(pts: &[P], w: f32) -> Vec<Op> {
+    pts.windows(2).map(|p| paint(Shape::Seg(p[0], p[1], w))).collect()
+}
+
+fn rect_stroke(x: f32, y: f32, w: f32, h: f32, sw: f32) -> Vec<Op> {
+    polyline(&[(x, y), (x + w, y), (x + w, y + h), (x, y + h), (x, y)], sw)
+}
+
+fn rect(x: f32, y: f32, w: f32, h: f32) -> Shape {
+    Shape::Poly(vec![(x, y), (x + w, y), (x + w, y + h), (x, y + h)])
+}
+
+/// A triangular arrowhead whose tip is at `tip`, pointing along `dir`.
+fn arrowhead(tip: P, dir: P, len: f32, half: f32) -> Shape {
+    let l = (dir.0 * dir.0 + dir.1 * dir.1).sqrt();
+    let (dx, dy) = (dir.0 / l, dir.1 / l);
+    let base = (tip.0 - dx * len, tip.1 - dy * len);
+    Shape::Poly(vec![tip, (base.0 - dy * half, base.1 + dx * half), (base.0 + dy * half, base.1 - dx * half)])
+}
+
+/// A diagonal tool body running from `a` (tip end) to `b`, `hw` half-width.
+fn diag_band(a: P, b: P, hw: f32) -> Vec<P> {
+    let l = dist(a, b);
+    let (nx, ny) = (-(b.1 - a.1) / l * hw, (b.0 - a.0) / l * hw);
+    vec![(a.0 + nx, a.1 + ny), (b.0 + nx, b.1 + ny), (b.0 - nx, b.1 - ny), (a.0 - nx, a.1 - ny)]
+}
+
+fn ops(icon: Icon) -> (Vec<Op>, bool, bool) {
+    use Shape::*;
+    let (mut mirror_x, mut mirror_y) = (false, false);
+    let v: Vec<Op> = match icon {
+        Icon::New => {
+            let mut v = polyline(&[(3.5, 1.5), (9.5, 1.5), (12.5, 4.5), (12.5, 14.5), (3.5, 14.5), (3.5, 1.5)], 1.5);
+            v.extend(polyline(&[(9.2, 1.8), (9.2, 4.8), (12.2, 4.8)], 1.3));
+            for y in [7.5, 10.0, 12.3] {
+                v.push(paint(Seg((5.8, y), (10.2, y), 1.3)));
+            }
+            v
+        }
+        Icon::Open => vec![
+            Op::Paint(Poly(vec![(1.0, 2.5), (6.0, 2.5), (7.5, 4.0), (13.5, 4.0), (13.5, 13.5), (1.0, 13.5)]), 0.6),
+            Op::Clear(Poly(vec![(2.4, 6.2), (16.0, 6.2), (13.6, 14.6), (0.0, 14.6)])),
+            paint(Poly(vec![(3.3, 7.2), (15.2, 7.2), (12.9, 13.5), (1.0, 13.5)])),
+        ],
+        Icon::Save => vec![
+            paint(Poly(vec![(2.0, 2.0), (11.5, 2.0), (14.0, 4.5), (14.0, 14.0), (2.0, 14.0)])),
+            Op::Clear(rect(4.5, 2.0, 6.5, 4.2)),
+            paint(rect(8.3, 2.8, 1.6, 2.6)),
+            Op::Clear(rect(4.3, 8.6, 7.4, 4.0)),
+        ],
+        Icon::Undo | Icon::Redo => {
+            mirror_x = icon == Icon::Redo;
+            let mut v = polyline(&[(4.6, 5.0), (9.5, 5.0)], 1.7);
+            v.push(paint(Arc((9.5, 9.0), 4.0, -90.0, 90.0, 1.7)));
+            v.extend(polyline(&[(9.5, 13.0), (5.0, 13.0)], 1.7));
+            v.extend(polyline(&[(6.8, 2.2), (3.8, 5.0), (6.8, 7.8)], 1.7));
+            v
+        }
+        Icon::Chevron => polyline(&[(4.5, 6.5), (8.0, 10.0), (11.5, 6.5)], 1.6),
+        Icon::Check => polyline(&[(3.5, 8.3), (6.6, 11.4), (12.6, 4.6)], 2.0),
+        Icon::Select => {
+            let mut v = Vec::new();
+            for (a, b) in [(2.0, 4.5), (6.8, 9.2), (11.5, 14.0)] {
+                v.push(paint(Seg((a, 2.5), (b, 2.5), 1.4)));
+                v.push(paint(Seg((a, 13.5), (b, 13.5), 1.4)));
+                v.push(paint(Seg((2.5, a), (2.5, b), 1.4)));
+                v.push(paint(Seg((13.5, a), (13.5, b), 1.4)));
+            }
+            v
+        }
+        Icon::Pencil => {
+            let (a, b) = ((5.0, 11.0), (12.4, 3.6));
+            let body = diag_band(a, b, 2.1);
+            let tip = (1.8, 14.2);
+            vec![
+                paint(Poly(body.clone())),
+                paint(Poly(vec![body[0], tip, body[3]])),
+                Op::Clear(Seg((a.0 - 2.6, a.1 - 2.6), (a.0 + 2.6, a.1 + 2.6), 0.9)),
+                Op::Clear(Seg((10.6 - 2.6, 5.4 - 2.6), (10.6 + 2.6, 5.4 + 2.6), 0.9)),
+            ]
+        }
+        Icon::Eraser => {
+            let band = diag_band((4.0, 12.0), (12.0, 4.0), 3.4);
+            vec![
+                paint(Poly(band)),
+                Op::Clear(Seg((5.0, 5.0), (11.0, 11.0), 1.0)),
+                Op::Paint(Seg((8.5, 14.3), (14.5, 14.3), 1.2), 0.6),
+            ]
+        }
+        Icon::Fill => {
+            let mut v = polyline(&[(1.8, 7.5), (7.5, 1.8), (13.2, 7.5), (7.5, 13.2), (1.8, 7.5)], 1.5);
+            v.push(paint(Poly(vec![(1.8, 7.5), (13.2, 7.5), (7.5, 13.2)])));
+            v.push(paint(Circle((14.0, 12.6), 1.7)));
+            v.push(paint(Poly(vec![(14.0, 8.8), (12.4, 12.2), (15.6, 12.2)])));
+            v
+        }
+        Icon::Picker => vec![
+            paint(Circle((11.9, 4.1), 2.7)),
+            paint(Seg((7.9, 5.1), (10.9, 8.1), 1.9)),
+            paint(Seg((9.4, 6.6), (3.3, 12.7), 2.1)),
+            paint(Seg((3.3, 12.7), (1.8, 14.2), 1.3)),
+            Op::Clear(Seg((8.6, 7.4), (4.2, 11.8), 0.7)),
+        ],
+        Icon::Rectangle => rect_stroke(2.5, 2.5, 11.0, 11.0, 1.6),
+        Icon::Ellipse => vec![paint(Ring((8.0, 8.0), 5.6, 1.6))],
+        Icon::Move => vec![
+            paint(Seg((8.0, 2.5), (8.0, 13.5), 1.5)),
+            paint(Seg((2.5, 8.0), (13.5, 8.0), 1.5)),
+            paint(arrowhead((8.0, 0.6), (0.0, -1.0), 3.4, 2.7)),
+            paint(arrowhead((8.0, 15.4), (0.0, 1.0), 3.4, 2.7)),
+            paint(arrowhead((0.6, 8.0), (-1.0, 0.0), 3.4, 2.7)),
+            paint(arrowhead((15.4, 8.0), (1.0, 0.0), 3.4, 2.7)),
+        ],
+        Icon::Hand => vec![
+            paint(Seg((4.6, 5.6), (4.6, 9.5), 1.9)),
+            paint(Seg((7.1, 3.0), (7.1, 8.5), 1.9)),
+            paint(Seg((9.6, 3.4), (9.6, 8.5), 1.9)),
+            paint(Seg((12.1, 5.0), (12.1, 9.5), 1.9)),
+            paint(Poly(vec![(3.65, 8.0), (13.05, 8.0), (13.05, 11.0), (11.0, 14.6), (5.6, 14.6), (2.0, 10.5)])),
+            paint(Seg((1.8, 8.6), (4.0, 11.6), 1.9)),
+        ],
+        Icon::Layers => {
+            let mut v = vec![paint(Poly(vec![(8.0, 1.6), (14.6, 5.2), (8.0, 8.8), (1.4, 5.2)]))];
+            v.extend(polyline(&[(1.8, 8.4), (8.0, 11.8), (14.2, 8.4)], 1.5));
+            v.extend(polyline(&[(1.8, 11.4), (8.0, 14.8), (14.2, 11.4)], 1.5));
+            v
+        }
+        Icon::Plus => vec![paint(Seg((8.0, 2.5), (8.0, 13.5), 1.8)), paint(Seg((2.5, 8.0), (13.5, 8.0), 1.8))],
+        Icon::Minus => vec![paint(Seg((2.5, 8.0), (13.5, 8.0), 1.8))],
+        Icon::Up | Icon::Down => {
+            mirror_y = icon == Icon::Down;
+            let mut v = vec![paint(Seg((8.0, 13.5), (8.0, 3.0), 1.7))];
+            v.extend(polyline(&[(3.6, 7.4), (8.0, 3.0), (12.4, 7.4)], 1.7));
+            v
+        }
+        Icon::Eye | Icon::EyeOff => {
+            let mut v = vec![paint(EllipseRing((8.0, 8.0), 6.4, 4.0, 1.4)), paint(Circle((8.0, 8.0), 2.3))];
+            if icon == Icon::EyeOff {
+                v.push(Op::Clear(Seg((2.0, 14.0), (14.0, 2.0), 3.2)));
+                v.push(paint(Seg((2.6, 13.4), (13.4, 2.6), 1.4)));
+            }
+            v
+        }
+        Icon::Play => vec![paint(Poly(vec![(4.0, 2.2), (13.8, 8.0), (4.0, 13.8)]))],
+        Icon::Pause => vec![paint(rect(3.8, 2.8, 3.1, 10.4)), paint(rect(9.1, 2.8, 3.1, 10.4))],
+        Icon::First => vec![
+            paint(rect(2.2, 3.0, 1.9, 10.0)),
+            paint(Poly(vec![(9.0, 3.0), (9.0, 13.0), (4.2, 8.0)])),
+            paint(Poly(vec![(14.0, 3.0), (14.0, 13.0), (9.2, 8.0)])),
+        ],
+        Icon::Forward => vec![
+            paint(Poly(vec![(2.0, 3.0), (2.0, 13.0), (7.6, 8.0)])),
+            paint(Poly(vec![(8.0, 3.0), (8.0, 13.0), (13.6, 8.0)])),
+        ],
+        Icon::Loop => {
+            let r = 5.0;
+            let c = (8.0, 8.0);
+            let at = |deg: f32| {
+                let t = deg.to_radians();
+                (c.0 + r * t.cos(), c.1 + r * t.sin())
+            };
+            let tangent = |deg: f32| {
+                let t = deg.to_radians();
+                (-t.sin(), t.cos())
+            };
+            vec![
+                paint(Arc(c, r, -165.0, -35.0, 1.6)),
+                paint(Arc(c, r, 15.0, 145.0, 1.6)),
+                paint(arrowhead(
+                    (at(-22.0).0 + tangent(-22.0).0 * 1.2, at(-22.0).1 + tangent(-22.0).1 * 1.2),
+                    tangent(-22.0),
+                    3.4,
+                    2.6,
+                )),
+                paint(arrowhead(
+                    (at(158.0).0 + tangent(158.0).0 * 1.2, at(158.0).1 + tangent(158.0).1 * 1.2),
+                    tangent(158.0),
+                    3.4,
+                    2.6,
+                )),
+            ]
+        }
+        Icon::Palette => vec![
+            paint(Ellipse((8.0, 8.3), 6.8, 6.0)),
+            Op::Clear(Circle((4.8, 6.6), 1.25)),
+            Op::Clear(Circle((8.2, 4.6), 1.25)),
+            Op::Clear(Circle((11.5, 6.4), 1.25)),
+            Op::Clear(Circle((10.6, 11.0), 1.8)),
+            Op::Clear(Circle((14.6, 12.4), 2.3)),
+        ],
+    };
+    (v, mirror_x, mirror_y)
+}
+
+/// Renders `icon` to a `size`×`size` alpha mask (row-major, 0..=255).
+pub fn render(icon: Icon, size: usize) -> Vec<u8> {
+    let (ops, mx, my) = ops(icon);
+    const SS: usize = 4;
+    let scale = 16.0 / size as f32;
+    let mut out = vec![0u8; size * size];
+    for py in 0..size {
+        for px in 0..size {
+            let mut cov = 0.0;
+            for sy in 0..SS {
+                for sx in 0..SS {
+                    let mut x = (px as f32 + (sx as f32 + 0.5) / SS as f32) * scale;
+                    let mut y = (py as f32 + (sy as f32 + 0.5) / SS as f32) * scale;
+                    if mx {
+                        x = 16.0 - x;
+                    }
+                    if my {
+                        y = 16.0 - y;
+                    }
+                    let mut v: f32 = 0.0;
+                    for op in &ops {
+                        match op {
+                            Op::Paint(s, i) if s.hit((x, y)) => v = v.max(*i),
+                            Op::Clear(s) if s.hit((x, y)) => v = 0.0,
+                            _ => {}
+                        }
+                    }
+                    cov += v;
+                }
+            }
+            out[py * size + px] = (cov / (SS * SS) as f32 * 255.0).round() as u8;
+        }
+    }
+    out
+}
