@@ -11,3 +11,6 @@ image = { version = "0.25", default-features = false, features = ["png", "gif"] 
 fontdue = "0.9"
 flate2 = "1"
 rfd = "0.15"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+xcursor = "0.3"

@@ -1,7 +1,7 @@
 //! Immediate-mode UI: lays out and draws every frame, and turns mouse input
 //! into commands (queued in `Ctx::cmds`) or direct state changes.
 
-use crate::app::{hex, App, Cmd, ModalKind, Popup, PopupKind, Tool, DURATIONS, ZOOM_LEVELS};
+use crate::app::{hex, zoom_label, App, Cmd, ModalKind, Popup, PopupKind, Tool, DURATIONS, ZOOM_LEVELS};
 use crate::doc::{Rgba, Sprite};
 use crate::gfx::{mix, rgba_to_u32, Canvas, Rect};
 use crate::icons::Icon;
@@ -37,8 +37,12 @@ const MENUS: [&str; 7] = ["File", "Edit", "Sprite", "Layer", "Frame", "View", "H
 
 #[derive(Default)]
 pub struct Input {
+    /// Pointer position, corrected for the shown cursor's hotspot.
     pub mx: i32,
     pub my: i32,
+    /// Pointer position as reported by the window.
+    pub raw_mx: i32,
+    pub raw_my: i32,
     /// Left, right, middle.
     pub down: [bool; 3],
     pub pressed: [bool; 3],
@@ -64,6 +68,7 @@ pub struct Ctx {
     pub cv: Canvas,
     pub inp: Input,
     pub cursor: CursorStyle,
+    pub hot: crate::cursor::Hotspots,
     pub cmds: Vec<Cmd>,
     pub time: f64,
     active: bool,
@@ -79,6 +84,7 @@ impl Ctx {
             cv,
             inp: Input::default(),
             cursor: CursorStyle::Arrow,
+            hot: Default::default(),
             cmds: Vec::new(),
             time: 0.0,
             active: true,
@@ -108,6 +114,15 @@ impl Ctx {
 
     fn rclick(&mut self, r: Rect) -> bool {
         self.press(r, 1)
+    }
+
+    /// Shows `style` if its hotspot would be inside `r`. Deciding with the
+    /// candidate cursor's own hotspot keeps the choice stable at edges.
+    fn cursor_in(&mut self, r: Rect, style: CursorStyle, force: bool) {
+        let (hx, hy) = self.hot.get(style);
+        if force || (self.active && r.contains(self.inp.raw_mx + hx, self.inp.raw_my + hy)) {
+            self.cursor = style;
+        }
     }
 
     fn take_wheel(&mut self, r: Rect) -> f32 {
@@ -279,8 +294,8 @@ fn swatch_size() -> i32 {
 
 impl Layout {
     fn new(app: &App, w: i32, h: i32) -> Self {
-        let menubar = Rect::new(0, 0, w, 30);
-        let toolbar = Rect::new(8, 32, w - 16, 44);
+        let menubar = Rect::new(0, 0, w, 48);
+        let toolbar = Rect::new(8, menubar.bottom() + 8, w - 16, 44);
         let status = Rect::new(0, h - 28, w, 28);
         let top = toolbar.bottom() + 8;
         let bottom = status.y - 8;
@@ -355,26 +370,65 @@ fn tooltip(c: &mut Ctx, text: &str, mx: i32, my: i32) {
 
 // ------------------------------------------------------------------ menus
 
+/// The app icon: a pixel-art cat head, one character per pixel.
+const LOGO: [&str; 10] = [
+    "D..........D",
+    "DD........DD",
+    "DLD......DLD",
+    "DLLDDDDDDLLD",
+    "DPPPPPPPPPPD",
+    "DPPDPPPPDPPD",
+    "DPPDPPPPDPPD",
+    "DPPPPLLPPPPD",
+    ".DPPPPPPPPD.",
+    "..DDDDDDDD..",
+];
+
+/// Draws the logo with its top-left at (x, y), each pixel `scale` px wide.
+fn draw_logo(c: &mut Ctx, x: i32, y: i32, scale: i32) {
+    for (row, line) in LOGO.iter().enumerate() {
+        for (col, ch) in line.chars().enumerate() {
+            let color = match ch {
+                'D' => 0x3a2580,
+                'P' => 0x7d55d0,
+                'L' => 0xb48cf0,
+                _ => continue,
+            };
+            c.cv.fill(Rect::new(x + col as i32 * scale, y + row as i32 * scale, scale, scale), color);
+        }
+    }
+}
+
+/// Top bar in the style of the original Sprixel starter: a panel strip with
+/// the icon, "SPRIXEL" and upper-case menu names in the 5×7 pixel font.
 fn menubar(app: &mut App, c: &mut Ctx, bar: Rect) {
-    c.cv.fill(bar, BG);
-    let mut x = 8;
+    const MUTED: u32 = 0x9aa6b5;
+    const TEXT_Y: i32 = 20; // centres the 7px-tall font in the 48px bar
+    c.cv.fill(bar, PANEL);
+    c.cv.fill(Rect::new(bar.x, bar.bottom(), bar.w, 1), BORDER);
+    let logo_h = LOGO.len() as i32 * 2;
+    draw_logo(c, 14, bar.y + (bar.h - logo_h) / 2, 2);
+    let name_x = 14 + LOGO[0].len() as i32 * 2 + 10;
+    c.cv.pixel_text(name_x, bar.y + TEXT_Y, "SPRIXEL", 1, TEXT);
+    let mut x = name_x + Canvas::pixel_text_width("SPRIXEL", 1) + 40;
     let menu_open = matches!(app.popup, Some(Popup { kind: PopupKind::Menu(_), .. }));
     for (i, name) in MENUS.iter().enumerate() {
-        let tw = c.cv.measure(name, FS);
-        let r = Rect::new(x, bar.y + 3, tw + 20, bar.h - 6);
+        let label = name.to_uppercase();
+        let tw = Canvas::pixel_text_width(&label, 1);
+        let r = Rect::new(x - 8, bar.y + 9, tw + 16, bar.h - 18);
         let open = matches!(app.popup, Some(Popup { kind: PopupKind::Menu(j), .. }) if j == i);
         let hov = c.hover(r);
         if open || hov {
-            c.cv.fill_round(r, 5, if open { BTN_HOVER } else { BTN });
+            c.cv.fill_round(r, 4, if open { BTN_HOVER } else { BTN });
         }
-        c.cv.text_center(r, name, FS, TEXT);
-        let anchor = Popup { kind: PopupKind::Menu(i), x: r.x, y: r.bottom() + 2 };
+        c.cv.pixel_text(x, bar.y + TEXT_Y, &label, 1, if open || hov { TEXT } else { MUTED });
+        let anchor = Popup { kind: PopupKind::Menu(i), x: r.x, y: bar.bottom() + 2 };
         if c.click(r) {
             app.popup = if open { None } else { Some(anchor) };
         } else if hov && menu_open && !open {
             app.popup = Some(anchor);
         }
-        x = r.right() + 2;
+        x += tw + 18;
     }
 }
 
@@ -471,7 +525,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
         ],
         PopupKind::Zoom => {
             let mut v: Vec<Item> =
-                ZOOM_LEVELS.iter().map(|&z| chk(&format!("{z}x"), "", Cmd::SetZoom(z), app.zoom == z)).collect();
+                ZOOM_LEVELS.iter().map(|&z| chk(&zoom_label(z), "", Cmd::SetZoom(z), app.zoom == z)).collect();
             v.push(Sep);
             v.push(act("Fit to Window", "Ctrl+0", Cmd::ZoomFit, true));
             v
@@ -597,7 +651,7 @@ fn toolbar(app: &mut App, c: &mut Ctx, lay: &Layout) {
     let mut x = g3.x + 14;
     x += c.cv.text_mid(x, g3, "Zoom:", FS, TEXT) + 10;
     let dd = Rect::new(x, bar.y + 7, 84, bar.h - 14);
-    if dropdown(c, dd, &format!("{}x", app.zoom), "Zoom level") {
+    if dropdown(c, dd, &zoom_label(app.zoom), "Zoom level") {
         app.popup = Some(Popup { kind: PopupKind::Zoom, x: dd.x, y: dd.bottom() + 2 });
     }
     x = dd.right() + 20;
@@ -944,31 +998,31 @@ fn canvas_view(app: &mut App, c: &mut Ctx, r: Rect) {
     }
 
     use crate::app::Drag;
-    if over || app.drag.is_some() {
-        c.cursor = match (&app.drag, app.tool) {
-            (Some(Drag::Pan { .. }), _) => CursorStyle::ClosedHand,
-            (_, Tool::Hand) => CursorStyle::OpenHand,
-            _ if c.inp.space => CursorStyle::OpenHand,
-            (_, Tool::Move) => CursorStyle::ResizeAll,
-            _ => CursorStyle::Crosshair,
-        };
-    }
+    let style = match (&app.drag, app.tool) {
+        (Some(Drag::Pan { .. }), _) => CursorStyle::ClosedHand,
+        (_, Tool::Hand) => CursorStyle::OpenHand,
+        _ if c.inp.space => CursorStyle::OpenHand,
+        (_, Tool::Move) => CursorStyle::ResizeAll,
+        _ => CursorStyle::Crosshair,
+    };
+    c.cursor_in(view, style, app.drag.is_some());
 }
 
 fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
     let z = app.zoom;
     let (ox, oy) = app.origin();
     let (w, h) = (app.doc.w as i32, app.doc.h as i32);
-    let x0 = (view.x - ox).div_euclid(z).max(0);
-    let x1 = (view.right() - ox + z - 1).div_euclid(z).min(w);
-    let y0 = (view.y - oy).div_euclid(z).max(0);
-    let y1 = (view.bottom() - oy + z - 1).div_euclid(z).min(h);
-    if x0 >= x1 || y0 >= y1 {
+    // Screen position of a sprite-pixel edge (exact for every zoom level).
+    let sx = |d: i32| ox + (d as f32 * z).floor() as i32;
+    let sy = |d: i32| oy + (d as f32 * z).floor() as i32;
+    let sprite = Rect::new(ox, oy, sx(w) - ox, sy(h) - oy);
+    let vis = sprite.intersect(&view);
+    if vis.is_empty() {
         return;
     }
 
     // Drop shadow under the sprite.
-    c.cv.blend_fill(Rect::new(ox + 4, oy + 5, w * z, h * z), 0, 70);
+    c.cv.blend_fill(Rect::new(ox + 4, oy + 5, sprite.w, sprite.h), 0, 70);
 
     let comp = app.doc.composite(app.frame);
     let nf = app.doc.frames.len();
@@ -980,59 +1034,81 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
         })
         .flatten()
         .map(|f| app.doc.composite(f));
-    let cell = (16 / z).max(1);
-    for y in y0..y1 {
-        for x in x0..x1 {
-            let mut col = if app.show_transparent {
-                if ((x / cell) + (y / cell)) % 2 == 0 {
-                    CHECK_A
-                } else {
-                    CHECK_B
-                }
-            } else {
-                WHITE
-            };
-            let i = (y * w + x) as usize;
-            if let Some(o) = &onion {
-                let p = o.px[i];
-                if p[3] > 0 {
-                    col = mix(col, rgba_to_u32(p), p[3] as u32 * 30 / 100);
-                }
-            }
-            let p = comp.px[i];
+    // Checker squares stay about 16 screen pixels at every zoom.
+    let cell = ((16.0 / z).round() as i32).max(1);
+    let pixel = |x: i32, y: i32| {
+        let mut col = if !app.show_transparent {
+            WHITE
+        } else if ((x / cell) + (y / cell)) % 2 == 0 {
+            CHECK_A
+        } else {
+            CHECK_B
+        };
+        let i = (y * w + x) as usize;
+        if let Some(o) = &onion {
+            let p = o.px[i];
             if p[3] > 0 {
-                col = mix(col, rgba_to_u32(p), p[3] as u32);
+                col = mix(col, rgba_to_u32(p), p[3] as u32 * 30 / 100);
             }
-            c.cv.fill(Rect::new(ox + x * z, oy + y * z, z, z), col);
+        }
+        let p = comp.px[i];
+        if p[3] > 0 {
+            col = mix(col, rgba_to_u32(p), p[3] as u32);
+        }
+        col
+    };
+
+    if z >= 1.0 {
+        // One block of zi×zi screen pixels per visible sprite pixel.
+        let zi = z as i32;
+        let x0 = (vis.x - ox) / zi;
+        let x1 = ((vis.right() - ox + zi - 1) / zi).min(w);
+        let y0 = (vis.y - oy) / zi;
+        let y1 = ((vis.bottom() - oy + zi - 1) / zi).min(h);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                c.cv.fill(Rect::new(ox + x * zi, oy + y * zi, zi, zi), pixel(x, y));
+            }
+        }
+
+        // Grid: faint pixel grid when zoomed in, stronger line every 8 pixels.
+        if app.show_grid {
+            let (top, height) = (oy + y0 * zi, (y1 - y0) * zi);
+            let (left, width) = (ox + x0 * zi, (x1 - x0) * zi);
+            for x in x0..=x1 {
+                let a = if x % 8 == 0 { 60 } else if zi >= 6 { 22 } else { 0 };
+                if a > 0 {
+                    c.cv.blend_fill(Rect::new(ox + x * zi, top, 1, height), 0x202838, a);
+                }
+            }
+            for y in y0..=y1 {
+                let a = if y % 8 == 0 { 60 } else if zi >= 6 { 22 } else { 0 };
+                if a > 0 {
+                    c.cv.blend_fill(Rect::new(left, oy + y * zi, width, 1), 0x202838, a);
+                }
+            }
+        }
+    } else {
+        // Zoomed out: each screen pixel shows the sprite pixel at its top-left
+        // (nearest neighbour keeps pixel art crisp). No grid at this size.
+        let step = (1.0 / z).round() as i32;
+        for py in vis.y..vis.bottom() {
+            let dy = ((py - oy) * step).min(h - 1);
+            for px in vis.x..vis.right() {
+                let dx = ((px - ox) * step).min(w - 1);
+                c.cv.fill(Rect::new(px, py, 1, 1), pixel(dx, dy));
+            }
         }
     }
 
-    // Grid: faint pixel grid when zoomed in, stronger line every 8 pixels.
-    if app.show_grid {
-        let (top, height) = (oy + y0 * z, (y1 - y0) * z);
-        let (left, width) = (ox + x0 * z, (x1 - x0) * z);
-        for x in x0..=x1 {
-            let a = if x % 8 == 0 { 60 } else if z >= 6 { 22 } else { 0 };
-            if a > 0 {
-                c.cv.blend_fill(Rect::new(ox + x * z, top, 1, height), 0x202838, a);
-            }
-        }
-        for y in y0..=y1 {
-            let a = if y % 8 == 0 { 60 } else if z >= 6 { 22 } else { 0 };
-            if a > 0 {
-                c.cv.blend_fill(Rect::new(left, oy + y * z, width, 1), 0x202838, a);
-            }
-        }
-    }
-
-    // Brush preview.
+    // Brush preview (at least one screen pixel, even when zoomed out).
     if let (Some((px, py)), None) = (app.hover_px, &app.drag) {
         if matches!(app.tool, Tool::Pencil | Tool::Eraser | Tool::Rectangle | Tool::Ellipse | Tool::Fill) {
-            let pr = Rect::new(ox + px * z, oy + py * z, z, z);
+            let pr = Rect::new(sx(px), sy(py), (sx(px + 1) - sx(px)).max(1), (sy(py + 1) - sy(py)).max(1));
             if app.tool != Tool::Eraser && app.primary[3] > 0 {
                 c.cv.blend_fill(pr, rgba_to_u32(app.primary), 170);
             }
-            if z >= 4 {
+            if z >= 4.0 {
                 c.cv.stroke(pr, 0x101318);
             }
         }
@@ -1040,7 +1116,12 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
 
     // Marching-ants selection.
     if let Some(s) = app.selection {
-        let r = Rect::new(ox + s.x * z, oy + s.y * z, s.w * z, s.h * z);
+        let r = Rect::new(
+            sx(s.x),
+            sy(s.y),
+            (sx(s.x + s.w) - sx(s.x)).max(1),
+            (sy(s.y + s.h) - sy(s.y)).max(1),
+        );
         let phase = (c.time * 16.0) as i32;
         let ant = |i: i32| if ((i + phase) / 4) % 2 == 0 { 0x000000 } else { WHITE };
         for i in 0..r.w {
@@ -1061,7 +1142,7 @@ fn status_bar(app: &mut App, c: &mut Ctx, r: Rect) {
     c.cv.fill(Rect::new(r.x, r.y, r.w, 1), BORDER);
     let sep = |c: &mut Ctx, x: i32| c.cv.fill(Rect::new(x, r.y + 8, 1, r.h - 14), FAINT);
 
-    let mut parts = vec![format!("{} × {}", app.doc.w, app.doc.h), format!("{}x", app.zoom)];
+    let mut parts = vec![format!("{} × {}", app.doc.w, app.doc.h), zoom_label(app.zoom)];
     if let Some((x, y)) = app.hover_px {
         parts.push(format!("{x}, {y}"));
     }
@@ -1227,9 +1308,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
             c.cv.fill(Rect::new(fr.x + 11 + tw, fr.y + 8, 1, fr.h - 16), TEXT);
         }
         c.cv.pop_clip(old);
-        if c.hover(fr) {
-            c.cursor = CursorStyle::Ibeam;
-        }
+        c.cursor_in(fr, CursorStyle::Ibeam, false);
         if c.click(fr) {
             m.focus = i;
             m.fresh = false;

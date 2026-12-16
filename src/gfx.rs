@@ -323,6 +323,27 @@ impl Canvas {
         self.text(r.x + (r.w - w) / 2, Self::mid_baseline(r, size), s, size, color);
     }
 
+    /// Text in the built-in 5×7 pixel font with its top at `y`, each font
+    /// pixel `scale` screen pixels; returns the width drawn.
+    pub fn pixel_text(&mut self, x: i32, y: i32, s: &str, scale: i32, color: u32) -> i32 {
+        let mut cx = x;
+        for ch in s.chars() {
+            for (row, bits) in bitmap_glyph(ch).iter().enumerate() {
+                for col in 0..5 {
+                    if bits & (1 << (4 - col)) != 0 {
+                        self.fill(Rect::new(cx + col * scale, y + row as i32 * scale, scale, scale), color);
+                    }
+                }
+            }
+            cx += 6 * scale;
+        }
+        (cx - x - scale).max(0)
+    }
+
+    pub fn pixel_text_width(s: &str, scale: i32) -> i32 {
+        (s.chars().count() as i32 * 6 - 1).max(0) * scale
+    }
+
     // ---- icons
 
     pub fn icon(&mut self, icon: crate::icons::Icon, x: i32, y: i32, size: u16, color: u32) {

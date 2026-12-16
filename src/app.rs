@@ -9,7 +9,21 @@ use crate::ui::Input;
 use minifb::Key;
 use std::path::{Path, PathBuf};
 
-pub const ZOOM_LEVELS: [i32; 16] = [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32, 40, 48, 64];
+/// Zoom factors (screen pixels per sprite pixel). Levels below 1 halve, so
+/// every sprite pixel still starts on an exact screen pixel.
+pub const ZOOM_LEVELS: [f32; 18] =
+    [0.25, 0.5, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 16.0, 20.0, 24.0, 32.0, 40.0, 48.0, 64.0];
+const MIN_ZOOM: f32 = ZOOM_LEVELS[0];
+const MAX_ZOOM: f32 = ZOOM_LEVELS[ZOOM_LEVELS.len() - 1];
+
+/// "8x", "0.5x", "0.25x".
+pub fn zoom_label(z: f32) -> String {
+    if z >= 1.0 {
+        format!("{}x", z as i32)
+    } else {
+        format!("{z}x")
+    }
+}
 pub const DURATIONS: [u32; 8] = [40, 50, 80, 100, 150, 200, 300, 500];
 const MAX_UNDO: usize = 200;
 const MAX_UNDO_BYTES: usize = 512 << 20;
@@ -133,7 +147,7 @@ pub enum Cmd {
     ZoomOut,
     ZoomFit,
     ZoomActual,
-    SetZoom(i32),
+    SetZoom(f32),
     ToggleGrid,
     ToggleTransparent,
     ToggleOnion,
@@ -266,7 +280,7 @@ pub struct App {
     pub secondary: Rgba,
     pub palette: Vec<Rgba>,
     pub palette_sel: usize,
-    pub zoom: i32,
+    pub zoom: f32,
     pub pan: (f32, f32),
     pub view: Rect,
     pub fit_pending: bool,
@@ -306,7 +320,7 @@ impl App {
             secondary: CLEAR,
             palette: DEFAULT_PALETTE.to_vec(),
             palette_sel: 2,
-            zoom: 8,
+            zoom: 8.0,
             pan: (0.0, 0.0),
             view: Rect::default(),
             fit_pending: true,
@@ -453,29 +467,30 @@ impl App {
 
     // ------------------------------------------------------------ view
 
-    pub fn set_zoom(&mut self, z: i32) {
-        let z = z.clamp(ZOOM_LEVELS[0], ZOOM_LEVELS[ZOOM_LEVELS.len() - 1]);
-        let k = z as f32 / self.zoom as f32;
+    pub fn set_zoom(&mut self, z: f32) {
+        let z = z.clamp(MIN_ZOOM, MAX_ZOOM);
+        let k = z / self.zoom;
         self.pan = (self.pan.0 * k, self.pan.1 * k);
         self.zoom = z;
     }
 
     /// Zooms so that the screen point (mx, my) keeps the same document point.
-    pub fn zoom_at(&mut self, z: i32, mx: i32, my: i32) {
-        let z = z.clamp(ZOOM_LEVELS[0], ZOOM_LEVELS[ZOOM_LEVELS.len() - 1]);
+    pub fn zoom_at(&mut self, z: f32, mx: i32, my: i32) {
+        let z = z.clamp(MIN_ZOOM, MAX_ZOOM);
         let (vcx, vcy) = (self.view.x as f32 + self.view.w as f32 / 2.0, self.view.y as f32 + self.view.h as f32 / 2.0);
         let (sx, sy) = (vcx + self.pan.0, vcy + self.pan.1);
-        let k = z as f32 / self.zoom as f32;
+        let k = z / self.zoom;
         let (nx, ny) = (mx as f32 - (mx as f32 - sx) * k, my as f32 - (my as f32 - sy) * k);
         self.pan = (nx - vcx, ny - vcy);
         self.zoom = z;
     }
 
-    pub fn next_zoom(&self, dir: i32) -> i32 {
+    pub fn next_zoom(&self, dir: i32) -> f32 {
+        const EPS: f32 = 1e-4;
         if dir > 0 {
-            *ZOOM_LEVELS.iter().find(|&&z| z > self.zoom).unwrap_or(&ZOOM_LEVELS[ZOOM_LEVELS.len() - 1])
+            *ZOOM_LEVELS.iter().find(|&&z| z > self.zoom + EPS).unwrap_or(&MAX_ZOOM)
         } else {
-            *ZOOM_LEVELS.iter().rev().find(|&&z| z < self.zoom).unwrap_or(&ZOOM_LEVELS[0])
+            *ZOOM_LEVELS.iter().rev().find(|&&z| z < self.zoom - EPS).unwrap_or(&MIN_ZOOM)
         }
     }
 
@@ -484,25 +499,26 @@ impl App {
         let fit = ZOOM_LEVELS
             .iter()
             .rev()
-            .find(|&&z| self.doc.w as i32 * z <= aw && self.doc.h as i32 * z <= ah)
+            .find(|&&z| self.doc.w as f32 * z <= aw as f32 && self.doc.h as f32 * z <= ah as f32)
             .copied()
-            .unwrap_or(1);
+            .unwrap_or(MIN_ZOOM);
         self.zoom = fit;
         self.pan = (0.0, 0.0);
     }
 
     /// Screen position of the sprite's top-left corner.
     pub fn origin(&self) -> (i32, i32) {
-        let z = self.zoom;
+        let half = |n: usize| (n as f32 * self.zoom / 2.0).floor() as i32;
         (
-            self.view.x + self.view.w / 2 - self.doc.w as i32 * z / 2 + self.pan.0.round() as i32,
-            self.view.y + self.view.h / 2 - self.doc.h as i32 * z / 2 + self.pan.1.round() as i32,
+            self.view.x + self.view.w / 2 - half(self.doc.w) + self.pan.0.round() as i32,
+            self.view.y + self.view.h / 2 - half(self.doc.h) + self.pan.1.round() as i32,
         )
     }
 
     pub fn screen_to_doc(&self, mx: i32, my: i32) -> (i32, i32) {
         let (ox, oy) = self.origin();
-        ((mx - ox).div_euclid(self.zoom), (my - oy).div_euclid(self.zoom))
+        let to_doc = |d: i32| (d as f32 / self.zoom).floor() as i32;
+        (to_doc(mx - ox), to_doc(my - oy))
     }
 
     // ------------------------------------------------------------ playback
@@ -1030,7 +1046,7 @@ impl App {
             ZoomIn => self.set_zoom(self.next_zoom(1)),
             ZoomOut => self.set_zoom(self.next_zoom(-1)),
             ZoomFit => self.zoom_fit(),
-            ZoomActual => self.set_zoom(1),
+            ZoomActual => self.set_zoom(1.0),
             SetZoom(z) => self.set_zoom(z),
             ToggleGrid => self.show_grid = !self.show_grid,
             ToggleTransparent => self.show_transparent = !self.show_transparent,
@@ -1395,6 +1411,25 @@ mod tests {
         app.run(Cmd::Nudge(2, 0));
         assert_eq!(app.cel().get(2, 0), [1, 2, 3, 255]);
         assert_eq!(app.cel().get(0, 0), CLEAR);
+    }
+
+    #[test]
+    fn zoom_steps_below_one() {
+        let mut app = App::new();
+        app.view = Rect::new(0, 0, 400, 400);
+        app.set_zoom(1.0);
+        app.run(Cmd::ZoomOut);
+        assert_eq!(app.zoom, 0.5);
+        app.run(Cmd::ZoomOut);
+        app.run(Cmd::ZoomOut);
+        assert_eq!(app.zoom, 0.25);
+        // 64 px sprite at 0.25x is 16 screen px, centred in the view.
+        let (ox, oy) = app.origin();
+        assert_eq!((ox, oy), (192, 192));
+        assert_eq!(app.screen_to_doc(ox + 3, oy + 4), (12, 16));
+        assert_eq!(zoom_label(app.zoom), "0.25x");
+        app.run(Cmd::ZoomIn);
+        assert_eq!(app.zoom, 0.5);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Sprixel: a pixel-art and animation editor with a custom software-rendered UI.
 
 mod app;
+mod cursor;
 mod doc;
 mod gfx;
 mod icons;
@@ -70,6 +71,7 @@ fn main() {
         app.open_path(std::path::Path::new(path));
     }
     let mut ctx = ui::Ctx::new(gfx::Canvas::new(init_w, init_h, gfx::Fonts::load()));
+    ctx.hot = cursor::Hotspots::detect();
 
     let start = Instant::now();
     let mut last = start;
@@ -88,7 +90,11 @@ fn main() {
         let (w, h) = (w.max(1), h.max(1));
         ctx.cv.resize(w, h);
 
-        let (mx, my) = window.get_mouse_pos(MouseMode::Pass).map(|(x, y)| (x as i32, y as i32)).unwrap_or((-1, -1));
+        let (raw_mx, raw_my) =
+            window.get_mouse_pos(MouseMode::Pass).map(|(x, y)| (x as i32, y as i32)).unwrap_or((-1, -1));
+        // Point where the visible cursor actually points (see cursor.rs).
+        let (hx, hy) = ctx.hot.get(cursor);
+        let (mx, my) = (raw_mx + hx, raw_my + hy);
         let down = [
             window.get_mouse_down(MouseButton::Left),
             window.get_mouse_down(MouseButton::Right),
@@ -110,6 +116,8 @@ fn main() {
         ctx.inp = ui::Input {
             mx,
             my,
+            raw_mx,
+            raw_my,
             down,
             pressed,
             double,

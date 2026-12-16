@@ -14,7 +14,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It draws its own in
 - **Playback:** play, pause and loop an animation, with optional onion skinning.
 - **Editing:** undo and redo. Cut, copy and paste work with a floating selection that you can drag or nudge with the arrow keys.
 - **Sprite:** flip, rotate 90° and change the canvas size.
-- **View:** zoom from 1× to 64× (mouse wheel zooms at the pointer), fit to window, and pan.
+- **View:** zoom from 0.25× to 64× (mouse wheel zooms at the pointer), fit to window, and pan.
   - Pixel grid with a stronger line every 8 pixels.
   - Transparency checkerboard can be turned off.
 - **Files:** native `.sprixel` projects and PNG import. Exports are PNG (current frame), a horizontal sprite sheet and an animated GIF with a scale factor.
