@@ -63,12 +63,6 @@ This installs:
 
 `make uninstall` removes them. `DESTDIR` and `PREFIX` work as usual, and `make check` runs the tests.
 
-On Arch Linux, [packaging/arch/PKGBUILD](packaging/arch/PKGBUILD) builds a `sprixel-git` package from the GitHub repository:
-
-```bash
-cd packaging/arch && makepkg -si
-```
-
 ## Controls
 
 Press `F1` inside Sprixel for the full list.
