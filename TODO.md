@@ -26,21 +26,21 @@ Sprixel is a pixel-art and animation editor written in Rust. It is inspired by A
 - [ ] Dockable panels
 - [x] Resizable panels
 - [ ] Floating panels
-- [ ] Multiple document tabs
+- [x] Multiple document tabs
 - [ ] Multiple editor windows
 - [ ] Fullscreen mode
 - [x] Workspace layouts
 - [x] Save workspace layout
 - [x] Restore workspace layout
-- [ ] Command search
+- [x] Command search — Ctrl+K
 - [x] Context menus
 - [x] Tooltips
 - [x] Recent files
-- [ ] Reopen closed documents
+- [x] Reopen closed documents — last 10, with their undo history
 - [x] Application preferences
 - [x] Autosave
 - [x] Crash recovery
-- [x] Session restoration — reopens the last file
+- [x] Session restoration — reopens the tabs that were open
 
 ## 02. Sprite / document management
 
@@ -48,8 +48,8 @@ Sprixel is a pixel-art and animation editor written in Rust. It is inspired by A
 - [x] Open sprite
 - [x] Save sprite
 - [x] Save as
-- [ ] Close sprite
-- [ ] Duplicate sprite
+- [x] Close sprite
+- [x] Duplicate sprite
 - [ ] Sprite properties
 - [x] Sprite width
 - [x] Sprite height
@@ -574,16 +574,16 @@ Sprixel is a pixel-art and animation editor written in Rust. It is inspired by A
 - [ ] Mouse button configuration
 - [x] Tool hotkeys
 - [x] Quick tool switching — Alt picks a colour, Space pans
-- [ ] Command palette
+- [x] Command palette — Ctrl+K
 - [x] Quick colour selection
 - [ ] Recent tools
 - [ ] Recent palettes
 - [ ] Recent brushes
 - [ ] Drag and drop
 - [x] Copy and paste
-- [ ] Multiple documents
-- [ ] Document tabs
-- [ ] Tab navigation
+- [x] Multiple documents
+- [x] Document tabs
+- [x] Tab navigation
 - [ ] Quick preview
 - [ ] Fullscreen canvas
 - [x] Workspace presets — saved layouts

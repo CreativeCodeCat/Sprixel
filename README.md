@@ -26,11 +26,16 @@ Sprixel is a pixel-art and animation editor written in Rust. It draws its own in
   - Transparency checkerboard can be turned off.
   - Interface scale of 100%, 125%, 150% or 200% for high-DPI screens (View menu or Preferences). The sprite itself always maps to whole screen pixels.
 - **Files:** native `.sprixel` projects and PNG import. Exports are PNG (current frame), a horizontal sprite sheet and an animated GIF with a scale factor. File › Open lists your recent files.
+- **Tabs:** open several sprites at once, each with its own undo history, selection, view and palette. Tools, colours and the clipboard are shared, so you can copy from one sprite and paste into another.
+  - New and Open use a new tab. An untouched blank sprite is replaced instead, and opening a file that's already open switches to its tab.
+  - Close (`Ctrl+W`) asks about unsaved changes. Reopen Closed (`Ctrl+Shift+T`) brings back the last 10 closed tabs as they were, undo history included.
+  - Middle-click a tab to close it. Sprite › Duplicate Sprite opens a copy in a new tab.
+- **Command search** (`Ctrl+K`): type part of any menu command or tool name, then press `Enter` to run it. It shows each command's shortcut.
 - **Themes:** Dark and Light built in, plus your own theme files (see [Themes](#themes)).
 - **Workspace:** drag the gaps between the canvas and the panels to resize the panel column and the Layers, Frames and Palette panels. Frame thumbnails grow with the Frames panel, and the palette scrolls when it's short. Double-click a gap to reset it. The Window menu saves named layouts, switches between them and resets the layout.
-- **Preferences** (Edit › Preferences, `Ctrl+,`): theme, interface size, reopening the last file at startup, the autosave interval and how many undo steps to keep.
-- **Safety:** unsaved work is copied to a recovery file every 30 seconds (adjustable in Preferences) and when Sprixel closes. If Sprixel crashes or closes with unsaved changes, it offers to restore them the next time it starts.
-- **Settings:** grid, transparency, onion skin, loop, panel layout and saved layouts, brush and fill options, theme, interface scale, window size, palette, recent files and the last open file are remembered between sessions.
+- **Preferences** (Edit › Preferences, `Ctrl+,`): theme, interface size, reopening your tabs at startup, the autosave interval and how many undo steps to keep.
+- **Safety:** unsaved work in every tab is copied to recovery files every 30 seconds (adjustable in Preferences) and when Sprixel closes. If Sprixel crashes or closes with unsaved changes, it offers to restore them the next time it starts, each in its own tab. Quit asks about each tab with unsaved changes in turn.
+- **Settings:** grid, transparency, onion skin, loop, panel layout and saved layouts, brush and fill options, theme, interface scale, window size, palette, recent files and the open tabs are remembered between sessions.
 
 ## Requirements
 
@@ -93,6 +98,9 @@ Press `F1` inside Sprixel for the full list.
 | New / duplicate / delete frame | `Alt+N` / `Alt+D` / `Alt+Del` |
 | Previous / next, first / last frame | `,` / `.`, `Home` / `End` |
 | Play / pause | `Enter` |
+| Close tab / reopen closed tab | `Ctrl+W` / `Ctrl+Shift+T` |
+| Next / previous tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` (or `Ctrl+PageDown` / `Ctrl+PageUp`) |
+| Search commands | `Ctrl+K` (or `Ctrl+Shift+P`) |
 | Preferences | `Ctrl+,` |
 | Quit | `Ctrl+Q` |
 
@@ -112,7 +120,7 @@ Closing the window with its title-bar button can't show the save prompt. Sprixel
 |---|---|
 | Settings, recent files and saved layouts | `~/.config/sprixel/settings.conf` (or `$XDG_CONFIG_HOME/sprixel/`) |
 | Custom themes | `~/.config/sprixel/themes/*.theme` |
-| Recovery copy of unsaved work | `~/.local/state/sprixel/recovery.sprixel` and `recovery.txt` (or `$XDG_STATE_HOME/sprixel/`) |
+| Recovery copies of unsaved work | `~/.local/state/sprixel/recovery-N.sprixel` and `recovery-N.txt`, one pair per unsaved tab (or `$XDG_STATE_HOME/sprixel/`) |
 
 On Windows these are in `%APPDATA%\Sprixel`. The settings file holds plain `key = value` lines and is rewritten when Sprixel exits.
 

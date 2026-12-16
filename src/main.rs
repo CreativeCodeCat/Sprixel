@@ -60,6 +60,10 @@ fn main() {
     if let Some(path) = args.first() {
         app.open_path(std::path::Path::new(path));
     } else if settings.restore_session {
+        // Reopen the tabs from last time, then return to the one that was active.
+        for f in settings.open_files.iter().filter(|p| p.exists()) {
+            app.open_path(f);
+        }
         if let Some(last) = settings.last_file.as_ref().filter(|p| p.exists()) {
             app.open_path(last);
         }
@@ -93,7 +97,7 @@ fn main() {
 
     // Unsaved work (including after closing the window with its title-bar
     // button, which can't be intercepted) is kept for recovery next time.
-    if app.dirty {
+    if app.any_dirty() {
         if let Err(e) = app.write_recovery() {
             eprintln!("sprixel: could not keep a recovery copy: {e}");
         }

@@ -71,6 +71,14 @@ pub enum Cmd {
     SaveLayout,
     UseLayout(usize),
     DeleteLayout,
+    CommandSearch,
+    CloseTab,
+    CloseTabAt(usize),
+    ReopenClosed,
+    SwitchTab(usize),
+    NextTab,
+    PrevTab,
+    DuplicateSprite,
     ToggleGrid,
     ToggleTransparent,
     ToggleOnion,
@@ -103,6 +111,7 @@ pub enum Pending {
     New,
     Open,
     OpenRecent(usize),
+    CloseTab,
     Quit,
 }
 
@@ -119,6 +128,8 @@ pub enum ModalKind {
     Recover,
     Preferences,
     SaveLayout,
+    /// Find and run any menu command by name (the UI runs the choice).
+    CommandSearch,
     Shortcuts,
     About,
 }
@@ -132,11 +143,13 @@ pub struct Modal {
     pub fresh: bool,
     /// HSV picker state for the Edit Colour dialog.
     pub picker: Option<Picker>,
+    /// Highlighted row in a list (command search).
+    pub choice: usize,
 }
 
 impl Modal {
     pub(crate) fn new(kind: ModalKind, fields: Vec<String>) -> Self {
-        Self { kind, fields, focus: 0, error: None, fresh: true, picker: None }
+        Self { kind, fields, focus: 0, error: None, fresh: true, picker: None, choice: 0 }
     }
     pub fn numeric(&self) -> bool {
         matches!(
@@ -184,10 +197,50 @@ pub struct PanelState {
     pub layer_scroll: i32,
     pub frame_scroll: i32,
     pub palette_scroll: i32,
+    pub tab_scroll: i32,
     pub split: Option<SplitDrag>,
     pub opacity_drag: bool,
     pub reorder: Option<Reorder>,
 }
+
+/// An open document's own state. The active document lives in `App`'s own
+/// fields; the other open documents wait in `App::tabs` (see `switch_tab`).
+pub struct Document {
+    pub(crate) doc: Sprite,
+    pub(crate) layer: usize,
+    pub(crate) frame: usize,
+    pub(crate) palette: Vec<Rgba>,
+    pub(crate) palette_sel: usize,
+    pub(crate) zoom: f32,
+    pub(crate) pan: (f32, f32),
+    pub(crate) fit_pending: bool,
+    pub(crate) playing: bool,
+    pub(crate) play_acc: f64,
+    pub(crate) selection: Option<IRect>,
+    pub(crate) floating: Option<Floating>,
+    pub(crate) undo: Vec<Snapshot>,
+    pub(crate) redo: Vec<Snapshot>,
+    pub(crate) last_paint: Option<(i32, i32)>,
+    pub(crate) path: Option<PathBuf>,
+    pub(crate) name: String,
+    pub(crate) dirty: bool,
+    pub(crate) file: Option<PathBuf>,
+    /// Layer list, frame strip and palette scroll positions.
+    pub(crate) scroll: (i32, i32, i32),
+}
+
+/// A read-only view of an open document, for code that handles every tab.
+pub(crate) struct DocRef<'a> {
+    pub doc: &'a Sprite,
+    pub palette: &'a [Rgba],
+    /// The project file it was opened from or saved to.
+    pub path: Option<&'a PathBuf>,
+    pub name: &'a str,
+    pub dirty: bool,
+}
+
+/// Closed tabs kept for Reopen Closed.
+const MAX_CLOSED: usize = 10;
 
 pub struct App {
     pub doc: Sprite,
@@ -258,6 +311,12 @@ pub struct App {
     pub saved_layouts: Vec<(String, WorkspaceLayout)>,
     /// The saved layout last used or saved, if any.
     pub layout_name: Option<String>,
+    /// Open documents in tab order; `None` marks the active one, whose state
+    /// is in the fields above.
+    pub(crate) tabs: Vec<Option<Document>>,
+    pub active_tab: usize,
+    /// Recently closed tabs, newest last.
+    pub(crate) closed: Vec<Document>,
     pub quit: bool,
 }
 
@@ -318,6 +377,9 @@ impl App {
             file: None,
             saved_layouts: Vec::new(),
             layout_name: None,
+            tabs: vec![None],
+            active_tab: 0,
+            closed: Vec::new(),
             quit: false,
         }
     }
@@ -349,13 +411,177 @@ impl App {
         self.status_age += dt_ms / 1000.0;
         self.autosave_age += dt_ms / 1000.0;
         let due = self.autosave_secs > 0.0 && self.autosave_age >= self.autosave_secs;
-        if self.autosave && self.dirty && self.drag.is_none() && due {
+        if self.autosave && self.any_dirty() && self.drag.is_none() && due {
             self.autosave_age = 0.0;
             if let Err(e) = self.write_recovery() {
                 self.set_status(format!("Autosave failed: {e}"));
             }
         }
         self.advance_playback(dt_ms);
+    }
+
+    // ------------------------------------------------------------ tabs
+
+    /// Moves the active document's state out of `App`, leaving placeholders
+    /// until another document is loaded. The palette is copied, so a new
+    /// document starts with the current colours.
+    fn stash(&mut self) -> Document {
+        Document {
+            doc: std::mem::replace(&mut self.doc, Sprite::new(1, 1)),
+            layer: std::mem::take(&mut self.layer),
+            frame: std::mem::take(&mut self.frame),
+            palette: self.palette.clone(),
+            palette_sel: self.palette_sel,
+            zoom: self.zoom,
+            pan: self.pan,
+            fit_pending: self.fit_pending,
+            playing: std::mem::take(&mut self.playing),
+            play_acc: std::mem::take(&mut self.play_acc),
+            selection: self.selection.take(),
+            floating: self.floating.take(),
+            undo: std::mem::take(&mut self.undo),
+            redo: std::mem::take(&mut self.redo),
+            last_paint: self.last_paint.take(),
+            path: self.path.take(),
+            name: std::mem::take(&mut self.name),
+            dirty: std::mem::take(&mut self.dirty),
+            file: self.file.take(),
+            scroll: (self.panels.layer_scroll, self.panels.frame_scroll, self.panels.palette_scroll),
+        }
+    }
+
+    /// Makes `d` the active document.
+    fn load(&mut self, d: Document) {
+        self.doc = d.doc;
+        self.layer = d.layer;
+        self.frame = d.frame;
+        self.palette = d.palette;
+        self.palette_sel = d.palette_sel;
+        self.zoom = d.zoom;
+        self.pan = d.pan;
+        self.fit_pending = d.fit_pending;
+        self.playing = d.playing;
+        self.play_acc = d.play_acc;
+        self.selection = d.selection;
+        self.floating = d.floating;
+        self.undo = d.undo;
+        self.redo = d.redo;
+        self.last_paint = d.last_paint;
+        self.path = d.path;
+        self.name = d.name;
+        self.dirty = d.dirty;
+        self.file = d.file;
+        (self.panels.layer_scroll, self.panels.frame_scroll, self.panels.palette_scroll) = d.scroll;
+        self.drag = None;
+        self.hover_px = None;
+    }
+
+    /// (name, unsaved changes, file) for each tab, in order.
+    pub fn tab_titles(&self) -> Vec<(String, bool, Option<PathBuf>)> {
+        self.tabs
+            .iter()
+            .map(|t| match t {
+                Some(d) => (d.name.clone(), d.dirty, d.file.clone()),
+                None => (self.name.clone(), self.dirty, self.file.clone()),
+            })
+            .collect()
+    }
+
+    pub fn any_dirty(&self) -> bool {
+        self.dirty || self.tabs.iter().flatten().any(|d| d.dirty)
+    }
+
+    pub fn has_closed_tabs(&self) -> bool {
+        !self.closed.is_empty()
+    }
+
+    /// Every open document, in tab order.
+    pub(crate) fn documents(&self) -> Vec<DocRef<'_>> {
+        self.tabs
+            .iter()
+            .map(|t| match t {
+                Some(d) => {
+                    DocRef { doc: &d.doc, palette: &d.palette, path: d.path.as_ref(), name: &d.name, dirty: d.dirty }
+                }
+                None => DocRef {
+                    doc: &self.doc,
+                    palette: &self.palette,
+                    path: self.path.as_ref(),
+                    name: &self.name,
+                    dirty: self.dirty,
+                },
+            })
+            .collect()
+    }
+
+    pub(crate) fn switch_tab(&mut self, i: usize) {
+        if i == self.active_tab || i >= self.tabs.len() {
+            return;
+        }
+        self.commit_floating();
+        let current = self.stash();
+        self.tabs[self.active_tab] = Some(current);
+        let next = self.tabs[i].take().expect("inactive tabs hold their document");
+        self.load(next);
+        self.active_tab = i;
+    }
+
+    /// An untouched blank document, which a newly opened one replaces.
+    fn pristine(&self) -> bool {
+        self.file.is_none() && self.path.is_none() && !self.dirty && self.undo.is_empty() && self.redo.is_empty()
+    }
+
+    /// Makes room for a new document: a new tab after the current one, or
+    /// (unless `always_new`) the current tab if it's untouched. The caller
+    /// then fills the active document (usually with `reset_document`).
+    pub(crate) fn open_tab_slot(&mut self, always_new: bool) {
+        if !always_new && self.pristine() {
+            return;
+        }
+        self.commit_floating();
+        let current = self.stash();
+        self.tabs[self.active_tab] = Some(current);
+        self.active_tab += 1;
+        self.tabs.insert(self.active_tab, None);
+    }
+
+    /// The tab whose document came from `path`, if any.
+    fn tab_with_file(&self, path: &Path) -> Option<usize> {
+        let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let target = canon(path);
+        self.tab_titles().iter().position(|(_, _, f)| f.as_deref().is_some_and(|f| canon(f) == target))
+    }
+
+    /// Closes the active tab (unsaved changes already dealt with). The last
+    /// few closed tabs can be brought back with Reopen Closed.
+    pub(crate) fn close_tab(&mut self) {
+        self.commit_floating();
+        let blank = self.pristine();
+        let closed = self.stash();
+        if !blank {
+            self.closed.push(closed);
+            if self.closed.len() > MAX_CLOSED {
+                self.closed.remove(0);
+            }
+        }
+        self.tabs.remove(self.active_tab);
+        if self.tabs.is_empty() {
+            self.tabs.push(None);
+            self.active_tab = 0;
+            self.reset_document(Sprite::new(64, 64), None, "Untitled".into());
+        } else {
+            self.active_tab = self.active_tab.min(self.tabs.len() - 1);
+            let next = self.tabs[self.active_tab].take().expect("inactive tabs hold their document");
+            self.load(next);
+        }
+    }
+
+    pub(crate) fn reopen_closed(&mut self) {
+        if let Some(d) = self.closed.pop() {
+            self.open_tab_slot(false);
+            self.load(d);
+            self.set_status(format!("Reopened {}", self.name));
+        }
     }
 
     // ------------------------------------------------------------ documents
@@ -378,6 +604,7 @@ impl App {
         self.fit_pending = true;
         self.panels.layer_scroll = 0;
         self.panels.frame_scroll = 0;
+        self.panels.palette_scroll = 0;
     }
 
     pub(crate) fn stem(path: &Path) -> String {
@@ -395,6 +622,11 @@ impl App {
 
     /// Opens a `.sprixel` project or imports a PNG as a new document.
     pub fn open_path(&mut self, path: &Path) {
+        if let Some(i) = self.tab_with_file(path) {
+            self.run(Cmd::SwitchTab(i));
+            self.set_status(format!("{} is already open", path.display()));
+            return;
+        }
         let path = path.to_path_buf();
         let is_png = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png"));
         let result = if is_png {
@@ -405,6 +637,7 @@ impl App {
         match result {
             Ok((doc, palette)) => {
                 let name = Self::stem(&path);
+                self.open_tab_slot(false);
                 self.reset_document(doc, if is_png { None } else { Some(path.clone()) }, name);
                 if let Some(p) = palette {
                     self.palette = p;
@@ -526,7 +759,18 @@ impl App {
                     }
                 }
             }
-            Pending::Quit => self.quit = true,
+            Pending::CloseTab => self.close_tab(),
+            Pending::Quit => {
+                // Ask about each document with unsaved changes in turn.
+                if self.dirty {
+                    self.modal = Some(Modal::new(ModalKind::Confirm(Pending::Quit), vec![]));
+                } else if let Some(i) = self.tabs.iter().position(|t| t.as_ref().is_some_and(|d| d.dirty)) {
+                    self.switch_tab(i);
+                    self.modal = Some(Modal::new(ModalKind::Confirm(Pending::Quit), vec![]));
+                } else {
+                    self.quit = true;
+                }
+            }
         }
     }
 
@@ -573,6 +817,7 @@ impl App {
                 | SaveLayout
                 | UseLayout(_)
                 | DeleteLayout
+                | CommandSearch
         );
         if !keeps_floating {
             self.commit_floating();
@@ -580,9 +825,25 @@ impl App {
         let last_layer = self.doc.layers.len() - 1;
         let last_frame = self.doc.frames.len() - 1;
         match cmd {
-            New => self.guard(Pending::New),
-            Open => self.guard(Pending::Open),
-            OpenRecent(i) => self.guard(Pending::OpenRecent(i)),
+            // Opening never discards anything (it uses a new tab), so no prompt.
+            New => self.proceed(Pending::New),
+            Open => self.proceed(Pending::Open),
+            OpenRecent(i) => self.proceed(Pending::OpenRecent(i)),
+            CloseTab => self.guard(Pending::CloseTab),
+            CloseTabAt(i) => {
+                self.switch_tab(i);
+                self.guard(Pending::CloseTab);
+            }
+            ReopenClosed => self.reopen_closed(),
+            SwitchTab(i) => self.switch_tab(i),
+            NextTab => self.switch_tab((self.active_tab + 1) % self.tabs.len()),
+            PrevTab => self.switch_tab((self.active_tab + self.tabs.len() - 1) % self.tabs.len()),
+            DuplicateSprite => {
+                let (copy, name) = (self.doc.clone(), format!("{} copy", self.name));
+                self.open_tab_slot(true);
+                self.reset_document(copy, None, name);
+                self.dirty = true;
+            }
             ClearRecent => {
                 self.recent.clear();
                 self.settings_dirty = true;
@@ -606,7 +867,7 @@ impl App {
                 }
             }
             ExportGif => self.modal = Some(Modal::new(ModalKind::GifScale, vec!["4".into()])),
-            Quit => self.guard(Pending::Quit),
+            Quit => self.proceed(Pending::Quit),
 
             Undo => self.undo(),
             Redo => self.redo(),
@@ -767,6 +1028,7 @@ impl App {
                 let f = vec![(self.autosave_secs as u32).to_string(), self.undo_limit.to_string()];
                 self.modal = Some(Modal::new(ModalKind::Preferences, f));
             }
+            CommandSearch => self.modal = Some(Modal::new(ModalKind::CommandSearch, vec![String::new()])),
             ResetLayout => {
                 self.panels.layout = WorkspaceLayout::default();
                 self.layout_name = None;
@@ -858,6 +1120,7 @@ impl App {
             ModalKind::NewSprite | ModalKind::CanvasSize => match (num(&m.fields[0]), num(&m.fields[1])) {
                 (Some(w @ 1..=MAX_SIDE), Some(h @ 1..=MAX_SIDE)) => {
                     if m.kind == ModalKind::NewSprite {
+                        self.open_tab_slot(false);
                         self.reset_document(Sprite::new(w, h), None, "Untitled".into());
                         self.set_status(format!("New {w} × {h} sprite"));
                     } else if (w, h) != (self.doc.w, self.doc.h) {
@@ -915,8 +1178,9 @@ impl App {
             },
             ModalKind::Confirm(action) => {
                 // 0 = Save, 1 = Don't save
-                if choice == 1 {
+                if choice == 1 && action == Pending::Quit {
                     // Discarding on purpose: don't keep a recovery copy either.
+                    // (A closed tab keeps its changes for Reopen Closed.)
                     self.dirty = false;
                 }
                 if choice == 1 || self.save(false) {
@@ -959,7 +1223,7 @@ impl App {
                     Ok(())
                 }
             }
-            ModalKind::Shortcuts | ModalKind::About => Ok(()),
+            ModalKind::CommandSearch | ModalKind::Shortcuts | ModalKind::About => Ok(()),
         };
         if let Err(e) = result {
             m.error = Some(e);
@@ -983,11 +1247,13 @@ impl App {
                     if f.chars().count() < 40 {
                         f.push(ch);
                     }
+                    m.choice = 0;
                 }
             }
             for &k in &inp.keys {
                 match k {
                     Key::Backspace => {
+                        m.choice = 0;
                         let fresh = std::mem::take(&mut m.fresh);
                         if let Some(f) = m.fields.get_mut(m.focus) {
                             if fresh {
@@ -1001,7 +1267,8 @@ impl App {
                         m.focus = (m.focus + 1) % m.fields.len();
                         m.fresh = true;
                     }
-                    Key::Enter | Key::NumPadEnter => {
+                    // Command search handles Enter itself (it knows the list).
+                    Key::Enter | Key::NumPadEnter if m.kind != ModalKind::CommandSearch => {
                         self.modal_accept(0);
                         return;
                     }
@@ -1049,6 +1316,14 @@ impl App {
                 Key::Key1 | Key::NumPad1 if c => Some(Cmd::ZoomActual),
                 Key::Delete if a => Some(Cmd::FrameDelete),
                 Key::Delete | Key::Backspace => Some(Cmd::Delete),
+                Key::K if c => Some(Cmd::CommandSearch),
+                Key::W if c => Some(Cmd::CloseTab),
+                Key::T if c && s => Some(Cmd::ReopenClosed),
+                Key::Tab if c && s => Some(Cmd::PrevTab),
+                Key::Tab if c => Some(Cmd::NextTab),
+                Key::PageUp if c => Some(Cmd::PrevTab),
+                Key::PageDown if c => Some(Cmd::NextTab),
+                Key::P if c && s => Some(Cmd::CommandSearch),
                 Key::F1 => Some(Cmd::Shortcuts),
                 Key::F2 => Some(Cmd::LayerRename),
                 Key::F3 => Some(Cmd::ToggleOnion),
@@ -1098,5 +1373,110 @@ impl App {
                 self.run(cmd);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Marks the active document as edited.
+    fn edit(app: &mut App, x: i32) {
+        app.push_undo();
+        app.doc.cel_mut(0, 0).set(x, 0, [255, 0, 0, 255]);
+    }
+
+    fn accept_new(app: &mut App) {
+        app.run(Cmd::New);
+        app.modal_accept(0);
+    }
+
+    #[test]
+    fn new_replaces_a_blank_tab_and_adds_one_otherwise() {
+        let mut app = App::new();
+        accept_new(&mut app);
+        assert_eq!(app.tab_titles().len(), 1, "an untouched blank document is replaced");
+        edit(&mut app, 1);
+        accept_new(&mut app);
+        assert_eq!((app.tab_titles().len(), app.active_tab), (2, 1));
+    }
+
+    #[test]
+    fn tabs_keep_their_own_document_and_history() {
+        let mut app = App::new();
+        edit(&mut app, 1);
+        accept_new(&mut app);
+        edit(&mut app, 2);
+        app.run(Cmd::SwitchTab(0));
+        assert_eq!(app.cel().get(1, 0), [255, 0, 0, 255]);
+        assert_eq!(app.cel().get(2, 0), CLEAR);
+        app.run(Cmd::Undo);
+        assert_eq!(app.cel().get(1, 0), CLEAR);
+        app.run(Cmd::NextTab);
+        assert_eq!(app.cel().get(2, 0), [255, 0, 0, 255], "undo in one tab leaves the other alone");
+    }
+
+    #[test]
+    fn opening_an_open_file_switches_to_it() {
+        let dir = std::env::temp_dir().join(format!("sprixel-tabs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.sprixel");
+        crate::formats::save_project(&path, &Sprite::new(4, 4), &[]).unwrap();
+        let mut app = App::new();
+        app.open_path(&path);
+        assert_eq!(app.tab_titles().len(), 1, "the file replaced the blank tab");
+        accept_new(&mut app);
+        assert_eq!((app.tab_titles().len(), app.active_tab), (2, 1));
+        app.open_path(&path);
+        assert_eq!((app.tab_titles().len(), app.active_tab), (2, 0), "no second copy; its tab is shown");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn close_asks_first_and_reopen_restores_history() {
+        let mut app = App::new();
+        edit(&mut app, 1);
+        accept_new(&mut app);
+        edit(&mut app, 3);
+        app.run(Cmd::CloseTab);
+        assert!(matches!(app.modal, Some(ref m) if m.kind == ModalKind::Confirm(Pending::CloseTab)));
+        app.modal_accept(1); // Don't Save
+        assert_eq!(app.tab_titles().len(), 1);
+        app.run(Cmd::ReopenClosed);
+        assert_eq!(app.tab_titles().len(), 2);
+        assert_eq!(app.cel().get(3, 0), [255, 0, 0, 255]);
+        assert!(app.dirty, "a reopened tab still has its unsaved changes");
+        app.run(Cmd::Undo);
+        assert_eq!(app.cel().get(3, 0), CLEAR);
+    }
+
+    #[test]
+    fn closing_the_last_tab_leaves_a_blank_one() {
+        let mut app = App::new();
+        app.run(Cmd::CloseTab);
+        assert_eq!(app.tab_titles().len(), 1);
+        assert!(!app.has_closed_tabs(), "blank documents aren't kept for reopening");
+    }
+
+    #[test]
+    fn quit_asks_about_each_unsaved_tab() {
+        let mut app = App::new();
+        edit(&mut app, 1);
+        accept_new(&mut app);
+        edit(&mut app, 2);
+        app.run(Cmd::DuplicateSprite);
+        app.dirty = false;
+        app.run(Cmd::Quit);
+        let prompts = (0..3)
+            .take_while(|_| {
+                let asking = app.modal.is_some();
+                if asking {
+                    app.modal_accept(1);
+                }
+                asking
+            })
+            .count();
+        assert_eq!(prompts, 2);
+        assert!(app.quit);
     }
 }

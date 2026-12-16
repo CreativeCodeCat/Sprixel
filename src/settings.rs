@@ -32,9 +32,26 @@ pub fn state_dir() -> Option<PathBuf> {
     base_dir("XDG_STATE_HOME", ".local/state")
 }
 
-/// (recovered project, metadata with the original path and name)
-pub fn recovery_paths() -> Option<(PathBuf, PathBuf)> {
-    state_dir().map(|d| (d.join("recovery.sprixel"), d.join("recovery.txt")))
+/// Recovery files in the state folder: one `recovery-N.sprixel` per unsaved
+/// document, each with a `recovery-N.txt` holding its original path and name.
+/// (Before tabs there was a single `recovery.sprixel` / `recovery.txt`, which
+/// is still found.) Sorted by name, so documents come back in tab order.
+pub fn recovery_files() -> Vec<(PathBuf, PathBuf)> {
+    let Some(dir) = state_dir() else { return Vec::new() };
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut files: Vec<(PathBuf, PathBuf)> = entries
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.extension().is_some_and(|e| e == "sprixel")
+                && p.file_stem().is_some_and(|s| s.to_string_lossy().starts_with("recovery"))
+        })
+        .map(|p| {
+            let meta = p.with_extension("txt");
+            (p, meta)
+        })
+        .collect();
+    files.sort();
+    files
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -60,7 +77,10 @@ pub struct Settings {
     pub undo_limit: usize,
     /// Reopen `last_file` at startup.
     pub restore_session: bool,
+    /// The active document's file.
     pub last_file: Option<PathBuf>,
+    /// Files open in tabs, in order.
+    pub open_files: Vec<PathBuf>,
 }
 
 impl Default for Settings {
@@ -83,6 +103,7 @@ impl Default for Settings {
             undo_limit: 200,
             restore_session: true,
             last_file: None,
+            open_files: Vec::new(),
             palette: None,
         }
     }
@@ -152,6 +173,11 @@ impl Settings {
                 }
                 "restore_session" => s.restore_session = flag,
                 "last_file" => s.last_file = (!v.is_empty()).then(|| PathBuf::from(v)),
+                "open_file" => {
+                    if !v.is_empty() {
+                        s.open_files.push(PathBuf::from(v));
+                    }
+                }
                 "recent" => {
                     if !v.is_empty() && s.recent.len() < MAX_RECENT {
                         s.recent.push(PathBuf::from(v));
@@ -192,6 +218,9 @@ impl Settings {
         kv("restore_session", self.restore_session.to_string());
         if let Some(f) = &self.last_file {
             kv("last_file", f.display().to_string());
+        }
+        for f in &self.open_files {
+            kv("open_file", f.display().to_string());
         }
         for r in &self.recent {
             kv("recent", r.display().to_string());
@@ -255,6 +284,7 @@ impl App {
             undo_limit: self.undo_limit,
             restore_session: self.restore_session,
             last_file: self.file.clone(),
+            open_files: self.tab_titles().into_iter().filter_map(|(_, _, f)| f).collect(),
             palette: Some(self.palette.clone()),
         }
     }
@@ -270,20 +300,27 @@ impl App {
     /// Saves the document to the recovery location (with its original path
     /// and name alongside).
     pub fn write_recovery(&self) -> Result<(), String> {
-        let (doc_path, meta_path) = recovery_paths().ok_or("No state directory")?;
-        if let Some(dir) = doc_path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        let dir = state_dir().ok_or("No state directory")?;
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        for (doc_path, meta_path) in recovery_files() {
+            std::fs::remove_file(doc_path).ok();
+            std::fs::remove_file(meta_path).ok();
         }
-        formats::save_project(&doc_path, &self.doc, &self.palette)?;
-        let original = self.path.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
-        std::fs::write(meta_path, format!("{original}\n{}\n", self.name)).map_err(|e| e.to_string())
+        let unsaved = self.documents().into_iter().filter(|d| d.dirty);
+        for (i, d) in unsaved.enumerate() {
+            formats::save_project(&dir.join(format!("recovery-{i}.sprixel")), d.doc, d.palette)?;
+            let original = d.path.map(|p| p.display().to_string()).unwrap_or_default();
+            std::fs::write(dir.join(format!("recovery-{i}.txt")), format!("{original}\n{}\n", d.name))
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
     }
 
     pub fn clear_recovery(&self) {
         if !self.autosave || self.recovery_unresolved {
             return;
         }
-        if let Some((doc_path, meta_path)) = recovery_paths() {
+        for (doc_path, meta_path) in recovery_files() {
             std::fs::remove_file(doc_path).ok();
             std::fs::remove_file(meta_path).ok();
         }
@@ -291,36 +328,49 @@ impl App {
 
     /// Asks to restore work left by a crash or an unsaved exit, if any.
     pub fn check_recovery(&mut self) {
-        if recovery_paths().is_some_and(|(p, _)| p.exists()) {
+        if !recovery_files().is_empty() {
             self.recovery_unresolved = true;
             self.modal = Some(Modal::new(ModalKind::Recover, vec![]));
         }
     }
 
     pub fn recovery_name(&self) -> String {
-        recovery_paths()
+        let files = recovery_files();
+        if files.len() > 1 {
+            return format!("{} documents", files.len());
+        }
+        let name = files
+            .first()
             .and_then(|(_, meta)| std::fs::read_to_string(meta).ok())
             .and_then(|t| t.lines().nth(1).map(str::to_string))
             .filter(|n| !n.is_empty())
-            .unwrap_or_else(|| "Untitled".into())
+            .unwrap_or_else(|| "Untitled".into());
+        format!("“{name}”")
     }
 
     pub(crate) fn restore_recovery(&mut self) {
-        let Some((doc_path, meta_path)) = recovery_paths() else { return };
-        match formats::load_project(&doc_path) {
-            Ok((doc, palette)) => {
-                let meta = std::fs::read_to_string(meta_path).unwrap_or_default();
-                let mut lines = meta.lines();
-                let path = lines.next().filter(|l| !l.is_empty()).map(PathBuf::from);
-                let name = lines.next().filter(|l| !l.is_empty()).unwrap_or("Untitled").to_string();
-                self.reset_document(doc, path, name);
-                if let Some(p) = palette {
-                    self.palette = p;
+        let files = recovery_files();
+        let mut restored = 0;
+        for (doc_path, meta_path) in &files {
+            match formats::load_project(doc_path) {
+                Ok((doc, palette)) => {
+                    let meta = std::fs::read_to_string(meta_path).unwrap_or_default();
+                    let mut lines = meta.lines();
+                    let path = lines.next().filter(|l| !l.is_empty()).map(PathBuf::from);
+                    let name = lines.next().filter(|l| !l.is_empty()).unwrap_or("Untitled").to_string();
+                    self.open_tab_slot(false);
+                    self.reset_document(doc, path, name);
+                    if let Some(p) = palette {
+                        self.palette = p;
+                    }
+                    self.dirty = true;
+                    restored += 1;
                 }
-                self.dirty = true;
-                self.set_status("Recovered unsaved work — save it to keep it");
+                Err(e) => self.set_status(format!("Could not recover {}: {e}", doc_path.display())),
             }
-            Err(e) => self.set_status(format!("Could not recover: {e}")),
+        }
+        if restored > 0 {
+            self.set_status("Recovered unsaved work — save it to keep it");
         }
     }
 }
@@ -409,19 +459,29 @@ mod tests {
         app.name = "wizard".into();
         app.path = Some(PathBuf::from("/tmp/wizard.sprixel"));
         app.doc.cel_mut(0, 0).set(3, 3, [1, 2, 3, 255]);
+        app.dirty = true;
+        app.write_recovery().unwrap();
+        assert_eq!(app.recovery_name(), "“wizard”");
+
+        // A second unsaved tab: both come back, in order.
+        app.run(crate::app::Cmd::DuplicateSprite);
+        app.doc.cel_mut(0, 0).set(4, 4, [9, 9, 9, 255]);
         app.write_recovery().unwrap();
 
         let mut next = App::new();
         next.autosave = true;
         next.check_recovery();
         assert!(matches!(next.modal, Some(ref m) if m.kind == ModalKind::Recover));
-        assert_eq!(next.recovery_name(), "wizard");
+        assert_eq!(next.recovery_name(), "2 documents");
         next.modal_accept(0);
+        assert_eq!(next.tab_titles().len(), 2);
+        assert_eq!(next.cel().get(4, 4), [9, 9, 9, 255]);
+        next.run(crate::app::Cmd::SwitchTab(0));
         assert_eq!(next.cel().get(3, 3), [1, 2, 3, 255]);
         assert_eq!(next.path, Some(PathBuf::from("/tmp/wizard.sprixel")));
         assert!(next.dirty);
         next.clear_recovery();
-        assert!(!dir.join("sprixel/recovery.sprixel").exists());
+        assert!(recovery_files().is_empty());
         std::fs::remove_dir_all(dir).ok();
     }
 
@@ -440,6 +500,7 @@ mod tests {
             undo_limit: 50,
             restore_session: false,
             last_file: Some(PathBuf::from("/art/hero.sprixel")),
+            open_files: vec![PathBuf::from("/art/hero.sprixel"), PathBuf::from("/art/tiles.png")],
             ..Settings::default()
         };
         assert_eq!(Settings::parse(&s.to_text()), s);

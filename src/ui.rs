@@ -8,7 +8,7 @@ use crate::core::{rgba_to_u32, Rect, Rgba};
 use crate::doc::Sprite;
 use crate::icons::Icon;
 use crate::palette::{hex, Picker};
-use crate::platform::{CursorStyle, Input};
+use crate::platform::{CursorStyle, Input, Key};
 use crate::renderer::Canvas;
 use crate::tools::Tool;
 
@@ -434,6 +434,8 @@ struct Layout {
     frames: Rect,
     palette: Rect,
     status: Rect,
+    /// Document tabs, above the canvas.
+    tabs: Rect,
     /// Dividers that can be dragged: canvas|panels, layers|frames, frames|palette.
     split_v: Rect,
     split_a: Option<Rect>,
@@ -450,6 +452,7 @@ const FRAMES_H: i32 = 166;
 const FRAMES_MIN: i32 = 144;
 const FRAMES_MAX: i32 = 256;
 const LAYERS_MIN: i32 = HEAD + 70 + 40;
+const TAB_H: i32 = 32;
 /// Canvas space kept free when the panel column is widened.
 const CANVAS_MIN: i32 = 240;
 
@@ -500,12 +503,104 @@ impl Layout {
         let frames = Rect::new(right_x, layers.bottom() + 8, right_w, fr_h);
         let palette = Rect::new(right_x, frames.bottom() + 8, right_w, pal_h);
         let split_v = Rect::new(view.right(), top, 8, bottom - top);
+        let tabs = Rect::new(view.x, top, view.w, TAB_H);
+        let view = Rect::new(view.x, top + TAB_H + 4, view.w, view.h - TAB_H - 4);
         let split_a =
             (!lay.layers_collapsed && !lay.frames_collapsed).then(|| Rect::new(right_x, layers.bottom(), right_w, 8));
         let split_b =
             (!lay.frames_collapsed && !lay.palette_collapsed).then(|| Rect::new(right_x, frames.bottom(), right_w, 8));
-        Self { menubar, toolbar, options, tools, view, layers, frames, palette, status, split_v, split_a, split_b }
+        Self {
+            menubar,
+            toolbar,
+            options,
+            tools,
+            view,
+            layers,
+            frames,
+            palette,
+            status,
+            tabs,
+            split_v,
+            split_a,
+            split_b,
+        }
     }
+}
+
+/// One tab per open document: click to switch, × or middle-click to close.
+fn tab_bar(app: &mut App, c: &mut Ctx, r: Rect) {
+    let th = c.th;
+    let titles = app.tab_titles();
+    let widths: Vec<i32> = titles.iter().map(|(n, _, _)| (c.cv.measure(n, FS) + 50).clamp(96, 240)).collect();
+    let plus_w = 32;
+    let total: i32 = widths.iter().map(|w| w + 4).sum::<i32>() + plus_w;
+    let max_scroll = (total - r.w).max(0);
+    let wheel = c.take_wheel(r);
+    let mut scroll = app.panels.tab_scroll - (wheel * 60.0) as i32;
+    if wheel == 0.0 {
+        // Keep the active tab in view.
+        let start: i32 = widths[..app.active_tab].iter().map(|w| w + 4).sum();
+        let end = start + widths[app.active_tab];
+        if start < scroll {
+            scroll = start;
+        } else if end > scroll + r.w - plus_w {
+            scroll = end - r.w + plus_w;
+        }
+    }
+    app.panels.tab_scroll = scroll.clamp(0, max_scroll);
+
+    let old = c.cv.push_clip(r);
+    let mut x = r.x - app.panels.tab_scroll;
+    for (i, ((name, dirty, file), w)) in titles.iter().zip(&widths).enumerate() {
+        let tr = Rect::new(x, r.y, *w, r.h);
+        let vis = tr.intersect(&r);
+        x += w + 4;
+        if vis.is_empty() {
+            continue;
+        }
+        let active = i == app.active_tab;
+        let hov = c.hover(vis);
+        let bg = if active {
+            th.panel
+        } else if hov {
+            th.button_hover
+        } else {
+            th.button
+        };
+        // Rounded at the top only: the bottom corners fall outside the clip.
+        let tab_clip = c.cv.push_clip(Rect::new(tr.x, tr.y, tr.w, tr.h).intersect(&r));
+        c.cv.panel(Rect::new(tr.x, tr.y, tr.w, tr.h + 8), 6, bg, if active { th.border } else { bg });
+        if active {
+            c.cv.fill(Rect::new(tr.x + 6, tr.y, tr.w - 12, 2), th.accent);
+        }
+        let close = Rect::new(tr.right() - 28, tr.y + (tr.h - 20) / 2, 20, 20);
+        let name_clip = c.cv.push_clip(Rect::new(tr.x, tr.y, close.x - 4 - tr.x, tr.h));
+        c.cv.text_mid(tr.x + 12, tr, name, FS, if active { th.text } else { th.dim });
+        c.cv.pop_clip(name_clip);
+        let over_close = c.hover(close.intersect(&r));
+        if *dirty && !hov {
+            c.cv.fill_round(Rect::new(close.x + 6, close.y + 6, 8, 8), 4, if active { th.text } else { th.dim });
+        } else if hov || active {
+            if over_close {
+                c.cv.fill_round(close, 4, th.button_hover);
+            }
+            c.cv.icon_center(Icon::Close, close, 12, if over_close { th.text } else { th.dim });
+        }
+        c.cv.pop_clip(tab_clip);
+
+        let tip = file.as_ref().map(|f| f.display().to_string()).unwrap_or_else(|| "Not saved yet".into());
+        c.tip(vis, &if *dirty { format!("{tip} — unsaved changes") } else { tip });
+        if (hov || active) && c.click(close.intersect(&r)) || c.press(vis, 2) {
+            c.cmds.push(Cmd::CloseTabAt(i));
+        } else if c.click(vis) {
+            c.cmds.push(Cmd::SwitchTab(i));
+        }
+    }
+    let plus = Rect::new(x, r.y + 2, plus_w - 4, r.h - 4);
+    if flat_button(c, plus.intersect(&r), Icon::Plus, 16, true, "New sprite (Ctrl+N)") {
+        c.cmds.push(Cmd::New);
+    }
+    c.cv.pop_clip(old);
 }
 
 /// Dragging the gaps between the canvas and panels resizes them;
@@ -583,6 +678,7 @@ pub fn draw(app: &mut App, c: &mut Ctx) {
     layers_panel(app, c, lay.layers);
     frames_panel(app, c, lay.frames);
     palette_panel(app, c, lay.palette);
+    tab_bar(app, c, lay.tabs);
     canvas_view(app, c, lay.view);
     splitters(app, c, &lay);
     status_bar(app, c, lay.status);
@@ -698,11 +794,14 @@ fn chk(label: &str, key: &'static str, cmd: Cmd, checked: bool) -> Item {
 }
 
 /// File menu items after New, Open and the recent files.
-fn file_menu_rest() -> Vec<Item> {
+fn file_menu_rest(app: &App) -> Vec<Item> {
     vec![
         Item::Sep,
         act("Save", "Ctrl+S", Cmd::Save, true),
         act("Save As…", "Ctrl+Shift+S", Cmd::SaveAs, true),
+        Item::Sep,
+        act("Close", "Ctrl+W", Cmd::CloseTab, true),
+        act("Reopen Closed", "Ctrl+Shift+T", Cmd::ReopenClosed, app.has_closed_tabs()),
         Item::Sep,
         act("Export PNG…", "Ctrl+Shift+E", Cmd::ExportPng, true),
         act("Export Sprite Sheet…", "", Cmd::ExportSheet, true),
@@ -727,7 +826,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
                 }
                 v.push(act("Clear Recent Files", "", Cmd::ClearRecent, true));
             }
-            v.extend(file_menu_rest());
+            v.extend(file_menu_rest(app));
             v
         }
         PopupKind::Menu(1) => vec![
@@ -745,6 +844,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Preferences…", "Ctrl+,", Cmd::Preferences, true),
         ],
         PopupKind::Menu(2) => vec![
+            act("Duplicate Sprite", "", Cmd::DuplicateSprite, true),
             act("Canvas Size…", "", Cmd::CanvasSize, true),
             Sep,
             act("Flip Horizontal", "", Cmd::FlipH, true),
@@ -801,10 +901,20 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             v
         }
         PopupKind::Menu(6) => {
-            let mut v = vec![
+            let mut v = Vec::new();
+            for (i, (name, dirty, _)) in app.tab_titles().into_iter().enumerate() {
+                let label = if dirty { format!("{name} •") } else { name };
+                v.push(chk(&label, "", Cmd::SwitchTab(i), i == app.active_tab));
+            }
+            let many = app.tab_titles().len() > 1;
+            v.extend([
+                Sep,
+                act("Next Tab", "Ctrl+Tab", Cmd::NextTab, many),
+                act("Previous Tab", "Ctrl+Shift+Tab", Cmd::PrevTab, many),
+                Sep,
                 act("Save Layout As…", "", Cmd::SaveLayout, true),
                 act("Reset Layout", "", Cmd::ResetLayout, true),
-            ];
+            ]);
             if !app.saved_layouts.is_empty() {
                 v.push(Sep);
                 for (i, (name, _)) in app.saved_layouts.iter().enumerate() {
@@ -817,9 +927,11 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             }
             v
         }
-        PopupKind::Menu(_) => {
-            vec![act("Keyboard Shortcuts", "F1", Cmd::Shortcuts, true), act("About Sprixel", "", Cmd::About, true)]
-        }
+        PopupKind::Menu(_) => vec![
+            act("Search Commands…", "Ctrl+K", Cmd::CommandSearch, true),
+            act("Keyboard Shortcuts", "F1", Cmd::Shortcuts, true),
+            act("About Sprixel", "", Cmd::About, true),
+        ],
         PopupKind::Zoom => {
             let mut v: Vec<Item> =
                 ZOOM_LEVELS.iter().map(|&z| chk(&zoom_label(z), "", Cmd::SetZoom(z), app.zoom == z)).collect();
@@ -1521,7 +1633,7 @@ fn status_bar(app: &mut App, c: &mut Ctx, r: Rect) {
 
 // ------------------------------------------------------------------ dialogs
 
-const SHORTCUTS: [(&str, &str); 36] = [
+const SHORTCUTS: [(&str, &str); 39] = [
     ("New sprite", "Ctrl+N"),
     ("Open", "Ctrl+O"),
     ("Save / Save as", "Ctrl+S / Ctrl+Shift+S"),
@@ -1557,6 +1669,9 @@ const SHORTCUTS: [(&str, &str); 36] = [
     ("First / Last frame", "Home / End"),
     ("Play / Pause", "Enter"),
     ("Preferences", "Ctrl+,"),
+    ("Search commands", "Ctrl+K"),
+    ("Close tab / Reopen closed", "Ctrl+W / Ctrl+Shift+T"),
+    ("Next / Previous tab", "Ctrl+Tab / Ctrl+Shift+Tab"),
     ("Help", "F1"),
 ];
 
@@ -1727,7 +1842,164 @@ fn prefs_section(c: &mut Ctx, p: &Prefs, r: Rect, y0: i32, draw: bool) -> i32 {
     y - y0
 }
 
+/// One runnable command for command search.
+struct Entry {
+    /// "Menu › Command".
+    label: String,
+    key: &'static str,
+    cmd: Cmd,
+    enabled: bool,
+}
+
+/// Every menu command (as currently enabled) plus the tools.
+fn command_list(app: &App) -> Vec<Entry> {
+    let mut v = Vec::new();
+    for (i, menu) in MENUS.iter().enumerate() {
+        for item in menu_items(app, PopupKind::Menu(i)) {
+            if let Item::Act { label, key, cmd, enabled, .. } = item {
+                v.push(Entry { label: format!("{menu} › {label}"), key, cmd, enabled });
+            }
+        }
+    }
+    for item in menu_items(app, PopupKind::Palette) {
+        if let Item::Act { label, key, cmd, enabled, .. } = item {
+            v.push(Entry { label: format!("Palette › {label}"), key, cmd, enabled });
+        }
+    }
+    for t in Tool::ALL {
+        let name = t.label().split(" (").next().unwrap_or("");
+        let key = TOOL_KEYS[Tool::ALL.iter().position(|&x| x == t).unwrap_or(0)];
+        v.push(Entry { label: format!("Tool › {name}"), key, cmd: Cmd::SetTool(t), enabled: true });
+    }
+    v
+}
+
+const TOOL_KEYS: [&str; 10] = ["M", "B", "E", "G", "I", "L", "U", "O", "V", "H"];
+
+/// Entries matching every word of `query` (case-insensitive), best first:
+/// matches in the command name beat matches in the menu name, and earlier
+/// matches beat later ones. Enabled commands come before disabled ones.
+fn search_commands(entries: Vec<Entry>, query: &str) -> Vec<Entry> {
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    let mut scored: Vec<(bool, usize, usize, Entry)> = entries
+        .into_iter()
+        .enumerate()
+        .filter_map(|(order, e)| {
+            let lower = e.label.to_lowercase();
+            let (menu, name) = lower.split_once(" › ").unwrap_or(("", &lower));
+            let mut score = 0;
+            for w in &words {
+                score += match_score(name, menu, w)?;
+            }
+            Some((!e.enabled, score, order, e))
+        })
+        .collect();
+    scored.sort_by_key(|(disabled, score, order, _)| (*disabled, *score, *order));
+    scored.into_iter().map(|(.., e)| e).collect()
+}
+
+/// How well `word` matches a command (lower is better): the start of a word
+/// in its name (by word position), then inside a word of its name, then only
+/// in its menu's name. `None` if it doesn't match at all.
+fn match_score(name: &str, menu: &str, word: &str) -> Option<usize> {
+    if let Some(i) = name.split(|c: char| !c.is_alphanumeric()).position(|w| w.starts_with(word)) {
+        return Some(i);
+    }
+    if let Some(at) = name.find(word) {
+        return Some(100 + at);
+    }
+    menu.find(word).map(|at| 1000 + at)
+}
+
+const SEARCH_ROWS: usize = 12;
+
+/// The command search box (Ctrl+K): type to filter, arrows to move, Enter
+/// or click to run.
+fn command_search(app: &mut App, c: &mut Ctx) {
+    let th = c.th;
+    let full = c.cv.bounds();
+    c.cv.blend_fill(full, 0x000000, 110);
+    let query = app.modal.as_ref().map(|m| m.fields[0].clone()).unwrap_or_default();
+    let results = search_commands(command_list(app), &query);
+    let Some(m) = app.modal.as_mut() else { return };
+    if !results.is_empty() {
+        for &k in &c.inp.keys {
+            match k {
+                Key::Down => m.choice = (m.choice + 1) % results.len(),
+                Key::Up => m.choice = (m.choice + results.len() - 1) % results.len(),
+                _ => {}
+            }
+        }
+    }
+    m.choice = m.choice.min(results.len().saturating_sub(1));
+
+    let w = 600.min(full.w - 40);
+    let rows = results.len().clamp(1, SEARCH_ROWS) as i32;
+    let r = Rect::new((full.w - w) / 2, 70, w, 16 + 38 + 10 + rows * 30 + 10);
+    c.cv.blend_fill(Rect::new(r.x + 4, r.y + 6, r.w, r.h), 0, 100);
+    c.cv.panel(r, 8, th.popup, th.border);
+    let field = Rect::new(r.x + 12, r.y + 12, r.w - 24, 38);
+    c.cv.panel(field, 6, th.field, th.accent);
+    let tw = if query.is_empty() {
+        c.cv.text_mid(field.x + 12, field, "Search commands…", FS, th.faint);
+        0
+    } else {
+        c.cv.text_mid(field.x + 12, field, &query, FS, th.text)
+    };
+    if (c.time * 2.0) as i64 % 2 == 0 {
+        c.cv.fill(Rect::new(field.x + 13 + tw, field.y + 10, 1, field.h - 20), th.text);
+    }
+
+    let list = Rect::new(r.x + 6, field.bottom() + 10, r.w - 12, rows * 30);
+    if results.is_empty() {
+        c.cv.text_mid(list.x + 12, list, "No matching commands", FS, th.dim);
+    }
+    let first = m.choice.saturating_sub(SEARCH_ROWS - 1);
+    let mut run = None;
+    for (row, e) in results.iter().enumerate().skip(first).take(SEARCH_ROWS) {
+        let rr = Rect::new(list.x, list.y + (row - first) as i32 * 30, list.w, 30);
+        let sel = row == m.choice;
+        if sel {
+            c.cv.fill_round(rr, 5, th.accent);
+        }
+        let (fg, dim) = match (sel, e.enabled) {
+            (true, _) => (th.on_accent, th.on_accent),
+            (false, true) => (th.text, th.dim),
+            (false, false) => (th.faint, th.faint),
+        };
+        let (menu, name) = e.label.split_once(" › ").unwrap_or(("", &e.label));
+        let x = rr.x + 12;
+        let mw = c.cv.text_mid(x, rr, menu, FS_SMALL, dim);
+        let x = x + mw + 8;
+        c.cv.text_mid(x, rr, name, FS, fg);
+        if !e.key.is_empty() {
+            let kw = c.cv.measure(e.key, FS_SMALL);
+            c.cv.text_mid(rr.right() - 12 - kw, rr, e.key, FS_SMALL, dim);
+        }
+        if c.click(rr) && e.enabled {
+            run = Some(e.cmd);
+        }
+    }
+    if c.inp.keys.iter().any(|k| matches!(k, Key::Enter | Key::NumPadEnter)) {
+        run = results.get(m.choice).filter(|e| e.enabled).map(|e| e.cmd);
+    }
+    if let Some(cmd) = run {
+        app.modal = None;
+        c.cmds.push(cmd);
+    }
+    // Clicking outside closes the search.
+    if c.inp.any_press() && !c.inp.used && !r.contains(c.inp.mx, c.inp.my) {
+        app.modal = None;
+    }
+    c.inp.used = true;
+}
+
 fn modal_dialog(app: &mut App, c: &mut Ctx) {
+    if matches!(app.modal, Some(ref m) if m.kind == ModalKind::CommandSearch) {
+        c.active = true;
+        command_search(app, c);
+        return;
+    }
     let th = c.th;
     c.active = true;
     let full = c.cv.bounds();
@@ -1760,13 +2032,15 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
             ("Preferences", vec!["Autosave every (seconds, 0 = off)", "Undo steps kept"], vec!["Done"])
         }
         ModalKind::SaveLayout => ("Save Layout", vec!["Layout name"], vec!["Save", "Cancel"]),
+        // Drawn by `command_search` instead.
+        ModalKind::CommandSearch => ("Search Commands", vec![], vec!["Close"]),
         ModalKind::Shortcuts => ("Keyboard Shortcuts", vec![], vec!["Close"]),
         ModalKind::About => ("About Sprixel", vec![], vec!["Close"]),
     };
     let body_lines: Vec<String> = match &m.kind {
         ModalKind::Confirm(_) => vec![format!("Save changes to “{name}” before continuing?")],
         ModalKind::Recover => vec![
-            format!("Sprixel closed with unsaved changes to “{recovery_name}”."),
+            format!("Sprixel closed with unsaved changes to {recovery_name}."),
             "Recover them now? Discarding deletes the recovery copy.".into(),
         ],
         ModalKind::CanvasSize => vec!["The artwork stays centred.".into()],
@@ -1968,6 +2242,26 @@ mod tests {
         let lay = Layout::new(&app, 1280, 820);
         assert_eq!(lay.frames.h, HEAD);
         assert!(lay.split_a.is_none() && lay.split_b.is_none());
+    }
+
+    #[test]
+    fn command_search_ranking() {
+        let app = App::new();
+        let labels =
+            |q: &str| -> Vec<String> { search_commands(command_list(&app), q).into_iter().map(|e| e.label).collect() };
+        assert_eq!(labels("sav")[..2], ["File › Save".to_string(), "File › Save As…".to_string()]);
+        assert_eq!(labels("layer new")[0], "Layer › New Layer");
+        assert_eq!(labels("lay")[0], "Layer › New Layer", "word starts in the name beat the menu name");
+        let lay = labels("lay");
+        let play = lay.iter().position(|l| l.ends_with("Play")).unwrap();
+        let layout = lay.iter().position(|l| l.ends_with("Save Layout As…")).unwrap();
+        assert!(layout < play, "a match inside a word ranks below word starts");
+        assert_eq!(labels("pencil")[0], "Tool › Pencil");
+        assert!(labels("zzzz").is_empty());
+        // Undo is disabled in a fresh document, so it sorts after enabled matches.
+        let undo = search_commands(command_list(&app), "undo");
+        assert!(undo.iter().any(|e| e.label == "Edit › Undo" && !e.enabled));
+        assert!(undo.first().is_some_and(|e| e.enabled || undo.iter().all(|x| !x.enabled)));
     }
 
     #[test]

@@ -34,6 +34,7 @@ pub enum Icon {
     Loop,
     Palette,
     Line,
+    Close,
 }
 
 type P = (f32, f32);
@@ -217,6 +218,7 @@ fn ops(icon: Icon) -> (Vec<Op>, bool, bool) {
             paint(Seg((3.3, 12.7), (1.8, 14.2), 1.3)),
             Op::Clear(Seg((8.6, 7.4), (4.2, 11.8), 0.7)),
         ],
+        Icon::Close => vec![paint(Seg((4.0, 4.0), (12.0, 12.0), 1.7)), paint(Seg((12.0, 4.0), (4.0, 12.0), 1.7))],
         Icon::Line => vec![
             paint(Seg((3.5, 12.5), (12.5, 3.5), 1.6)),
             paint(rect(1.6, 11.0, 3.4, 3.4)),
