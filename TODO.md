@@ -55,9 +55,9 @@ Sprixel is a pixel-art and animation editor written in Rust. It is inspired by A
 - [x] Sprite height
 - [x] Custom canvas dimensions
 - [x] Resize canvas
-- [ ] Resize sprite
-- [ ] Crop sprite
-- [ ] Trim transparent pixels
+- [x] Resize sprite
+- [x] Crop sprite
+- [x] Trim transparent pixels
 - [x] Rotate canvas
 - [x] Flip canvas horizontally
 - [x] Flip canvas vertically
@@ -190,7 +190,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is inspired by A
 - [ ] Shear
 - [ ] Perspective transform
 - [x] Resize canvas
-- [ ] Resize sprite
+- [x] Resize sprite
 - [x] Rotate canvas
 - [~] Transform multiple cels — flip and rotate apply to the whole sprite only
 - [~] Transform multiple frames — flip and rotate apply to the whole sprite only

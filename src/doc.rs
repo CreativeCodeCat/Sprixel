@@ -105,6 +105,37 @@ impl Image {
         o
     }
 
+    /// Nearest-neighbour resample to w×h, which keeps pixel edges sharp.
+    pub fn scaled(&self, w: usize, h: usize) -> Image {
+        let mut o = Image::new(w, h);
+        if self.w == 0 || self.h == 0 {
+            return o;
+        }
+        for y in 0..h {
+            let sy = y * self.h / h;
+            for x in 0..w {
+                o.px[y * w + x] = self.px[sy * self.w + x * self.w / w];
+            }
+        }
+        o
+    }
+
+    /// Smallest rectangle holding every non-transparent pixel, or None if there are none.
+    pub fn content_bounds(&self) -> Option<IRect> {
+        let (mut x0, mut y0, mut x1, mut y1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+        for y in 0..self.h as i32 {
+            for x in 0..self.w as i32 {
+                if self.get(x, y)[3] > 0 {
+                    x0 = x0.min(x);
+                    y0 = y0.min(y);
+                    x1 = x1.max(x);
+                    y1 = y1.max(y);
+                }
+            }
+        }
+        (x0 <= x1).then(|| IRect::new(x0, y0, x1 - x0 + 1, y1 - y0 + 1))
+    }
+
     /// New canvas of w×h with this image placed at (ox, oy).
     pub fn recanvased(&self, w: usize, h: usize, ox: i32, oy: i32) -> Image {
         let mut o = Image::new(w, h);
@@ -209,6 +240,15 @@ impl Sprite {
         c
     }
 
+    /// Smallest rectangle holding visible pixels on any layer or frame, or None if the sprite is empty.
+    pub fn content_bounds(&self) -> Option<IRect> {
+        self.frames.iter().flat_map(|f| &f.cels).filter_map(Image::content_bounds).reduce(|a, b| {
+            let x = a.x.min(b.x);
+            let y = a.y.min(b.y);
+            IRect::new(x, y, (a.x + a.w).max(b.x + b.w) - x, (a.y + a.h).max(b.y + b.h) - y)
+        })
+    }
+
     pub fn map_cels(&mut self, w: usize, h: usize, f: impl Fn(&Image) -> Image) {
         for fr in &mut self.frames {
             for c in &mut fr.cels {
@@ -230,5 +270,32 @@ mod tests {
         img.set(2, 0, [1, 2, 3, 255]);
         assert_eq!(img.rotated_cw().rotated_ccw(), img);
         assert_eq!(img.rotated_cw().get(1, 2), [1, 2, 3, 255]);
+    }
+
+    #[test]
+    fn scale_keeps_pixel_edges() {
+        let mut img = Image::new(2, 2);
+        img.set(1, 0, [1, 2, 3, 255]);
+        let big = img.scaled(4, 4);
+        assert_eq!(big.get(2, 0), [1, 2, 3, 255]);
+        assert_eq!(big.get(3, 1), [1, 2, 3, 255]);
+        assert_eq!(big.get(0, 0), CLEAR);
+        assert_eq!(big.get(0, 3), CLEAR);
+    }
+
+    #[test]
+    fn content_bounds_span_every_cel() {
+        let mut img = Image::new(6, 6);
+        assert_eq!(img.content_bounds(), None);
+        img.set(1, 2, [9, 9, 9, 255]);
+        assert_eq!(img.content_bounds(), Some(IRect::new(1, 2, 1, 1)));
+
+        let mut sprite = Sprite::new(6, 6);
+        sprite.cel_mut(0, 0).set(1, 2, [9, 9, 9, 255]);
+        sprite.layers.push(Layer::new("top"));
+        sprite.frames[0].cels.push(Image::new(6, 6));
+        sprite.frames[0].cels[1].set(4, 5, [9, 9, 9, 255]);
+        assert_eq!(sprite.content_bounds(), Some(IRect::new(1, 2, 4, 4)));
+        assert_eq!(Sprite::new(3, 3).content_bounds(), None);
     }
 }

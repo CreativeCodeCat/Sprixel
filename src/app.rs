@@ -33,6 +33,9 @@ pub enum Cmd {
     SelectAll,
     Deselect,
     CanvasSize,
+    ResizeSprite,
+    CropSprite,
+    TrimSprite,
     FlipH,
     FlipV,
     RotateCw,
@@ -126,6 +129,7 @@ pub enum Pending {
 pub enum ModalKind {
     NewSprite,
     CanvasSize,
+    ResizeSprite,
     Rename,
     Duration,
     EditColor(usize),
@@ -163,6 +167,7 @@ impl Modal {
             self.kind,
             ModalKind::NewSprite
                 | ModalKind::CanvasSize
+                | ModalKind::ResizeSprite
                 | ModalKind::Duration
                 | ModalKind::GifScale
                 | ModalKind::Preferences
@@ -926,6 +931,31 @@ impl App {
                 let f = vec![self.doc.w.to_string(), self.doc.h.to_string()];
                 self.modal = Some(Modal::new(ModalKind::CanvasSize, f));
             }
+            ResizeSprite => {
+                let f = vec![self.doc.w.to_string(), self.doc.h.to_string()];
+                self.modal = Some(Modal::new(ModalKind::ResizeSprite, f));
+            }
+            CropSprite => match self.selection.map(|r| r.intersect(&self.doc.bounds())) {
+                Some(r) if !r.is_empty() => {
+                    self.push_undo();
+                    self.doc.map_cels(r.w as usize, r.h as usize, |c| c.crop(r));
+                    self.selection = None;
+                    self.fit_pending = true;
+                    self.set_status(format!("Cropped to {} × {}", r.w, r.h));
+                }
+                _ => self.set_status("Select an area to crop to"),
+            },
+            TrimSprite => match self.doc.content_bounds() {
+                Some(r) if r != self.doc.bounds() => {
+                    self.push_undo();
+                    self.doc.map_cels(r.w as usize, r.h as usize, |c| c.crop(r));
+                    self.selection = None;
+                    self.fit_pending = true;
+                    self.set_status(format!("Trimmed to {} × {}", r.w, r.h));
+                }
+                Some(_) => self.set_status("Nothing to trim"),
+                None => self.set_status("The sprite is empty"),
+            },
             FlipH | FlipV | RotateCw | RotateCcw => {
                 self.push_undo();
                 let (w, h) = (self.doc.w, self.doc.h);
@@ -1172,6 +1202,18 @@ impl App {
                         let ox = (w as i32 - self.doc.w as i32) / 2;
                         let oy = (h as i32 - self.doc.h as i32) / 2;
                         self.doc.map_cels(w, h, |c| c.recanvased(w, h, ox, oy));
+                        self.selection = None;
+                        self.fit_pending = true;
+                    }
+                    Ok(())
+                }
+                _ => Err(format!("Width and height must be 1–{MAX_SIDE}")),
+            },
+            ModalKind::ResizeSprite => match (num(&m.fields[0]), num(&m.fields[1])) {
+                (Some(w @ 1..=MAX_SIDE), Some(h @ 1..=MAX_SIDE)) => {
+                    if (w, h) != (self.doc.w, self.doc.h) {
+                        self.push_undo();
+                        self.doc.map_cels(w, h, |c| c.scaled(w, h));
                         self.selection = None;
                         self.fit_pending = true;
                     }
@@ -1433,6 +1475,30 @@ mod tests {
     fn accept_new(app: &mut App) {
         app.run(Cmd::New);
         app.modal_accept(0);
+    }
+
+    #[test]
+    fn trim_resize_and_crop_sprite() {
+        let mut app = App::new();
+        app.doc = Sprite::new(8, 8);
+        app.doc.cel_mut(0, 0).set(2, 3, [1, 2, 3, 255]);
+        app.doc.cel_mut(0, 0).set(4, 5, [1, 2, 3, 255]);
+
+        app.run(Cmd::TrimSprite);
+        assert_eq!((app.doc.w, app.doc.h), (3, 3));
+
+        app.run(Cmd::ResizeSprite);
+        app.modal.as_mut().unwrap().fields = vec!["6".into(), "4".into()];
+        app.modal_accept(0);
+        assert_eq!((app.doc.w, app.doc.h), (6, 4));
+        assert_eq!(app.doc.cel(0, 0).get(0, 0), [1, 2, 3, 255]);
+
+        app.run(Cmd::CropSprite);
+        assert_eq!((app.doc.w, app.doc.h), (6, 4), "no selection, nothing to crop");
+        app.selection = Some(IRect::new(1, 1, 2, 2));
+        app.run(Cmd::CropSprite);
+        assert_eq!((app.doc.w, app.doc.h), (2, 2));
+        assert_eq!(app.selection, None);
     }
 
     #[test]

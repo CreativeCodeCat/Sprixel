@@ -1331,6 +1331,9 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
         PopupKind::Menu(2) => vec![
             act("Duplicate Sprite", "", Cmd::DuplicateSprite, true),
             act("Canvas Size…", "", Cmd::CanvasSize, true),
+            act("Resize Sprite…", "", Cmd::ResizeSprite, true),
+            act("Crop to Selection", "", Cmd::CropSprite, app.has_selection()),
+            act("Trim Transparent Pixels", "", Cmd::TrimSprite, true),
             Sep,
             act("Flip Horizontal", "", Cmd::FlipH, true),
             act("Flip Vertical", "", Cmd::FlipV, true),
@@ -2534,6 +2537,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
     let (title, labels, buttons): (&str, Vec<&str>, Vec<&str>) = match &m.kind {
         ModalKind::NewSprite => ("New Sprite", vec!["Width (px)", "Height (px)"], vec!["Create", "Cancel"]),
         ModalKind::CanvasSize => ("Canvas Size", vec!["Width (px)", "Height (px)"], vec!["Resize", "Cancel"]),
+        ModalKind::ResizeSprite => ("Resize Sprite", vec!["Width (px)", "Height (px)"], vec!["Resize", "Cancel"]),
         ModalKind::Rename => ("Rename Layer", vec!["Name"], vec!["Rename", "Cancel"]),
         ModalKind::Duration => ("Frame Duration", vec!["Duration (ms)"], vec!["Apply", "Cancel"]),
         ModalKind::EditColor(_) => ("Edit Colour", vec!["Hex (#RRGGBB or #RRGGBBAA)"], vec!["Apply", "Cancel"]),
@@ -2556,6 +2560,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
             "Recover them now? Discarding deletes the recovery copy.".into(),
         ],
         ModalKind::CanvasSize => vec!["The artwork stays centred.".into()],
+        ModalKind::ResizeSprite => vec!["Every frame and layer is scaled. Pixels stay hard-edged.".into()],
         ModalKind::About => vec![
             format!("Sprixel {}", env!("CARGO_PKG_VERSION")),
             "A pixel-art and animation editor written in Rust.".into(),
