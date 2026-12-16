@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Sprixel
+GenericName=Pixel Art Editor
+Comment=Draw and animate pixel art
+Exec=sprixel %f
+Icon=sprixel
+Terminal=false
+Categories=Graphics;2DGraphics;RasterGraphics;
+MimeType=application/x-sprixel;image/png;
+Keywords=pixel;sprite;animation;drawing;paint;

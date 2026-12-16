@@ -1,2 +1,8 @@
 /target
 *.profraw
+
+# makepkg output when building packaging/arch in place
+/packaging/arch/src/
+/packaging/arch/pkg/
+/packaging/arch/sprixel/
+/packaging/arch/*.pkg.tar.*

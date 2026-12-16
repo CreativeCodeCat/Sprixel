@@ -171,6 +171,19 @@ impl IRect {
 pub struct Layer {
     pub name: String,
     pub visible: bool,
+    /// 0 (transparent) to 255 (opaque); scales the layer's alpha when compositing.
+    pub opacity: u8,
+}
+
+impl Layer {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self { name: name.into(), visible: true, opacity: 255 }
+    }
+}
+
+/// `s` with its alpha scaled by a layer opacity.
+fn with_opacity(s: Rgba, opacity: u8) -> Rgba {
+    [s[0], s[1], s[2], (s[3] as u32 * opacity as u32 / 255) as u8]
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -193,19 +206,14 @@ impl Sprite {
         Self {
             w,
             h,
-            layers: vec![Layer { name: "Layer 1".into(), visible: true }],
+            layers: vec![Layer::new("Layer 1")],
             frames: vec![Frame { duration: 100, cels: vec![Image::new(w, h)] }],
         }
     }
 
     pub fn from_image(img: Image) -> Self {
         let (w, h) = (img.w, img.h);
-        Self {
-            w,
-            h,
-            layers: vec![Layer { name: "Layer 1".into(), visible: true }],
-            frames: vec![Frame { duration: 100, cels: vec![img] }],
-        }
+        Self { w, h, layers: vec![Layer::new("Layer 1")], frames: vec![Frame { duration: 100, cels: vec![img] }] }
     }
 
     pub fn bounds(&self) -> IRect {
@@ -230,7 +238,7 @@ impl Sprite {
             let cel = &self.frames[frame].cels[li];
             for (d, s) in out.px.iter_mut().zip(&cel.px) {
                 if s[3] > 0 {
-                    *d = over(*d, *s);
+                    *d = over(*d, with_opacity(*s, layer.opacity));
                 }
             }
         }
@@ -244,7 +252,7 @@ impl Sprite {
             if layer.visible {
                 let s = self.frames[frame].cels[li].get(x, y);
                 if s[3] > 0 {
-                    c = over(c, s);
+                    c = over(c, with_opacity(s, layer.opacity));
                 }
             }
         }
@@ -292,11 +300,30 @@ impl Sprite {
         if at == 0 {
             return;
         }
+        let opacity = self.layers[at].opacity;
         for f in &mut self.frames {
-            let top = f.cels[at].clone();
+            let mut top = f.cels[at].clone();
+            for p in &mut top.px {
+                *p = with_opacity(*p, opacity);
+            }
             f.cels[at - 1].stamp(&top, 0, 0);
         }
         self.remove_layer(at);
+    }
+
+    /// Moves layer `from` to index `to`, shifting the layers in between.
+    pub fn move_layer(&mut self, from: usize, to: usize) {
+        let l = self.layers.remove(from);
+        self.layers.insert(to, l);
+        for f in &mut self.frames {
+            let c = f.cels.remove(from);
+            f.cels.insert(to, c);
+        }
+    }
+
+    pub fn move_frame(&mut self, from: usize, to: usize) {
+        let f = self.frames.remove(from);
+        self.frames.insert(to, f);
     }
 
     pub fn map_cels(&mut self, w: usize, h: usize, f: impl Fn(&Image) -> Image) {
@@ -409,6 +436,73 @@ pub fn flood_fill(img: &mut Image, x: i32, y: i32, color: Rgba, limit: Option<IR
     }
 }
 
+/// Replaces every pixel matching the colour at (x, y), anywhere in the image
+/// (inside `limit` if given). Fully transparent colours all match each other.
+pub fn replace_color(img: &mut Image, x: i32, y: i32, color: Rgba, limit: Option<IRect>) {
+    if !img.in_bounds(x, y) || limit.is_some_and(|r| !r.contains(x, y)) {
+        return;
+    }
+    let target = img.get(x, y);
+    let same = |a: Rgba| a == target || (a[3] == 0 && target[3] == 0);
+    let w = img.w;
+    for (i, p) in img.px.iter_mut().enumerate() {
+        let (px, py) = ((i % w) as i32, (i / w) as i32);
+        if same(*p) && limit.is_none_or(|r| r.contains(px, py)) {
+            *p = color;
+        }
+    }
+}
+
+/// Offsets (relative to the brush centre) covered by a brush of `size`
+/// pixels: square for sizes 1–2, round from 3 up (3 is a plus shape).
+pub fn brush_offsets(size: i32) -> Vec<(i32, i32)> {
+    let n = size.clamp(1, 64);
+    let c = (n - 1) as f32 / 2.0;
+    let limit = (n as f32 / 2.0).powi(2) - 0.5;
+    let lo = -((n - 1) / 2);
+    let mut v = Vec::with_capacity((n * n) as usize);
+    for j in 0..n {
+        for i in 0..n {
+            let (fx, fy) = (i as f32 - c, j as f32 - c);
+            if n <= 2 || fx * fx + fy * fy <= limit {
+                v.push((lo + i, lo + j));
+            }
+        }
+    }
+    v
+}
+
+/// For a closed outline, the horizontal span (y, min x, max x) of each row.
+pub fn row_spans(points: &[(i32, i32)]) -> Vec<(i32, i32, i32)> {
+    let mut rows: std::collections::BTreeMap<i32, (i32, i32)> = std::collections::BTreeMap::new();
+    for &(x, y) in points {
+        let e = rows.entry(y).or_insert((x, x));
+        e.0 = e.0.min(x);
+        e.1 = e.1.max(x);
+    }
+    rows.into_iter().map(|(y, (a, b))| (y, a, b)).collect()
+}
+
+/// Constrains the end point of a line from `a` to horizontal, vertical or 45°.
+pub fn snap_45(a: (i32, i32), b: (i32, i32)) -> (i32, i32) {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let (ax, ay) = (dx.abs(), dy.abs());
+    if ax > 2 * ay {
+        (b.0, a.1)
+    } else if ay > 2 * ax {
+        (a.0, b.1)
+    } else {
+        let m = ax.max(ay);
+        (a.0 + m * dx.signum(), a.1 + m * dy.signum())
+    }
+}
+
+pub fn line_points(a: (i32, i32), b: (i32, i32)) -> Vec<(i32, i32)> {
+    let mut v = Vec::new();
+    line(a, b, |x, y| v.push((x, y)));
+    v
+}
+
 fn img_bounds(img: &Image) -> IRect {
     IRect::new(0, 0, img.w as i32, img.h as i32)
 }
@@ -435,11 +529,59 @@ mod tests {
     #[test]
     fn merge_down_composites() {
         let mut s = Sprite::new(1, 1);
-        s.insert_layer(1, Layer { name: "Top".into(), visible: true }, None);
+        s.insert_layer(1, Layer::new("Top"), None);
         s.cel_mut(0, 1).set(0, 0, [255, 0, 0, 255]);
         s.merge_down(1);
         assert_eq!(s.layers.len(), 1);
         assert_eq!(s.cel(0, 0).get(0, 0), [255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn opacity_scales_compositing() {
+        let mut s = Sprite::new(1, 1);
+        s.cel_mut(0, 0).set(0, 0, [200, 100, 50, 255]);
+        s.layers[0].opacity = 128;
+        assert_eq!(s.composite(0).get(0, 0)[3], 128);
+        assert_eq!(s.sample(0, 0, 0)[3], 128);
+    }
+
+    #[test]
+    fn move_layer_and_frame() {
+        let mut s = Sprite::new(1, 1);
+        s.insert_layer(1, Layer::new("B"), None);
+        s.insert_layer(2, Layer::new("C"), None);
+        s.move_layer(0, 2);
+        let names: Vec<_> = s.layers.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(names, ["B", "C", "Layer 1"]);
+        s.frames.push(Frame { duration: 7, cels: vec![Image::new(1, 1); 3] });
+        s.move_frame(1, 0);
+        assert_eq!(s.frames[0].duration, 7);
+    }
+
+    #[test]
+    fn brush_shapes() {
+        assert_eq!(brush_offsets(1), vec![(0, 0)]);
+        assert_eq!(brush_offsets(2).len(), 4);
+        // Size 3 is a plus, size 4 a 12-pixel disc.
+        assert_eq!(brush_offsets(3).len(), 5);
+        assert!(!brush_offsets(3).contains(&(-1, -1)));
+        assert_eq!(brush_offsets(4).len(), 12);
+    }
+
+    #[test]
+    fn global_replace_ignores_connectivity() {
+        let mut img = Image::new(3, 1);
+        img.set(1, 0, [1, 1, 1, 255]);
+        replace_color(&mut img, 0, 0, [9, 9, 9, 255], None);
+        assert_eq!(img.get(2, 0), [9, 9, 9, 255]);
+        assert_eq!(img.get(1, 0), [1, 1, 1, 255]);
+    }
+
+    #[test]
+    fn line_snapping() {
+        assert_eq!(snap_45((0, 0), (10, 2)), (10, 0));
+        assert_eq!(snap_45((0, 0), (1, 9)), (0, 9));
+        assert_eq!(snap_45((0, 0), (6, -5)), (6, -6));
     }
 
     #[test]

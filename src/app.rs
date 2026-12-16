@@ -1,10 +1,12 @@
 //! Editor state and behaviour: commands, tools, undo history, selection,
 //! clipboard, playback and the modal dialogs' logic.
 
+use crate::color;
 use crate::doc::{self, Frame, IRect, Image, Layer, Rgba, Sprite, CLEAR};
 use crate::gfx::Rect;
 use crate::icons::Icon;
 use crate::io;
+use crate::settings::{self, Settings};
 use crate::ui::Input;
 use minifb::Key;
 use std::path::{Path, PathBuf};
@@ -26,6 +28,7 @@ pub fn zoom_label(z: f32) -> String {
 }
 pub const DURATIONS: [u32; 8] = [40, 50, 80, 100, 150, 200, 300, 500];
 const MAX_UNDO: usize = 200;
+const AUTOSAVE_SECS: f64 = 30.0;
 const MAX_UNDO_BYTES: usize = 512 << 20;
 pub const MAX_SIDE: usize = 2048;
 
@@ -53,6 +56,7 @@ pub enum Tool {
     Eraser,
     Fill,
     Picker,
+    Line,
     Rectangle,
     Ellipse,
     Move,
@@ -60,12 +64,13 @@ pub enum Tool {
 }
 
 impl Tool {
-    pub const ALL: [Tool; 9] = [
+    pub const ALL: [Tool; 10] = [
         Tool::Select,
         Tool::Pencil,
         Tool::Eraser,
         Tool::Fill,
         Tool::Picker,
+        Tool::Line,
         Tool::Rectangle,
         Tool::Ellipse,
         Tool::Move,
@@ -78,6 +83,7 @@ impl Tool {
             Tool::Eraser => Icon::Eraser,
             Tool::Fill => Icon::Fill,
             Tool::Picker => Icon::Picker,
+            Tool::Line => Icon::Line,
             Tool::Rectangle => Icon::Rectangle,
             Tool::Ellipse => Icon::Ellipse,
             Tool::Move => Icon::Move,
@@ -91,6 +97,7 @@ impl Tool {
             Tool::Eraser => "Eraser (E)",
             Tool::Fill => "Fill (G)",
             Tool::Picker => "Eyedropper (I)",
+            Tool::Line => "Line (L)",
             Tool::Rectangle => "Rectangle (U)",
             Tool::Ellipse => "Ellipse (O)",
             Tool::Move => "Move (V)",
@@ -148,6 +155,7 @@ pub enum Cmd {
     ZoomFit,
     ZoomActual,
     SetZoom(f32),
+    SetUiScale(f32),
     ToggleGrid,
     ToggleTransparent,
     ToggleOnion,
@@ -155,17 +163,31 @@ pub enum Cmd {
     About,
     SetTool(Tool),
     SwapColors,
+    BrushSmaller,
+    BrushBigger,
+    ToggleMirrorX,
+    ToggleMirrorY,
+    ToggleFilled,
+    TogglePixelPerfect,
+    ToggleContiguous,
     PaletteAdd,
     PaletteRemove,
     PaletteEdit,
     PaletteReset,
+    PaletteImport,
+    PaletteExport,
     Nudge(i32, i32),
+    OpenRecent(usize),
+    ClearRecent,
+    LayerMove(usize, usize),
+    FrameMove(usize, usize),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Pending {
     New,
     Open,
+    OpenRecent(usize),
     Quit,
 }
 
@@ -178,6 +200,8 @@ pub enum ModalKind {
     EditColor(usize),
     GifScale,
     Confirm(Pending),
+    /// Offer to restore work found in the recovery files.
+    Recover,
     Shortcuts,
     About,
 }
@@ -189,11 +213,50 @@ pub struct Modal {
     pub error: Option<String>,
     /// The focused field's text is selected: typing replaces it.
     pub fresh: bool,
+    /// HSV picker state for the Edit Colour dialog.
+    pub picker: Option<Picker>,
+}
+
+/// Colour picker state: hue in degrees, saturation/value 0..=1.
+#[derive(Clone, Copy, Debug)]
+pub struct Picker {
+    pub h: f32,
+    pub s: f32,
+    pub v: f32,
+    pub a: u8,
+    pub original: Rgba,
+    /// Control being dragged: 0 none, 1 saturation/value, 2 hue, 3 alpha.
+    pub drag: u8,
+}
+
+impl Picker {
+    pub fn new(c: Rgba) -> Self {
+        let (h, s, v) = color::rgb_to_hsv(c);
+        Self { h, s, v, a: c[3], original: c, drag: 0 }
+    }
+
+    pub fn rgba(&self) -> Rgba {
+        color::hsv_to_rgb(self.h, self.s, self.v, self.a)
+    }
+
+    /// Follows a colour typed into the hex field, keeping the hue for greys.
+    pub fn set(&mut self, c: Rgba) {
+        if c == self.rgba() {
+            return;
+        }
+        let (h, s, v) = color::rgb_to_hsv(c);
+        if s > 0.0 && v > 0.0 {
+            self.h = h;
+        }
+        self.s = s;
+        self.v = v;
+        self.a = c[3];
+    }
 }
 
 impl Modal {
     fn new(kind: ModalKind, fields: Vec<String>) -> Self {
-        Self { kind, fields, focus: 0, error: None, fresh: true }
+        Self { kind, fields, focus: 0, error: None, fresh: true, picker: None }
     }
     pub fn numeric(&self) -> bool {
         matches!(self.kind, ModalKind::NewSprite | ModalKind::CanvasSize | ModalKind::Duration | ModalKind::GifScale)
@@ -226,13 +289,48 @@ pub struct Floating {
     y: i32,
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum ShapeKind {
+    Line,
+    Rect,
+    Ellipse,
+}
+
 pub enum Drag {
-    Paint { color: Rgba, last: (i32, i32), button: usize },
-    Shape { ellipse: bool, start: (i32, i32), base: Image, color: Rgba, button: usize },
-    Select { start: (i32, i32), button: usize },
-    Move { start: (i32, i32), orig: (i32, i32), button: usize },
-    Pan { start: (i32, i32), pan0: (f32, f32), button: usize },
-    Pick { secondary: bool, button: usize },
+    /// Pencil/eraser stroke. With pixel-perfect on, `base` is the cel before
+    /// the stroke and `trail` the recent points, so L-shaped corners can be undone.
+    Paint {
+        color: Rgba,
+        last: (i32, i32),
+        button: usize,
+        trail: Vec<(i32, i32)>,
+        base: Option<Image>,
+    },
+    Shape {
+        kind: ShapeKind,
+        start: (i32, i32),
+        base: Image,
+        color: Rgba,
+        button: usize,
+    },
+    Select {
+        start: (i32, i32),
+        button: usize,
+    },
+    Move {
+        start: (i32, i32),
+        orig: (i32, i32),
+        button: usize,
+    },
+    Pan {
+        start: (i32, i32),
+        pan0: (f32, f32),
+        button: usize,
+    },
+    Pick {
+        secondary: bool,
+        button: usize,
+    },
 }
 
 impl Drag {
@@ -262,6 +360,17 @@ impl Snapshot {
     }
 }
 
+/// A layer row or frame tile being dragged to a new position.
+#[derive(Clone, Copy, Debug)]
+pub struct Reorder {
+    pub frames: bool,
+    pub from: usize,
+    pub target: usize,
+    pub start: (i32, i32),
+    /// Becomes true once the pointer has moved far enough to count as a drag.
+    pub active: bool,
+}
+
 #[derive(Default)]
 pub struct PanelState {
     pub layers_collapsed: bool,
@@ -269,6 +378,8 @@ pub struct PanelState {
     pub palette_collapsed: bool,
     pub layer_scroll: i32,
     pub frame_scroll: i32,
+    pub opacity_drag: bool,
+    pub reorder: Option<Reorder>,
 }
 
 pub struct App {
@@ -276,11 +387,20 @@ pub struct App {
     pub layer: usize,
     pub frame: usize,
     pub tool: Tool,
+    /// Brush diameter in pixels (1–8).
+    pub brush: i32,
+    pub pixel_perfect: bool,
+    pub mirror_x: bool,
+    pub mirror_y: bool,
+    pub fill_shapes: bool,
+    pub contiguous: bool,
     pub primary: Rgba,
     pub secondary: Rgba,
     pub palette: Vec<Rgba>,
     pub palette_sel: usize,
     pub zoom: f32,
+    /// Size of the interface (not the sprite): 1.0 = 100%.
+    pub ui_scale: f32,
     pub pan: (f32, f32),
     pub view: Rect,
     pub fit_pending: bool,
@@ -306,6 +426,15 @@ pub struct App {
     pub popup: Option<Popup>,
     pub panels: PanelState,
     pub hover_px: Option<(i32, i32)>,
+    pub recent: Vec<PathBuf>,
+    /// Set when something stored in the settings file changed.
+    pub settings_dirty: bool,
+    /// Write recovery copies of unsaved work (off in tests).
+    pub autosave: bool,
+    autosave_age: f64,
+    /// A recovery copy was found and neither restored nor discarded yet, so
+    /// it must not be deleted behind the user's back.
+    recovery_unresolved: bool,
     pub quit: bool,
 }
 
@@ -316,11 +445,18 @@ impl App {
             layer: 0,
             frame: 0,
             tool: Tool::Pencil,
+            brush: 1,
+            pixel_perfect: false,
+            mirror_x: false,
+            mirror_y: false,
+            fill_shapes: false,
+            contiguous: true,
             primary: DEFAULT_PALETTE[2],
             secondary: CLEAR,
             palette: DEFAULT_PALETTE.to_vec(),
             palette_sel: 2,
             zoom: 8.0,
+            ui_scale: 1.0,
             pan: (0.0, 0.0),
             view: Rect::default(),
             fit_pending: true,
@@ -346,6 +482,11 @@ impl App {
             popup: None,
             panels: PanelState::default(),
             hover_px: None,
+            recent: Vec::new(),
+            settings_dirty: false,
+            autosave: false,
+            autosave_age: 0.0,
+            recovery_unresolved: false,
             quit: false,
         }
     }
@@ -525,6 +666,13 @@ impl App {
 
     pub fn tick(&mut self, dt_ms: f64) {
         self.status_age += dt_ms / 1000.0;
+        self.autosave_age += dt_ms / 1000.0;
+        if self.autosave && self.dirty && self.drag.is_none() && self.autosave_age >= AUTOSAVE_SECS {
+            self.autosave_age = 0.0;
+            if let Err(e) = self.write_recovery() {
+                self.set_status(format!("Autosave failed: {e}"));
+            }
+        }
         if !self.playing {
             return;
         }
@@ -557,6 +705,81 @@ impl App {
         if self.selection.is_none_or(|s| s.contains(x, y)) {
             self.cel_mut().set(x, y, c);
         }
+    }
+
+    /// (x, y) plus its reflections across the active mirror axes.
+    pub fn mirrored(&self, x: i32, y: i32) -> Vec<(i32, i32)> {
+        let (w, h) = (self.doc.w as i32, self.doc.h as i32);
+        let mut v = vec![(x, y)];
+        if self.mirror_x {
+            v.push((w - 1 - x, y));
+        }
+        if self.mirror_y {
+            v.push((x, h - 1 - y));
+        }
+        if self.mirror_x && self.mirror_y {
+            v.push((w - 1 - x, h - 1 - y));
+        }
+        v
+    }
+
+    /// One pixel, mirrored.
+    fn put(&mut self, x: i32, y: i32, c: Rgba) {
+        for (mx, my) in self.mirrored(x, y) {
+            self.plot(mx, my, c);
+        }
+    }
+
+    /// The brush centred on (x, y), mirrored.
+    fn stamp(&mut self, x: i32, y: i32, c: Rgba) {
+        for (dx, dy) in doc::brush_offsets(self.brush) {
+            self.put(x + dx, y + dy, c);
+        }
+    }
+
+    /// Pixels the current tool would touch at `p` (hover preview).
+    pub fn footprint(&self, p: (i32, i32)) -> Vec<(i32, i32)> {
+        let offsets = match self.tool {
+            Tool::Pencil | Tool::Eraser | Tool::Line | Tool::Rectangle | Tool::Ellipse => {
+                doc::brush_offsets(self.brush)
+            }
+            _ => vec![(0, 0)],
+        };
+        offsets.iter().flat_map(|&(dx, dy)| self.mirrored(p.0 + dx, p.1 + dy)).collect()
+    }
+
+    /// Paints already-interpolated stroke points. With `base` (pixel-perfect
+    /// mode) a point that would make an L-shaped corner is removed again.
+    fn paint_points(&mut self, pts: &[(i32, i32)], c: Rgba, trail: &mut Vec<(i32, i32)>, base: Option<&Image>) {
+        for &p in pts {
+            let Some(base) = base else {
+                self.stamp(p.0, p.1, c);
+                continue;
+            };
+            if trail.last() == Some(&p) {
+                continue;
+            }
+            if let [.., a, b] = trail[..] {
+                let diagonal = (p.0 - a.0).abs() == 1 && (p.1 - a.1).abs() == 1;
+                if diagonal && (b == (a.0, p.1) || b == (p.0, a.1)) {
+                    for (x, y) in self.mirrored(b.0, b.1) {
+                        let original = base.get(x, y);
+                        self.cel_mut().set(x, y, original);
+                    }
+                    trail.pop();
+                }
+            }
+            trail.push(p);
+            self.put(p.0, p.1, c);
+        }
+    }
+
+    fn layer_hidden(&mut self) -> bool {
+        let hidden = !self.doc.layers[self.layer].visible;
+        if hidden {
+            self.set_status("The current layer is hidden");
+        }
+        hidden
     }
 
     fn pick(&mut self, p: (i32, i32), secondary: bool) {
@@ -596,47 +819,61 @@ impl App {
             self.commit_floating();
         }
         let color = if button == 0 { self.primary } else { self.secondary };
-        let tool = if inp.alt && matches!(self.tool, Tool::Pencil | Tool::Fill | Tool::Rectangle | Tool::Ellipse) {
+        let tool = if inp.alt
+            && matches!(self.tool, Tool::Pencil | Tool::Fill | Tool::Line | Tool::Rectangle | Tool::Ellipse)
+        {
             Tool::Picker
         } else {
             self.tool
         };
         match tool {
             Tool::Pencil | Tool::Eraser => {
-                if !self.doc.layers[self.layer].visible {
-                    self.set_status("The current layer is hidden");
+                if self.layer_hidden() {
                     return;
                 }
                 self.push_undo();
                 let c = if tool == Tool::Eraser { CLEAR } else { color };
-                match self.last_paint {
-                    Some(last) if inp.shift => doc::line(last, p, |x, y| self.plot(x, y, c)),
-                    _ => self.plot(p.0, p.1, c),
-                }
-                self.drag = Some(Drag::Paint { color: c, last: p, button });
+                let base = (tool == Tool::Pencil && self.pixel_perfect && self.brush == 1).then(|| self.cel().clone());
+                let pts = match self.last_paint {
+                    Some(last) if inp.shift => doc::line_points(last, p),
+                    _ => vec![p],
+                };
+                let mut trail = Vec::new();
+                self.paint_points(&pts, c, &mut trail, base.as_ref());
+                self.drag = Some(Drag::Paint { color: c, last: p, button, trail, base });
             }
             Tool::Fill => {
-                if !self.doc.layers[self.layer].visible {
-                    self.set_status("The current layer is hidden");
+                if self.layer_hidden() {
                     return;
                 }
                 self.push_undo();
                 let limit = self.selection;
                 let (f, l) = (self.frame, self.layer);
-                doc::flood_fill(self.doc.cel_mut(f, l), p.0, p.1, color, limit);
+                for (x, y) in self.mirrored(p.0, p.1) {
+                    let cel = self.doc.cel_mut(f, l);
+                    if self.contiguous {
+                        doc::flood_fill(cel, x, y, color, limit);
+                    } else {
+                        doc::replace_color(cel, x, y, color, limit);
+                    }
+                }
             }
             Tool::Picker => {
                 self.pick(p, button == 1);
                 self.drag = Some(Drag::Pick { secondary: button == 1, button });
             }
-            Tool::Rectangle | Tool::Ellipse => {
-                if !self.doc.layers[self.layer].visible {
-                    self.set_status("The current layer is hidden");
+            Tool::Line | Tool::Rectangle | Tool::Ellipse => {
+                if self.layer_hidden() {
                     return;
                 }
                 self.push_undo();
                 let base = self.cel().clone();
-                self.drag = Some(Drag::Shape { ellipse: tool == Tool::Ellipse, start: p, base, color, button });
+                let kind = match tool {
+                    Tool::Line => ShapeKind::Line,
+                    Tool::Rectangle => ShapeKind::Rect,
+                    _ => ShapeKind::Ellipse,
+                };
+                self.drag = Some(Drag::Shape { kind, start: p, base, color, button });
                 self.canvas_drag(p, mouse, inp.shift);
             }
             Tool::Select => {
@@ -657,21 +894,39 @@ impl App {
     pub fn canvas_drag(&mut self, p: (i32, i32), mouse: (i32, i32), shift: bool) {
         let Some(mut drag) = self.drag.take() else { return };
         match &mut drag {
-            Drag::Paint { color, last, .. } => {
+            Drag::Paint { color, last, trail, base, .. } => {
                 if *last != p {
-                    let c = *color;
-                    doc::line(*last, p, |x, y| self.plot(x, y, c));
+                    let pts = doc::line_points(*last, p);
+                    self.paint_points(&pts[1..], *color, trail, base.as_ref());
                     *last = p;
                 }
             }
-            Drag::Shape { ellipse, start, base, color, .. } => {
+            Drag::Shape { kind, start, base, color, .. } => {
                 *self.cel_mut() = base.clone();
-                let r = Self::shape_rect(*start, p, shift);
                 let c = *color;
-                if *ellipse {
-                    doc::ellipse_outline(r, |x, y| self.plot(x, y, c));
+                if *kind == ShapeKind::Line {
+                    let end = if shift { doc::snap_45(*start, p) } else { p };
+                    for (x, y) in doc::line_points(*start, end) {
+                        self.stamp(x, y, c);
+                    }
                 } else {
-                    doc::rect_outline(r, |x, y| self.plot(x, y, c));
+                    let r = Self::shape_rect(*start, p, shift);
+                    let mut outline = Vec::new();
+                    if *kind == ShapeKind::Ellipse {
+                        doc::ellipse_outline(r, |x, y| outline.push((x, y)));
+                    } else {
+                        doc::rect_outline(r, |x, y| outline.push((x, y)));
+                    }
+                    if self.fill_shapes {
+                        for (y, x0, x1) in doc::row_spans(&outline) {
+                            for x in x0..=x1 {
+                                self.put(x, y, c);
+                            }
+                        }
+                    }
+                    for (x, y) in outline {
+                        self.stamp(x, y, c);
+                    }
                 }
             }
             Drag::Select { start, .. } => {
@@ -763,6 +1018,7 @@ impl App {
                     self.palette = p;
                     self.palette_sel = 0;
                 }
+                self.add_recent(&path);
                 self.set_status(format!("Opened {}", path.display()));
             }
             Err(e) => self.set_status(format!("Could not open {}: {e}", path.display())),
@@ -794,8 +1050,10 @@ impl App {
             Ok(()) => {
                 self.name = Self::stem(&path);
                 self.set_status(format!("Saved {}", path.display()));
+                self.add_recent(&path);
                 self.path = Some(path);
                 self.dirty = false;
+                self.clear_recovery();
                 true
             }
             Err(e) => {
@@ -840,7 +1098,123 @@ impl App {
                 self.modal = Some(Modal::new(ModalKind::NewSprite, f));
             }
             Pending::Open => self.open_dialog(),
+            Pending::OpenRecent(i) => {
+                if let Some(path) = self.recent.get(i).cloned() {
+                    if path.exists() {
+                        self.open_path(&path);
+                    } else {
+                        self.recent.remove(i);
+                        self.settings_dirty = true;
+                        self.set_status(format!("{} no longer exists", path.display()));
+                    }
+                }
+            }
             Pending::Quit => self.quit = true,
+        }
+    }
+
+    // ------------------------------------------------------------ settings & recovery
+
+    pub fn apply_settings(&mut self, s: &Settings) {
+        self.show_grid = s.show_grid;
+        self.show_transparent = s.show_transparent;
+        self.onion = s.onion;
+        self.looping = s.looping;
+        self.panels.layers_collapsed = s.layers_collapsed;
+        self.panels.frames_collapsed = s.frames_collapsed;
+        self.panels.palette_collapsed = s.palette_collapsed;
+        self.brush = s.brush;
+        self.pixel_perfect = s.pixel_perfect;
+        self.contiguous = s.contiguous;
+        self.ui_scale = s.ui_scale;
+        self.recent = s.recent.clone();
+        if let Some(p) = &s.palette {
+            self.palette = p.clone();
+            self.palette_sel = self.palette.iter().position(|&c| c == self.primary).unwrap_or(usize::MAX);
+        }
+    }
+
+    pub fn settings(&self, window: (usize, usize)) -> Settings {
+        Settings {
+            show_grid: self.show_grid,
+            show_transparent: self.show_transparent,
+            onion: self.onion,
+            looping: self.looping,
+            layers_collapsed: self.panels.layers_collapsed,
+            frames_collapsed: self.panels.frames_collapsed,
+            palette_collapsed: self.panels.palette_collapsed,
+            brush: self.brush,
+            pixel_perfect: self.pixel_perfect,
+            contiguous: self.contiguous,
+            ui_scale: self.ui_scale,
+            window,
+            recent: self.recent.clone(),
+            palette: Some(self.palette.clone()),
+        }
+    }
+
+    fn add_recent(&mut self, path: &Path) {
+        let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        self.recent.retain(|p| p != &path);
+        self.recent.insert(0, path);
+        self.recent.truncate(settings::MAX_RECENT);
+        self.settings_dirty = true;
+    }
+
+    /// Saves the document to the recovery location (with its original path
+    /// and name alongside).
+    pub fn write_recovery(&self) -> Result<(), String> {
+        let (doc_path, meta_path) = settings::recovery_paths().ok_or("No state directory")?;
+        if let Some(dir) = doc_path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        io::save_project(&doc_path, &self.doc, &self.palette)?;
+        let original = self.path.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
+        std::fs::write(meta_path, format!("{original}\n{}\n", self.name)).map_err(|e| e.to_string())
+    }
+
+    pub fn clear_recovery(&self) {
+        if !self.autosave || self.recovery_unresolved {
+            return;
+        }
+        if let Some((doc_path, meta_path)) = settings::recovery_paths() {
+            std::fs::remove_file(doc_path).ok();
+            std::fs::remove_file(meta_path).ok();
+        }
+    }
+
+    /// Asks to restore work left by a crash or an unsaved exit, if any.
+    pub fn check_recovery(&mut self) {
+        if settings::recovery_paths().is_some_and(|(p, _)| p.exists()) {
+            self.recovery_unresolved = true;
+            self.modal = Some(Modal::new(ModalKind::Recover, vec![]));
+        }
+    }
+
+    pub fn recovery_name(&self) -> String {
+        settings::recovery_paths()
+            .and_then(|(_, meta)| std::fs::read_to_string(meta).ok())
+            .and_then(|t| t.lines().nth(1).map(str::to_string))
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| "Untitled".into())
+    }
+
+    fn restore_recovery(&mut self) {
+        let Some((doc_path, meta_path)) = settings::recovery_paths() else { return };
+        match io::load_project(&doc_path) {
+            Ok((doc, palette)) => {
+                let meta = std::fs::read_to_string(meta_path).unwrap_or_default();
+                let mut lines = meta.lines();
+                let path = lines.next().filter(|l| !l.is_empty()).map(PathBuf::from);
+                let name = lines.next().filter(|l| !l.is_empty()).unwrap_or("Untitled").to_string();
+                self.reset_document(doc, path, name);
+                if let Some(p) = palette {
+                    self.palette = p;
+                }
+                self.dirty = true;
+                self.set_status("Recovered unsaved work — save it to keep it");
+            }
+            Err(e) => self.set_status(format!("Could not recover: {e}")),
         }
     }
 
@@ -850,9 +1224,36 @@ impl App {
         use Cmd::*;
         let keeps_floating = matches!(
             cmd,
-            Nudge(..) | ZoomIn | ZoomOut | ZoomFit | ZoomActual | SetZoom(_) | ToggleGrid | ToggleTransparent
-                | ToggleOnion | Undo | Redo | Copy | Cut | Delete | Shortcuts | About | SetTool(Tool::Move)
-                | SwapColors | PaletteAdd | PaletteEdit | PaletteRemove | PaletteReset
+            Nudge(..)
+                | ZoomIn
+                | ZoomOut
+                | ZoomFit
+                | ZoomActual
+                | SetZoom(_)
+                | SetUiScale(_)
+                | ToggleGrid
+                | ToggleTransparent
+                | ToggleOnion
+                | Undo
+                | Redo
+                | Copy
+                | Cut
+                | Delete
+                | Shortcuts
+                | About
+                | SetTool(Tool::Move)
+                | SwapColors
+                | PaletteAdd
+                | PaletteEdit
+                | PaletteRemove
+                | PaletteReset
+                | BrushSmaller
+                | BrushBigger
+                | ToggleMirrorX
+                | ToggleMirrorY
+                | ToggleFilled
+                | TogglePixelPerfect
+                | ToggleContiguous
         );
         if !keeps_floating {
             self.commit_floating();
@@ -862,6 +1263,11 @@ impl App {
         match cmd {
             New => self.guard(Pending::New),
             Open => self.guard(Pending::Open),
+            OpenRecent(i) => self.guard(Pending::OpenRecent(i)),
+            ClearRecent => {
+                self.recent.clear();
+                self.settings_dirty = true;
+            }
             Save => {
                 self.save(false);
             }
@@ -952,11 +1358,11 @@ impl App {
             LayerNew | LayerDuplicate => {
                 self.push_undo();
                 let (layer, cels) = if cmd == LayerNew {
-                    (Layer { name: self.doc.unique_layer_name(), visible: true }, None)
+                    (Layer::new(self.doc.unique_layer_name()), None)
                 } else {
                     let src = &self.doc.layers[self.layer];
                     let cels = self.doc.frames.iter().map(|f| f.cels[self.layer].clone()).collect();
-                    (Layer { name: format!("{} copy", src.name), visible: src.visible }, Some(cels))
+                    (Layer { name: format!("{} copy", src.name), ..src.clone() }, Some(cels))
                 };
                 self.doc.insert_layer(self.layer + 1, layer, cels);
                 self.layer += 1;
@@ -1000,12 +1406,29 @@ impl App {
                 }
             }
             LayerSelect(i) => self.layer = i.min(last_layer),
+            LayerMove(from, to) => {
+                if from != to && from <= last_layer && to <= last_layer {
+                    self.push_undo();
+                    self.doc.move_layer(from, to);
+                    self.layer = to;
+                }
+            }
+            FrameMove(from, to) => {
+                if from != to && from <= last_frame && to <= last_frame {
+                    self.push_undo();
+                    self.doc.move_frame(from, to);
+                    self.frame = to;
+                }
+            }
 
             FrameNew | FrameDuplicate => {
                 self.push_undo();
                 let cur = &self.doc.frames[self.frame];
                 let frame = if cmd == FrameNew {
-                    Frame { duration: cur.duration, cels: vec![Image::new(self.doc.w, self.doc.h); self.doc.layers.len()] }
+                    Frame {
+                        duration: cur.duration,
+                        cels: vec![Image::new(self.doc.w, self.doc.h); self.doc.layers.len()],
+                    }
                 } else {
                     cur.clone()
                 };
@@ -1048,6 +1471,7 @@ impl App {
             ZoomFit => self.zoom_fit(),
             ZoomActual => self.set_zoom(1.0),
             SetZoom(z) => self.set_zoom(z),
+            SetUiScale(s) => self.ui_scale = s.clamp(1.0, 3.0),
             ToggleGrid => self.show_grid = !self.show_grid,
             ToggleTransparent => self.show_transparent = !self.show_transparent,
             ToggleOnion => self.onion = !self.onion,
@@ -1058,6 +1482,13 @@ impl App {
                 self.tool = t;
             }
             SwapColors => std::mem::swap(&mut self.primary, &mut self.secondary),
+            BrushSmaller => self.brush = (self.brush - 1).max(1),
+            BrushBigger => self.brush = (self.brush + 1).min(8),
+            ToggleMirrorX => self.mirror_x = !self.mirror_x,
+            ToggleMirrorY => self.mirror_y = !self.mirror_y,
+            ToggleFilled => self.fill_shapes = !self.fill_shapes,
+            TogglePixelPerfect => self.pixel_perfect = !self.pixel_perfect,
+            ToggleContiguous => self.contiguous = !self.contiguous,
             PaletteAdd => {
                 if !self.palette.contains(&self.primary) && self.palette.len() < 256 {
                     self.palette.push(self.primary);
@@ -1077,7 +1508,43 @@ impl App {
                 // no swatch is selected.
                 let i = self.palette_sel;
                 let c = self.palette.get(i).copied().unwrap_or(self.primary);
-                self.modal = Some(Modal::new(ModalKind::EditColor(i), vec![hex(c)]));
+                let mut m = Modal::new(ModalKind::EditColor(i), vec![hex(c)]);
+                m.picker = Some(Picker::new(c));
+                self.modal = Some(m);
+            }
+            PaletteImport => {
+                let Some(path) = rfd::FileDialog::new()
+                    .set_title("Import Palette")
+                    .add_filter("Palettes", &["gpl", "hex", "png"])
+                    .pick_file()
+                else {
+                    return;
+                };
+                match color::load_palette(&path) {
+                    Ok(p) => {
+                        self.set_status(format!("Imported {} colours", p.len()));
+                        self.palette = p;
+                        self.palette_sel = 0;
+                        self.dirty = true;
+                    }
+                    Err(e) => self.set_status(format!("Could not import palette: {e}")),
+                }
+            }
+            PaletteExport => {
+                let Some(mut path) = rfd::FileDialog::new()
+                    .set_title("Export Palette")
+                    .add_filter("GIMP palette", &["gpl"])
+                    .add_filter("Hex list", &["hex"])
+                    .set_file_name(format!("{}.gpl", self.name))
+                    .save_file()
+                else {
+                    return;
+                };
+                if path.extension().is_none_or(|e| e != "gpl" && e != "hex") {
+                    path.set_extension("gpl");
+                }
+                let r = color::save_palette(&path, &self.palette);
+                self.report("Exported palette", &path, r);
             }
             PaletteReset => {
                 self.palette = DEFAULT_PALETTE.to_vec();
@@ -1161,8 +1628,22 @@ impl App {
             },
             ModalKind::Confirm(action) => {
                 // 0 = Save, 1 = Don't save
+                if choice == 1 {
+                    // Discarding on purpose: don't keep a recovery copy either.
+                    self.dirty = false;
+                }
                 if choice == 1 || self.save(false) {
                     self.proceed(action);
+                }
+                Ok(())
+            }
+            ModalKind::Recover => {
+                // 0 = Recover, 1 = Discard
+                self.recovery_unresolved = false;
+                if choice == 0 {
+                    self.restore_recovery();
+                } else {
+                    self.clear_recovery();
                 }
                 Ok(())
             }
@@ -1290,6 +1771,9 @@ impl App {
                 Key::E => Some(Cmd::SetTool(Tool::Eraser)),
                 Key::G => Some(Cmd::SetTool(Tool::Fill)),
                 Key::I => Some(Cmd::SetTool(Tool::Picker)),
+                Key::L => Some(Cmd::SetTool(Tool::Line)),
+                Key::LeftBracket => Some(Cmd::BrushSmaller),
+                Key::RightBracket => Some(Cmd::BrushBigger),
                 Key::U => Some(Cmd::SetTool(Tool::Rectangle)),
                 Key::O => Some(Cmd::SetTool(Tool::Ellipse)),
                 Key::V => Some(Cmd::SetTool(Tool::Move)),
@@ -1389,6 +1873,49 @@ mod tests {
     }
 
     #[test]
+    fn pixel_perfect_removes_l_corners() {
+        let mut app = App::new();
+        app.pixel_perfect = true;
+        // (0,0) -> (1,0) -> (1,1) makes an L; the corner (1,0) is dropped.
+        app.canvas_press(0, (0, 0), (0, 0), &input());
+        app.canvas_drag((1, 0), (0, 0), false);
+        app.canvas_drag((1, 1), (0, 0), false);
+        app.canvas_release();
+        assert_eq!(app.cel().get(1, 0), CLEAR);
+        assert_eq!(app.cel().get(1, 1), app.primary);
+    }
+
+    #[test]
+    fn mirror_and_brush_size() {
+        let mut app = App::new();
+        app.mirror_x = true;
+        app.brush = 2;
+        app.canvas_press(0, (0, 0), (0, 0), &input());
+        app.canvas_release();
+        // 2px brush at (0,0) covers (0..=1, 0..=1); mirrored to x 62..=63.
+        assert_eq!(app.cel().get(1, 1), app.primary);
+        assert_eq!(app.cel().get(62, 0), app.primary);
+        assert_eq!(app.cel().get(63, 1), app.primary);
+    }
+
+    #[test]
+    fn filled_rectangle_and_line_tool() {
+        let mut app = App::new();
+        app.tool = Tool::Rectangle;
+        app.fill_shapes = true;
+        app.canvas_press(0, (2, 2), (0, 0), &input());
+        app.canvas_drag((5, 5), (0, 0), false);
+        app.canvas_release();
+        assert_eq!(app.cel().get(3, 4), app.primary);
+        app.tool = Tool::Line;
+        app.canvas_press(0, (10, 10), (0, 0), &input());
+        app.canvas_drag((20, 12), (0, 0), true);
+        app.canvas_release();
+        assert_eq!(app.cel().get(20, 10), app.primary, "shift snaps to horizontal");
+        assert_eq!(app.cel().get(20, 12), CLEAR);
+    }
+
+    #[test]
     fn drawing_is_clipped_to_selection() {
         let mut app = App::new();
         app.selection = Some(IRect::new(0, 0, 3, 3));
@@ -1430,6 +1957,32 @@ mod tests {
         assert_eq!(zoom_label(app.zoom), "0.25x");
         app.run(Cmd::ZoomIn);
         assert_eq!(app.zoom, 0.5);
+    }
+
+    #[test]
+    fn recovery_round_trip() {
+        // Point the state directory at a throwaway folder for this test.
+        let dir = std::env::temp_dir().join(format!("sprixel-recovery-{}", std::process::id()));
+        std::env::set_var("XDG_STATE_HOME", &dir);
+        let mut app = App::new();
+        app.autosave = true;
+        app.name = "wizard".into();
+        app.path = Some(PathBuf::from("/tmp/wizard.sprixel"));
+        app.doc.cel_mut(0, 0).set(3, 3, [1, 2, 3, 255]);
+        app.write_recovery().unwrap();
+
+        let mut next = App::new();
+        next.autosave = true;
+        next.check_recovery();
+        assert!(matches!(next.modal, Some(ref m) if m.kind == ModalKind::Recover));
+        assert_eq!(next.recovery_name(), "wizard");
+        next.modal_accept(0);
+        assert_eq!(next.cel().get(3, 3), [1, 2, 3, 255]);
+        assert_eq!(next.path, Some(PathBuf::from("/tmp/wizard.sprixel")));
+        assert!(next.dirty);
+        next.clear_recovery();
+        assert!(!dir.join("sprixel/recovery.sprixel").exists());
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

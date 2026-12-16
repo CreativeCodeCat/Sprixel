@@ -1,7 +1,9 @@
 //! Immediate-mode UI: lays out and draws every frame, and turns mouse input
 //! into commands (queued in `Ctx::cmds`) or direct state changes.
 
-use crate::app::{hex, zoom_label, App, Cmd, ModalKind, Popup, PopupKind, Tool, DURATIONS, ZOOM_LEVELS};
+use crate::app::{
+    hex, zoom_label, App, Cmd, ModalKind, Picker, Popup, PopupKind, Reorder, Tool, DURATIONS, ZOOM_LEVELS,
+};
 use crate::doc::{Rgba, Sprite};
 use crate::gfx::{mix, rgba_to_u32, Canvas, Rect};
 use crate::icons::Icon;
@@ -37,9 +39,12 @@ const MENUS: [&str; 7] = ["File", "Edit", "Sprite", "Layer", "Frame", "View", "H
 
 #[derive(Default)]
 pub struct Input {
-    /// Pointer position, corrected for the shown cursor's hotspot.
+    /// Pointer position in logical UI units.
     pub mx: i32,
     pub my: i32,
+    /// Pointer position in physical pixels, corrected for the cursor hotspot.
+    pub pmx: i32,
+    pub pmy: i32,
     /// Pointer position as reported by the window.
     pub raw_mx: i32,
     pub raw_my: i32,
@@ -120,7 +125,7 @@ impl Ctx {
     /// candidate cursor's own hotspot keeps the choice stable at edges.
     fn cursor_in(&mut self, r: Rect, style: CursorStyle, force: bool) {
         let (hx, hy) = self.hot.get(style);
-        if force || (self.active && r.contains(self.inp.raw_mx + hx, self.inp.raw_my + hy)) {
+        if force || (self.active && self.cv.sr(r).contains(self.inp.raw_mx + hx, self.inp.raw_my + hy)) {
             self.cursor = style;
         }
     }
@@ -256,16 +261,19 @@ fn thumbnail(c: &mut Ctx, r: Rect, doc: &Sprite, frame: usize, layer: Option<usi
     let th = ((doc.h as f32 * s) as i32).max(1);
     let t = Rect::new(r.x + (r.w - tw) / 2, r.y + (r.h - th) / 2, tw, th);
     checker(c, t, 4);
-    for y in 0..th {
-        for x in 0..tw {
-            let dx = ((x as f32 + 0.5) / s) as i32;
-            let dy = ((y as f32 + 0.5) / s) as i32;
+    // Sample at physical resolution so thumbnails stay sharp when scaled.
+    let pt = c.cv.sr(t);
+    let (sx, sy) = (pt.w as f32 / doc.w as f32, pt.h as f32 / doc.h as f32);
+    for y in 0..pt.h {
+        for x in 0..pt.w {
+            let dx = ((x as f32 + 0.5) / sx) as i32;
+            let dy = ((y as f32 + 0.5) / sy) as i32;
             let p = match layer {
                 Some(l) => doc.cel(frame, l).get(dx, dy),
                 None => doc.sample(frame, dx, dy),
             };
             if p[3] > 0 {
-                c.cv.blend_px(t.x + x, t.y + y, rgba_to_u32(p), p[3] as u32);
+                c.cv.blend_px(pt.x + x, pt.y + y, rgba_to_u32(p), p[3] as u32);
             }
         }
     }
@@ -276,6 +284,7 @@ fn thumbnail(c: &mut Ctx, r: Rect, doc: &Sprite, frame: usize, layer: Option<usi
 struct Layout {
     menubar: Rect,
     toolbar: Rect,
+    options: Rect,
     tools: Rect,
     view: Rect,
     layers: Rect,
@@ -296,8 +305,9 @@ impl Layout {
     fn new(app: &App, w: i32, h: i32) -> Self {
         let menubar = Rect::new(0, 0, w, 48);
         let toolbar = Rect::new(8, menubar.bottom() + 8, w - 16, 44);
+        let options = Rect::new(8, toolbar.bottom() + 6, w - 16, 34);
         let status = Rect::new(0, h - 28, w, 28);
-        let top = toolbar.bottom() + 8;
+        let top = options.bottom() + 8;
         let bottom = status.y - 8;
         let tools = Rect::new(8, top, 52, bottom - top);
         let right_x = w - 8 - RIGHT_W;
@@ -306,15 +316,12 @@ impl Layout {
         let rows = (app.palette.len() as i32 + 1 + PAL_COLS - 1) / PAL_COLS;
         let pal_h = if app.panels.palette_collapsed { HEAD } else { HEAD + 10 + rows * (swatch_size() + PAL_GAP) + 6 };
         let fr_h = if app.panels.frames_collapsed { HEAD } else { HEAD + 8 + 30 + 10 + 74 + 8 };
-        let lay_h = if app.panels.layers_collapsed {
-            HEAD
-        } else {
-            (bottom - top - pal_h - fr_h - 16).max(HEAD + 40 + 40)
-        };
+        let lay_h =
+            if app.panels.layers_collapsed { HEAD } else { (bottom - top - pal_h - fr_h - 16).max(HEAD + 70 + 40) };
         let layers = Rect::new(right_x, top, RIGHT_W, lay_h);
         let frames = Rect::new(right_x, layers.bottom() + 8, RIGHT_W, fr_h);
         let palette = Rect::new(right_x, frames.bottom() + 8, RIGHT_W, pal_h);
-        Self { menubar, toolbar, tools, view, layers, frames, palette, status }
+        Self { menubar, toolbar, options, tools, view, layers, frames, palette, status }
     }
 }
 
@@ -325,11 +332,14 @@ pub fn draw(app: &mut App, c: &mut Ctx) {
     c.cursor = CursorStyle::Arrow;
     c.tooltip = None;
     c.tip_hit = false;
-    let lay = Layout::new(app, c.cv.w, c.cv.h);
+    c.cv.scale = app.ui_scale;
+    let win = c.cv.bounds();
+    let lay = Layout::new(app, win.w, win.h);
     let modal = app.modal.is_some();
 
     c.active = !modal && app.popup.is_none();
     toolbar(app, c, &lay);
+    tool_options(app, c, lay.options);
     tool_column(app, c, &lay);
     layers_panel(app, c, lay.layers);
     frames_panel(app, c, lay.frames);
@@ -359,8 +369,9 @@ pub fn draw(app: &mut App, c: &mut Ctx) {
 fn tooltip(c: &mut Ctx, text: &str, mx: i32, my: i32) {
     let tw = c.cv.measure(text, FS_SMALL);
     let mut r = Rect::new(mx + 14, my + 20, tw + 16, 24);
-    r.x = r.x.min(c.cv.w - r.w - 4);
-    if r.bottom() > c.cv.h - 4 {
+    let win = c.cv.bounds();
+    r.x = r.x.min(win.w - r.w - 4);
+    if r.bottom() > win.h - 4 {
         r.y = my - 30;
     }
     c.cv.blend_fill(Rect::new(r.x + 2, r.y + 3, r.w, r.h), 0, 90);
@@ -410,11 +421,11 @@ fn menubar(app: &mut App, c: &mut Ctx, bar: Rect) {
     draw_logo(c, 14, bar.y + (bar.h - logo_h) / 2, 2);
     let name_x = 14 + LOGO[0].len() as i32 * 2 + 10;
     c.cv.pixel_text(name_x, bar.y + TEXT_Y, "SPRIXEL", 1, TEXT);
-    let mut x = name_x + Canvas::pixel_text_width("SPRIXEL", 1) + 40;
+    let mut x = name_x + c.cv.pixel_text_width("SPRIXEL", 1) + 40;
     let menu_open = matches!(app.popup, Some(Popup { kind: PopupKind::Menu(_), .. }));
     for (i, name) in MENUS.iter().enumerate() {
         let label = name.to_uppercase();
-        let tw = Canvas::pixel_text_width(&label, 1);
+        let tw = c.cv.pixel_text_width(&label, 1);
         let r = Rect::new(x - 8, bar.y + 9, tw + 16, bar.h - 18);
         let open = matches!(app.popup, Some(Popup { kind: PopupKind::Menu(j), .. }) if j == i);
         let hov = c.hover(r);
@@ -445,24 +456,39 @@ fn chk(label: &str, key: &'static str, cmd: Cmd, checked: bool) -> Item {
     Item::Act { label: label.into(), key, cmd, enabled: true, checked: Some(checked) }
 }
 
+/// File menu items after New, Open and the recent files.
+fn file_menu_rest() -> Vec<Item> {
+    vec![
+        Item::Sep,
+        act("Save", "Ctrl+S", Cmd::Save, true),
+        act("Save As…", "Ctrl+Shift+S", Cmd::SaveAs, true),
+        Item::Sep,
+        act("Export PNG…", "Ctrl+Shift+E", Cmd::ExportPng, true),
+        act("Export Sprite Sheet…", "", Cmd::ExportSheet, true),
+        act("Export Animated GIF…", "", Cmd::ExportGif, true),
+        Item::Sep,
+        act("Quit", "Ctrl+Q", Cmd::Quit, true),
+    ]
+}
+
 fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
     use Item::Sep;
     let nl = app.doc.layers.len();
     let nf = app.doc.frames.len();
     match kind {
-        PopupKind::Menu(0) => vec![
-            act("New Sprite…", "Ctrl+N", Cmd::New, true),
-            act("Open…", "Ctrl+O", Cmd::Open, true),
-            Sep,
-            act("Save", "Ctrl+S", Cmd::Save, true),
-            act("Save As…", "Ctrl+Shift+S", Cmd::SaveAs, true),
-            Sep,
-            act("Export PNG…", "Ctrl+Shift+E", Cmd::ExportPng, true),
-            act("Export Sprite Sheet…", "", Cmd::ExportSheet, true),
-            act("Export Animated GIF…", "", Cmd::ExportGif, true),
-            Sep,
-            act("Quit", "Ctrl+Q", Cmd::Quit, true),
-        ],
+        PopupKind::Menu(0) => {
+            let mut v = vec![act("New Sprite…", "Ctrl+N", Cmd::New, true), act("Open…", "Ctrl+O", Cmd::Open, true)];
+            if !app.recent.is_empty() {
+                v.push(Sep);
+                for (i, p) in app.recent.iter().enumerate() {
+                    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    v.push(act(&format!("{}   {name}", i + 1), "", Cmd::OpenRecent(i), true));
+                }
+                v.push(act("Clear Recent Files", "", Cmd::ClearRecent, true));
+            }
+            v.extend(file_menu_rest());
+            v
+        }
         PopupKind::Menu(1) => vec![
             act("Undo", "Ctrl+Z", Cmd::Undo, app.can_undo()),
             act("Redo", "Ctrl+Y", Cmd::Redo, app.can_redo()),
@@ -518,11 +544,15 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             chk("Grid", "Ctrl+G", Cmd::ToggleGrid, app.show_grid),
             chk("Show Transparent", "", Cmd::ToggleTransparent, app.show_transparent),
             chk("Onion Skin", "F3", Cmd::ToggleOnion, app.onion),
+            Sep,
+            chk("Interface 100%", "", Cmd::SetUiScale(1.0), app.ui_scale == 1.0),
+            chk("Interface 125%", "", Cmd::SetUiScale(1.25), app.ui_scale == 1.25),
+            chk("Interface 150%", "", Cmd::SetUiScale(1.5), app.ui_scale == 1.5),
+            chk("Interface 200%", "", Cmd::SetUiScale(2.0), app.ui_scale == 2.0),
         ],
-        PopupKind::Menu(_) => vec![
-            act("Keyboard Shortcuts", "F1", Cmd::Shortcuts, true),
-            act("About Sprixel", "", Cmd::About, true),
-        ],
+        PopupKind::Menu(_) => {
+            vec![act("Keyboard Shortcuts", "F1", Cmd::Shortcuts, true), act("About Sprixel", "", Cmd::About, true)]
+        }
         PopupKind::Zoom => {
             let mut v: Vec<Item> =
                 ZOOM_LEVELS.iter().map(|&z| chk(&zoom_label(z), "", Cmd::SetZoom(z), app.zoom == z)).collect();
@@ -543,6 +573,8 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Edit Colour…", "", Cmd::PaletteEdit, true),
             act("Remove Colour", "", Cmd::PaletteRemove, app.palette.len() > 1),
             Sep,
+            act("Import Palette…", "", Cmd::PaletteImport, true),
+            act("Export Palette…", "", Cmd::PaletteExport, true),
             act("Reset Palette", "", Cmd::PaletteReset, true),
         ],
     }
@@ -563,8 +595,9 @@ fn popup(app: &mut App, c: &mut Ctx) {
             }
         }
     }
-    let x = p.x.min(c.cv.w - w - 4).max(0);
-    let y = if p.y + h > c.cv.h - 4 { (c.cv.h - h - 4).max(0) } else { p.y };
+    let win = c.cv.bounds();
+    let x = p.x.min(win.w - w - 4).max(0);
+    let y = if p.y + h > win.h - 4 { (win.h - h - 4).max(0) } else { p.y };
     let r = Rect::new(x, y, w, h);
     c.cv.blend_fill(Rect::new(r.x + 3, r.y + 4, r.w, r.h), 0, 80);
     c.cv.panel(r, 6, POPUP, BORDER);
@@ -670,16 +703,117 @@ fn toolbar(app: &mut App, c: &mut Ctx, lay: &Layout) {
     c.cv.pop_clip(old);
 }
 
+/// "Size  [−] 3 [+]"; returns (change, width).
+fn stepper(c: &mut Ctx, x: i32, row: Rect, label: &str, value: i32, tip: &str) -> (i32, i32) {
+    let mut cx = x;
+    cx += c.cv.text_mid(cx, row, label, FS, DIM) + 10;
+    let bh = 24;
+    let by = row.y + (row.h - bh) / 2;
+    let minus = Rect::new(cx, by, 26, bh);
+    let value_r = Rect::new(minus.right() + 2, by, 34, bh);
+    let plus = Rect::new(value_r.right() + 2, by, 26, bh);
+    let mut delta = 0;
+    if icon_button(c, minus, Icon::Minus, false, true, "") {
+        delta = -1;
+    }
+    c.cv.panel(value_r, 4, FIELD, BORDER);
+    c.cv.text_center(value_r, &value.to_string(), FS, TEXT);
+    if icon_button(c, plus, Icon::Plus, false, true, "") {
+        delta = 1;
+    }
+    let whole = Rect::new(x, row.y, plus.right() - x, row.h);
+    c.tip(whole, tip);
+    let wheel = c.take_wheel(whole);
+    if wheel != 0.0 {
+        delta = if wheel > 0.0 { 1 } else { -1 };
+    }
+    (delta, plus.right() - x)
+}
+
+/// Context strip under the toolbar with the active tool's settings.
+fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
+    c.cv.panel(r, 6, PANEL, BORDER);
+    let old = c.cv.push_clip(r.inset(1));
+    let tool = app.tool;
+    let mut x = r.x + 12;
+    c.cv.icon(tool.icon(), x, r.y + (r.h - 16) / 2, 16, DIM);
+    x += 26;
+    let name = tool.label().split(" (").next().unwrap_or("");
+    x += c.cv.text_mid(x, r, name, FS, TEXT) + 16;
+    c.cv.fill(Rect::new(x, r.y + 8, 1, r.h - 16), BORDER);
+    x += 16;
+
+    if matches!(tool, Tool::Pencil | Tool::Eraser | Tool::Line | Tool::Rectangle | Tool::Ellipse) {
+        let (d, w) = stepper(c, x, r, "Size", app.brush, "Brush size ([ and ])");
+        match d.signum() {
+            -1 => c.cmds.push(Cmd::BrushSmaller),
+            1 => c.cmds.push(Cmd::BrushBigger),
+            _ => {}
+        }
+        x += w + 22;
+    }
+    let toggle = |c: &mut Ctx, x: &mut i32, label: &str, on: bool, cmd: Cmd, tip: &str| {
+        let (hit, w) = checkbox(c, *x, r, label, on);
+        c.tip(Rect::new(*x, r.y, w, r.h), tip);
+        if hit {
+            c.cmds.push(cmd);
+        }
+        *x += w + 22;
+    };
+    match tool {
+        Tool::Pencil => toggle(
+            c,
+            &mut x,
+            "Pixel-perfect",
+            app.pixel_perfect,
+            Cmd::TogglePixelPerfect,
+            "Removes doubled corners from 1px strokes",
+        ),
+        Tool::Rectangle | Tool::Ellipse => {
+            toggle(c, &mut x, "Filled", app.fill_shapes, Cmd::ToggleFilled, "Fill the shape's inside")
+        }
+        Tool::Fill => toggle(
+            c,
+            &mut x,
+            "Contiguous",
+            app.contiguous,
+            Cmd::ToggleContiguous,
+            "Off: replace the colour everywhere on the layer",
+        ),
+        _ => {}
+    }
+    let hint = match tool {
+        Tool::Select => Some("Drag to select  ·  Ctrl+A select all  ·  Esc deselect"),
+        Tool::Picker => Some("Left click: primary colour  ·  Right click: secondary"),
+        Tool::Move => Some("Drag or use the arrow keys  ·  Enter drops the pixels"),
+        Tool::Hand => Some("Drag to pan  ·  Mouse wheel zooms"),
+        Tool::Line => Some("Shift snaps to 45°"),
+        _ => None,
+    };
+    if matches!(tool, Tool::Pencil | Tool::Eraser | Tool::Line | Tool::Rectangle | Tool::Ellipse | Tool::Fill) {
+        toggle(c, &mut x, "Mirror X", app.mirror_x, Cmd::ToggleMirrorX, "Mirror across the vertical centre line");
+        toggle(c, &mut x, "Mirror Y", app.mirror_y, Cmd::ToggleMirrorY, "Mirror across the horizontal centre line");
+    }
+    if let Some(h) = hint {
+        c.cv.text_mid(x, r, h, FS, DIM);
+    }
+    c.cv.pop_clip(old);
+}
+
 fn tool_column(app: &mut App, c: &mut Ctx, lay: &Layout) {
     let col = lay.tools;
+    // Buttons shrink (down to 28 units) when the window is short, leaving
+    // room for the colour chips below them.
+    let n = Tool::ALL.len() as i32;
+    let pitch = ((col.h - 56) / n).clamp(32, 46);
     for (i, &t) in Tool::ALL.iter().enumerate() {
-        let r = Rect::new(col.x, col.y + i as i32 * 46, col.w, 42);
+        let r = Rect::new(col.x, col.y + i as i32 * pitch, col.w, pitch - 4);
         if icon_button(c, r, t.icon(), app.tool == t, true, t.label()) {
             c.cmds.push(Cmd::SetTool(t));
         }
     }
     // Primary / secondary colour chips.
-    let y = col.y + Tool::ALL.len() as i32 * 46 + 8;
+    let y = col.y + n * pitch + 6;
     let sec = Rect::new(col.x + 20, y + 16, 28, 28);
     let pri = Rect::new(col.x + 4, y, 28, 28);
     c.cv.fill_round(sec.inset(-2), 4, BORDER);
@@ -746,11 +880,19 @@ fn layers_panel(app: &mut App, c: &mut Ctx, r: Rect) {
         }
     }
 
-    let list = Rect::new(r.x + 6, bar.bottom() + 6, r.w - 12, r.bottom() - bar.bottom() - 12);
+    opacity_slider(app, c, Rect::new(r.x + 10, bar.bottom() + 6, r.w - 20, 24));
+
+    let list = Rect::new(r.x + 6, bar.bottom() + 36, r.w - 12, r.bottom() - bar.bottom() - 42);
     const ROW: i32 = 34;
     let max_scroll = (n as i32 * ROW - list.h).max(0);
     let wheel = c.take_wheel(list);
     app.panels.layer_scroll = (app.panels.layer_scroll - (wheel * ROW as f32) as i32).clamp(0, max_scroll);
+    let row_at =
+        |my: i32, scroll: i32| n - 1 - ((my - list.y + scroll).div_euclid(ROW)).clamp(0, n as i32 - 1) as usize;
+    let reorder = track_reorder(app, c, false, |mx, my, scroll| {
+        let _ = mx;
+        row_at(my, scroll)
+    });
     let old = c.cv.push_clip(list);
     for (row, li) in (0..n).rev().enumerate() {
         let rr = Rect::new(list.x, list.y + row as i32 * ROW - app.panels.layer_scroll, list.w, ROW - 2);
@@ -779,10 +921,22 @@ fn layers_panel(app: &mut App, c: &mut Ctx, r: Rect) {
         let th = Rect::new(rr.x + 38, rr.y + 3, 26, 26);
         c.cv.fill(th.inset(-1), BORDER);
         thumbnail(c, th, &app.doc, app.frame, Some(li));
-        let name_clip = c.cv.push_clip(Rect::new(rr.x, rr.y, rr.w - 6, rr.h).intersect(&list));
+        let mut name_right = rr.right() - 6;
+        if layer.opacity < 255 {
+            let pct = format!("{}%", (layer.opacity as u32 * 100 + 127) / 255);
+            let pw = c.cv.measure(&pct, FS_SMALL);
+            c.cv.text_mid(rr.right() - 10 - pw, rr, &pct, FS_SMALL, if sel { TEXT } else { DIM });
+            name_right -= pw + 10;
+        }
+        let name_clip = c.cv.push_clip(Rect::new(rr.x, rr.y, name_right - rr.x, rr.h).intersect(&list));
         let name = layer.name.clone();
         c.cv.text_mid(rr.x + 74, rr, &name, FS, if sel || layer.visible { TEXT } else { DIM });
         c.cv.pop_clip(name_clip);
+        if let Some(ro) = reorder.filter(|ro| ro.active && ro.target == li && ro.from != li) {
+            // Insertion marker: above the target row when moving up, below when moving down.
+            let y = if ro.target > ro.from { rr.y - 1 } else { rr.bottom() };
+            c.cv.fill(Rect::new(rr.x + 2, y - 1, rr.w - 4, 3), ACCENT_HOVER);
+        }
 
         c.tip(eye.intersect(&list), if layer.visible { "Hide layer" } else { "Show layer" });
         if c.click(eye.intersect(&list)) {
@@ -791,6 +945,9 @@ fn layers_panel(app: &mut App, c: &mut Ctx, r: Rect) {
             c.cmds.push(Cmd::LayerSelect(li));
             if c.inp.double {
                 c.cmds.push(Cmd::LayerRename);
+            } else {
+                app.panels.reorder =
+                    Some(Reorder { frames: false, from: li, target: li, start: (c.inp.mx, c.inp.my), active: false });
             }
         } else if c.rclick(vis) {
             c.cmds.push(Cmd::LayerSelect(li));
@@ -798,6 +955,68 @@ fn layers_panel(app: &mut App, c: &mut Ctx, r: Rect) {
         }
     }
     c.cv.pop_clip(old);
+}
+
+/// Follows a layer/frame drag started by a click. `target_at(mx, my, scroll)`
+/// maps the pointer to an index. On release the move is queued as a command.
+/// Returns the drag state for drawing the insertion marker.
+fn track_reorder(
+    app: &mut App,
+    c: &mut Ctx,
+    frames: bool,
+    target_at: impl Fn(i32, i32, i32) -> usize,
+) -> Option<Reorder> {
+    let mut ro = app.panels.reorder.filter(|r| r.frames == frames)?;
+    let scroll = if frames { app.panels.frame_scroll } else { app.panels.layer_scroll };
+    if c.inp.down[0] {
+        let (dx, dy) = (c.inp.mx - ro.start.0, c.inp.my - ro.start.1);
+        if dx.abs() + dy.abs() > 4 {
+            ro.active = true;
+        }
+        if ro.active {
+            ro.target = target_at(c.inp.mx, c.inp.my, scroll);
+            c.cursor = if frames { CursorStyle::ResizeLeftRight } else { CursorStyle::ResizeUpDown };
+        }
+        app.panels.reorder = Some(ro);
+        Some(ro)
+    } else {
+        if ro.active && ro.target != ro.from {
+            c.cmds.push(if frames { Cmd::FrameMove(ro.from, ro.target) } else { Cmd::LayerMove(ro.from, ro.target) });
+        }
+        app.panels.reorder = None;
+        None
+    }
+}
+
+/// "Opacity ——●—— 100%" for the current layer.
+fn opacity_slider(app: &mut App, c: &mut Ctx, row: Rect) {
+    c.cv.text_mid(row.x, row, "Opacity", FS_SMALL, DIM);
+    let value_w = 40;
+    let track = Rect::new(row.x + 64, row.y + row.h / 2 - 2, row.w - 64 - value_w - 8, 4);
+    let hit = Rect::new(track.x - 8, row.y, track.w + 16, row.h);
+    let layer = app.layer;
+    if c.click(hit) {
+        app.push_undo();
+        app.panels.opacity_drag = true;
+    }
+    if app.panels.opacity_drag {
+        if c.inp.down[0] {
+            let v = ((c.inp.mx - track.x) * 255 + track.w / 2) / track.w.max(1);
+            app.doc.layers[layer].opacity = v.clamp(0, 255) as u8;
+        } else {
+            app.panels.opacity_drag = false;
+        }
+    }
+    let op = app.doc.layers[layer].opacity as i32;
+    let kx = track.x + op * track.w / 255;
+    c.cv.fill_round(track, 2, BTN_HOVER);
+    c.cv.fill_round(Rect::new(track.x, track.y, kx - track.x, track.h), 2, ACCENT);
+    let knob = Rect::new(kx - 7, row.y + row.h / 2 - 7, 14, 14);
+    c.cv.fill_round(knob, 7, if c.hover(hit) || app.panels.opacity_drag { WHITE } else { TEXT });
+    c.tip(hit, "Layer opacity");
+    let pct = format!("{}%", (op * 100 + 127) / 255);
+    let pw = c.cv.measure(&pct, FS_SMALL);
+    c.cv.text_mid(row.right() - pw, row, &pct, FS_SMALL, TEXT);
 }
 
 fn frames_panel(app: &mut App, c: &mut Ctx, r: Rect) {
@@ -858,6 +1077,9 @@ fn frames_panel(app: &mut App, c: &mut Ctx, r: Rect) {
         }
     }
     app.panels.frame_scroll = scroll.clamp(0, max_scroll);
+    let reorder = track_reorder(app, c, true, |mx, _my, scroll| {
+        ((mx - strip.x + scroll).div_euclid(PITCH)).clamp(0, n as i32 - 1) as usize
+    });
     let old = c.cv.push_clip(strip);
     for i in 0..=n {
         let tile = Rect::new(strip.x + i as i32 * PITCH - app.panels.frame_scroll, strip.y + 2, TILE, TILE);
@@ -884,6 +1106,10 @@ fn frames_panel(app: &mut App, c: &mut Ctx, r: Rect) {
             c.cv.fill_round(tile, 5, if hov { BTN_HOVER } else { BTN });
         }
         thumbnail(c, tile.inset(5), &app.doc, i, None);
+        if let Some(ro) = reorder.filter(|ro| ro.active && ro.target == i && ro.from != i) {
+            let x = if ro.target > ro.from { tile.right() + 2 } else { tile.x - 4 };
+            c.cv.fill(Rect::new(x, tile.y, 3, TILE), ACCENT_HOVER);
+        }
         let label = Rect::new(tile.x, tile.bottom() + 2, TILE, 18);
         if sel {
             c.cv.panel(label, 4, PANEL, ACCENT);
@@ -895,6 +1121,9 @@ fn frames_panel(app: &mut App, c: &mut Ctx, r: Rect) {
             c.cmds.push(Cmd::FrameSelect(i));
             if c.inp.double {
                 c.cmds.push(Cmd::FrameDuration);
+            } else {
+                app.panels.reorder =
+                    Some(Reorder { frames: true, from: i, target: i, start: (c.inp.mx, c.inp.my), active: false });
             }
         } else if c.rclick(hit) {
             c.cmds.push(Cmd::FrameSelect(i));
@@ -959,18 +1188,21 @@ fn palette_panel(app: &mut App, c: &mut Ctx, r: Rect) {
 fn canvas_view(app: &mut App, c: &mut Ctx, r: Rect) {
     c.cv.panel(r, 6, CANVAS_BG, BORDER);
     let view = r.inset(1);
-    app.view = view;
+    // The sprite works in physical pixels so each sprite pixel covers whole
+    // screen pixels at any UI scale.
+    let view_p = c.cv.sr(view);
+    app.view = view_p;
     if app.fit_pending && view.w > 0 && view.h > 0 {
         app.zoom_fit();
         app.fit_pending = false;
     }
 
     let old = c.cv.push_clip(view.inset(1));
-    draw_sprite(app, c, view);
+    draw_sprite(app, c, view_p);
     c.cv.pop_clip(old);
 
     // Input.
-    let (mx, my) = (c.inp.mx, c.inp.my);
+    let (mx, my) = (c.inp.pmx, c.inp.pmy);
     let p = app.screen_to_doc(mx, my);
     let over = c.hover(view);
     app.hover_px = (over && app.doc.bounds().contains(p.0, p.1)).then_some(p);
@@ -1008,6 +1240,7 @@ fn canvas_view(app: &mut App, c: &mut Ctx, r: Rect) {
     c.cursor_in(view, style, app.drag.is_some());
 }
 
+/// Draws the sprite in physical pixels (`view` is physical too).
 fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
     let z = app.zoom;
     let (ox, oy) = app.origin();
@@ -1022,7 +1255,7 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
     }
 
     // Drop shadow under the sprite.
-    c.cv.blend_fill(Rect::new(ox + 4, oy + 5, sprite.w, sprite.h), 0, 70);
+    c.cv.blend_fill_p(Rect::new(ox + 4, oy + 5, sprite.w, sprite.h), 0, 70);
 
     let comp = app.doc.composite(app.frame);
     let nf = app.doc.frames.len();
@@ -1067,7 +1300,7 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
         let y1 = ((vis.bottom() - oy + zi - 1) / zi).min(h);
         for y in y0..y1 {
             for x in x0..x1 {
-                c.cv.fill(Rect::new(ox + x * zi, oy + y * zi, zi, zi), pixel(x, y));
+                c.cv.fill_p(Rect::new(ox + x * zi, oy + y * zi, zi, zi), pixel(x, y));
             }
         }
 
@@ -1076,15 +1309,27 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
             let (top, height) = (oy + y0 * zi, (y1 - y0) * zi);
             let (left, width) = (ox + x0 * zi, (x1 - x0) * zi);
             for x in x0..=x1 {
-                let a = if x % 8 == 0 { 60 } else if zi >= 6 { 22 } else { 0 };
+                let a = if x % 8 == 0 {
+                    60
+                } else if zi >= 6 {
+                    22
+                } else {
+                    0
+                };
                 if a > 0 {
-                    c.cv.blend_fill(Rect::new(ox + x * zi, top, 1, height), 0x202838, a);
+                    c.cv.blend_fill_p(Rect::new(ox + x * zi, top, 1, height), 0x202838, a);
                 }
             }
             for y in y0..=y1 {
-                let a = if y % 8 == 0 { 60 } else if zi >= 6 { 22 } else { 0 };
+                let a = if y % 8 == 0 {
+                    60
+                } else if zi >= 6 {
+                    22
+                } else {
+                    0
+                };
                 if a > 0 {
-                    c.cv.blend_fill(Rect::new(left, oy + y * zi, width, 1), 0x202838, a);
+                    c.cv.blend_fill_p(Rect::new(left, oy + y * zi, width, 1), 0x202838, a);
                 }
             }
         }
@@ -1096,41 +1341,60 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
             let dy = ((py - oy) * step).min(h - 1);
             for px in vis.x..vis.right() {
                 let dx = ((px - ox) * step).min(w - 1);
-                c.cv.fill(Rect::new(px, py, 1, 1), pixel(dx, dy));
+                c.cv.fill_p(Rect::new(px, py, 1, 1), pixel(dx, dy));
             }
         }
     }
 
-    // Brush preview (at least one screen pixel, even when zoomed out).
-    if let (Some((px, py)), None) = (app.hover_px, &app.drag) {
-        if matches!(app.tool, Tool::Pencil | Tool::Eraser | Tool::Rectangle | Tool::Ellipse | Tool::Fill) {
-            let pr = Rect::new(sx(px), sy(py), (sx(px + 1) - sx(px)).max(1), (sy(py + 1) - sy(py)).max(1));
-            if app.tool != Tool::Eraser && app.primary[3] > 0 {
-                c.cv.blend_fill(pr, rgba_to_u32(app.primary), 170);
-            }
-            if z >= 4.0 {
-                c.cv.stroke(pr, 0x101318);
+    // Mirror axes.
+    let accent_a = 200;
+    if app.mirror_x {
+        let ax = ox + (w as f32 * z / 2.0) as i32;
+        for y in (sprite.y..sprite.bottom()).step_by(6) {
+            c.cv.blend_fill_p(Rect::new(ax, y, 1, 3), ACCENT, accent_a);
+        }
+    }
+    if app.mirror_y {
+        let ay = oy + (h as f32 * z / 2.0) as i32;
+        for x in (sprite.x..sprite.right()).step_by(6) {
+            c.cv.blend_fill_p(Rect::new(x, ay, 3, 1), ACCENT, accent_a);
+        }
+    }
+
+    // Brush preview: every pixel the tool would touch (at least one screen
+    // pixel each, even when zoomed out).
+    if let (Some(p), None) = (app.hover_px, &app.drag) {
+        if matches!(app.tool, Tool::Pencil | Tool::Eraser | Tool::Line | Tool::Rectangle | Tool::Ellipse | Tool::Fill) {
+            let paint = app.tool != Tool::Eraser && app.primary[3] > 0;
+            for (px, py) in app.footprint(p) {
+                if !app.doc.bounds().contains(px, py) {
+                    continue;
+                }
+                let pr = Rect::new(sx(px), sy(py), (sx(px + 1) - sx(px)).max(1), (sy(py + 1) - sy(py)).max(1));
+                if paint {
+                    c.cv.blend_fill_p(pr, rgba_to_u32(app.primary), 170);
+                } else {
+                    c.cv.blend_fill_p(pr, 0x101318, 70);
+                }
+                if z >= 4.0 && app.brush == 1 {
+                    c.cv.stroke_p(pr, 0x101318, 1);
+                }
             }
         }
     }
 
     // Marching-ants selection.
     if let Some(s) = app.selection {
-        let r = Rect::new(
-            sx(s.x),
-            sy(s.y),
-            (sx(s.x + s.w) - sx(s.x)).max(1),
-            (sy(s.y + s.h) - sy(s.y)).max(1),
-        );
+        let r = Rect::new(sx(s.x), sy(s.y), (sx(s.x + s.w) - sx(s.x)).max(1), (sy(s.y + s.h) - sy(s.y)).max(1));
         let phase = (c.time * 16.0) as i32;
         let ant = |i: i32| if ((i + phase) / 4) % 2 == 0 { 0x000000 } else { WHITE };
         for i in 0..r.w {
-            c.cv.fill(Rect::new(r.x + i, r.y, 1, 1), ant(i));
-            c.cv.fill(Rect::new(r.right() - 1 - i, r.bottom() - 1, 1, 1), ant(i));
+            c.cv.fill_p(Rect::new(r.x + i, r.y, 1, 1), ant(i));
+            c.cv.fill_p(Rect::new(r.right() - 1 - i, r.bottom() - 1, 1, 1), ant(i));
         }
         for j in 0..r.h {
-            c.cv.fill(Rect::new(r.right() - 1, r.y + j, 1, 1), ant(j));
-            c.cv.fill(Rect::new(r.x, r.bottom() - 1 - j, 1, 1), ant(j));
+            c.cv.fill_p(Rect::new(r.right() - 1, r.y + j, 1, 1), ant(j));
+            c.cv.fill_p(Rect::new(r.x, r.bottom() - 1 - j, 1, 1), ant(j));
         }
     }
 }
@@ -1181,7 +1445,7 @@ fn status_bar(app: &mut App, c: &mut Ctx, r: Rect) {
 
 // ------------------------------------------------------------------ dialogs
 
-const SHORTCUTS: [(&str, &str); 34] = [
+const SHORTCUTS: [(&str, &str); 35] = [
     ("New sprite", "Ctrl+N"),
     ("Open", "Ctrl+O"),
     ("Save / Save as", "Ctrl+S / Ctrl+Shift+S"),
@@ -1196,7 +1460,8 @@ const SHORTCUTS: [(&str, &str); 34] = [
     ("Quit", "Ctrl+Q"),
     ("Select / Pencil / Eraser", "M / B / E"),
     ("Fill / Eyedropper", "G / I"),
-    ("Rectangle / Ellipse", "U / O"),
+    ("Line / Rectangle / Ellipse", "L / U / O"),
+    ("Brush size", "[ / ]"),
     ("Move / Hand", "V / H"),
     ("Swap colours", "X"),
     ("Pick colour while drawing", "Alt+click"),
@@ -1218,11 +1483,107 @@ const SHORTCUTS: [(&str, &str); 34] = [
     ("Help", "F1"),
 ];
 
+const PICK: i32 = 200;
+
+/// Saturation/value square, hue and alpha bars, and new/original swatches.
+/// Dragging updates `hex_field`; typing a valid hex updates the controls.
+fn picker_widget(c: &mut Ctx, pk: &mut Picker, hex_field: &mut String, fresh: &mut bool, area: Rect) {
+    use crate::color::hsv_to_rgb;
+    let sv = Rect::new(area.x, area.y, PICK, PICK);
+    let hue = Rect::new(sv.right() + 14, area.y, 18, PICK);
+    let alpha = Rect::new(hue.right() + 12, area.y, 18, PICK);
+    let frac = |v: i32, len: i32| (v as f32 / (len - 1) as f32).clamp(0.0, 1.0);
+
+    if pk.drag == 0 {
+        if let Some(col) = crate::app::parse_hex(hex_field) {
+            pk.set(col);
+        }
+    }
+    for (i, r) in [sv, hue, alpha].into_iter().enumerate() {
+        if c.click(r.inset(-4)) {
+            pk.drag = i as u8 + 1;
+        }
+    }
+    if pk.drag > 0 {
+        if c.inp.down[0] {
+            let (mx, my) = (c.inp.mx, c.inp.my);
+            match pk.drag {
+                1 => {
+                    pk.s = frac(mx - sv.x, PICK);
+                    pk.v = 1.0 - frac(my - sv.y, PICK);
+                }
+                2 => pk.h = frac(my - hue.y, PICK) * 359.9,
+                _ => pk.a = ((1.0 - frac(my - alpha.y, PICK)) * 255.0).round() as u8,
+            }
+            *hex_field = hex(pk.rgba());
+            *fresh = true;
+        } else {
+            pk.drag = 0;
+        }
+    }
+
+    for j in 0..PICK {
+        let v = 1.0 - frac(j, PICK);
+        for i in 0..PICK {
+            let col = hsv_to_rgb(pk.h, frac(i, PICK), v, 255);
+            c.cv.fill(Rect::new(sv.x + i, sv.y + j, 1, 1), rgba_to_u32(col));
+        }
+        let hc = hsv_to_rgb(frac(j, PICK) * 359.9, 1.0, 1.0, 255);
+        c.cv.fill(Rect::new(hue.x, hue.y + j, hue.w, 1), rgba_to_u32(hc));
+    }
+    let old = c.cv.push_clip(alpha);
+    checker(c, alpha, 5);
+    c.cv.pop_clip(old);
+    let rgb = rgba_to_u32(pk.rgba());
+    for j in 0..PICK {
+        let a = ((1.0 - frac(j, PICK)) * 255.0) as u32;
+        c.cv.blend_fill(Rect::new(alpha.x, alpha.y + j, alpha.w, 1), rgb, a);
+    }
+    for r in [sv, hue, alpha] {
+        c.cv.stroke(r.inset(-1), BORDER);
+    }
+
+    // Markers.
+    let px = sv.x + (pk.s * (PICK - 1) as f32).round() as i32;
+    let py = sv.y + ((1.0 - pk.v) * (PICK - 1) as f32).round() as i32;
+    c.cv.stroke(Rect::new(px - 6, py - 6, 13, 13), 0x000000);
+    c.cv.stroke(Rect::new(px - 5, py - 5, 11, 11), WHITE);
+    let bar_marker = |c: &mut Ctx, bar: Rect, t: f32| {
+        let y = bar.y + (t * (PICK - 1) as f32).round() as i32;
+        c.cv.stroke(Rect::new(bar.x - 4, y - 3, bar.w + 8, 7), 0x000000);
+        c.cv.stroke(Rect::new(bar.x - 3, y - 2, bar.w + 6, 5), WHITE);
+    };
+    bar_marker(c, hue, pk.h / 359.9);
+    bar_marker(c, alpha, 1.0 - pk.a as f32 / 255.0);
+
+    // New / original swatches.
+    let sx = alpha.right() + 20;
+    let sw = (area.right() - sx).max(40);
+    c.cv.text(sx, area.y + 12, "New", FS_SMALL, DIM);
+    let new_r = Rect::new(sx, area.y + 20, sw, 60);
+    c.cv.fill(new_r.inset(-1), BORDER);
+    swatch(c, new_r, pk.rgba());
+    let old_r = Rect::new(sx, new_r.bottom(), sw, 60);
+    c.cv.fill(Rect::new(old_r.x - 1, old_r.y, old_r.w + 2, old_r.h + 1), BORDER);
+    swatch(c, old_r, pk.original);
+    c.cv.text(sx, old_r.bottom() + 16, "Original", FS_SMALL, DIM);
+    c.tip(old_r, "Click to go back to the original colour");
+    if c.click(old_r) {
+        *hex_field = hex(pk.original);
+        *fresh = true;
+    }
+}
+
 fn modal_dialog(app: &mut App, c: &mut Ctx) {
     c.active = true;
     let full = c.cv.bounds();
     c.cv.blend_fill(full, 0x000000, 130);
     let name = app.name.clone();
+    let recovery_name = if matches!(app.modal, Some(ref m) if m.kind == ModalKind::Recover) {
+        app.recovery_name()
+    } else {
+        String::new()
+    };
     let primary = app.primary;
     let Some(m) = app.modal.as_mut() else { return };
 
@@ -1231,27 +1592,39 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::CanvasSize => ("Canvas Size", vec!["Width (px)", "Height (px)"], vec!["Resize", "Cancel"]),
         ModalKind::Rename => ("Rename Layer", vec!["Name"], vec!["Rename", "Cancel"]),
         ModalKind::Duration => ("Frame Duration", vec!["Duration (ms)"], vec!["Apply", "Cancel"]),
-        ModalKind::EditColor(_) => ("Edit Colour", vec!["Hex colour (#RRGGBB or #RRGGBBAA)"], vec!["Apply", "Cancel"]),
+        ModalKind::EditColor(_) => ("Edit Colour", vec!["Hex (#RRGGBB or #RRGGBBAA)"], vec!["Apply", "Cancel"]),
         ModalKind::GifScale => ("Export Animated GIF", vec!["Scale (1–16×)"], vec!["Export…", "Cancel"]),
         ModalKind::Confirm(_) => ("Unsaved Changes", vec![], vec!["Save", "Don't Save", "Cancel"]),
+        ModalKind::Recover => ("Recover Unsaved Work", vec![], vec!["Recover", "Discard"]),
         ModalKind::Shortcuts => ("Keyboard Shortcuts", vec![], vec!["Close"]),
         ModalKind::About => ("About Sprixel", vec![], vec!["Close"]),
     };
     let body_lines: Vec<String> = match &m.kind {
         ModalKind::Confirm(_) => vec![format!("Save changes to “{name}” before continuing?")],
+        ModalKind::Recover => vec![
+            format!("Sprixel closed with unsaved changes to “{recovery_name}”."),
+            "Recover them now? Discarding deletes the recovery copy.".into(),
+        ],
         ModalKind::CanvasSize => vec!["The artwork stays centred.".into()],
         ModalKind::About => vec![
-            "Sprixel 0.2.0".into(),
+            format!("Sprixel {}", env!("CARGO_PKG_VERSION")),
             "A pixel-art and animation editor written in Rust.".into(),
             "Saves .sprixel projects; exports PNG, sprite sheets and GIF.".into(),
         ],
         _ => vec![],
     };
 
-    let width = if m.kind == ModalKind::Shortcuts { 780 } else { 420 };
+    let width = match m.kind {
+        ModalKind::Shortcuts => 780,
+        ModalKind::EditColor(_) => 460,
+        _ => 420,
+    };
     let presets = m.kind == ModalKind::NewSprite;
-    let preview = matches!(m.kind, ModalKind::EditColor(_));
+    let preview = matches!(m.kind, ModalKind::EditColor(_)) && m.picker.is_none();
     let mut height = 56 + body_lines.len() as i32 * 22 + labels.len() as i32 * 62 + 64;
+    if m.picker.is_some() {
+        height += PICK + 16;
+    }
     if !body_lines.is_empty() {
         height += 8;
     }
@@ -1276,6 +1649,11 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
     }
     if !body_lines.is_empty() {
         y += 8;
+    }
+
+    if let Some(pk) = m.picker.as_mut() {
+        picker_widget(c, pk, &mut m.fields[0], &mut m.fresh, Rect::new(r.x + 20, y, r.w - 40, PICK));
+        y += PICK + 16;
     }
 
     if m.kind == ModalKind::Shortcuts {
@@ -1359,7 +1737,8 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
     let cancel_index = buttons.len() - 1;
     let closes_only = matches!(m.kind, ModalKind::Shortcuts | ModalKind::About);
     if let Some(i) = choice {
-        if closes_only || (i == cancel_index && buttons.len() > 1) {
+        let cancels = i == cancel_index && buttons.len() > 1 && m.kind != ModalKind::Recover;
+        if closes_only || cancels {
             app.modal = None;
         } else {
             app.modal_accept(i);

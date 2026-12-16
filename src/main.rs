@@ -1,11 +1,13 @@
 //! Sprixel: a pixel-art and animation editor with a custom software-rendered UI.
 
 mod app;
+mod color;
 mod cursor;
 mod doc;
 mod gfx;
 mod icons;
 mod io;
+mod settings;
 mod ui;
 
 use minifb::{CursorStyle, InputCallback, Key, KeyRepeat, MouseButton, MouseMode, ScaleMode, Window, WindowOptions};
@@ -34,6 +36,8 @@ fn screenshot(out: &std::path::Path, file: Option<&std::path::Path>) {
     let mut ctx = ui::Ctx::new(gfx::Canvas::new(1280, 820, gfx::Fonts::load()));
     ctx.inp.mx = -1;
     ctx.inp.my = -1;
+    ctx.inp.pmx = -1;
+    ctx.inp.pmy = -1;
     for _ in 0..2 {
         ui::draw(&mut app, &mut ctx);
     }
@@ -52,7 +56,8 @@ fn main() {
         screenshot(std::path::Path::new(out), args.get(2).map(std::path::Path::new));
         return;
     }
-    let (init_w, init_h) = (1280, 820);
+    let settings = settings::Settings::load();
+    let (init_w, init_h) = settings.window;
     let mut window = Window::new(
         "Sprixel",
         init_w,
@@ -67,9 +72,12 @@ fn main() {
     window.set_input_callback(Box::new(CharSink(chars.clone())));
 
     let mut app = app::App::new();
+    app.apply_settings(&settings);
+    app.autosave = true;
     if let Some(path) = args.first() {
         app.open_path(std::path::Path::new(path));
     }
+    app.check_recovery();
     let mut ctx = ui::Ctx::new(gfx::Canvas::new(init_w, init_h, gfx::Fonts::load()));
     ctx.hot = cursor::Hotspots::detect();
 
@@ -94,7 +102,9 @@ fn main() {
             window.get_mouse_pos(MouseMode::Pass).map(|(x, y)| (x as i32, y as i32)).unwrap_or((-1, -1));
         // Point where the visible cursor actually points (see cursor.rs).
         let (hx, hy) = ctx.hot.get(cursor);
-        let (mx, my) = (raw_mx + hx, raw_my + hy);
+        let (pmx, pmy) = (raw_mx + hx, raw_my + hy);
+        let scale = ctx.cv.scale;
+        let (mx, my) = ((pmx as f32 / scale).floor() as i32, (pmy as f32 / scale).floor() as i32);
         let down = [
             window.get_mouse_down(MouseButton::Left),
             window.get_mouse_down(MouseButton::Right),
@@ -116,6 +126,8 @@ fn main() {
         ctx.inp = ui::Input {
             mx,
             my,
+            pmx,
+            pmy,
             raw_mx,
             raw_my,
             down,
@@ -150,5 +162,22 @@ fn main() {
             window.set_cursor_style(ctx.cursor);
             cursor = ctx.cursor;
         }
+        if app.settings_dirty {
+            app.settings_dirty = false;
+            app.settings(window.get_size()).save().ok();
+        }
+    }
+
+    // Unsaved work (including after closing the window with its title-bar
+    // button, which can't be intercepted) is kept for recovery next time.
+    if app.dirty {
+        if let Err(e) = app.write_recovery() {
+            eprintln!("sprixel: could not keep a recovery copy: {e}");
+        }
+    } else {
+        app.clear_recovery();
+    }
+    if let Err(e) = app.settings(window.get_size()).save() {
+        eprintln!("sprixel: could not save settings: {e}");
     }
 }

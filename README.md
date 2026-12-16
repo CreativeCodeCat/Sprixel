@@ -6,25 +6,37 @@ Sprixel is a pixel-art and animation editor written in Rust. It draws its own in
 
 ## Features
 
-- **Tools:** rectangle select, pencil, eraser, fill, eyedropper, rectangle, ellipse, move and hand.
+- **Tools:** rectangle select, pencil, eraser, fill, eyedropper, line, rectangle, ellipse, move and hand.
+- **Tool options:** the strip under the toolbar shows settings for the active tool.
+  - Brush size from 1 to 8 pixels. Sizes 1 and 2 are square; larger sizes are round.
+  - Pixel-perfect pencil, which removes doubled corners from 1 px strokes.
+  - Filled rectangles and ellipses.
+  - Contiguous or global fill.
+  - Mirror drawing across the vertical and/or horizontal centre line.
 - **Colours:** primary and secondary colours. The left mouse button paints with the primary colour and the right button with the secondary.
-- **Palette:** an editable palette that you can add to, edit by hex value, remove from and reset. It is saved with the project.
-- **Layers:** add, duplicate, delete, rename, reorder, merge down and show or hide layers. Each layer has a thumbnail.
-- **Frames:** add, duplicate and delete frames, and set a duration for each one. Thumbnails show every frame.
+- **Colour picker:** a saturation/value square, a hue bar, an alpha bar and a hex field. It shows the new colour next to the original.
+- **Palette:** add, edit, remove and reset colours. Palettes can be imported from GIMP (`.gpl`), Lospec (`.hex`) or the colours of a PNG, and exported as `.gpl` or `.hex`. The palette is saved with the project.
+- **Layers:** add, duplicate, delete, rename, merge down, show or hide, and set opacity. Reorder layers by dragging them or with the arrow buttons. Each layer has a thumbnail.
+- **Frames:** add, duplicate, delete and reorder frames by dragging, and set a duration for each one. Thumbnails show every frame.
 - **Playback:** play, pause and loop an animation, with optional onion skinning.
 - **Editing:** undo and redo. Cut, copy and paste work with a floating selection that you can drag or nudge with the arrow keys.
 - **Sprite:** flip, rotate 90° and change the canvas size.
 - **View:** zoom from 0.25× to 64× (mouse wheel zooms at the pointer), fit to window, and pan.
   - Pixel grid with a stronger line every 8 pixels.
   - Transparency checkerboard can be turned off.
-- **Files:** native `.sprixel` projects and PNG import. Exports are PNG (current frame), a horizontal sprite sheet and an animated GIF with a scale factor.
-- **Interface:** menus, toolbar, tooltips, context menus on layers and frames, and a prompt before discarding unsaved changes.
+  - Interface scale of 100%, 125%, 150% or 200% for high-DPI screens (View menu). The sprite itself always maps to whole screen pixels.
+- **Files:** native `.sprixel` projects and PNG import. Exports are PNG (current frame), a horizontal sprite sheet and an animated GIF with a scale factor. File › Open lists your recent files.
+- **Safety:** unsaved work is copied to a recovery file every 30 seconds and when Sprixel closes. If Sprixel crashes or closes with unsaved changes, it offers to restore them the next time it starts.
+- **Settings:** grid, transparency, onion skin, loop, panel layout, brush and fill options, interface scale, window size, palette and recent files are remembered between sessions.
 
 ## Requirements
 
 - Rust 1.88 or later (install via https://rustup.rs)
-- A desktop environment supported by `minifb`
-- On Linux: fontconfig (`fc-match`) to find a UI font, and an XDG desktop portal or `zenity` for the Open and Save dialogs.
+- A desktop environment supported by `minifb` (Wayland or X11 on Linux)
+- On Linux:
+  - fontconfig (`fc-match`) to find a UI font.
+  - An XDG desktop portal or `zenity` for the Open and Save dialogs.
+  - To build: `pkg-config` and the Wayland client development files (`wayland` on Arch, `libwayland-dev` on Debian and Ubuntu).
 
 The UI uses your desktop's sans-serif font. To use a different font, set `SPRIXEL_FONT=/path/to/font.ttf`. If no font can be loaded, Sprixel uses a small built-in bitmap font.
 
@@ -33,6 +45,28 @@ The UI uses your desktop's sans-serif font. To use a different font, set `SPRIXE
 ```bash
 cargo run --release              # empty 64 × 64 sprite
 cargo run --release -- art.png   # open a .sprixel project or import a PNG
+```
+
+## Install
+
+```bash
+make
+sudo make install                # PREFIX defaults to /usr
+```
+
+This installs:
+
+- the `sprixel` binary
+- a desktop entry
+- app icons in the hicolor theme
+- a MIME type so file managers recognise `.sprixel` files
+
+`make uninstall` removes them. `DESTDIR` and `PREFIX` work as usual, and `make check` runs the tests.
+
+On Arch Linux, [packaging/arch/PKGBUILD](packaging/arch/PKGBUILD) builds a `sprixel-git` package from the GitHub repository:
+
+```bash
+cd packaging/arch && makepkg -si
 ```
 
 ## Controls
@@ -48,11 +82,12 @@ Press `F1` inside Sprixel for the full list.
 | Select all / Deselect | `Ctrl+A` / `Ctrl+D` (or `Esc`) |
 | Nudge selection, drop floating pixels | Arrow keys, `Enter` |
 | Select, Pencil, Eraser, Fill, Eyedropper | `M`, `B`, `E`, `G`, `I` |
-| Rectangle, Ellipse, Move, Hand | `U`, `O`, `V`, `H` |
+| Line, Rectangle, Ellipse, Move, Hand | `L`, `U`, `O`, `V`, `H` |
+| Brush size smaller / bigger | `[` / `]` |
 | Swap primary/secondary colour | `X` |
 | Pick a colour while drawing | `Alt`+click |
 | Straight line from the last point | `Shift`+click |
-| Square / circle | `Shift`+drag |
+| Square / circle, 45° line | `Shift`+drag |
 | Pan | `Space`+drag, middle drag, or the Hand tool |
 | Zoom in / out, fit, actual size | `+` / `-` or mouse wheel, `Ctrl+0`, `Ctrl+1` |
 | Grid, onion skin | `Ctrl+G`, `F3` |
@@ -65,36 +100,51 @@ Press `F1` inside Sprixel for the full list.
 
 ### Mouse shortcuts
 
-- **Layers:** double-click a layer to rename it, or right-click it for the layer menu.
-- **Frames:** double-click a frame to set its duration, or right-click it for the frame menu.
-- **Palette:** click a swatch to make it the primary colour and right-click to make it the secondary. Double-click a swatch to edit it.
+- **Layers:** drag a layer up or down to reorder it. Double-click to rename it, or right-click for the layer menu. The slider above the list sets the current layer's opacity.
+- **Frames:** drag a frame left or right to reorder it. Double-click to set its duration, or right-click for the frame menu.
+- **Palette:** click a swatch to make it the primary colour and right-click to make it the secondary. Double-click a swatch to edit it. The ▾ button has import, export and reset.
 - **Colour chips:** click the primary chip below the tools to edit it, or click the secondary chip to swap the two colours.
+- **Size control:** scroll the mouse wheel over it to change the brush size.
 
-Closing the window with its title-bar button quits straight away, without the unsaved-changes prompt. Use `Ctrl+Q` or File › Quit to be asked first.
+Closing the window with its title-bar button can't show the save prompt. Sprixel keeps your unsaved work as a recovery copy instead and offers it back the next time it starts. Use `Ctrl+Q` or File › Quit to be asked first.
+
+## Files Sprixel keeps
+
+| What | Where (Linux) |
+|---|---|
+| Settings and recent files | `~/.config/sprixel/settings.conf` (or `$XDG_CONFIG_HOME/sprixel/`) |
+| Recovery copy of unsaved work | `~/.local/state/sprixel/recovery.sprixel` and `recovery.txt` (or `$XDG_STATE_HOME/sprixel/`) |
+
+On Windows both are in `%APPDATA%\Sprixel`. The settings file holds plain `key = value` lines and is rewritten when Sprixel exits.
 
 ## File format
 
 A `.sprixel` file has three parts:
 
 1. The magic `SPRX`.
-2. A little-endian `u32` version (currently 1).
-3. A zlib stream holding the sprite size, the layers (name and visibility), the frames, and the palette. Each frame has its duration, then one raw RGBA cel per layer, bottom layer first.
+2. A little-endian `u32` version (currently 2).
+3. A zlib stream holding the sprite size, the layers (visibility, opacity and name), the frames, and the palette. Each frame has its duration, then one raw RGBA cel per layer, bottom layer first.
 
-[src/io.rs](src/io.rs) has the exact layout.
+Version 1 files, which have no layer opacity, still open. [src/io.rs](src/io.rs) has the exact layout.
 
 ## Architecture
 
 | Module | Responsibility |
 |---|---|
-| [main.rs](src/main.rs) | Window, input gathering, main loop. |
+| [main.rs](src/main.rs) | Window, input gathering, main loop, settings and recovery on exit. |
 | [app.rs](src/app.rs) | Editor state: commands, tools, undo history (whole-document snapshots), selection, clipboard, playback, keyboard shortcuts, dialog logic. |
-| [doc.rs](src/doc.rs) | Sprite model (layers × frames of RGBA cels), compositing, transforms, line, rectangle, ellipse and flood fill. |
+| [doc.rs](src/doc.rs) | Sprite model (layers × frames of RGBA cels), compositing with opacity, transforms, brushes, line, rectangle, ellipse and fill. |
 | [ui.rs](src/ui.rs) | Immediate-mode layout, drawing and mouse handling for every panel, menu, popup and dialog. |
-| [gfx.rs](src/gfx.rs) | Software renderer: clipping, rounded panels, blending, font rendering (`fontdue`), icon blitting. |
+| [gfx.rs](src/gfx.rs) | Software renderer with UI scaling: clipping, rounded panels, blending, font rendering (`fontdue`), icon blitting. |
 | [icons.rs](src/icons.rs) | Icons as small vector drawings, rasterised with anti-aliasing at any size. |
+| [color.rs](src/color.rs) | HSV conversion and palette files (`.gpl`, `.hex`, PNG). |
+| [settings.rs](src/settings.rs) | Settings file, recent files and recovery file locations. |
+| [cursor.rs](src/cursor.rs) | Corrects the pointer position for cursor hotspots on Wayland, where `minifb` places every cursor by its top-left corner. |
 | [io.rs](src/io.rs) | `.sprixel` load/save, PNG import/export, sprite sheet and GIF export. |
 
-`cargo test` runs the unit tests for the document operations, tools, history and file round-trips.
+`cargo test` runs the unit tests for the document operations, tools, history, file round-trips, palettes and settings.
+
+The app icons in [data/icons](data/icons) are drawn from the same 12 × 10 cat used in the menu bar (`LOGO` in [src/ui.rs](src/ui.rs)). Each PNG size uses whole-pixel scaling.
 
 To render the UI to an image without opening a window (useful for screenshots), run `sprixel --screenshot out.png [file]`.
 

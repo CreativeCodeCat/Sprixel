@@ -3,15 +3,16 @@
 //!
 //! `.sprixel` layout: the magic `SPRX`, a little-endian u32 version, then a
 //! zlib stream holding: width, height, layer count, each layer (visible u8,
-//! name length u32, UTF-8 name), frame count, each frame (duration u32 then
-//! one raw RGBA cel per layer, bottom first), palette length and colours.
+//! opacity u8 [version 2+], name length u32, UTF-8 name), frame count, each
+//! frame (duration u32 then one raw RGBA cel per layer, bottom first),
+//! palette length and colours. Version 1 files (no opacity) still load.
 
 use crate::doc::{Frame, Image, Layer, Rgba, Sprite};
 use std::io::{Read, Write};
 use std::path::Path;
 
 const MAGIC: &[u8; 4] = b"SPRX";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const MAX_SIDE: u32 = 8192;
 
 pub fn save_project(path: &Path, sprite: &Sprite, palette: &[Rgba]) -> Result<(), String> {
@@ -22,6 +23,7 @@ pub fn save_project(path: &Path, sprite: &Sprite, palette: &[Rgba]) -> Result<()
     put(&mut body, sprite.layers.len() as u32);
     for l in &sprite.layers {
         body.push(l.visible as u8);
+        body.push(l.opacity);
         put(&mut body, l.name.len() as u32);
         body.extend_from_slice(l.name.as_bytes());
     }
@@ -74,7 +76,7 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
         return Err("Not a Sprixel file".into());
     }
     let version = u32::from_le_bytes(raw[4..8].try_into().unwrap());
-    if version != VERSION {
+    if !(1..=VERSION).contains(&version) {
         return Err(format!("Unsupported Sprixel file version {version}"));
     }
     let mut body = Vec::new();
@@ -92,9 +94,10 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
     let mut layers = Vec::with_capacity(nl);
     for _ in 0..nl {
         let visible = r.u8()? != 0;
+        let opacity = if version >= 2 { r.u8()? } else { 255 };
         let len = r.u32()? as usize;
         let name = String::from_utf8_lossy(r.bytes(len)?).into_owned();
-        layers.push(Layer { name, visible });
+        layers.push(Layer { name, visible, opacity });
     }
     let nf = r.u32()? as usize;
     if nf == 0 || nf > 100_000 {
@@ -190,7 +193,7 @@ mod tests {
     fn project_round_trip() {
         let mut s = Sprite::new(3, 2);
         s.cel_mut(0, 0).set(1, 1, [10, 20, 30, 255]);
-        s.insert_layer(1, Layer { name: "Ink ✓".into(), visible: false }, None);
+        s.insert_layer(1, Layer { name: "Ink ✓".into(), visible: false, opacity: 77 }, None);
         s.frames.push(Frame { duration: 250, cels: vec![Image::new(3, 2), Image::new(3, 2)] });
         let pal = vec![[1, 2, 3, 255]];
         let path = std::env::temp_dir().join(format!("sprixel-test-{}.sprixel", std::process::id()));
@@ -199,5 +202,32 @@ mod tests {
         std::fs::remove_file(&path).ok();
         assert_eq!(loaded, s);
         assert_eq!(p, Some(pal));
+    }
+
+    #[test]
+    fn loads_version_1_files() {
+        // One 1×1 layer named "A", one frame, no palette.
+        let mut body = Vec::new();
+        for v in [1u32, 1, 1] {
+            body.extend_from_slice(&v.to_le_bytes());
+        }
+        body.push(1);
+        body.extend_from_slice(&1u32.to_le_bytes());
+        body.push(b'A');
+        body.extend_from_slice(&1u32.to_le_bytes());
+        body.extend_from_slice(&100u32.to_le_bytes());
+        body.extend_from_slice(&[9, 8, 7, 255]);
+        body.extend_from_slice(&0u32.to_le_bytes());
+        let mut raw = b"SPRX".to_vec();
+        raw.extend_from_slice(&1u32.to_le_bytes());
+        let mut z = flate2::write::ZlibEncoder::new(raw, flate2::Compression::default());
+        z.write_all(&body).unwrap();
+        let path = std::env::temp_dir().join(format!("sprixel-v1-{}.sprixel", std::process::id()));
+        std::fs::write(&path, z.finish().unwrap()).unwrap();
+        let (s, pal) = load_project(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_eq!(s.layers[0].opacity, 255);
+        assert_eq!(s.cel(0, 0).get(0, 0), [9, 8, 7, 255]);
+        assert_eq!(pal, None);
     }
 }

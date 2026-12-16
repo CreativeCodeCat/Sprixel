@@ -85,10 +85,7 @@ impl Fonts {
             candidates.push(p);
         }
         for pattern in ["sans-serif:weight=medium", "sans-serif"] {
-            if let Ok(out) = std::process::Command::new("fc-match")
-                .args(["-f", "%{file}", pattern])
-                .output()
-            {
+            if let Ok(out) = std::process::Command::new("fc-match").args(["-f", "%{file}", pattern]).output() {
                 if out.status.success() {
                     candidates.push(String::from_utf8_lossy(&out.stdout).into_owned());
                 }
@@ -122,14 +119,7 @@ impl Fonts {
         let g = match &self.font {
             Some(font) => {
                 let (m, bitmap) = font.rasterize(ch, size as f32);
-                Glyph {
-                    xmin: m.xmin,
-                    ymin: m.ymin,
-                    w: m.width,
-                    h: m.height,
-                    adv: m.advance_width,
-                    bitmap,
-                }
+                Glyph { xmin: m.xmin, ymin: m.ymin, w: m.width, h: m.height, adv: m.advance_width, bitmap }
             }
             None => {
                 let rows = bitmap_glyph(ch);
@@ -160,13 +150,21 @@ impl Fonts {
 
 // --------------------------------------------------------------- canvas
 
+/// Framebuffer plus drawing state. Coordinates passed to the ordinary methods
+/// are logical UI units, multiplied by `scale` to get physical pixels; the
+/// `_p` methods take physical pixels (used for the sprite canvas, which must
+/// map sprite pixels to whole screen pixels at any UI scale).
 pub struct Canvas {
+    /// Physical size in pixels.
     pub w: i32,
     pub h: i32,
     pub buf: Vec<u32>,
+    /// Physical clip rectangle.
     clip: Rect,
     pub fonts: Fonts,
     icon_cache: HashMap<(u8, u16), Rc<Vec<u8>>>,
+    /// UI scale factor (1.0 = 100%).
+    pub scale: f32,
 }
 
 impl Canvas {
@@ -178,6 +176,7 @@ impl Canvas {
             clip: Rect::new(0, 0, w as i32, h as i32),
             fonts,
             icon_cache: HashMap::new(),
+            scale: 1.0,
         }
     }
 
@@ -188,15 +187,44 @@ impl Canvas {
         self.w = w as i32;
         self.h = h as i32;
         self.buf = vec![0; w * h];
-        self.clip = self.bounds();
+        self.clip = Rect::new(0, 0, self.w, self.h);
     }
 
+    /// The window in logical units.
     pub fn bounds(&self) -> Rect {
-        Rect::new(0, 0, self.w, self.h)
+        Rect::new(0, 0, (self.w as f32 / self.scale) as i32, (self.h as f32 / self.scale) as i32)
     }
 
-    /// Restricts drawing to `r` (intersected with the window); returns the old clip.
+    /// Logical length to physical pixels.
+    pub fn sv(&self, v: i32) -> i32 {
+        (v as f32 * self.scale).round() as i32
+    }
+
+    /// Logical rectangle to physical pixels (edges rounded, so neighbouring
+    /// rectangles stay adjacent).
+    pub fn sr(&self, r: Rect) -> Rect {
+        if self.scale == 1.0 {
+            return r;
+        }
+        let (x0, y0) = (self.sv(r.x), self.sv(r.y));
+        Rect::new(x0, y0, self.sv(r.right()) - x0, self.sv(r.bottom()) - y0)
+    }
+
+    /// Physical width of a 1-unit line.
+    fn line_w(&self) -> i32 {
+        (self.scale.round() as i32).max(1)
+    }
+
+    fn font_px(&self, size: u16) -> u16 {
+        ((size as f32 * self.scale).round() as u16).max(1)
+    }
+
+    /// Restricts drawing to `r` (intersected with the current clip); returns the old clip.
     pub fn push_clip(&mut self, r: Rect) -> Rect {
+        let p = self.sr(r);
+        self.push_clip_p(p)
+    }
+    pub fn push_clip_p(&mut self, r: Rect) -> Rect {
         let old = self.clip;
         self.clip = r.intersect(&old);
         old
@@ -210,6 +238,11 @@ impl Canvas {
     }
 
     pub fn fill(&mut self, r: Rect, color: u32) {
+        let p = self.sr(r);
+        self.fill_p(p, color);
+    }
+
+    pub fn fill_p(&mut self, r: Rect, color: u32) {
         let r = r.intersect(&self.clip);
         if r.is_empty() {
             return;
@@ -221,6 +254,11 @@ impl Canvas {
     }
 
     pub fn blend_fill(&mut self, r: Rect, color: u32, a: u32) {
+        let p = self.sr(r);
+        self.blend_fill_p(p, color, a);
+    }
+
+    pub fn blend_fill_p(&mut self, r: Rect, color: u32, a: u32) {
         let r = r.intersect(&self.clip);
         if r.is_empty() || a == 0 {
             return;
@@ -233,6 +271,7 @@ impl Canvas {
         }
     }
 
+    /// Blends one physical pixel.
     #[inline]
     pub fn blend_px(&mut self, x: i32, y: i32, color: u32, a: u32) {
         if self.clip.contains(x, y) {
@@ -242,26 +281,37 @@ impl Canvas {
     }
 
     pub fn stroke(&mut self, r: Rect, color: u32) {
-        self.fill(Rect::new(r.x, r.y, r.w, 1), color);
-        self.fill(Rect::new(r.x, r.bottom() - 1, r.w, 1), color);
-        self.fill(Rect::new(r.x, r.y, 1, r.h), color);
-        self.fill(Rect::new(r.right() - 1, r.y, 1, r.h), color);
+        let (p, t) = (self.sr(r), self.line_w());
+        self.stroke_p(p, color, t);
+    }
+
+    /// Outline `t` physical pixels thick, inside `r`.
+    pub fn stroke_p(&mut self, r: Rect, color: u32, t: i32) {
+        self.fill_p(Rect::new(r.x, r.y, r.w, t), color);
+        self.fill_p(Rect::new(r.x, r.bottom() - t, r.w, t), color);
+        self.fill_p(Rect::new(r.x, r.y, t, r.h), color);
+        self.fill_p(Rect::new(r.right() - t, r.y, t, r.h), color);
     }
 
     /// Anti-aliased rounded rectangle fill.
     pub fn fill_round(&mut self, r: Rect, rad: i32, color: u32) {
+        let (p, rad) = (self.sr(r), self.sv(rad));
+        self.fill_round_p(p, rad, color);
+    }
+
+    fn fill_round_p(&mut self, r: Rect, rad: i32, color: u32) {
         let rad = rad.min(r.w / 2).min(r.h / 2).max(0);
         if rad == 0 {
-            self.fill(r, color);
+            self.fill_p(r, color);
             return;
         }
-        self.fill(Rect::new(r.x, r.y + rad, r.w, r.h - 2 * rad), color);
+        self.fill_p(Rect::new(r.x, r.y + rad, r.w, r.h - 2 * rad), color);
         let rf = rad as f32;
         for i in 0..rad {
             let top = r.y + i;
             let bot = r.bottom() - 1 - i;
-            self.fill(Rect::new(r.x + rad, top, r.w - 2 * rad, 1), color);
-            self.fill(Rect::new(r.x + rad, bot, r.w - 2 * rad, 1), color);
+            self.fill_p(Rect::new(r.x + rad, top, r.w - 2 * rad, 1), color);
+            self.fill_p(Rect::new(r.x + rad, bot, r.w - 2 * rad, 1), color);
             for j in 0..rad {
                 let dx = rf - (j as f32 + 0.5);
                 let dy = rf - (i as f32 + 0.5);
@@ -277,16 +327,23 @@ impl Canvas {
         }
     }
 
-    /// Rounded panel with a 1px border.
+    /// Rounded panel with a one-unit border.
     pub fn panel(&mut self, r: Rect, rad: i32, fill: u32, border: u32) {
-        self.fill_round(r, rad, border);
-        self.fill_round(r.inset(1), (rad - 1).max(0), fill);
+        let (p, rad, t) = (self.sr(r), self.sv(rad), self.line_w());
+        self.fill_round_p(p, rad, border);
+        self.fill_round_p(p.inset(t), (rad - t).max(0), fill);
     }
 
     // ---- text
 
     /// Draws `s` with its baseline at `baseline`; returns the advance width.
     pub fn text(&mut self, x: i32, baseline: i32, s: &str, size: u16, color: u32) -> i32 {
+        let (px, pb, ps) = (self.sv(x), self.sv(baseline), self.font_px(size));
+        let w = self.text_p(px, pb, s, ps, color);
+        (w as f32 / self.scale).round() as i32
+    }
+
+    fn text_p(&mut self, x: i32, baseline: i32, s: &str, size: u16, color: u32) -> i32 {
         let mut pen = x as f32;
         for ch in s.chars() {
             let g = self.fonts.glyph(ch, size);
@@ -306,7 +363,8 @@ impl Canvas {
     }
 
     pub fn measure(&mut self, s: &str, size: u16) -> i32 {
-        self.fonts.measure(s, size)
+        let ps = self.font_px(size);
+        (self.fonts.measure(s, ps) as f32 / self.scale).round() as i32
     }
 
     /// Baseline that vertically centres capital letters inside `r`.
@@ -323,45 +381,57 @@ impl Canvas {
         self.text(r.x + (r.w - w) / 2, Self::mid_baseline(r, size), s, size, color);
     }
 
+    /// Physical size of one pixel-font pixel: whole screen pixels only, so
+    /// the font stays even at fractional UI scales.
+    fn pixel_unit(&self, scale: i32) -> i32 {
+        ((scale as f32 * self.scale).round() as i32).max(1)
+    }
+
     /// Text in the built-in 5×7 pixel font with its top at `y`, each font
-    /// pixel `scale` screen pixels; returns the width drawn.
+    /// pixel about `scale` units; returns the logical width drawn.
     pub fn pixel_text(&mut self, x: i32, y: i32, s: &str, scale: i32, color: u32) -> i32 {
-        let mut cx = x;
+        let u = self.pixel_unit(scale);
+        let (x0, y0) = (self.sv(x), self.sv(y));
+        let mut cx = x0;
         for ch in s.chars() {
             for (row, bits) in bitmap_glyph(ch).iter().enumerate() {
                 for col in 0..5 {
                     if bits & (1 << (4 - col)) != 0 {
-                        self.fill(Rect::new(cx + col * scale, y + row as i32 * scale, scale, scale), color);
+                        self.fill_p(Rect::new(cx + col * u, y0 + row as i32 * u, u, u), color);
                     }
                 }
             }
-            cx += 6 * scale;
+            cx += 6 * u;
         }
-        (cx - x - scale).max(0)
+        self.pixel_text_width(s, scale)
     }
 
-    pub fn pixel_text_width(s: &str, scale: i32) -> i32 {
-        (s.chars().count() as i32 * 6 - 1).max(0) * scale
+    /// Logical width of `pixel_text`.
+    pub fn pixel_text_width(&self, s: &str, scale: i32) -> i32 {
+        let u = self.pixel_unit(scale);
+        let physical = (s.chars().count() as i32 * 6 - 1).max(0) * u;
+        (physical as f32 / self.scale).round() as i32
     }
 
     // ---- icons
 
     pub fn icon(&mut self, icon: crate::icons::Icon, x: i32, y: i32, size: u16, color: u32) {
-        let key = (icon as u8, size);
+        let (px, py, ps) = (self.sv(x), self.sv(y), self.font_px(size));
+        let key = (icon as u8, ps);
         let mask = match self.icon_cache.get(&key) {
             Some(m) => m.clone(),
             None => {
-                let m = Rc::new(crate::icons::render(icon, size as usize));
+                let m = Rc::new(crate::icons::render(icon, ps as usize));
                 self.icon_cache.insert(key, m.clone());
                 m
             }
         };
-        let s = size as i32;
+        let s = ps as i32;
         for yy in 0..s {
             for xx in 0..s {
                 let a = mask[(yy * s + xx) as usize] as u32;
                 if a > 0 {
-                    self.blend_px(x + xx, y + yy, color, a);
+                    self.blend_px(px + xx, py + yy, color, a);
                 }
             }
         }

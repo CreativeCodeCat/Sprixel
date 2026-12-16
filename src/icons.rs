@@ -33,6 +33,7 @@ pub enum Icon {
     Forward,
     Loop,
     Palette,
+    Line,
 }
 
 type P = (f32, f32);
@@ -215,6 +216,11 @@ fn ops(icon: Icon) -> (Vec<Op>, bool, bool) {
             paint(Seg((9.4, 6.6), (3.3, 12.7), 2.1)),
             paint(Seg((3.3, 12.7), (1.8, 14.2), 1.3)),
             Op::Clear(Seg((8.6, 7.4), (4.2, 11.8), 0.7)),
+        ],
+        Icon::Line => vec![
+            paint(Seg((3.5, 12.5), (12.5, 3.5), 1.6)),
+            paint(rect(1.6, 11.0, 3.4, 3.4)),
+            paint(rect(11.0, 1.6, 3.4, 3.4)),
         ],
         Icon::Rectangle => rect_stroke(2.5, 2.5, 11.0, 11.0, 1.6),
         Icon::Ellipse => vec![paint(Ring((8.0, 8.0), 5.6, 1.6))],
