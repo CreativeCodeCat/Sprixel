@@ -1,5 +1,8 @@
 //! Sprixel: a pixel-art and animation editor with a custom software-rendered UI.
 
+// Release builds for Windows are GUI programs: no console window opens with them.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod animation;
 mod app;
 mod brushes;

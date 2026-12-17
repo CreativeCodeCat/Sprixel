@@ -184,7 +184,28 @@ fn preset_folders_beside(exe: Option<&Path>) -> Vec<PathBuf> {
 
 /// The presets in every palette file in the presets folders.
 pub fn load_presets() -> Vec<PalettePreset> {
-    load_presets_from(&preset_folders())
+    let found = load_presets_from(&preset_folders());
+    if found.is_empty() {
+        embedded_presets()
+    } else {
+        found
+    }
+}
+
+include!(concat!(env!("OUT_DIR"), "/embedded_palettes.rs"));
+
+/// The palettes built into the program, used when no palette folder is found (a lone
+/// executable). Named as the folder files are.
+pub fn embedded_presets() -> Vec<PalettePreset> {
+    EMBEDDED_PALETTES
+        .iter()
+        .filter_map(|(file, text)| {
+            let colours = parse_gpl(text).ok()?;
+            let stem = Path::new(file).file_stem().map(|s| s.to_string_lossy().into_owned());
+            let name = gpl_name(text).or(stem).unwrap_or_else(|| "Palette".to_string());
+            Some(PalettePreset { name, colours })
+        })
+        .collect()
 }
 
 /// Reads every palette file (`.gpl` or `.hex`) in `dirs`, in order, by file name within each
@@ -356,6 +377,14 @@ mod preset_tests {
             assert!(!p.colours.is_empty(), "{} has no colours", p.name);
         }
         assert!(presets.iter().any(|p| p.name == "Greyscale"));
+    }
+
+    #[test]
+    fn a_lone_program_still_has_the_bundled_palettes() {
+        let embedded = crate::palette::embedded_presets();
+        assert_eq!(embedded.len(), crate::palette::EMBEDDED_PALETTES.len());
+        assert!(embedded.len() >= 25, "found {}", embedded.len());
+        assert!(embedded.iter().all(|p| !p.colours.is_empty() && !p.name.is_empty()));
     }
 
     #[test]
