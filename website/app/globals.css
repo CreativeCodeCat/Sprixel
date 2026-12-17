@@ -52,7 +52,6 @@ article .meta { margin-bottom: 1.5rem; }
 article p, article li { color: #d3d8e2; }
 .site-footer { margin: 3rem 0 0; padding: 2.5rem 0 1.5rem; background: #14181f; border-top: 1px solid var(--border); max-width: none; }
 .footer-inner { max-width: var(--max); margin: 0 auto; padding: 0 1.25rem; }
-body:has(.blog-index) .footer-inner { max-width: 64rem; }
 .footer-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 1.5rem 2rem; }
 .footer-cols h4 { margin: 0 0 .6rem; font-size: 1rem; color: var(--text); }
 .footer-cols a { display: block; color: var(--dim); text-decoration: none; font-size: .95rem; line-height: 1.9; }
@@ -62,7 +61,6 @@ body:has(.blog-index) .footer-inner { max-width: 64rem; }
 [hidden] { display: none !important; }
 
 /* ---- blog index: pill filters, featured post, card grid ---- */
-body:has(.blog-index) { --max: 64rem; }
 .pills { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1.25rem 0 1.5rem; }
 .pill {
   padding: .3rem .9rem; border-radius: 999px; font-size: .9rem; font-weight: 600;
@@ -145,7 +143,9 @@ button.pill { border: 0; font: inherit; cursor: pointer; }
 .showcase p { color: var(--dim); margin: 0 0 .5rem; }
 .showcase ul { margin: 0; padding-left: 1.1rem; color: var(--dim); font-size: .95rem; }
 .showcase li { margin: .2rem 0; }
-.more-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; margin-top: 1rem; }
+.more-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; margin-top: 1rem; }
+/* Home, blog and posts share one width, so the four cards fit in one row. */
+body:has(.hero), body:has(.blog-index), body:has(.post-page) { --max: 72rem; }
 .more-item { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.1rem; }
 .more-item h3 { margin: 0 0 .3rem; font-size: 1.05rem; }
 .more-item p { margin: 0; color: var(--dim); font-size: .95rem; }
