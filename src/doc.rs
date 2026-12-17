@@ -2,6 +2,7 @@
 //! (frame, layer) pair owns one RGBA image ("cel") the size of the sprite.
 
 use crate::core::{over, IRect, Rgba, CLEAR};
+use std::ops::Range;
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Image {
@@ -154,11 +155,15 @@ pub struct Layer {
     pub visible: bool,
     /// 0 (transparent) to 255 (opaque); scales the layer's alpha when compositing.
     pub opacity: u8,
+    /// A locked layer can't be painted on.
+    pub locked: bool,
+    /// How this layer's frames are continued.
+    pub mode: FrameMode,
 }
 
 impl Layer {
     pub fn new(name: impl Into<String>) -> Self {
-        Self { name: name.into(), visible: true, opacity: 255 }
+        Self { name: name.into(), visible: true, opacity: 255, locked: false, mode: FrameMode::Independent }
     }
 }
 
@@ -172,6 +177,30 @@ pub struct Frame {
     pub duration: u32,
     /// One cel per layer, index 0 is the bottom layer.
     pub cels: Vec<Image>,
+    /// Layers hidden in this frame only, by index. An empty list, or a missing entry, means shown.
+    pub hidden: Vec<bool>,
+    /// Per layer, the link group of a linked cel (cels with the same id share one picture). Empty means none.
+    pub links: Vec<Option<u32>>,
+}
+
+/// How a layer's frames are continued from one frame (Frames › Continue Frames).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum FrameMode {
+    /// Each frame keeps its own picture.
+    #[default]
+    Independent,
+    /// The frames take a one-time copy of the first frame's picture, then go their own way.
+    Copied,
+    /// The frames share one picture: editing any of them changes all of them.
+    Linked,
+}
+
+/// A named run of consecutive frames. The animations of a sprite, in order, split its frames between them.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Animation {
+    pub name: String,
+    /// How many frames it holds; always at least one.
+    pub len: usize,
 }
 
 /// A guide line at a sprite pixel position: the row (horizontal) or column (vertical) it sits on.
@@ -187,6 +216,8 @@ pub struct Sprite {
     pub h: usize,
     pub layers: Vec<Layer>,
     pub frames: Vec<Frame>,
+    /// Consecutive runs of `frames`. Their lengths always add up to `frames.len()`.
+    pub animations: Vec<Animation>,
     /// Colour behind the artwork in the editor and in exports; None is transparent.
     pub background: Option<Rgba>,
     /// Guide lines shown on the canvas. They are not saved in the file.
@@ -194,12 +225,65 @@ pub struct Sprite {
 }
 
 impl Sprite {
+    /// Index of the animation that holds `frame`.
+    pub fn anim_of(&self, frame: usize) -> usize {
+        let mut start = 0;
+        for (i, a) in self.animations.iter().enumerate() {
+            if frame < start + a.len {
+                return i;
+            }
+            start += a.len;
+        }
+        self.animations.len().saturating_sub(1)
+    }
+
+    /// The frame indices of animation `anim`.
+    pub fn anim_range(&self, anim: usize) -> Range<usize> {
+        let start: usize = self.animations[..anim].iter().map(|a| a.len).sum();
+        start..start + self.animations[anim].len
+    }
+
+    /// The frame indices of the animation that holds `frame`.
+    pub fn frames_of(&self, frame: usize) -> Range<usize> {
+        self.anim_range(self.anim_of(frame))
+    }
+
+    /// Inserts `f` after `frame`, in the same animation. Returns its index.
+    pub fn insert_frame_after(&mut self, frame: usize, f: Frame) -> usize {
+        let a = self.anim_of(frame);
+        self.frames.insert(frame + 1, f);
+        self.animations[a].len += 1;
+        frame + 1
+    }
+
+    /// Removes `frame`. An animation left empty is removed too, unless it is the last one.
+    pub fn remove_frame(&mut self, frame: usize) {
+        let a = self.anim_of(frame);
+        self.frames.remove(frame);
+        self.animations[a].len -= 1;
+        if self.animations[a].len == 0 && self.animations.len() > 1 {
+            self.animations.remove(a);
+        }
+    }
+
+    /// Appends an animation of one new frame, which takes `duration` and one blank cel per layer.
+    /// Returns the index of that frame. The editor doesn't add animations yet, so only tests use this.
+    #[cfg(test)]
+    pub fn add_animation(&mut self, duration: u32) -> usize {
+        let name = format!("Animation {}", self.animations.len() + 1);
+        let cels = vec![Image::new(self.w, self.h); self.layers.len()];
+        self.frames.push(Frame { duration, cels, hidden: Vec::new(), links: Vec::new() });
+        self.animations.push(Animation { name, len: 1 });
+        self.frames.len() - 1
+    }
+
     pub fn new(w: usize, h: usize) -> Self {
         Self {
             w,
             h,
             layers: vec![Layer::new("Layer 1")],
-            frames: vec![Frame { duration: 100, cels: vec![Image::new(w, h)] }],
+            frames: vec![Frame { duration: 100, cels: vec![Image::new(w, h)], hidden: Vec::new(), links: Vec::new() }],
+            animations: vec![Animation { name: "Animation 1".into(), len: 1 }],
             background: None,
             guides: Vec::new(),
         }
@@ -211,7 +295,8 @@ impl Sprite {
             w,
             h,
             layers: vec![Layer::new("Layer 1")],
-            frames: vec![Frame { duration: 100, cels: vec![img] }],
+            frames: vec![Frame { duration: 100, cels: vec![img], hidden: Vec::new(), links: Vec::new() }],
+            animations: vec![Animation { name: "Animation 1".into(), len: 1 }],
             background: None,
             guides: Vec::new(),
         }
@@ -229,11 +314,91 @@ impl Sprite {
         &mut self.frames[frame].cels[layer]
     }
 
+    /// Whether layer `li` is shown in `frame`: visible in the Layers list and not hidden in this frame.
+    pub fn layer_shown(&self, frame: usize, li: usize) -> bool {
+        self.layers[li].visible && !self.frames[frame].hidden.get(li).copied().unwrap_or(false)
+    }
+
+    /// The link group of the cel at (`frame`, `li`), if it is linked.
+    pub fn link_of(&self, frame: usize, li: usize) -> Option<u32> {
+        self.frames[frame].links.get(li).copied().flatten()
+    }
+
+    /// Sets the link group of the cel at (`frame`, `li`). The list stays empty while nothing is linked.
+    fn set_link(&mut self, frame: usize, li: usize, id: Option<u32>) {
+        let n = self.layers.len();
+        let links = &mut self.frames[frame].links;
+        if links.is_empty() {
+            if id.is_none() {
+                return;
+            }
+            links.resize(n, None);
+        }
+        links[li] = id;
+        if links.iter().all(Option::is_none) {
+            links.clear();
+        }
+    }
+
+    /// A link group id that no cel uses yet.
+    fn new_link_id(&self) -> u32 {
+        self.frames.iter().flat_map(|f| f.links.iter().flatten()).max().map_or(1, |m| m + 1)
+    }
+
+    /// Continues the frames of `range` for layer `li`, by the layer's mode: from the first frame of the range,
+    /// each later frame takes its picture (copied, or shared with the first frame when linked).
+    pub fn continue_layer(&mut self, li: usize, range: std::ops::Range<usize>) {
+        let mode = self.layers[li].mode;
+        if mode == FrameMode::Independent || range.len() < 2 {
+            return;
+        }
+        let src = range.start;
+        let image = self.frames[src].cels[li].clone();
+        let group = (mode == FrameMode::Linked).then(|| {
+            self.link_of(src, li).unwrap_or_else(|| {
+                let id = self.new_link_id();
+                self.set_link(src, li, Some(id));
+                id
+            })
+        });
+        for f in range.start + 1..range.end {
+            self.frames[f].cels[li] = image.clone();
+            self.set_link(f, li, group);
+        }
+    }
+
+    /// Copies the picture of linked cels in frame `from` to the other frames they are linked with.
+    pub fn sync_links(&mut self, from: usize) {
+        let links = self.frames[from].links.clone();
+        for (li, link) in links.iter().enumerate() {
+            let Some(id) = *link else { continue };
+            let image = self.frames[from].cels[li].clone();
+            for (f, fr) in self.frames.iter_mut().enumerate() {
+                if f != from && fr.links.get(li).copied().flatten() == Some(id) {
+                    fr.cels[li] = image.clone();
+                }
+            }
+        }
+    }
+
+    /// Hides or shows layer `li` in `frame` only. The list stays empty while no layer is hidden there.
+    pub fn toggle_layer_in_frame(&mut self, frame: usize, li: usize) {
+        let n = self.layers.len();
+        let hidden = &mut self.frames[frame].hidden;
+        if hidden.is_empty() {
+            hidden.resize(n, false);
+        }
+        hidden[li] = !hidden[li];
+        if hidden.iter().all(|&h| !h) {
+            hidden.clear();
+        }
+    }
+
     /// Visible layers of `frame` flattened into one image.
     pub fn composite(&self, frame: usize) -> Image {
         let mut out = Image::new(self.w, self.h);
         for (li, layer) in self.layers.iter().enumerate() {
-            if !layer.visible {
+            if !self.layer_shown(frame, li) {
                 continue;
             }
             let cel = &self.frames[frame].cels[li];
@@ -261,7 +426,7 @@ impl Sprite {
     pub fn sample(&self, frame: usize, x: i32, y: i32) -> Rgba {
         let mut c = CLEAR;
         for (li, layer) in self.layers.iter().enumerate() {
-            if layer.visible {
+            if self.layer_shown(frame, li) {
                 let s = self.frames[frame].cels[li].get(x, y);
                 if s[3] > 0 {
                     c = over(c, with_opacity(s, layer.opacity));
@@ -294,6 +459,128 @@ impl Sprite {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A 2×2 sprite with `n` frames, where frame `i` has its one pixel set to red `i` on layer 0.
+    fn strip_of(n: usize) -> Sprite {
+        let mut s = Sprite::new(2, 2);
+        for i in 1..n {
+            s.insert_frame_after(
+                i - 1,
+                Frame { duration: 50, cels: vec![Image::new(2, 2)], hidden: Vec::new(), links: Vec::new() },
+            );
+        }
+        for i in 0..n {
+            s.cel_mut(i, 0).set(0, 0, [i as u8 + 1, 0, 0, 255]);
+        }
+        s
+    }
+
+    #[test]
+    fn copied_frames_take_one_copy_then_go_their_own_way() {
+        let mut s = strip_of(5);
+        s.layers[0].mode = FrameMode::Copied;
+        s.continue_layer(0, 1..4);
+        assert_eq!(s.frames[2].cels[0], s.frames[1].cels[0]);
+        assert_eq!(s.frames[3].cels[0], s.frames[1].cels[0]);
+        assert_eq!(s.frames[4].cels[0].get(0, 0), [5, 0, 0, 255], "outside the range is untouched");
+        s.cel_mut(2, 0).set(1, 1, [9, 9, 9, 255]);
+        s.sync_links(2);
+        assert_eq!(s.frames[3].cels[0].get(1, 1)[3], 0, "a copy doesn't follow the frame it came from");
+    }
+
+    #[test]
+    fn linked_frames_share_one_picture() {
+        let mut s = strip_of(5);
+        s.layers[0].mode = FrameMode::Linked;
+        s.continue_layer(0, 1..4);
+        assert_eq!(s.link_of(1, 0), s.link_of(2, 0));
+        assert_eq!(s.link_of(3, 0), s.link_of(1, 0));
+        assert_eq!(s.link_of(4, 0), None);
+        s.cel_mut(2, 0).set(1, 1, [9, 9, 9, 255]);
+        s.sync_links(2);
+        assert_eq!(s.frames[1].cels[0].get(1, 1), [9, 9, 9, 255], "an edit to one linked frame reaches the others");
+        assert_eq!(s.frames[3].cels[0].get(1, 1), [9, 9, 9, 255]);
+        assert_eq!(s.frames[0].cels[0].get(1, 1)[3], 0, "frames outside the link stay as they were");
+    }
+
+    #[test]
+    fn independent_layers_are_not_continued() {
+        let mut s = strip_of(3);
+        s.continue_layer(0, 0..3);
+        assert_eq!(s.frames[2].cels[0].get(0, 0), [3, 0, 0, 255]);
+        assert!(s.frames[1].links.is_empty());
+    }
+
+    #[test]
+    fn a_layer_hidden_in_one_frame_only_leaves_the_others() {
+        let mut s = Sprite::new(2, 2);
+        s.insert_layer(1, Layer::new("Top"), None);
+        s.cel_mut(0, 0).set(0, 0, [255, 0, 0, 255]);
+        s.insert_frame_after(
+            0,
+            Frame {
+                duration: 50,
+                cels: vec![Image::new(2, 2), Image::new(2, 2)],
+                hidden: Vec::new(),
+                links: Vec::new(),
+            },
+        );
+        s.cel_mut(1, 0).set(0, 0, [255, 0, 0, 255]);
+        s.toggle_layer_in_frame(1, 0);
+        assert!(s.layer_shown(0, 0));
+        assert!(!s.layer_shown(1, 0));
+        assert_eq!(s.composite(0).get(0, 0)[3], 255);
+        assert_eq!(s.composite(1).get(0, 0)[3], 0, "the hidden layer is gone from that frame");
+        assert_eq!(s.sample(1, 0, 0)[3], 0);
+        // Hiding a layer in the Layers list hides it everywhere, as before.
+        s.layers[0].visible = false;
+        assert!(!s.layer_shown(0, 0));
+    }
+
+    #[test]
+    fn per_frame_hidden_layers_move_with_their_layers() {
+        let mut s = Sprite::new(1, 1);
+        s.insert_layer(1, Layer::new("B"), None);
+        s.insert_layer(2, Layer::new("C"), None);
+        s.toggle_layer_in_frame(0, 0);
+        s.move_layer(0, 2);
+        assert!(!s.layer_shown(0, 2), "layer A moved to the top with its hidden flag");
+        assert!(s.layer_shown(0, 0));
+        // Layers now run B, C, Layer 1 (hidden in frame 0). Swap B and C, then delete Layer 1.
+        s.swap_layers(0, 1);
+        assert_eq!(s.layers.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["C", "B", "Layer 1"]);
+        assert!(!s.layer_shown(0, 2) && s.layer_shown(0, 0));
+        s.remove_layer(2);
+        assert_eq!(s.layers.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["C", "B"]);
+        assert!(s.layer_shown(0, 0) && s.layer_shown(0, 1));
+    }
+
+    #[test]
+    fn animations_split_the_frames_and_keep_their_order() {
+        let mut s = Sprite::new(2, 2);
+        s.insert_frame_after(
+            0,
+            Frame { duration: 50, cels: vec![Image::new(2, 2)], hidden: Vec::new(), links: Vec::new() },
+        );
+        let second = s.add_animation(70);
+        assert_eq!(second, 2);
+        assert_eq!(s.animations.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["Animation 1", "Animation 2"]);
+        assert_eq!(s.anim_of(1), 0);
+        assert_eq!(s.anim_of(2), 1);
+        assert_eq!(s.frames_of(0), 0..2);
+        assert_eq!(s.frames_of(2), 2..3);
+        // A frame inserted after the first animation's last frame stays in that animation.
+        let idx = s.insert_frame_after(
+            1,
+            Frame { duration: 60, cels: vec![Image::new(2, 2)], hidden: Vec::new(), links: Vec::new() },
+        );
+        assert_eq!((idx, s.anim_of(idx)), (2, 0));
+        assert_eq!(s.frames[3].duration, 70, "the second animation's frame moved along with it");
+        // Removing the only frame of an animation removes the animation.
+        s.remove_frame(3);
+        assert_eq!(s.animations.len(), 1);
+        assert_eq!(s.frames.len(), 3);
+    }
 
     #[test]
     fn rotate_round_trip() {

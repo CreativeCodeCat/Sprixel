@@ -2,7 +2,7 @@
 //! clipboard, playback and the modal dialogs' logic.
 
 use crate::core::{IRect, Rect, Rgba, CLEAR};
-use crate::doc::{Frame, Guide, Image, Layer, Sprite};
+use crate::doc::{Frame, FrameMode, Guide, Image, Layer, Sprite};
 use crate::formats;
 use crate::history::Snapshot;
 use crate::palette::{hex, parse_hex, Picker, DEFAULT_PALETTE};
@@ -50,6 +50,16 @@ pub enum Cmd {
     LayerToggle(usize),
     LayerMergeDown,
     LayerSelect(usize),
+    /// Hides or shows a layer in the current frame only.
+    FrameLayerToggle(usize, usize),
+    /// Locks or unlocks a layer, so it can't be painted on.
+    LayerLockToggle(usize),
+    /// Sets how a layer's frames are continued.
+    LayerModeSet(usize, FrameMode),
+    /// Selects the frames from the anchor to this one (Shift-click).
+    FrameExtend(usize),
+    /// Continues the selected frames for each layer, by the layer's mode.
+    ContinueFrames,
     FrameNew,
     FrameDuplicate,
     FrameDelete,
@@ -59,6 +69,8 @@ pub enum Cmd {
     FrameLast,
     FrameSelect(usize),
     PlayToggle,
+    /// Plays or pauses the Preview on its own, without moving the Frames.
+    PreviewPlayToggle,
     LoopToggle,
     FrameDuration,
     SetDuration(u32),
@@ -194,7 +206,8 @@ pub enum PopupKind {
     /// The Panels submenu of the View menu.
     Panels,
     Zoom,
-    Duration,
+    /// The mode menu of a layer: how its frames are continued.
+    LayerMode(usize),
     Palette,
     LayerCtx,
     FrameCtx,
@@ -223,6 +236,10 @@ pub struct PanelState {
     pub layout: WorkspaceLayout,
     pub layer_scroll: i32,
     pub frame_scroll: i32,
+    /// How far the Advanced grid of animations is scrolled down.
+    pub grid_scroll: i32,
+    /// How far the layer list beside the Advanced grid is scrolled down.
+    pub layer_list_scroll: i32,
     pub palette_scroll: i32,
     pub tab_scroll: i32,
     pub split: Option<SplitDrag>,
@@ -247,6 +264,9 @@ pub struct Document {
     pub(crate) fit_pending: bool,
     pub(crate) playing: bool,
     pub(crate) play_acc: f64,
+    pub(crate) preview_playing: bool,
+    pub(crate) preview_frame: usize,
+    pub(crate) preview_acc: f64,
     pub(crate) selection: Option<IRect>,
     pub(crate) floating: Option<Floating>,
     pub(crate) undo: Vec<Snapshot>,
@@ -313,6 +333,10 @@ pub struct App {
     pub show_rulers: bool,
     pub onion: bool,
     pub playing: bool,
+    /// The Preview's own playback: its frame and time, separate from the Frames playback.
+    pub preview_playing: bool,
+    pub preview_frame: usize,
+    pub preview_acc: f64,
     /// Zoom of the Preview panel, relative to fitting the frame in it (1.0 = fit).
     pub preview_zoom: f32,
     /// Offset of the Preview panel's frame, in screen pixels, while zoomed in.
@@ -339,6 +363,10 @@ pub struct App {
     pub status_age: f64,
     pub modal: Option<Modal>,
     pub popup: Option<Popup>,
+    /// Whether the Frames panel shows every animation as a column (Advanced) rather than one strip (Basic).
+    pub frames_advanced: bool,
+    /// The frame where the current selection started; Shift-click extends from it.
+    pub frame_anchor: usize,
     /// A submenu open beside the popup menu.
     pub submenu: Option<Popup>,
     pub panels: PanelState,
@@ -416,6 +444,9 @@ impl App {
             show_rulers: false,
             onion: false,
             playing: false,
+            preview_playing: false,
+            preview_frame: 0,
+            preview_acc: 0.0,
             preview_zoom: 1.0,
             preview_pan: (0, 0),
             preview_drag: None,
@@ -438,6 +469,8 @@ impl App {
             modal: None,
             popup: None,
             submenu: None,
+            frames_advanced: false,
+            frame_anchor: 0,
             panels: PanelState::default(),
             hover_px: None,
             recent: Vec::new(),
@@ -498,6 +531,9 @@ impl App {
             }
         }
         self.advance_playback(dt_ms);
+        self.advance_preview(dt_ms);
+        // Brush strokes edit the current frame without a command, so sync linked cels here too.
+        self.doc.sync_links(self.frame);
     }
 
     // ------------------------------------------------------------ tabs
@@ -520,6 +556,9 @@ impl App {
             fit_pending: self.fit_pending,
             playing: std::mem::take(&mut self.playing),
             play_acc: std::mem::take(&mut self.play_acc),
+            preview_playing: std::mem::take(&mut self.preview_playing),
+            preview_frame: self.preview_frame,
+            preview_acc: std::mem::take(&mut self.preview_acc),
             selection: self.selection.take(),
             floating: self.floating.take(),
             undo: std::mem::take(&mut self.undo),
@@ -538,6 +577,7 @@ impl App {
         self.doc = d.doc;
         self.layer = d.layer;
         self.frame = d.frame;
+        self.frame_anchor = d.frame;
         self.palette = d.palette;
         self.palette_sel = d.palette_sel;
         self.zoom = d.zoom;
@@ -547,6 +587,9 @@ impl App {
         self.other_view = d.other_view;
         self.fit_pending = d.fit_pending;
         self.playing = d.playing;
+        self.preview_playing = d.preview_playing;
+        self.preview_frame = d.preview_frame;
+        self.preview_acc = d.preview_acc;
         self.play_acc = d.play_acc;
         self.selection = d.selection;
         self.floating = d.floating;
@@ -1114,7 +1157,12 @@ impl App {
                 }
             }
             FrameMove(from, to) => {
-                if from != to && from <= last_frame && to <= last_frame {
+                // Frames only move within their own animation.
+                if from != to
+                    && from <= last_frame
+                    && to <= last_frame
+                    && self.doc.anim_of(from) == self.doc.anim_of(to)
+                {
                     self.push_undo();
                     self.doc.move_frame(from, to);
                     self.frame = to;
@@ -1128,33 +1176,94 @@ impl App {
                     Frame {
                         duration: cur.duration,
                         cels: vec![Image::new(self.doc.w, self.doc.h); self.doc.layers.len()],
+                        hidden: Vec::new(),
+                        links: Vec::new(),
                     }
                 } else {
-                    cur.clone()
+                    // A duplicate starts unlinked: it is a copy, not part of the linked frames.
+                    Frame { links: Vec::new(), ..cur.clone() }
                 };
-                self.doc.frames.insert(self.frame + 1, frame);
-                self.frame += 1;
+                self.frame = self.doc.insert_frame_after(self.frame, frame);
             }
             FrameDelete => {
                 if self.doc.frames.len() > 1 {
                     self.push_undo();
-                    self.doc.frames.remove(self.frame);
-                    self.frame = self.frame.min(self.doc.frames.len() - 1);
+                    let idx = self.frame;
+                    let anim = self.doc.anim_of(idx);
+                    let was_last = idx + 1 == self.doc.anim_range(anim).end;
+                    let anims = self.doc.animations.len();
+                    self.doc.remove_frame(idx);
+                    // Keep the selection in the same animation: on its new last frame if the old one was removed.
+                    let anim_gone = self.doc.animations.len() != anims;
+                    self.frame = if was_last && !anim_gone {
+                        self.doc.anim_range(anim).end - 1
+                    } else {
+                        idx.min(self.doc.frames.len() - 1)
+                    };
                 }
             }
-            FramePrev => self.frame = if self.frame == 0 { last_frame } else { self.frame - 1 },
-            FrameNext => self.frame = if self.frame == last_frame { 0 } else { self.frame + 1 },
-            FrameFirst => self.frame = 0,
-            FrameLast => self.frame = last_frame,
+            FramePrev => {
+                let r = self.doc.frames_of(self.frame);
+                self.frame = if self.frame == r.start { r.end - 1 } else { self.frame - 1 };
+            }
+            FrameNext => {
+                let r = self.doc.frames_of(self.frame);
+                self.frame = if self.frame + 1 == r.end { r.start } else { self.frame + 1 };
+            }
+            FrameFirst => self.frame = self.doc.frames_of(self.frame).start,
+            FrameLast => self.frame = self.doc.frames_of(self.frame).end - 1,
             FrameSelect(i) => self.frame = i.min(last_frame),
-            PlayToggle => {
-                if !self.playing && !self.looping && self.frame == last_frame {
-                    self.frame = 0;
+            FrameExtend(i) => self.frame = i.min(last_frame),
+            LayerModeSet(li, mode) => {
+                if li <= last_layer && self.doc.layers[li].mode != mode {
+                    self.push_undo();
+                    self.doc.layers[li].mode = mode;
                 }
-                self.playing = !self.playing && self.doc.frames.len() > 1;
+            }
+            ContinueFrames => {
+                let range = self.frame_range();
+                if range.len() > 1 {
+                    self.push_undo();
+                    for li in 0..self.doc.layers.len() {
+                        self.doc.continue_layer(li, range.clone());
+                    }
+                }
+            }
+            PlayToggle => {
+                let r = self.doc.frames_of(self.frame);
+                if !self.playing && !self.looping && self.frame == r.end - 1 {
+                    self.frame = r.start;
+                }
+                self.playing = !self.playing && r.len() > 1;
                 self.play_acc = 0.0;
             }
+            PreviewPlayToggle => {
+                if self.preview_playing {
+                    self.preview_playing = false;
+                } else {
+                    // Start from the frame the Preview shows now, which is the selected frame unless it is playing.
+                    let r = self.doc.frames_of(self.frame);
+                    self.preview_frame = self.frame;
+                    if !self.looping && self.frame == r.end - 1 {
+                        self.preview_frame = r.start;
+                    }
+                    self.preview_playing = r.len() > 1;
+                }
+                self.preview_acc = 0.0;
+            }
             LoopToggle => self.looping = !self.looping,
+            LayerLockToggle(li) => {
+                if li <= last_layer {
+                    self.push_undo();
+                    self.doc.layers[li].locked = !self.doc.layers[li].locked;
+                }
+            }
+            FrameLayerToggle(f, li) => {
+                if li <= last_layer && f <= last_frame {
+                    self.push_undo();
+                    self.doc.toggle_layer_in_frame(f, li);
+                }
+            }
             FrameDuration => {
                 let d = self.doc.frames[self.frame].duration.to_string();
                 self.modal = Some(Modal::new(ModalKind::Duration, vec![d]));
@@ -1299,6 +1408,20 @@ impl App {
         if matches!(cmd, FrameNew | FrameDuplicate | FrameDelete) {
             self.playing = false;
         }
+        // Any command other than Shift-click starts a new selection at the current frame.
+        if !matches!(cmd, FrameExtend(_) | ContinueFrames) {
+            self.frame_anchor = self.frame;
+        }
+        // Edits to a linked cel are made on the current frame; copy them to the others it is linked with.
+        self.doc.sync_links(self.frame);
+    }
+
+    /// The frames selected in the Frames panel: from the anchor to the current frame, inclusive.
+    pub fn frame_range(&self) -> std::ops::Range<usize> {
+        let n = self.doc.frames.len();
+        let a = self.frame_anchor.min(n - 1);
+        let (lo, hi) = (a.min(self.frame), a.max(self.frame));
+        lo..(hi + 1).min(n)
     }
 
     /// Starts a guide where the pointer is on a ruler. `horizontal` guides run across the sprite.
@@ -1748,7 +1871,12 @@ mod tests {
         let mut app = App::new();
         app.doc = Sprite::new(8, 4);
         app.doc.layers.push(Layer { visible: false, ..Layer::new("hidden") });
-        app.doc.frames.push(Frame { duration: 250, cels: vec![Image::new(8, 4), Image::new(8, 4)] });
+        app.doc.frames.push(Frame {
+            duration: 250,
+            cels: vec![Image::new(8, 4), Image::new(8, 4)],
+            hidden: Vec::new(),
+            links: Vec::new(),
+        });
         let lines = app.sprite_properties();
         assert_eq!(lines[0], "Size: 8 × 4 px");
         assert_eq!(lines[1], "Layers: 2 (1 hidden)");
@@ -1883,10 +2011,99 @@ mod tests {
     }
 
     #[test]
+    fn shift_click_selects_a_range_that_continue_frames_uses() {
+        let mut app = App::new();
+        for _ in 0..4 {
+            app.run(Cmd::FrameNew);
+        }
+        // Frames 0..5. Select frame 1, then shift-click frame 3, and continue them linked.
+        app.run(Cmd::FrameSelect(1));
+        app.run(Cmd::FrameExtend(3));
+        assert_eq!(app.frame_range(), 1..4);
+        app.run(Cmd::FrameSelect(1));
+        app.run(Cmd::FrameExtend(3));
+        app.doc.layers[0].mode = FrameMode::Linked;
+        app.doc.cel_mut(1, 0).set(0, 0, [7, 7, 7, 255]);
+        app.run(Cmd::ContinueFrames);
+        assert_eq!(app.doc.frames[3].cels[0].get(0, 0), [7, 7, 7, 255]);
+        assert_eq!(app.doc.frames[4].cels[0].get(0, 0)[3], 0, "outside the range is untouched");
+        app.undo();
+        assert_eq!(app.doc.frames[3].cels[0].get(0, 0)[3], 0, "continuing can be undone");
+        // A plain selection starts again from the frame clicked, whichever way the range ran.
+        app.run(Cmd::FrameExtend(0));
+        assert_eq!(app.frame_range(), 0..2);
+        app.run(Cmd::FramePrev);
+        assert_eq!(app.frame_range(), app.frame..app.frame + 1);
+    }
+
+    #[test]
+    fn a_locked_layer_refuses_painting_until_unlocked() {
+        let mut app = App::new();
+        app.run(Cmd::LayerLockToggle(0));
+        assert!(app.doc.layers[0].locked);
+        assert!(app.layer_blocked(), "a locked layer can't be painted on");
+        app.undo();
+        assert!(!app.layer_blocked());
+    }
+
+    #[test]
+    fn hiding_a_layer_in_a_frame_is_undoable() {
+        let mut app = App::new();
+        app.run(Cmd::FrameNew);
+        app.run(Cmd::FrameFirst);
+        app.run(Cmd::FrameLayerToggle(0, 0));
+        assert!(!app.doc.layer_shown(0, 0));
+        assert!(app.doc.layer_shown(1, 0), "the other frame still shows it");
+        app.undo();
+        assert!(app.doc.layer_shown(0, 0));
+    }
+
+    #[test]
+    fn frame_commands_stay_within_their_animation() {
+        let mut app = App::new();
+        app.run(Cmd::FrameNew); // frames 0, 1 in animation 0
+                                // Animation 1 is frames 0 and 1; a second animation starts at frame 2.
+        app.doc.add_animation(100);
+        app.frame = 2;
+        assert_eq!((app.frame, app.doc.animations.len()), (2, 2));
+        app.run(Cmd::FrameNext);
+        assert_eq!(app.frame, 2, "next wraps to the start of this animation, not frame 0");
+        app.run(Cmd::FramePrev);
+        assert_eq!(app.frame, 2, "previous from the first frame wraps to this animation's last frame");
+        app.run(Cmd::FrameNew);
+        assert_eq!((app.frame, app.doc.anim_range(1)), (3, 2..4));
+        app.frame = 0;
+        assert_eq!(app.frame, 0);
+        app.run(Cmd::FrameLast);
+        assert_eq!(app.frame, 1);
+        // Deleting the last frame of an animation selects the new last frame of that animation.
+        app.run(Cmd::FrameDelete);
+        assert_eq!((app.frame, app.doc.frames.len()), (0, 3));
+        app.frame = app.doc.anim_range(1).start;
+        assert_eq!(app.frame, 1);
+        app.run(Cmd::FrameDelete);
+        assert_eq!((app.frame, app.doc.anim_range(1)), (1, 1..2));
+        app.run(Cmd::FrameDelete);
+        assert_eq!(app.doc.animations.len(), 1, "an empty animation is removed");
+        assert_eq!(app.frame, 0);
+        app.run(Cmd::FrameNew);
+        app.run(Cmd::FrameMove(0, 1));
+        assert_eq!(app.frame, 1, "moves within an animation still work");
+        app.doc.add_animation(100);
+        app.frame = 2;
+        app.run(Cmd::FrameMove(0, 2));
+        assert_eq!(app.frame, 2, "a frame can't be moved into another animation");
+    }
+
+    #[test]
     fn clear_canvas_empties_every_layer_of_the_frame_and_undoes() {
         let mut app = App::new();
         app.doc = Sprite::new(4, 4);
-        app.doc.insert_layer(1, Layer { name: "Top".into(), visible: true, opacity: 255 }, None);
+        app.doc.insert_layer(
+            1,
+            Layer { name: "Top".into(), visible: true, opacity: 255, locked: false, mode: FrameMode::Independent },
+            None,
+        );
         app.doc.cel_mut(0, 0).set(1, 1, [9, 9, 9, 255]);
         app.doc.cel_mut(0, 1).set(2, 2, [8, 8, 8, 255]);
         app.run(Cmd::ClearCanvas);

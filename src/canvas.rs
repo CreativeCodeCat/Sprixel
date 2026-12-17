@@ -264,11 +264,12 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
     c.cv.blend_fill_p(Rect::new(ox + 4, oy + 5, sprite.w, sprite.h), 0, 70);
 
     let comp = app.doc.composite(app.frame);
-    let nf = app.doc.frames.len();
-    let onion = (app.onion && nf > 1)
+    // The onion skin shows the previous frame of the same animation.
+    let range = app.doc.frames_of(app.frame);
+    let onion = (app.onion && range.len() > 1)
         .then(|| match app.frame {
-            0 if app.looping => Some(nf - 1),
-            0 => None,
+            f if f == range.start && app.looping => Some(range.end - 1),
+            f if f == range.start => None,
             f => Some(f - 1),
         })
         .flatten()

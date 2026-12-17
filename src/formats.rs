@@ -3,20 +3,26 @@
 //!
 //! `.sprixel` layout: the magic `SPRX`, a little-endian u32 version, then a
 //! zlib stream holding: width, height, layer count, each layer (visible u8,
-//! opacity u8 [version 2+], name length u32, UTF-8 name), frame count, each
+//! opacity u8 [version 2+], name length u32, UTF-8 name, locked u8 [version 7+]),
+//! frame count, each
 //! frame (duration u32 then one raw RGBA cel per layer, bottom first),
 //! background flag u8 and, if set, its RGBA colour [version 3+], guide count
 //! u32 and each guide (kind u8: 0 horizontal, 1 vertical; position i32)
-//! [version 4+], palette length and colours. Older files still load: version 1
-//! has no opacity, version 2 no background, version 3 no guides.
+//! [version 4+], palette length and colours, then the animations [version 5+]:
+//! their count, and each one's name (length u32, UTF-8 name) and frame count.
+//! Each frame also has, after its cels, the count of layers hidden in that
+//! frame and their indices [version 6+].
+//! Older files still load: version 1 has no opacity, version 2 no background,
+//! version 3 no guides, version 4 has no animations, so every frame is in one,
+//! and version 5 has no hidden layers.
 
 use crate::core::Rgba;
-use crate::doc::{Frame, Guide, Image, Layer, Sprite};
+use crate::doc::{Animation, Frame, FrameMode, Guide, Image, Layer, Sprite};
 use std::io::{Read, Write};
 use std::path::Path;
 
 const MAGIC: &[u8; 4] = b"SPRX";
-const VERSION: u32 = 4;
+const VERSION: u32 = 8;
 const MAX_SIDE: u32 = 8192;
 /// Guides past this count in a file are ignored.
 const MAX_GUIDES: u32 = 4096;
@@ -32,6 +38,12 @@ pub fn save_project(path: &Path, sprite: &Sprite, palette: &[Rgba]) -> Result<()
         body.push(l.opacity);
         put(&mut body, l.name.len() as u32);
         body.extend_from_slice(l.name.as_bytes());
+        body.push(l.locked as u8);
+        body.push(match l.mode {
+            FrameMode::Independent => 0,
+            FrameMode::Copied => 1,
+            FrameMode::Linked => 2,
+        });
     }
     put(&mut body, sprite.frames.len() as u32);
     for f in &sprite.frames {
@@ -40,6 +52,20 @@ pub fn save_project(path: &Path, sprite: &Sprite, palette: &[Rgba]) -> Result<()
             for p in &cel.px {
                 body.extend_from_slice(p);
             }
+        }
+        let hidden: Vec<u32> =
+            (0..sprite.layers.len()).filter(|&li| f.hidden.get(li) == Some(&true)).map(|li| li as u32).collect();
+        put(&mut body, hidden.len() as u32);
+        for li in hidden {
+            put(&mut body, li);
+        }
+        // Linked cels: the layer and its link group, for each linked cel of the frame (version 8+).
+        let links: Vec<(u32, u32)> =
+            f.links.iter().enumerate().filter_map(|(li, l)| l.map(|id| (li as u32, id))).collect();
+        put(&mut body, links.len() as u32);
+        for (li, id) in links {
+            put(&mut body, li);
+            put(&mut body, id);
         }
     }
     match sprite.background {
@@ -61,6 +87,12 @@ pub fn save_project(path: &Path, sprite: &Sprite, palette: &[Rgba]) -> Result<()
     put(&mut body, palette.len() as u32);
     for c in palette {
         body.extend_from_slice(c);
+    }
+    put(&mut body, sprite.animations.len() as u32);
+    for a in &sprite.animations {
+        put(&mut body, a.name.len() as u32);
+        body.extend_from_slice(a.name.as_bytes());
+        put(&mut body, a.len as u32);
     }
 
     let mut out = Vec::new();
@@ -119,7 +151,18 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
         let opacity = if version >= 2 { r.u8()? } else { 255 };
         let len = r.u32()? as usize;
         let name = String::from_utf8_lossy(r.bytes(len)?).into_owned();
-        layers.push(Layer { name, visible, opacity });
+        let locked = version >= 7 && r.u8()? != 0;
+        let mode = if version >= 8 {
+            match r.u8()? {
+                0 => FrameMode::Independent,
+                1 => FrameMode::Copied,
+                2 => FrameMode::Linked,
+                _ => return Err("Invalid frame mode".into()),
+            }
+        } else {
+            FrameMode::Independent
+        };
+        layers.push(Layer { name, visible, opacity, locked, mode });
     }
     let nf = r.u32()? as usize;
     if nf == 0 || nf > 100_000 {
@@ -135,7 +178,44 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
             let px = data.as_chunks::<4>().0.to_vec();
             cels.push(Image { w, h, px });
         }
-        frames.push(Frame { duration, cels });
+        // Empty means every layer is shown, as it is in files before version 6.
+        let mut hidden = Vec::new();
+        if version >= 6 {
+            let n = r.u32()? as usize;
+            if n > nl {
+                return Err("Invalid hidden layer count".into());
+            }
+            if n > 0 {
+                hidden = vec![false; nl];
+            }
+            for _ in 0..n {
+                let li = r.u32()? as usize;
+                if li >= nl {
+                    return Err("Invalid hidden layer".into());
+                }
+                hidden[li] = true;
+            }
+        }
+        // Version 8 adds the linked cels of the frame; earlier files have none.
+        let mut links = Vec::new();
+        if version >= 8 {
+            let n = r.u32()? as usize;
+            if n > nl * 4 {
+                return Err("Invalid linked cel count".into());
+            }
+            for _ in 0..n {
+                let li = r.u32()? as usize;
+                let id = r.u32()?;
+                if li >= nl {
+                    return Err("Invalid linked cel".into());
+                }
+                if links.is_empty() {
+                    links = vec![None; nl];
+                }
+                links[li] = Some(id);
+            }
+        }
+        frames.push(Frame { duration, cels, hidden, links });
     }
     let background = if version >= 3 && r.u8()? != 0 {
         let c = r.bytes(4)?;
@@ -162,7 +242,29 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
         }
         _ => None,
     };
-    Ok((Sprite { w, h, layers, frames, background, guides }, palette))
+    let animations = if version >= 5 {
+        let n = r.u32()? as usize;
+        if n == 0 || n > nf {
+            return Err("Invalid animation count".into());
+        }
+        let mut anims = Vec::with_capacity(n);
+        for _ in 0..n {
+            let len = r.u32()? as usize;
+            let name = String::from_utf8_lossy(r.bytes(len)?).into_owned();
+            let len = r.u32()? as usize;
+            if len == 0 {
+                return Err("An animation has no frames".into());
+            }
+            anims.push(Animation { name, len });
+        }
+        if anims.iter().map(|a| a.len).sum::<usize>() != nf {
+            return Err("The animations don't add up to the frame count".into());
+        }
+        anims
+    } else {
+        vec![Animation { name: "Animation 1".into(), len: nf }]
+    };
+    Ok((Sprite { w, h, layers, frames, animations, background, guides }, palette))
 }
 
 pub fn load_png(path: &Path) -> Result<Image, String> {
@@ -400,7 +502,13 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
     for (i, l) in layers.iter().enumerate() {
         if !l.group {
             map[i] = Some(out_layers.len());
-            out_layers.push(Layer { name: l.name.clone(), visible: l.visible, opacity: l.opacity });
+            out_layers.push(Layer {
+                name: l.name.clone(),
+                visible: l.visible,
+                opacity: l.opacity,
+                locked: false,
+                mode: FrameMode::Independent,
+            });
         }
     }
     if out_layers.is_empty() {
@@ -442,13 +550,25 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
             row[li] = Some((bw, bh, px));
         }
         blocks.push(row);
-        out_frames.push(Frame { duration: if f.duration > 0 { f.duration } else { speed.max(1) }, cels });
+        out_frames.push(Frame {
+            duration: if f.duration > 0 { f.duration } else { speed.max(1) },
+            cels,
+            hidden: Vec::new(),
+            links: Vec::new(),
+        });
     }
     if out_frames.is_empty() {
-        out_frames
-            .push(Frame { duration: speed.max(1), cels: (0..out_layers.len()).map(|_| Image::new(w, h)).collect() });
+        out_frames.push(Frame {
+            duration: speed.max(1),
+            cels: (0..out_layers.len()).map(|_| Image::new(w, h)).collect(),
+            hidden: Vec::new(),
+            links: Vec::new(),
+        });
     }
-    let sprite = Sprite { w, h, layers: out_layers, frames: out_frames, background: None, guides: Vec::new() };
+    let len = out_frames.len();
+    let animations = vec![Animation { name: "Animation 1".into(), len }];
+    let sprite =
+        Sprite { w, h, layers: out_layers, frames: out_frames, animations, background: None, guides: Vec::new() };
     Ok((sprite, palette))
 }
 
@@ -696,14 +816,65 @@ mod ase_tests {
 mod tests {
     use super::*;
 
+    /// Takes the layer mode byte and the linked-cel lists out of a version 8 body, which version 7 and older don't have.
+    /// The test sprites have no linked cels, so each frame's list is a zero count.
+    fn without_v8_fields(body: &[u8]) -> Vec<u8> {
+        let u32_at = |i: usize| u32::from_le_bytes(body[i..i + 4].try_into().unwrap()) as usize;
+        let (w, h, nl) = (u32_at(0), u32_at(4), u32_at(8));
+        let mut out = body[..12].to_vec();
+        let mut pos = 12;
+        for _ in 0..nl {
+            let end = pos + 2 + 4 + u32_at(pos + 2);
+            out.extend_from_slice(&body[pos..end + 1]); // visibility, opacity, name, and the locked byte
+            pos = end + 2; // skip the mode byte
+        }
+        let nf = u32_at(pos);
+        out.extend_from_slice(&body[pos..pos + 4]);
+        pos += 4;
+        for _ in 0..nf {
+            let cels_end = pos + 4 + nl * w * h * 4;
+            let hidden_end = cels_end + 4 + 4 * u32_at(cels_end);
+            assert_eq!(u32_at(hidden_end), 0, "the test sprites have no linked cels");
+            out.extend_from_slice(&body[pos..hidden_end]);
+            pos = hidden_end + 4;
+        }
+        out.extend_from_slice(&body[pos..]);
+        out
+    }
+
+    /// Takes the locked byte out of each layer of a version 7 body, which versions 6 and older don't have.
+    fn without_lock_bytes(body: &[u8]) -> Vec<u8> {
+        let u32_at = |i: usize| u32::from_le_bytes(body[i..i + 4].try_into().unwrap()) as usize;
+        let nl = u32_at(8);
+        let mut out = body[..12].to_vec();
+        let mut pos = 12;
+        for _ in 0..nl {
+            let end = pos + 2 + 4 + u32_at(pos + 2);
+            out.extend_from_slice(&body[pos..end]);
+            pos = end + 1;
+        }
+        out.extend_from_slice(&body[pos..]);
+        out
+    }
+
     #[test]
     fn project_round_trip() {
         let mut s = Sprite::new(3, 2);
         s.background = Some([5, 6, 7, 255]);
         s.guides = vec![Guide::Horizontal(-2), Guide::Vertical(3)];
         s.cel_mut(0, 0).set(1, 1, [10, 20, 30, 255]);
-        s.insert_layer(1, Layer { name: "Ink ✓".into(), visible: false, opacity: 77 }, None);
-        s.frames.push(Frame { duration: 250, cels: vec![Image::new(3, 2), Image::new(3, 2)] });
+        s.insert_layer(
+            1,
+            Layer { name: "Ink ✓".into(), visible: false, opacity: 77, locked: true, mode: FrameMode::Independent },
+            None,
+        );
+        s.frames.push(Frame {
+            duration: 250,
+            cels: vec![Image::new(3, 2), Image::new(3, 2)],
+            hidden: Vec::new(),
+            links: Vec::new(),
+        });
+        s.animations = vec![Animation { name: "Idle".into(), len: 1 }, Animation { name: "Walk ✓".into(), len: 1 }];
         let pal = vec![[1, 2, 3, 255]];
         let path = std::env::temp_dir().join(format!("sprixel-test-{}.sprixel", std::process::id()));
         save_project(&path, &s, &pal).unwrap();
@@ -711,6 +882,145 @@ mod tests {
         std::fs::remove_file(&path).ok();
         assert_eq!(loaded, s);
         assert_eq!(p, Some(pal));
+    }
+
+    #[test]
+    fn linked_cels_and_layer_modes_are_saved() {
+        let mut s = Sprite::new(2, 2);
+        s.insert_layer(
+            1,
+            Layer { name: "Ink".into(), visible: true, opacity: 255, locked: false, mode: FrameMode::Linked },
+            None,
+        );
+        s.insert_frame_after(
+            0,
+            Frame { duration: 90, cels: vec![Image::new(2, 2); 2], hidden: Vec::new(), links: Vec::new() },
+        );
+        s.insert_frame_after(
+            1,
+            Frame { duration: 90, cels: vec![Image::new(2, 2); 2], hidden: Vec::new(), links: Vec::new() },
+        );
+        s.animations[0].len = 3;
+        s.continue_layer(1, 0..3);
+        let path = std::env::temp_dir().join(format!("sprixel-links-{}.sprixel", std::process::id()));
+        save_project(&path, &s, &[]).unwrap();
+        let (loaded, _) = load_project(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_eq!(loaded, s);
+        assert_eq!(loaded.layers[1].mode, FrameMode::Linked);
+        assert_eq!(loaded.link_of(2, 1), loaded.link_of(0, 1));
+    }
+
+    #[test]
+    fn layers_hidden_in_a_frame_are_saved_with_it() {
+        let mut s = Sprite::new(2, 2);
+        s.insert_layer(1, Layer::new("Top"), None);
+        s.insert_frame_after(
+            0,
+            Frame { duration: 90, cels: vec![Image::new(2, 2); 2], hidden: Vec::new(), links: Vec::new() },
+        );
+        s.toggle_layer_in_frame(1, 1);
+        let path = std::env::temp_dir().join(format!("sprixel-hidden-{}.sprixel", std::process::id()));
+        save_project(&path, &s, &[]).unwrap();
+        let (loaded, _) = load_project(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_eq!(loaded, s);
+        assert!(loaded.layer_shown(0, 1));
+        assert!(!loaded.layer_shown(1, 1));
+    }
+
+    #[test]
+    fn version_5_files_load_with_every_layer_shown() {
+        let mut s = Sprite::new(2, 2);
+        s.insert_layer(1, Layer::new("Top"), None);
+        s.insert_frame_after(
+            0,
+            Frame { duration: 90, cels: vec![Image::new(2, 2); 2], hidden: Vec::new(), links: Vec::new() },
+        );
+        let path = std::env::temp_dir().join(format!("sprixel-v5-{}.sprixel", std::process::id()));
+        save_project(&path, &s, &[]).unwrap();
+        // Rewrite it as version 5: take out the locked bytes and the (empty) hidden-layer count after each frame's cels.
+        let raw = std::fs::read(&path).unwrap();
+        let mut body = Vec::new();
+        flate2::read::ZlibDecoder::new(&raw[8..]).read_to_end(&mut body).unwrap();
+        let body = without_lock_bytes(&without_v8_fields(&body));
+        let u32_at = |i: usize| u32::from_le_bytes(body[i..i + 4].try_into().unwrap()) as usize;
+        let (w, h, nl) = (u32_at(0), u32_at(4), u32_at(8));
+        let mut pos = 12;
+        for _ in 0..nl {
+            pos += 2 + 4 + u32_at(pos + 2);
+        }
+        let nf = u32_at(pos);
+        pos += 4;
+        let mut out = body[..pos].to_vec();
+        for _ in 0..nf {
+            let cels_end = pos + 4 + nl * w * h * 4;
+            assert_eq!(u32_at(cels_end), 0, "no layers are hidden in this frame");
+            out.extend_from_slice(&body[pos..cels_end]);
+            pos = cels_end + 4;
+        }
+        out.extend_from_slice(&body[pos..]);
+        let mut bytes = MAGIC.to_vec();
+        bytes.extend_from_slice(&5u32.to_le_bytes());
+        let mut z = flate2::write::ZlibEncoder::new(bytes, flate2::Compression::default());
+        z.write_all(&out).unwrap();
+        std::fs::write(&path, z.finish().unwrap()).unwrap();
+        let (loaded, _) = load_project(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_eq!(loaded.frames.len(), 2);
+        assert!(loaded.frames.iter().all(|f| f.hidden.is_empty()));
+        assert!(loaded.layer_shown(1, 0) && loaded.layer_shown(1, 1));
+    }
+
+    #[test]
+    fn version_6_files_load_with_unlocked_layers() {
+        let mut s = Sprite::new(2, 2);
+        s.insert_layer(
+            1,
+            Layer { name: "Ink".into(), visible: true, opacity: 255, locked: true, mode: FrameMode::Independent },
+            None,
+        );
+        let path = std::env::temp_dir().join(format!("sprixel-v6-{}.sprixel", std::process::id()));
+        save_project(&path, &s, &[]).unwrap();
+        // Rewrite it as version 6: without the locked byte after each layer's name.
+        let raw = std::fs::read(&path).unwrap();
+        let mut body = Vec::new();
+        flate2::read::ZlibDecoder::new(&raw[8..]).read_to_end(&mut body).unwrap();
+        let out = without_lock_bytes(&without_v8_fields(&body));
+        let mut bytes = MAGIC.to_vec();
+        bytes.extend_from_slice(&6u32.to_le_bytes());
+        let mut z = flate2::write::ZlibEncoder::new(bytes, flate2::Compression::default());
+        z.write_all(&out).unwrap();
+        std::fs::write(&path, z.finish().unwrap()).unwrap();
+        let (loaded, _) = load_project(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_eq!(loaded.layers.len(), 2);
+        assert!(loaded.layers.iter().all(|l| !l.locked));
+    }
+
+    #[test]
+    fn version_4_files_load_as_one_animation() {
+        let mut s = Sprite::new(2, 2);
+        s.frames.push(Frame { duration: 90, cels: vec![Image::new(2, 2)], hidden: Vec::new(), links: Vec::new() });
+        s.animations[0].len = 2;
+        let path = std::env::temp_dir().join(format!("sprixel-v4-{}.sprixel", std::process::id()));
+        save_project(&path, &s, &[]).unwrap();
+        // Rewrite it as version 4: the same body without the animation list at the end, and without locks.
+        let raw = std::fs::read(&path).unwrap();
+        let mut body = Vec::new();
+        flate2::read::ZlibDecoder::new(&raw[8..]).read_to_end(&mut body).unwrap();
+        let mut body = without_lock_bytes(&without_v8_fields(&body));
+        let trailer = 4 + 4 + "Animation 1".len() + 4;
+        body.truncate(body.len() - trailer);
+        let mut out = MAGIC.to_vec();
+        out.extend_from_slice(&4u32.to_le_bytes());
+        let mut z = flate2::write::ZlibEncoder::new(out, flate2::Compression::default());
+        z.write_all(&body).unwrap();
+        std::fs::write(&path, z.finish().unwrap()).unwrap();
+        let (loaded, _) = load_project(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_eq!(loaded.frames.len(), 2);
+        assert_eq!(loaded.animations, vec![Animation { name: "Animation 1".into(), len: 2 }]);
     }
 
     #[test]

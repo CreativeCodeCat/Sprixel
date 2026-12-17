@@ -350,7 +350,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [ ] Cel positioning
 - [ ] Cel linking
 - [x] Cel thumbnails
-- [ ] Multiple animation sequences
+- [~] Multiple animation sequences — Frames panel Advanced view shows the frames in a timeline with layers as rows, and layers can be hidden per frame. Sprixel works with one animation; the file format still holds several
 - [ ] Frame tag properties — name, from, to, colour, animation direction
 - [ ] Frame tag direction — forward, reverse, ping-pong per tag
 - [ ] Multiple frame tags in one file

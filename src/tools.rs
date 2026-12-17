@@ -271,10 +271,15 @@ fn img_bounds(img: &Image) -> IRect {
 }
 
 impl App {
-    pub(crate) fn layer_hidden(&mut self) -> bool {
-        let hidden = !self.doc.layers[self.layer].visible;
+    /// Whether painting on the current layer is refused, because it is locked or hidden in this frame.
+    pub(crate) fn layer_blocked(&mut self) -> bool {
+        if self.doc.layers[self.layer].locked {
+            self.set_status("The current layer is locked");
+            return true;
+        }
+        let hidden = !self.doc.layer_shown(self.frame, self.layer);
         if hidden {
-            self.set_status("The current layer is hidden");
+            self.set_status("The current layer is hidden in this frame");
         }
         hidden
     }
@@ -325,7 +330,7 @@ impl App {
         };
         match tool {
             Tool::Pencil | Tool::Eraser => {
-                if self.layer_hidden() {
+                if self.layer_blocked() {
                     return;
                 }
                 self.push_undo();
@@ -340,7 +345,7 @@ impl App {
                 self.drag = Some(Drag::Paint { color: c, last: p, button, trail, base });
             }
             Tool::Fill => {
-                if self.layer_hidden() {
+                if self.layer_blocked() {
                     return;
                 }
                 self.push_undo();
@@ -360,7 +365,7 @@ impl App {
                 self.drag = Some(Drag::Pick { secondary: button == 1, button });
             }
             Tool::Line | Tool::Rectangle | Tool::Ellipse => {
-                if self.layer_hidden() {
+                if self.layer_blocked() {
                     return;
                 }
                 self.push_undo();

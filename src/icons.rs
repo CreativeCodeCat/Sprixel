@@ -28,11 +28,14 @@ pub enum Icon {
     Down,
     Eye,
     EyeOff,
+    Lock,
+    Unlock,
     Play,
     Pause,
     First,
+    Back,
     Forward,
-    Loop,
+    Last,
     Palette,
     Line,
     Close,
@@ -277,44 +280,27 @@ fn ops(icon: Icon) -> (Vec<Op>, bool, bool) {
             v
         }
         Icon::Play => vec![paint(Poly(vec![(4.0, 2.2), (13.8, 8.0), (4.0, 13.8)]))],
+        Icon::Lock => vec![paint(rect(3.0, 7.0, 10.0, 7.0)), paint(Arc((8.0, 6.5), 3.0, -180.0, 0.0, 1.6))],
+        Icon::Unlock => vec![paint(rect(3.0, 7.0, 10.0, 7.0)), paint(Arc((8.0, 6.5), 3.0, -180.0, -40.0, 1.6))],
         Icon::Pause => vec![paint(rect(3.8, 2.8, 3.1, 10.4)), paint(rect(9.1, 2.8, 3.1, 10.4))],
         Icon::First => vec![
             paint(rect(2.2, 3.0, 1.9, 10.0)),
             paint(Poly(vec![(9.0, 3.0), (9.0, 13.0), (4.2, 8.0)])),
             paint(Poly(vec![(14.0, 3.0), (14.0, 13.0), (9.2, 8.0)])),
         ],
+        Icon::Back => vec![
+            paint(Poly(vec![(14.0, 3.0), (14.0, 13.0), (8.4, 8.0)])),
+            paint(Poly(vec![(8.0, 3.0), (8.0, 13.0), (2.4, 8.0)])),
+        ],
         Icon::Forward => vec![
             paint(Poly(vec![(2.0, 3.0), (2.0, 13.0), (7.6, 8.0)])),
             paint(Poly(vec![(8.0, 3.0), (8.0, 13.0), (13.6, 8.0)])),
         ],
-        Icon::Loop => {
-            let r = 5.0;
-            let c = (8.0, 8.0);
-            let at = |deg: f32| {
-                let t = deg.to_radians();
-                (c.0 + r * t.cos(), c.1 + r * t.sin())
-            };
-            let tangent = |deg: f32| {
-                let t = deg.to_radians();
-                (-t.sin(), t.cos())
-            };
-            vec![
-                paint(Arc(c, r, -165.0, -35.0, 1.6)),
-                paint(Arc(c, r, 15.0, 145.0, 1.6)),
-                paint(arrowhead(
-                    (at(-22.0).0 + tangent(-22.0).0 * 1.2, at(-22.0).1 + tangent(-22.0).1 * 1.2),
-                    tangent(-22.0),
-                    3.4,
-                    2.6,
-                )),
-                paint(arrowhead(
-                    (at(158.0).0 + tangent(158.0).0 * 1.2, at(158.0).1 + tangent(158.0).1 * 1.2),
-                    tangent(158.0),
-                    3.4,
-                    2.6,
-                )),
-            ]
-        }
+        Icon::Last => vec![
+            paint(rect(11.9, 3.0, 1.9, 10.0)),
+            paint(Poly(vec![(7.0, 3.0), (7.0, 13.0), (11.8, 8.0)])),
+            paint(Poly(vec![(2.0, 3.0), (2.0, 13.0), (6.8, 8.0)])),
+        ],
         Icon::Palette => vec![
             paint(Ellipse((8.0, 8.3), 6.8, 6.0)),
             Op::Clear(Circle((4.8, 6.6), 1.25)),

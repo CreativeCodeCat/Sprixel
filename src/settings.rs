@@ -101,6 +101,8 @@ pub struct Settings {
     pub onion: bool,
     pub looping: bool,
     pub layout: WorkspaceLayout,
+    /// The Frames panel shows animations as columns (Advanced) rather than one strip (Basic).
+    pub frames_advanced: bool,
     /// Named layouts saved from the Window menu.
     pub saved_layouts: Vec<(String, WorkspaceLayout)>,
     pub brush: i32,
@@ -136,6 +138,7 @@ impl Default for Settings {
             onion: false,
             looping: true,
             layout: WorkspaceLayout::default(),
+            frames_advanced: false,
             saved_layouts: Vec::new(),
             brush: 1,
             pixel_perfect: false,
@@ -177,6 +180,7 @@ impl Settings {
                 // Before layouts existed, collapsed panels were stored one by one.
                 "layers_collapsed" => s.layout.layers_collapsed = flag,
                 "frames_collapsed" => s.layout.frames_collapsed = flag,
+                "frames_advanced" => s.frames_advanced = flag,
                 "palette_collapsed" => s.layout.palette_collapsed = flag,
                 "layout" => {
                     if let Some(l) = WorkspaceLayout::parse(v) {
@@ -258,6 +262,7 @@ impl Settings {
         kv("onion_skin", self.onion.to_string());
         kv("loop", self.looping.to_string());
         kv("layout", self.layout.to_text());
+        kv("frames_advanced", self.frames_advanced.to_string());
         for (name, l) in &self.saved_layouts {
             kv("saved_layout", format!("{name}|{}", l.to_text()));
         }
@@ -310,6 +315,7 @@ impl App {
         self.onion = s.onion;
         self.looping = s.looping;
         self.panels.layout = s.layout;
+        self.frames_advanced = s.frames_advanced;
         self.saved_layouts = s.saved_layouts.clone();
         self.brush = s.brush;
         self.pixel_perfect = s.pixel_perfect;
@@ -337,6 +343,7 @@ impl App {
             onion: self.onion,
             looping: self.looping,
             layout: self.panels.layout,
+            frames_advanced: self.frames_advanced,
             saved_layouts: self.saved_layouts.clone(),
             brush: self.brush,
             pixel_perfect: self.pixel_perfect,
@@ -627,6 +634,8 @@ mod tests {
         assert_eq!(Settings::parse(&s.to_text()), s);
         // Settings written before layouts existed still load their collapsed panels.
         assert!(Settings::parse("frames_collapsed = true").layout.frames_collapsed);
+        assert!(Settings::parse("frames_advanced = true").frames_advanced);
+        assert!(!Settings::parse("").frames_advanced, "the Basic frames view is the default");
     }
 
     #[test]

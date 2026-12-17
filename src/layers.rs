@@ -23,6 +23,12 @@ impl Sprite {
                 None => Image::new(self.w, self.h),
             };
             f.cels.insert(at, cel);
+            if !f.hidden.is_empty() {
+                f.hidden.insert(at, false);
+            }
+            if !f.links.is_empty() {
+                f.links.insert(at, None);
+            }
         }
     }
 
@@ -30,6 +36,12 @@ impl Sprite {
         self.layers.remove(at);
         for f in &mut self.frames {
             f.cels.remove(at);
+            if !f.hidden.is_empty() {
+                f.hidden.remove(at);
+            }
+            if !f.links.is_empty() {
+                f.links.remove(at);
+            }
         }
     }
 
@@ -37,6 +49,12 @@ impl Sprite {
         self.layers.swap(a, b);
         for f in &mut self.frames {
             f.cels.swap(a, b);
+            if !f.hidden.is_empty() {
+                f.hidden.swap(a, b);
+            }
+            if !f.links.is_empty() {
+                f.links.swap(a, b);
+            }
         }
     }
 
@@ -63,6 +81,14 @@ impl Sprite {
         for f in &mut self.frames {
             let c = f.cels.remove(from);
             f.cels.insert(to, c);
+            if !f.hidden.is_empty() {
+                let h = f.hidden.remove(from);
+                f.hidden.insert(to, h);
+            }
+            if !f.links.is_empty() {
+                let l = f.links.remove(from);
+                f.links.insert(to, l);
+            }
         }
     }
 }
@@ -99,7 +125,7 @@ mod tests {
         s.move_layer(0, 2);
         let names: Vec<_> = s.layers.iter().map(|l| l.name.as_str()).collect();
         assert_eq!(names, ["B", "C", "Layer 1"]);
-        s.frames.push(Frame { duration: 7, cels: vec![Image::new(1, 1); 3] });
+        s.frames.push(Frame { duration: 7, cels: vec![Image::new(1, 1); 3], hidden: Vec::new(), links: Vec::new() });
         s.move_frame(1, 0);
         assert_eq!(s.frames[0].duration, 7);
     }

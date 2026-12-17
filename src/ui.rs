@@ -1,11 +1,10 @@
 //! Immediate-mode UI: lays out and draws every frame, and turns mouse input
 //! into commands (queued in `Ctx::cmds`) or direct state changes.
 
-use crate::animation::DURATIONS;
 use crate::app::{App, Cmd, ModalKind, Popup, PopupKind, Reorder};
 use crate::canvas::{canvas_view, zoom_label, ZOOM_LEVELS};
 use crate::core::{rgba_to_u32, Rect, Rgba};
-use crate::doc::Sprite;
+use crate::doc::{FrameMode, Sprite};
 use crate::icons::Icon;
 use crate::palette::{hex, Picker};
 use crate::platform::{CursorStyle, Edge, Input, Key, WindowRequest};
@@ -680,6 +679,8 @@ const RIGHT_MAX: i32 = 560;
 const FRAMES_H: i32 = 166;
 const FRAMES_MIN: i32 = 144;
 const FRAMES_MAX: i32 = 256;
+/// Shortest the Frames panel gets in Advanced view, so a couple of rows of the grid show.
+const FRAMES_ADV_MIN: i32 = 240;
 const LAYERS_MIN: i32 = HEAD + 70 + 40;
 const TAB_H: i32 = 32;
 /// The bottom row of panels: default and smallest height.
@@ -831,7 +832,10 @@ fn stack_panels(
         .map(|&k| match (k, lay.collapsed(k)) {
             (_, true) => HEAD,
             (PanelKind::Layers, false) => LAYERS_MIN,
-            (PanelKind::Frames, false) => lay.frames_h.clamp(FRAMES_MIN, FRAMES_MAX),
+            (PanelKind::Frames, false) => {
+                let min = if app.frames_advanced { FRAMES_ADV_MIN } else { FRAMES_MIN };
+                lay.frames_h.clamp(min, FRAMES_MAX.max(min))
+            }
             (PanelKind::Palette, false) if lay.palette_h == 0 => pal_fit,
             (PanelKind::Palette, false) => lay.palette_h.clamp(pal_min, pal_fit),
             (PanelKind::Preview, false) => lay.preview_h.clamp(HEAD + 60, PREVIEW_MAX),
@@ -1174,8 +1178,8 @@ const PREVIEW_H: i32 = 200;
 /// Tallest the docked Preview panel can be made.
 const PREVIEW_MAX: i32 = 720;
 
-/// The Preview panel: the current frame, scaled to fit, with play and collapse buttons.
-/// While the animation plays, the preview plays with it.
+/// The Preview panel: a frame, scaled to fit, with play and collapse buttons. It shows the selected frame,
+/// and its own play button plays from there without moving the Frames.
 fn preview_panel(app: &mut App, c: &mut Ctx, r: Rect) {
     let th = c.th;
     let collapsed = app.panels.layout.preview_collapsed;
@@ -1185,10 +1189,11 @@ fn preview_panel(app: &mut App, c: &mut Ctx, r: Rect) {
     c.cv.text_mid(head.x + 40, head, "Preview", FS_TITLE, th.text);
     let collapse = Rect::new(head.right() - 34, head.y + 6, 26, HEAD - 12);
     let play = Rect::new(collapse.x - 30, head.y + 6, 26, HEAD - 12);
-    let play_tip = if app.playing { "Pause (Enter)" } else { "Play (Enter)" };
-    let play_hit = flat_button(c, play, if app.playing { Icon::Pause } else { Icon::Play }, 16, true, play_tip);
+    let play_tip = if app.preview_playing { "Pause preview" } else { "Play preview" };
+    let play_icon = if app.preview_playing { Icon::Pause } else { Icon::Play };
+    let play_hit = flat_button(c, play, play_icon, 16, true, play_tip);
     if play_hit {
-        app.run(Cmd::PlayToggle);
+        app.run(Cmd::PreviewPlayToggle);
     }
     let collapse_hit = flat_button(
         c,
@@ -1260,7 +1265,8 @@ fn preview_panel(app: &mut App, c: &mut Ctx, r: Rect) {
         let (ox, oy) = app.preview_pan;
         let dest = Rect::new(inner.x + (inner.w - w) / 2 + ox, inner.y + (inner.h - h) / 2 + oy, w, h);
         let old = c.cv.push_clip(inner);
-        thumbnail(c, dest, &app.doc, app.frame, None);
+        let shown = if app.preview_playing { app.preview_frame.min(app.doc.frames.len() - 1) } else { app.frame };
+        thumbnail(c, dest, &app.doc, shown, None);
         c.cv.pop_clip(old);
         c.cv.fill(tag, th.panel);
         c.cv.pixel_text(tag.x + 4, tag.y + 2, &tip_text, 1, th.dim);
@@ -1638,6 +1644,29 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Move Down", "Ctrl+[", Cmd::LayerDown, app.layer > 0),
             act("Merge Down", "Ctrl+E", Cmd::LayerMergeDown, app.layer > 0),
         ],
+        PopupKind::LayerMode(li) => {
+            let m = app.doc.layers[li].mode;
+            vec![
+                chk(
+                    "Independent: each frame its own",
+                    "",
+                    Cmd::LayerModeSet(li, FrameMode::Independent),
+                    m == FrameMode::Independent,
+                ),
+                chk(
+                    "Copied: one copy, then separate",
+                    "",
+                    Cmd::LayerModeSet(li, FrameMode::Copied),
+                    m == FrameMode::Copied,
+                ),
+                chk(
+                    "Linked: edits change every frame",
+                    "",
+                    Cmd::LayerModeSet(li, FrameMode::Linked),
+                    m == FrameMode::Linked,
+                ),
+            ]
+        }
         PopupKind::Menu(4) | PopupKind::FrameCtx => vec![
             act("New Frame", "Alt+N", Cmd::FrameNew, true),
             act("Duplicate Frame", "Alt+D", Cmd::FrameDuplicate, true),
@@ -1646,6 +1675,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act(if app.playing { "Pause" } else { "Play" }, "Enter", Cmd::PlayToggle, nf > 1),
             chk("Loop", "", Cmd::LoopToggle, app.looping),
             act("Frame Duration…", "", Cmd::FrameDuration, true),
+            act("Continue Frames", "", Cmd::ContinueFrames, app.frame_range().len() > 1),
             Sep,
             act("First Frame", "Home", Cmd::FrameFirst, true),
             act("Previous Frame", ",", Cmd::FramePrev, true),
@@ -1735,14 +1765,6 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
                 ZOOM_LEVELS.iter().map(|&z| chk(&zoom_label(z), "", Cmd::SetZoom(z), app.zoom == z)).collect();
             v.push(Sep);
             v.push(act("Fit to Window", "Ctrl+0", Cmd::ZoomFit, true));
-            v
-        }
-        PopupKind::Duration => {
-            let cur = app.doc.frames[app.frame].duration;
-            let mut v: Vec<Item> =
-                DURATIONS.iter().map(|&d| chk(&format!("{d} ms"), "", Cmd::SetDuration(d), cur == d)).collect();
-            v.push(Sep);
-            v.push(act("Custom…", "", Cmd::FrameDuration, true));
             v
         }
         PopupKind::Palette => vec![
@@ -2061,6 +2083,21 @@ fn tool_column(app: &mut App, c: &mut Ctx, lay: &Layout) {
 
 /// Draws a panel and its header; returns (header clicked, button clicked, button rect).
 fn panel_header(c: &mut Ctx, r: Rect, icon: Icon, title: &str, button: Icon, tip: &str) -> (bool, bool, Rect) {
+    let (h, b, _, btn) = panel_header_ext(c, r, icon, title, button, tip, None);
+    (h, b, btn)
+}
+
+/// A panel header. `extra` is an optional toggle (icon, selected, tip) left of the main button.
+/// Returns (a drag started on the title, the main button clicked, the extra toggle clicked, the main button's rect).
+fn panel_header_ext(
+    c: &mut Ctx,
+    r: Rect,
+    icon: Icon,
+    title: &str,
+    button: Icon,
+    tip: &str,
+    extra: Option<(Icon, bool, &str)>,
+) -> (bool, bool, bool, Rect) {
     let th = c.th;
     c.cv.panel(r, 6, th.panel, th.border);
     let head = Rect::new(r.x, r.y, r.w, HEAD);
@@ -2068,12 +2105,18 @@ fn panel_header(c: &mut Ctx, r: Rect, icon: Icon, title: &str, button: Icon, tip
     c.cv.text_mid(head.x + 40, head, title, FS_TITLE, th.text);
     let btn = Rect::new(head.right() - 34, head.y + 6, 26, HEAD - 12);
     let b = flat_button(c, btn, button, 16, true, tip);
-    let h = !b && c.click(head);
-    c.tip(Rect::new(head.x, head.y, btn.x - head.x, head.h), "Click to collapse · drag to move the panel");
+    let mut e = false;
+    // The extra toggle is drawn before the title is checked, so a click on it is not a drag.
+    if let Some((eicon, selected, etip)) = extra {
+        e = icon_button(c, Rect::new(btn.x - 30, btn.y, 26, btn.h), eicon, selected, true, etip);
+    }
+    let h = !b && !e && c.click(head);
+    let tip_end = if extra.is_some() { btn.x - 30 } else { btn.x };
+    c.tip(Rect::new(head.x, head.y, tip_end - head.x, head.h), "Click to collapse · drag to move the panel");
     if r.h > HEAD {
         c.cv.fill(Rect::new(r.x + 1, head.bottom() - 1, r.w - 2, 1), th.border);
     }
-    (h, b, btn)
+    (h, b, e, btn)
 }
 
 fn layers_panel(app: &mut App, c: &mut Ctx, r: Rect) {
@@ -2151,7 +2194,12 @@ fn layers_panel(app: &mut App, c: &mut Ctx, r: Rect) {
         let thumb = Rect::new(rr.x + 38, rr.y + 3, 26, 26);
         c.cv.fill(thumb.inset(-1), th.border);
         thumbnail(c, thumb, &app.doc, app.frame, Some(li));
-        let mut name_right = rr.right() - 6;
+        // The padlock sits at the right of the row.
+        let lock = Rect::new(rr.right() - 24, rr.y + (rr.h - 16) / 2, 18, 16).intersect(&list);
+        let lock_col = if layer.locked { th.text } else { th.faint };
+        c.cv.icon_center(if layer.locked { Icon::Lock } else { Icon::Unlock }, lock, 14, lock_col);
+        c.tip(lock, if layer.locked { "Unlock layer" } else { "Lock layer" });
+        let mut name_right = rr.right() - 30;
         if layer.opacity < 255 {
             let pct = format!("{}%", (layer.opacity as u32 * 100 + 127) / 255);
             let pw = c.cv.measure(&pct, FS_SMALL);
@@ -2168,6 +2216,9 @@ fn layers_panel(app: &mut App, c: &mut Ctx, r: Rect) {
             c.cv.fill(Rect::new(rr.x + 2, y - 1, rr.w - 4, 3), th.accent_hover);
         }
 
+        if c.click(lock) {
+            c.cmds.push(Cmd::LayerLockToggle(li));
+        }
         c.tip(eye.intersect(&list), if layer.visible { "Hide layer" } else { "Show layer" });
         if c.click(eye.intersect(&list)) {
             c.cmds.push(Cmd::LayerToggle(li));
@@ -2255,14 +2306,25 @@ fn opacity_slider(app: &mut App, c: &mut Ctx, row: Rect) {
 fn frames_panel(app: &mut App, c: &mut Ctx, r: Rect) {
     let th = c.th;
     let collapsed = app.panels.layout.frames_collapsed;
-    let (h, b, _) = panel_header(
+    let advanced = app.frames_advanced;
+    let eye_tip = if advanced {
+        "Advanced: animations as columns. Click for Basic"
+    } else {
+        "Basic: one strip. Click for Advanced, with animations as columns"
+    };
+    let (h, b, eye, _) = panel_header_ext(
         c,
         r,
         Icon::Play,
         "Frames",
         if collapsed { Icon::Plus } else { Icon::Minus },
         if collapsed { "Expand" } else { "Collapse" },
+        Some((Icon::Eye, advanced, eye_tip)),
     );
+    if eye {
+        app.frames_advanced = !advanced;
+        app.settings_dirty = true;
+    }
     if b {
         app.panels.layout.frames_collapsed = !collapsed;
     } else if h {
@@ -2271,10 +2333,13 @@ fn frames_panel(app: &mut App, c: &mut Ctx, r: Rect) {
     if collapsed {
         return;
     }
-    let n = app.doc.frames.len();
+    // Playback and the frame strip work within the current animation.
+    let range = app.doc.frames_of(app.frame);
     let ctl = Rect::new(r.x + 8, r.y + HEAD + 8, r.w - 16, 30);
+    // First, previous, play, next, last. Loop is in the Frame menu.
     let buttons = [
         (Icon::First, Cmd::FrameFirst, false, "First frame (Home)"),
+        (Icon::Back, Cmd::FramePrev, false, "Previous frame (,)"),
         (
             if app.playing { Icon::Pause } else { Icon::Play },
             Cmd::PlayToggle,
@@ -2282,22 +2347,25 @@ fn frames_panel(app: &mut App, c: &mut Ctx, r: Rect) {
             if app.playing { "Pause (Enter)" } else { "Play (Enter)" },
         ),
         (Icon::Forward, Cmd::FrameNext, false, "Next frame (.)"),
-        (Icon::Loop, Cmd::LoopToggle, app.looping, "Loop playback"),
+        (Icon::Last, Cmd::FrameLast, false, "Last frame (End)"),
     ];
+    let pitch = 36;
     for (i, (icon, cmd, sel, tip)) in buttons.into_iter().enumerate() {
-        let br = Rect::new(ctl.x + i as i32 * 42, ctl.y, 38, ctl.h);
-        let enabled = cmd != Cmd::PlayToggle || n > 1;
+        let br = Rect::new(ctl.x + i as i32 * pitch, ctl.y, pitch - 4, ctl.h);
+        let enabled = cmd != Cmd::PlayToggle || range.len() > 1;
         if icon_button(c, br, icon, sel, enabled, tip) {
             c.cmds.push(cmd);
         }
     }
-    let dd = Rect::new(ctl.x + 4 * 42, ctl.y, ctl.right() - (ctl.x + 4 * 42), ctl.h);
-    if dropdown(c, dd, &format!("{} ms", app.doc.frames[app.frame].duration), "Duration of this frame") {
-        app.popup = Some(Popup { kind: PopupKind::Duration, x: dd.x, y: dd.bottom() + 2 });
-    }
 
     // Thumbnail strip (plus an "add frame" tile), scrolled horizontally.
     let strip = Rect::new(r.x + 8, ctl.bottom() + 10, r.w - 16, r.bottom() - 8 - (ctl.bottom() + 10));
+    if app.frames_advanced {
+        frames_timeline(app, c, strip);
+        return;
+    }
+    let (start, n) = (range.start, range.len());
+    let range_sel = app.frame_range();
     // Tiles grow with the panel height, leaving room for the frame numbers.
     let tile_size = (strip.h - 24).clamp(28, 140);
     let pitch = tile_size + 6;
@@ -2306,7 +2374,7 @@ fn frames_panel(app: &mut App, c: &mut Ctx, r: Rect) {
     let mut scroll = app.panels.frame_scroll - (wheel * pitch as f32) as i32;
     if wheel == 0.0 {
         // Keep the current frame in view (e.g. during playback).
-        let fx = app.frame as i32 * pitch;
+        let fx = (app.frame - start) as i32 * pitch;
         if fx < scroll {
             scroll = fx;
         } else if fx + tile_size > scroll + strip.w {
@@ -2314,8 +2382,9 @@ fn frames_panel(app: &mut App, c: &mut Ctx, r: Rect) {
         }
     }
     app.panels.frame_scroll = scroll.clamp(0, max_scroll);
+    // Tiles are numbered within the animation, but reorder and select by frame index across the whole sprite.
     let reorder = track_reorder(app, c, true, |mx, _my, scroll| {
-        ((mx - strip.x + scroll).div_euclid(pitch)).clamp(0, n as i32 - 1) as usize
+        start + ((mx - strip.x + scroll).div_euclid(pitch)).clamp(0, n as i32 - 1) as usize
     });
     let old = c.cv.push_clip(strip);
     for i in 0..=n {
@@ -2328,22 +2397,24 @@ fn frames_panel(app: &mut App, c: &mut Ctx, r: Rect) {
         if i == n {
             c.cv.fill_round(tile, 5, if hov { th.button_hover } else { th.button });
             c.cv.icon_center(Icon::Plus, tile, 18, if hov { th.text } else { th.dim });
-            c.tip(vis, "Add frame at end");
+            c.tip(vis, "Add frame at end of this animation");
             if c.click(vis) {
                 c.cmds.push(Cmd::FrameLast);
                 c.cmds.push(Cmd::FrameNew);
             }
             continue;
         }
-        let sel = i == app.frame;
+        let f = start + i;
+        let sel = f == app.frame;
         if sel {
             c.cv.fill_round(tile, 6, th.accent);
             c.cv.fill_round(tile.inset(2), 4, th.button);
         } else {
-            c.cv.fill_round(tile, 5, if hov { th.button_hover } else { th.button });
+            let in_range = range_sel.contains(&f);
+            c.cv.fill_round(tile, 5, if hov || in_range { th.button_hover } else { th.button });
         }
-        thumbnail(c, tile.inset(5), &app.doc, i, None);
-        if let Some(ro) = reorder.filter(|ro| ro.active && ro.target == i && ro.from != i) {
+        thumbnail(c, tile.inset(5), &app.doc, f, None);
+        if let Some(ro) = reorder.filter(|ro| ro.active && ro.target == f && ro.from != f) {
             let x = if ro.target > ro.from { tile.right() + 2 } else { tile.x - 4 };
             c.cv.fill(Rect::new(x, tile.y, 3, tile_size), th.accent_hover);
         }
@@ -2353,21 +2424,214 @@ fn frames_panel(app: &mut App, c: &mut Ctx, r: Rect) {
         }
         c.cv.text_center(label, &(i + 1).to_string(), FS_SMALL, if sel { th.text } else { th.dim });
         let hit = Rect::new(tile.x, tile.y, tile_size, tile_size + 20).intersect(&strip);
-        c.tip(hit, &format!("Frame {} — {} ms", i + 1, app.doc.frames[i].duration));
-        if c.click(hit) {
-            c.cmds.push(Cmd::FrameSelect(i));
+        c.tip(hit, &format!("Frame {} — {} ms", i + 1, app.doc.frames[f].duration));
+        if c.click(hit) && c.inp.shift {
+            c.cmds.push(Cmd::FrameExtend(f));
+        } else if c.click(hit) {
+            c.cmds.push(Cmd::FrameSelect(f));
             if c.inp.double {
                 c.cmds.push(Cmd::FrameDuration);
             } else {
                 app.panels.reorder =
-                    Some(Reorder { frames: true, from: i, target: i, start: (c.inp.mx, c.inp.my), active: false });
+                    Some(Reorder { frames: true, from: f, target: f, start: (c.inp.mx, c.inp.my), active: false });
             }
         } else if c.rclick(hit) {
-            c.cmds.push(Cmd::FrameSelect(i));
+            c.cmds.push(Cmd::FrameSelect(f));
             app.popup = Some(Popup { kind: PopupKind::FrameCtx, x: c.inp.mx, y: c.inp.my });
         }
     }
     c.cv.pop_clip(old);
+}
+
+/// Advanced view: a timeline with the layers as rows and the frames as columns, grouped under their animations.
+/// Each dot is a cel: filled where its layer shows in that frame, hollow where it is hidden there.
+/// Click an animation's number to select it, a frame number to select that frame, a cell to select its frame and
+/// layer, and a layer's name to select the layer. The eye on each row hides or shows that layer in the current frame.
+fn frames_timeline(app: &mut App, c: &mut Ctx, area: Rect) {
+    let th = c.th;
+    let name_w = 132;
+    let fw = 26;
+    let num_h = 18;
+    let row_h = 24;
+    let top = Rect::new(area.x, area.y, area.w, num_h);
+    let body = Rect::new(area.x, top.bottom(), area.w, (area.h - top.h).max(0));
+    let view = Rect::new(area.x + name_w, top.y, (area.w - name_w).max(0), top.h);
+    let view_body = Rect::new(view.x, body.y, view.w, body.h);
+    let total = app.doc.frames.len() as i32;
+    let range_sel = app.frame_range();
+
+    // The header scrolls sideways with the wheel, and keeps the selected frame in view.
+    let max_x = (total * fw + 28 - view.w).max(0);
+    let wheel_x = c.take_wheel(top);
+    let mut sx = app.panels.grid_scroll - (wheel_x * (fw * 2) as f32) as i32;
+    if wheel_x == 0.0 {
+        let fx = app.frame as i32 * fw;
+        if fx < sx {
+            sx = fx;
+        } else if fx + fw > sx + view.w {
+            sx = fx + fw - view.w;
+        }
+    }
+    app.panels.grid_scroll = sx.clamp(0, max_x);
+    let sx = app.panels.grid_scroll;
+
+    // The body scrolls up and down with the wheel.
+    let max_y = (app.doc.layers.len() as i32 * row_h - body.h).max(0);
+    let wheel_y = c.take_wheel(body);
+    app.panels.layer_list_scroll = (app.panels.layer_list_scroll - (wheel_y * row_h as f32) as i32).clamp(0, max_y);
+    let sy = app.panels.layer_list_scroll;
+
+    let x_of = |f: i32| view.x + f * fw - sx;
+
+    // Animation titles, the frame numbers, and the button that adds an animation.
+    let old = c.cv.push_clip(top);
+    // The + adds a frame to the end of the current animation (FrameLast goes there first).
+    let plus = Rect::new(x_of(total), top.y, 22, num_h).intersect(&view);
+    if !plus.is_empty() {
+        let hov = c.hover(plus);
+        c.cv.fill_round(plus, 4, if hov { th.button_hover } else { th.button });
+        c.cv.icon_center(Icon::Plus, plus, 14, if hov { th.text } else { th.dim });
+        c.tip(plus, "Add a frame");
+        if c.click(plus) {
+            c.cmds.push(Cmd::FrameLast);
+            c.cmds.push(Cmd::FrameNew);
+        }
+    }
+    for f in 0..total {
+        let r = Rect::new(x_of(f), top.y, fw - 3, num_h).intersect(&view);
+        if r.is_empty() {
+            continue;
+        }
+        let sel = f as usize == app.frame;
+        if sel {
+            c.cv.fill_round(r, 3, th.accent);
+        } else if range_sel.contains(&(f as usize)) {
+            c.cv.fill_round(r, 3, th.button_hover);
+        }
+        c.cv.text_center(r, &(f + 1).to_string(), FS_SMALL, if sel { th.on_accent } else { th.dim });
+        if c.click(r) {
+            c.cmds.push(if c.inp.shift { Cmd::FrameExtend(f as usize) } else { Cmd::FrameSelect(f as usize) });
+        } else if c.rclick(r) {
+            c.cmds.push(Cmd::FrameSelect(f as usize));
+            app.popup = Some(Popup { kind: PopupKind::FrameCtx, x: c.inp.mx, y: c.inp.my });
+        }
+    }
+    c.cv.pop_clip(old);
+
+    // One row per layer, top first: the name on the left, and an eye in each frame's cell.
+    let old = c.cv.push_clip(body);
+    for (slot, li) in (0..app.doc.layers.len()).rev().enumerate() {
+        let y = body.y + slot as i32 * row_h - sy;
+        let row_cells = Rect::new(view.x, y, view.w, row_h - 2).intersect(&view_body);
+        let name_r = Rect::new(area.x + 2, y, name_w - 6, row_h - 2).intersect(&body);
+        if name_r.is_empty() && row_cells.is_empty() {
+            continue;
+        }
+        let sel = li == app.layer;
+        let shown_now = app.doc.layer_shown(app.frame, li);
+        if !name_r.is_empty() {
+            if sel {
+                c.cv.fill_round(name_r, 5, th.button);
+            }
+            let fg = if shown_now { th.text } else { th.faint };
+            // The padlock sits at the right of the name, and locks this layer everywhere.
+            let lock = Rect::new(name_r.right() - 18, name_r.y + (name_r.h - 14) / 2, 14, 14).intersect(&body);
+            if !lock.is_empty() {
+                let locked = app.doc.layers[li].locked;
+                let lock_col = if locked { th.text } else { th.faint };
+                c.cv.icon_center(if locked { Icon::Lock } else { Icon::Unlock }, lock, 12, lock_col);
+                c.tip(lock, if locked { "Unlock layer" } else { "Lock layer" });
+                if c.click(lock) {
+                    c.cmds.push(Cmd::LayerLockToggle(li));
+                }
+            }
+            // The mode chip sits left of the padlock: free, copied or linked frames.
+            let mode = app.doc.layers[li].mode;
+            let (word, tip) = match mode {
+                FrameMode::Independent => ("FREE", "Frames are independent. Click to change"),
+                FrameMode::Copied => ("COPY", "Continued frames are copies. Click to change"),
+                FrameMode::Linked => ("LINK", "Continued frames are linked. Click to change"),
+            };
+            let chip = Rect::new(name_r.right() - 60, name_r.y + (name_r.h - 14) / 2, 38, 14).intersect(&body);
+            if !chip.is_empty() {
+                let hov = c.hover(chip);
+                c.cv.fill_round(chip, 3, if hov { th.button_hover } else { th.button });
+                c.cv.text_center(chip, word, FS_SMALL, if mode == FrameMode::Independent { th.dim } else { th.text });
+                c.tip(chip, tip);
+                if c.click(chip) {
+                    app.popup = Some(Popup { kind: PopupKind::LayerMode(li), x: chip.x, y: chip.bottom() + 2 });
+                }
+            }
+            let text_r = Rect::new(name_r.x + 8, name_r.y, name_r.w - 66, name_r.h);
+            let name = fit_label(c, &app.doc.layers[li].name, text_r.w - 4);
+            c.cv.text_mid(text_r.x, text_r.intersect(&body), &name, FS_SMALL, fg);
+            if c.click(name_r) {
+                c.cmds.push(Cmd::LayerSelect(li));
+            } else if c.rclick(name_r) {
+                c.cmds.push(Cmd::LayerSelect(li));
+                app.popup = Some(Popup { kind: PopupKind::LayerCtx, x: c.inp.mx, y: c.inp.my });
+            }
+        }
+        for f in 0..total {
+            let cell_full = Rect::new(x_of(f), y, fw - 3, row_h - 2);
+            let hit = cell_full.intersect(&view_body);
+            if hit.is_empty() {
+                continue;
+            }
+            let fi = f as usize;
+            let hov = c.hover(hit);
+            if fi == app.frame {
+                c.cv.fill_round(hit, 3, th.button);
+            } else if hov || range_sel.contains(&fi) {
+                c.cv.fill_round(hit, 3, th.button_hover);
+            }
+            // The eye in the middle of the cell hides or shows this layer in this frame only.
+            // A cell cut in half at the edge shows no eye, but stays clickable.
+            let eye = Rect::new(cell_full.x + (fw - 3) / 2 - 8, cell_full.y + (row_h - 2) / 2 - 8, 16, 16);
+            let eye_hit = eye.intersect(&view_body);
+            let shown = app.doc.layer_shown(fi, li);
+            let eye_clicked = !eye_hit.is_empty() && {
+                let col = match (shown, sel) {
+                    (true, true) => th.accent,
+                    (true, false) => th.text,
+                    (false, _) => th.faint,
+                };
+                c.cv.icon_center(if shown { Icon::Eye } else { Icon::EyeOff }, eye, 14, col);
+                let tip = if !app.doc.layers[li].visible {
+                    "Hidden in the Layers list"
+                } else if shown {
+                    "Hide in this frame only"
+                } else {
+                    "Show in this frame"
+                };
+                c.tip(eye_hit, tip);
+                c.click(eye_hit)
+            };
+            if eye_clicked {
+                c.cmds.push(Cmd::FrameLayerToggle(fi, li));
+            } else if c.click(hit) {
+                c.cmds.push(if c.inp.shift { Cmd::FrameExtend(fi) } else { Cmd::FrameSelect(fi) });
+                c.cmds.push(Cmd::LayerSelect(li));
+            } else if c.rclick(hit) {
+                c.cmds.push(Cmd::FrameSelect(fi));
+                c.cmds.push(Cmd::LayerSelect(li));
+                app.popup = Some(Popup { kind: PopupKind::FrameCtx, x: c.inp.mx, y: c.inp.my });
+            }
+        }
+    }
+    c.cv.pop_clip(old);
+}
+
+/// `s`, shortened with an ellipsis so it fits in `w` pixels.
+fn fit_label(c: &Ctx, s: &str, w: i32) -> String {
+    let mut t = s.to_string();
+    if c.cv.measure(&t, FS_SMALL) <= w {
+        return t;
+    }
+    while !t.is_empty() && c.cv.measure(&format!("{t}…"), FS_SMALL) > w {
+        t.pop();
+    }
+    format!("{t}…")
 }
 
 fn palette_panel(app: &mut App, c: &mut Ctx, r: Rect) {
