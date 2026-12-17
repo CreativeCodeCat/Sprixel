@@ -29,6 +29,9 @@ pub enum Icon {
     Eye,
     EyeOff,
     Lock,
+    Free,
+    Copy,
+    Link,
     Unlock,
     Play,
     Pause,
@@ -280,6 +283,18 @@ fn ops(icon: Icon) -> (Vec<Op>, bool, bool) {
             v
         }
         Icon::Play => vec![paint(Poly(vec![(4.0, 2.2), (13.8, 8.0), (4.0, 13.8)]))],
+        // Frame modes: one frame, a copy of it, and two linked frames.
+        Icon::Free => rect_stroke(3.5, 3.5, 9.0, 9.0, 1.4),
+        Icon::Copy => {
+            let mut v = rect_stroke(2.5, 5.0, 7.0, 7.0, 1.3);
+            v.extend(polyline(&[(5.5, 2.5), (13.5, 2.5), (13.5, 10.5)], 1.3));
+            v
+        }
+        Icon::Link => {
+            let mut v = rect_stroke(1.5, 5.5, 7.0, 5.0, 1.4);
+            v.extend(rect_stroke(7.5, 5.5, 7.0, 5.0, 1.4));
+            v
+        }
         Icon::Lock => vec![paint(rect(3.0, 7.0, 10.0, 7.0)), paint(Arc((8.0, 6.5), 3.0, -180.0, 0.0, 1.6))],
         Icon::Unlock => vec![paint(rect(3.0, 7.0, 10.0, 7.0)), paint(Arc((8.0, 6.5), 3.0, -180.0, -40.0, 1.6))],
         Icon::Pause => vec![paint(rect(3.8, 2.8, 3.1, 10.4)), paint(rect(9.1, 2.8, 3.1, 10.4))],

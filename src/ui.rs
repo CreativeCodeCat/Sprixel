@@ -2547,16 +2547,17 @@ fn frames_timeline(app: &mut App, c: &mut Ctx, area: Rect) {
             }
             // The mode chip sits left of the padlock: free, copied or linked frames.
             let mode = app.doc.layers[li].mode;
-            let (word, tip) = match mode {
-                FrameMode::Independent => ("FREE", "Frames are independent. Click to change"),
-                FrameMode::Copied => ("COPY", "Continued frames are copies. Click to change"),
-                FrameMode::Linked => ("LINK", "Continued frames are linked. Click to change"),
+            let (icon, tip) = match mode {
+                FrameMode::Independent => (Icon::Free, "Frames are independent. Click to change"),
+                FrameMode::Copied => (Icon::Copy, "Continued frames are copies. Click to change"),
+                FrameMode::Linked => (Icon::Link, "Continued frames are linked. Click to change"),
             };
-            let chip = Rect::new(name_r.right() - 60, name_r.y + (name_r.h - 14) / 2, 38, 14).intersect(&body);
+            let chip = Rect::new(name_r.right() - 46, name_r.y + (name_r.h - 18) / 2, 24, 18).intersect(&body);
             if !chip.is_empty() {
                 let hov = c.hover(chip);
                 c.cv.fill_round(chip, 3, if hov { th.button_hover } else { th.button });
-                c.cv.text_center(chip, word, FS_SMALL, if mode == FrameMode::Independent { th.dim } else { th.text });
+                let col = if mode == FrameMode::Independent { th.dim } else { th.text };
+                c.cv.icon_center(icon, chip, 14, col);
                 c.tip(chip, tip);
                 if c.click(chip) {
                     app.popup = Some(Popup { kind: PopupKind::LayerMode(li), x: chip.x, y: chip.bottom() + 2 });
