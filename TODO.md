@@ -133,7 +133,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Custom dithering patterns
 - [ ] Shading ink
 - [ ] Colour ramp shading
-- [ ] Automatic outlines
+- [x] Automatic outlines — the Outline tool outlines every shape on the layer in one click
 - [x] Inner outlines
 - [x] Outer outlines
 - [ ] Contour detection
