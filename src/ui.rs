@@ -1331,6 +1331,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
         PopupKind::Menu(2) => vec![
             act("Duplicate Sprite", "", Cmd::DuplicateSprite, true),
             act("Sprite Properties…", "", Cmd::SpriteProperties, true),
+            act("Background Colour…", "", Cmd::BackgroundColour, true),
             act("Canvas Size…", "", Cmd::CanvasSize, true),
             act("Resize Sprite…", "", Cmd::ResizeSprite, true),
             act("Crop to Selection", "", Cmd::CropSprite, app.has_selection()),
@@ -2549,6 +2550,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::ResizeSprite => ("Resize Sprite", vec!["Width (px)", "Height (px)"], vec!["Resize", "Cancel"]),
         ModalKind::GridSize => ("Grid Size", vec!["Spacing (pixels)"], vec!["Apply", "Cancel"]),
         ModalKind::SpriteProperties => ("Sprite Properties", vec![], vec!["Done"]),
+        ModalKind::Background => ("Background Colour", vec!["Colour (#RRGGBB, or none)"], vec!["Apply", "Cancel"]),
         ModalKind::Rename => ("Rename Layer", vec!["Name"], vec!["Rename", "Cancel"]),
         ModalKind::Duration => ("Frame Duration", vec!["Duration (ms)"], vec!["Apply", "Cancel"]),
         ModalKind::EditColor(_) => ("Edit Colour", vec!["Hex (#RRGGBB or #RRGGBBAA)"], vec!["Apply", "Cancel"]),
@@ -2574,6 +2576,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::ResizeSprite => vec!["Every frame and layer is scaled. Pixels stay hard-edged.".into()],
         ModalKind::GridSize => vec!["Stronger lines every this many sprite pixels.".into()],
         ModalKind::SpriteProperties => props.clone(),
+        ModalKind::Background => vec!["Shown behind the artwork in the editor and in exports.".into()],
         ModalKind::About => vec![
             format!("Sprixel {}", env!("CARGO_PKG_VERSION")),
             "A pixel-art and animation editor written in Rust.".into(),

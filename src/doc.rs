@@ -180,6 +180,8 @@ pub struct Sprite {
     pub h: usize,
     pub layers: Vec<Layer>,
     pub frames: Vec<Frame>,
+    /// Colour behind the artwork in the editor and in exports; None is transparent.
+    pub background: Option<Rgba>,
 }
 
 impl Sprite {
@@ -189,12 +191,19 @@ impl Sprite {
             h,
             layers: vec![Layer::new("Layer 1")],
             frames: vec![Frame { duration: 100, cels: vec![Image::new(w, h)] }],
+            background: None,
         }
     }
 
     pub fn from_image(img: Image) -> Self {
         let (w, h) = (img.w, img.h);
-        Self { w, h, layers: vec![Layer::new("Layer 1")], frames: vec![Frame { duration: 100, cels: vec![img] }] }
+        Self {
+            w,
+            h,
+            layers: vec![Layer::new("Layer 1")],
+            frames: vec![Frame { duration: 100, cels: vec![img] }],
+            background: None,
+        }
     }
 
     pub fn bounds(&self) -> IRect {
@@ -224,6 +233,17 @@ impl Sprite {
             }
         }
         out
+    }
+
+    /// `composite` with the background colour underneath, as exported to PNG, GIF and sprite sheets.
+    pub fn exported(&self, frame: usize) -> Image {
+        let mut img = self.composite(frame);
+        if let Some(bg) = self.background {
+            for p in &mut img.px {
+                *p = over(bg, *p);
+            }
+        }
+        img
     }
 
     /// Composited colour of one pixel (for thumbnails and the eyedropper).
@@ -270,6 +290,18 @@ mod tests {
         img.set(2, 0, [1, 2, 3, 255]);
         assert_eq!(img.rotated_cw().rotated_ccw(), img);
         assert_eq!(img.rotated_cw().get(1, 2), [1, 2, 3, 255]);
+    }
+
+    #[test]
+    fn background_sits_under_the_artwork() {
+        let mut s = Sprite::new(2, 1);
+        s.cel_mut(0, 0).set(0, 0, [10, 20, 30, 128]);
+        s.background = Some([200, 200, 200, 255]);
+        let out = s.exported(0);
+        assert_eq!(out.get(1, 0), [200, 200, 200, 255]);
+        assert_eq!(out.get(0, 0)[3], 255, "an opaque background makes the export opaque");
+        assert_ne!(out.get(0, 0), [200, 200, 200, 255]);
+        assert_eq!(s.composite(0).get(1, 0), CLEAR, "the editor's composite stays unchanged");
     }
 
     #[test]

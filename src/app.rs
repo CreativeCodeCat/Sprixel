@@ -92,6 +92,7 @@ pub enum Cmd {
     ToggleGrid,
     GridSize,
     SpriteProperties,
+    BackgroundColour,
     ToggleTransparent,
     ToggleOnion,
     Shortcuts,
@@ -134,6 +135,7 @@ pub enum ModalKind {
     ResizeSprite,
     GridSize,
     SpriteProperties,
+    Background,
     Rename,
     Duration,
     EditColor(usize),
@@ -1137,6 +1139,13 @@ impl App {
             }
             ToggleGrid => self.show_grid = !self.show_grid,
             SpriteProperties => self.modal = Some(Modal::new(ModalKind::SpriteProperties, vec![])),
+            BackgroundColour => {
+                let f = vec![match self.doc.background {
+                    Some(c) => format!("#{:02X}{:02X}{:02X}{:02X}", c[0], c[1], c[2], c[3]),
+                    None => "none".into(),
+                }];
+                self.modal = Some(Modal::new(ModalKind::Background, f));
+            }
             GridSize => {
                 let f = vec![self.grid_size.to_string()];
                 self.modal = Some(Modal::new(ModalKind::GridSize, f));
@@ -1203,12 +1212,17 @@ impl App {
         let total: u32 = self.doc.frames.iter().map(|f| f.duration).sum();
         let hidden = self.doc.layers.iter().filter(|l| !l.visible).count();
         let hidden = if hidden > 0 { format!(" ({hidden} hidden)") } else { String::new() };
+        let background = match self.doc.background {
+            Some(c) => format!("#{:02X}{:02X}{:02X}{:02X}", c[0], c[1], c[2], c[3]),
+            None => "transparent".into(),
+        };
         vec![
             format!("Size: {} × {} px", self.doc.w, self.doc.h),
             format!("Layers: {}{hidden}", self.doc.layers.len()),
             format!("Frames: {}", self.doc.frames.len()),
             format!("Duration: {total} ms"),
             "Colour: RGBA, 8 bits per channel".into(),
+            format!("Background: {background}"),
         ]
     }
 
@@ -1237,6 +1251,21 @@ impl App {
                 _ => Err(format!("Width and height must be 1–{MAX_SIDE}")),
             },
             ModalKind::SpriteProperties => Ok(()),
+            ModalKind::Background => {
+                let text = m.fields[0].trim().to_ascii_lowercase();
+                let colour = if text.is_empty() || text == "none" {
+                    Ok(None)
+                } else {
+                    parse_hex(&text).map(Some).ok_or_else(|| "Use #RRGGBB, #RRGGBBAA or none".to_string())
+                };
+                colour.map(|c| {
+                    if c != self.doc.background {
+                        self.push_undo();
+                        self.doc.background = c;
+                        self.dirty = true;
+                    }
+                })
+            }
             ModalKind::GridSize => match num(&m.fields[0]) {
                 Some(n @ 2..=64) => {
                     self.grid_size = n as u32;
@@ -1550,6 +1579,27 @@ mod tests {
         assert_eq!(lines[3], "Duration: 350 ms");
         app.run(Cmd::SpriteProperties);
         assert_eq!(app.modal.as_ref().map(|m| &m.kind), Some(&ModalKind::SpriteProperties));
+    }
+
+    #[test]
+    fn background_dialog_sets_and_clears_the_colour() {
+        let mut app = App::new();
+        app.run(Cmd::BackgroundColour);
+        assert_eq!(app.modal.as_ref().unwrap().fields[0], "none");
+        app.modal.as_mut().unwrap().fields = vec!["#FF8800".into()];
+        app.modal_accept(0);
+        assert_eq!(app.doc.background, Some([255, 136, 0, 255]));
+        app.modal_accept(0); // no modal open: nothing happens
+
+        app.run(Cmd::BackgroundColour);
+        app.modal.as_mut().unwrap().fields = vec!["blue-ish".into()];
+        app.modal_accept(0);
+        assert_eq!(app.doc.background, Some([255, 136, 0, 255]), "bad input is refused");
+
+        app.run(Cmd::BackgroundColour);
+        app.modal.as_mut().unwrap().fields = vec!["none".into()];
+        app.modal_accept(0);
+        assert_eq!(app.doc.background, None);
     }
 
     #[test]

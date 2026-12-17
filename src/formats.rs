@@ -5,7 +5,9 @@
 //! zlib stream holding: width, height, layer count, each layer (visible u8,
 //! opacity u8 [version 2+], name length u32, UTF-8 name), frame count, each
 //! frame (duration u32 then one raw RGBA cel per layer, bottom first),
-//! palette length and colours. Version 1 files (no opacity) still load.
+//! background flag u8 and, if set, its RGBA colour [version 3+], palette
+//! length and colours. Version 1 files (no opacity) and version 2 files
+//! (no background) still load.
 
 use crate::core::Rgba;
 use crate::doc::{Frame, Image, Layer, Sprite};
@@ -13,7 +15,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 const MAGIC: &[u8; 4] = b"SPRX";
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 const MAX_SIDE: u32 = 8192;
 
 pub fn save_project(path: &Path, sprite: &Sprite, palette: &[Rgba]) -> Result<(), String> {
@@ -36,6 +38,13 @@ pub fn save_project(path: &Path, sprite: &Sprite, palette: &[Rgba]) -> Result<()
                 body.extend_from_slice(p);
             }
         }
+    }
+    match sprite.background {
+        Some(c) => {
+            body.push(1);
+            body.extend_from_slice(&c);
+        }
+        None => body.push(0),
     }
     put(&mut body, palette.len() as u32);
     for c in palette {
@@ -116,6 +125,12 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
         }
         frames.push(Frame { duration, cels });
     }
+    let background = if version >= 3 && r.u8()? != 0 {
+        let c = r.bytes(4)?;
+        Some([c[0], c[1], c[2], c[3]])
+    } else {
+        None
+    };
     let palette = match r.u32() {
         Ok(n) if n <= 1024 => {
             let mut p = Vec::new();
@@ -127,7 +142,7 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
         }
         _ => None,
     };
-    Ok((Sprite { w, h, layers, frames }, palette))
+    Ok((Sprite { w, h, layers, frames, background }, palette))
 }
 
 pub fn load_png(path: &Path) -> Result<Image, String> {
@@ -154,7 +169,7 @@ pub fn sprite_sheet(sprite: &Sprite) -> Image {
     let n = sprite.frames.len();
     let mut sheet = Image::new(sprite.w * n, sprite.h);
     for f in 0..n {
-        sheet.stamp(&sprite.composite(f), (f * sprite.w) as i32, 0);
+        sheet.stamp(&sprite.exported(f), (f * sprite.w) as i32, 0);
     }
     sheet
 }
@@ -166,7 +181,7 @@ pub fn save_gif(path: &Path, sprite: &Sprite, scale: usize) -> Result<(), String
     let mut enc = GifEncoder::new_with_speed(file, 10);
     enc.set_repeat(Repeat::Infinite).map_err(|e| e.to_string())?;
     for f in 0..sprite.frames.len() {
-        let mut img = sprite.composite(f);
+        let mut img = sprite.exported(f);
         if scale > 1 {
             img = upscale(&img, scale);
         }
@@ -193,6 +208,7 @@ mod tests {
     #[test]
     fn project_round_trip() {
         let mut s = Sprite::new(3, 2);
+        s.background = Some([5, 6, 7, 255]);
         s.cel_mut(0, 0).set(1, 1, [10, 20, 30, 255]);
         s.insert_layer(1, Layer { name: "Ink ✓".into(), visible: false, opacity: 77 }, None);
         s.frames.push(Frame { duration: 250, cels: vec![Image::new(3, 2), Image::new(3, 2)] });

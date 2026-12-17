@@ -20,7 +20,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It draws its own in
 - **Frames:** add, duplicate, delete and reorder frames by dragging, and set a duration for each one. Thumbnails show every frame.
 - **Playback:** play, pause and loop an animation, with optional onion skinning.
 - **Editing:** undo and redo. Cut, copy and paste work with a floating selection that you can drag or nudge with the arrow keys.
-- **Sprite:** flip, rotate 90° and change the canvas size. Sprite Properties shows the size, layers, frames and duration. Resize the whole sprite (every frame and layer), crop to the selection, or trim transparent pixels from the edges.
+- **Sprite:** flip, rotate 90° and change the canvas size. Sprite Properties shows the size, layers, frames, duration and background. A background colour (Sprite › Background Colour) sits behind the artwork in the editor and in exports. Resize the whole sprite (every frame and layer), crop to the selection, or trim transparent pixels from the edges.
 - **View:** zoom from 0.25× to 64× (mouse wheel zooms at the pointer), fit to window, and pan.
   - Pixel grid with a stronger line every 8 pixels by default. Change the spacing in View › Grid Size (2–64 pixels), and the sprite has a thin outline.
   - Transparency checkerboard can be turned off.
@@ -158,10 +158,10 @@ A theme file with a mistake is skipped, and Sprixel prints the problem and its l
 A `.sprixel` file has three parts:
 
 1. The magic `SPRX`.
-2. A little-endian `u32` version (currently 2).
-3. A zlib stream holding the sprite size, the layers (visibility, opacity and name), the frames, and the palette. Each frame has its duration, then one raw RGBA cel per layer, bottom layer first.
+2. A little-endian `u32` version (currently 3).
+3. A zlib stream holding the sprite size, the layers (visibility, opacity and name), the frames, the background colour (version 3 and later), and the palette. Each frame has its duration, then one raw RGBA cel per layer, bottom layer first.
 
-Version 1 files, which have no layer opacity, still open. [src/formats.rs](src/formats.rs) has the exact layout.
+Version 1 files, which have no layer opacity, and version 2 files, which have no background colour, still open. [src/formats.rs](src/formats.rs) has the exact layout.
 
 ## Architecture
 
@@ -197,7 +197,7 @@ To render the UI to an image without opening a window (useful for screenshots), 
 
 ## Scope and compatibility
 
-This is an independent implementation inspired by common pixel-art editor workflows. It does not contain Aseprite source code and does not read or write Aseprite `.ase` / `.aseprite` files.
+This is an independent implementation inspired by common pixel-art editor workflows. It does not contain source code from other editors and does not read or write their file formats.
 
 ## License
 

@@ -1,6 +1,6 @@
 # Sprixel feature specification
 
-Sprixel is a pixel-art and animation editor written in Rust. It is inspired by Aseprite but is an independent, clean-room implementation.
+Sprixel is a pixel-art and animation editor written in Rust. It is an independent, clean-room implementation.
 
 | | |
 |---|---|
@@ -62,7 +62,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is inspired by A
 - [x] Flip canvas horizontally
 - [x] Flip canvas vertically
 - [~] Clear canvas — Select All then Delete clears the current layer
-- [ ] Background colour
+- [x] Background colour
 - [x] Transparent background
 - [x] Canvas borders
 - [x] Canvas grid
@@ -470,8 +470,6 @@ Sprixel is a pixel-art and animation editor written in Rust. It is inspired by A
 - [ ] PCX
 - [ ] FLI
 - [ ] FLC
-- [ ] Aseprite (.ase)
-- [ ] Aseprite (.aseprite)
 - [x] Sprite sheet PNG
 - [ ] PNG image sequences
 - [ ] JSON metadata

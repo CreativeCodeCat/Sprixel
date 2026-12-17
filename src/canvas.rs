@@ -173,6 +173,9 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
             th.checker_dark
         };
         let i = (y * w + x) as usize;
+        if let Some(bg) = app.doc.background {
+            col = mix(col, rgba_to_u32(bg), bg[3] as u32);
+        }
         if let Some(o) = &onion {
             let p = o.px[i];
             if p[3] > 0 {
