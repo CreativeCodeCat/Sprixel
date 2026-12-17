@@ -87,7 +87,7 @@ Press `F1` inside Sprixel for the full list.
 | Select all / Deselect | `Ctrl+A` / `Ctrl+D` (or `Esc`) |
 | Nudge selection, drop floating pixels | Arrow keys, `Enter` |
 | Select, Pencil, Eraser, Fill, Eyedropper | `M`, `B`, `E`, `G`, `I` |
-| Line, Rectangle, Ellipse, Move, Hand | `L`, `U`, `O`, `V`, `H` |
+| Line, Rectangle, Ellipse, Freehand, Polygon, Move, Hand | `L`, `U`, `O`, `F`, `P`, `V`, `H` |
 | Brush size smaller / bigger | `[` / `]` |
 | Swap primary/secondary colour | `X` |
 | Pick a colour while drawing | `Alt`+click |

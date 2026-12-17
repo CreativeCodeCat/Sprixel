@@ -396,7 +396,17 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
     // Brush preview: every pixel the tool would touch (at least one screen
     // pixel each, even when zoomed out).
     if let (Some(p), None) = (app.hover_px, &app.drag) {
-        if matches!(app.tool, Tool::Pencil | Tool::Eraser | Tool::Line | Tool::Rectangle | Tool::Ellipse | Tool::Fill) {
+        if matches!(
+            app.tool,
+            Tool::Pencil
+                | Tool::Eraser
+                | Tool::Line
+                | Tool::Rectangle
+                | Tool::Ellipse
+                | Tool::Fill
+                | Tool::Freehand
+                | Tool::Polygon
+        ) {
             let paint = app.tool != Tool::Eraser && app.primary[3] > 0;
             for (px, py) in app.footprint(p) {
                 if !app.doc.bounds().contains(px, py) {

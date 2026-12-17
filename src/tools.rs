@@ -17,12 +17,14 @@ pub enum Tool {
     Line,
     Rectangle,
     Ellipse,
+    Freehand,
+    Polygon,
     Move,
     Hand,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 10] = [
+    pub const ALL: [Tool; 12] = [
         Tool::Select,
         Tool::Pencil,
         Tool::Eraser,
@@ -31,6 +33,8 @@ impl Tool {
         Tool::Line,
         Tool::Rectangle,
         Tool::Ellipse,
+        Tool::Freehand,
+        Tool::Polygon,
         Tool::Move,
         Tool::Hand,
     ];
@@ -44,6 +48,8 @@ impl Tool {
             Tool::Line => Icon::Line,
             Tool::Rectangle => Icon::Rectangle,
             Tool::Ellipse => Icon::Ellipse,
+            Tool::Freehand => Icon::Freehand,
+            Tool::Polygon => Icon::Polygon,
             Tool::Move => Icon::Move,
             Tool::Hand => Icon::Hand,
         }
@@ -58,6 +64,8 @@ impl Tool {
             Tool::Line => "Line (L)",
             Tool::Rectangle => "Rectangle (U)",
             Tool::Ellipse => "Ellipse (O)",
+            Tool::Freehand => "Freehand (F)",
+            Tool::Polygon => "Polygon (P)",
             Tool::Move => "Move (V)",
             Tool::Hand => "Hand (H)",
         }
@@ -106,6 +114,12 @@ pub enum Drag {
         secondary: bool,
         button: usize,
     },
+    /// A freehand shape: the path so far. Releasing closes it back to its start.
+    Freehand {
+        points: Vec<(i32, i32)>,
+        color: Rgba,
+        button: usize,
+    },
 }
 
 impl Drag {
@@ -116,7 +130,43 @@ impl Drag {
             | Drag::Select { button, .. }
             | Drag::Move { button, .. }
             | Drag::Pan { button, .. }
-            | Drag::Pick { button, .. } => *button,
+            | Drag::Pick { button, .. }
+            | Drag::Freehand { button, .. } => *button,
+        }
+    }
+}
+
+/// A polygon being built with clicks: its points so far, and the picture from
+/// before its first point (restored if it is cancelled).
+pub struct PolygonDraft {
+    pub pts: Vec<(i32, i32)>,
+    pub base: Image,
+    pub color: Rgba,
+}
+
+/// Calls `plot` for every pixel inside the polygon (even-odd rule), row by row.
+/// The outline is closed from the last point back to the first.
+pub fn polygon_fill(points: &[(i32, i32)], mut plot: impl FnMut(i32, i32)) {
+    if points.len() < 3 {
+        return;
+    }
+    let y0 = points.iter().map(|p| p.1).min().unwrap_or(0);
+    let y1 = points.iter().map(|p| p.1).max().unwrap_or(0);
+    for y in y0..=y1 {
+        let mut xs = Vec::new();
+        for i in 0..points.len() {
+            let (a, b) = (points[i], points[(i + 1) % points.len()]);
+            if a.1 == b.1 || y < a.1.min(b.1) || y >= a.1.max(b.1) {
+                continue;
+            }
+            let x = a.0 as f64 + (y - a.1) as f64 * (b.0 - a.0) as f64 / (b.1 - a.1) as f64;
+            xs.push(x.round() as i32);
+        }
+        xs.sort_unstable();
+        for pair in xs.windows(2).step_by(2) {
+            for x in pair[0]..=pair[1] {
+                plot(x, y);
+            }
         }
     }
 }
@@ -322,8 +372,16 @@ impl App {
         }
         let color = if button == 0 { self.primary } else { self.secondary };
         let tool = if inp.alt
-            && matches!(self.tool, Tool::Pencil | Tool::Fill | Tool::Line | Tool::Rectangle | Tool::Ellipse)
-        {
+            && matches!(
+                self.tool,
+                Tool::Pencil
+                    | Tool::Fill
+                    | Tool::Line
+                    | Tool::Rectangle
+                    | Tool::Ellipse
+                    | Tool::Freehand
+                    | Tool::Polygon
+            ) {
             Tool::Picker
         } else {
             self.tool
@@ -378,6 +436,34 @@ impl App {
                 self.drag = Some(Drag::Shape { kind, start: p, base, color, button });
                 self.canvas_drag(p, mouse, inp.shift);
             }
+            Tool::Freehand => {
+                if self.layer_blocked() {
+                    return;
+                }
+                self.push_undo();
+                self.stamp(p.0, p.1, color);
+                self.drag = Some(Drag::Freehand { points: vec![p], color, button });
+            }
+            Tool::Polygon => {
+                if self.layer_blocked() {
+                    return;
+                }
+                if self.polygon.is_none() {
+                    self.push_undo();
+                    self.polygon = Some(PolygonDraft { pts: Vec::new(), base: self.cel().clone(), color });
+                }
+                let Some(draft) = self.polygon.as_mut() else { return };
+                // Clicking the first point closes the shape; a double-click finishes it.
+                let closes = draft.pts.len() > 1 && draft.pts.first() == Some(&p);
+                if !closes && draft.pts.last() != Some(&p) {
+                    draft.pts.push(p);
+                }
+                if inp.double || closes {
+                    self.finish_polygon();
+                } else {
+                    self.redraw_polygon();
+                }
+            }
             Tool::Select => {
                 self.selection = None;
                 self.drag = Some(Drag::Select { start: p, button });
@@ -431,6 +517,16 @@ impl App {
                     }
                 }
             }
+            Drag::Freehand { points, color, .. } => {
+                if let Some(&last) = points.last() {
+                    if last != p {
+                        for (x, y) in line_points(last, p).into_iter().skip(1) {
+                            self.stamp(x, y, *color);
+                        }
+                        points.push(p);
+                    }
+                }
+            }
             Drag::Select { start, .. } => {
                 let r = IRect::from_points(*start, p).intersect(&self.doc.bounds());
                 self.selection = if p == *start || r.is_empty() { None } else { Some(r) };
@@ -454,7 +550,67 @@ impl App {
         self.drag = Some(drag);
     }
 
+    /// Draws the outline through `pts` with the brush, closed back to the first
+    /// point when `closed` is set. Drawing again over the same pixels is harmless.
+    fn draw_outline(&mut self, pts: &[(i32, i32)], closed: bool, c: Rgba) {
+        if let [only] = pts {
+            self.stamp(only.0, only.1, c);
+            return;
+        }
+        for w in pts.windows(2) {
+            for (x, y) in line_points(w[0], w[1]) {
+                self.stamp(x, y, c);
+            }
+        }
+        if closed && pts.len() > 2 {
+            for (x, y) in line_points(pts[pts.len() - 1], pts[0]) {
+                self.stamp(x, y, c);
+            }
+        }
+    }
+
+    /// Shows the polygon in progress: its picture so far plus the outline of its points.
+    fn redraw_polygon(&mut self) {
+        let Some(draft) = self.polygon.take() else { return };
+        *self.cel_mut() = draft.base.clone();
+        self.draw_outline(&draft.pts, false, draft.color);
+        self.polygon = Some(draft);
+    }
+
+    /// Completes the polygon in progress: closed, and filled when Filled is on.
+    pub(crate) fn finish_polygon(&mut self) {
+        let Some(draft) = self.polygon.take() else { return };
+        *self.cel_mut() = draft.base;
+        self.draw_outline(&draft.pts, true, draft.color);
+        if self.fill_shapes {
+            polygon_fill(&draft.pts, |x, y| self.put(x, y, draft.color));
+        }
+    }
+
+    /// Drops the polygon in progress, and its undo step, so the picture is as it was.
+    pub(crate) fn cancel_polygon(&mut self) {
+        if let Some(draft) = self.polygon.take() {
+            *self.cel_mut() = draft.base;
+            self.undo.pop();
+        }
+    }
+
+    /// Ends a freehand shape: the path closes back to its start, filled when Filled is on.
+    fn close_freehand(&mut self, points: &[(i32, i32)], c: Rgba) {
+        self.draw_outline(points, true, c);
+        if self.fill_shapes {
+            polygon_fill(points, |x, y| self.put(x, y, c));
+        }
+    }
+
     pub fn canvas_release(&mut self) {
+        let freehand = match &self.drag {
+            Some(Drag::Freehand { points, color, .. }) => Some((points.clone(), *color)),
+            _ => None,
+        };
+        if let Some((points, color)) = freehand {
+            self.close_freehand(&points, color);
+        }
         if let Some(Drag::Paint { last, .. }) = self.drag {
             self.last_paint = Some(last);
         }
@@ -474,6 +630,89 @@ mod tests {
 
     fn input() -> Input {
         Input::default()
+    }
+
+    fn sketch_app() -> App {
+        let mut app = App::new();
+        app.doc = crate::doc::Sprite::new(12, 12);
+        app.layer = 0;
+        app.frame = 0;
+        app
+    }
+
+    #[test]
+    fn polygon_clicks_build_a_closed_outline() {
+        let mut app = sketch_app();
+        app.tool = Tool::Polygon;
+        let inp = input();
+        for p in [(1, 1), (9, 1), (9, 9), (1, 9)] {
+            app.canvas_press(0, p, (0, 0), &inp);
+        }
+        assert!(app.polygon.is_some(), "still drawing until it is closed");
+        app.canvas_press(0, (1, 1), (0, 0), &inp);
+        assert!(app.polygon.is_none());
+        let cel = app.doc.cel(0, 0);
+        assert_eq!(cel.get(5, 1), app.primary, "top edge");
+        assert_eq!(cel.get(1, 5), app.primary, "closing edge back to the first point");
+        assert_eq!(cel.get(5, 5), CLEAR, "not filled unless Filled is on");
+    }
+
+    #[test]
+    fn polygon_fills_when_asked_and_a_double_click_finishes() {
+        let mut app = sketch_app();
+        app.tool = Tool::Polygon;
+        app.fill_shapes = true;
+        let inp = input();
+        for p in [(1, 1), (9, 1), (5, 9)] {
+            app.canvas_press(0, p, (0, 0), &inp);
+        }
+        let mut double = input();
+        double.double = true;
+        app.canvas_press(0, (5, 9), (0, 0), &double);
+        assert!(app.polygon.is_none());
+        assert_eq!(app.doc.cel(0, 0).get(5, 4), app.primary, "inside is filled");
+        assert_eq!(app.doc.cel(0, 0).get(0, 0), CLEAR, "outside is untouched");
+    }
+
+    #[test]
+    fn cancelling_a_polygon_restores_the_picture_and_its_undo_step() {
+        let mut app = sketch_app();
+        app.tool = Tool::Polygon;
+        let before = app.doc.cel(0, 0).px.clone();
+        let undo_steps = app.undo.len();
+        let inp = input();
+        app.canvas_press(0, (2, 2), (0, 0), &inp);
+        app.canvas_press(0, (8, 2), (0, 0), &inp);
+        app.cancel_polygon();
+        assert!(app.polygon.is_none());
+        assert_eq!(app.doc.cel(0, 0).px, before);
+        assert_eq!(app.undo.len(), undo_steps);
+    }
+
+    #[test]
+    fn freehand_closes_back_to_its_start_and_fills_when_asked() {
+        let mut app = sketch_app();
+        app.tool = Tool::Freehand;
+        app.fill_shapes = true;
+        let inp = input();
+        app.canvas_press(0, (2, 2), (0, 0), &inp);
+        for p in [(8, 2), (8, 8), (2, 8)] {
+            app.canvas_drag(p, (0, 0), false);
+        }
+        app.canvas_release();
+        assert!(app.drag.is_none());
+        let cel = app.doc.cel(0, 0);
+        assert_eq!(cel.get(5, 5), app.primary, "filled");
+        assert_eq!(cel.get(2, 5), app.primary, "the closing edge back to the start is drawn");
+    }
+
+    #[test]
+    fn polygon_fill_covers_the_inside_only() {
+        let mut inside = Vec::new();
+        polygon_fill(&[(0, 0), (6, 0), (0, 6)], |x, y| inside.push((x, y)));
+        assert!(inside.contains(&(1, 1)));
+        assert!(!inside.contains(&(5, 5)));
+        assert!(!inside.contains(&(-1, 0)));
     }
 
     #[test]

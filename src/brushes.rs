@@ -65,7 +65,13 @@ impl App {
     /// Pixels the current tool would touch at `p` (hover preview).
     pub fn footprint(&self, p: (i32, i32)) -> Vec<(i32, i32)> {
         let offsets = match self.tool {
-            Tool::Pencil | Tool::Eraser | Tool::Line | Tool::Rectangle | Tool::Ellipse => brush_offsets(self.brush),
+            Tool::Pencil
+            | Tool::Eraser
+            | Tool::Line
+            | Tool::Rectangle
+            | Tool::Ellipse
+            | Tool::Freehand
+            | Tool::Polygon => brush_offsets(self.brush),
             _ => vec![(0, 0)],
         };
         offsets.iter().flat_map(|&(dx, dy)| self.mirrored(p.0 + dx, p.1 + dy)).collect()

@@ -2015,7 +2015,10 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
     c.cv.fill(Rect::new(x, r.y + 8, 1, r.h - 16), th.border);
     x += 16;
 
-    if matches!(tool, Tool::Pencil | Tool::Eraser | Tool::Line | Tool::Rectangle | Tool::Ellipse) {
+    if matches!(
+        tool,
+        Tool::Pencil | Tool::Eraser | Tool::Line | Tool::Rectangle | Tool::Ellipse | Tool::Freehand | Tool::Polygon
+    ) {
         let (d, w) = stepper(c, x, r, "Size", app.brush, "Brush size ([ and ])");
         match d.signum() {
             -1 => c.cmds.push(Cmd::BrushSmaller),
@@ -2041,7 +2044,7 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
             Cmd::TogglePixelPerfect,
             "Removes doubled corners from 1px strokes",
         ),
-        Tool::Rectangle | Tool::Ellipse => {
+        Tool::Rectangle | Tool::Ellipse | Tool::Freehand | Tool::Polygon => {
             toggle(c, &mut x, "Filled", app.fill_shapes, Cmd::ToggleFilled, "Fill the shape's inside")
         }
         Tool::Fill => toggle(
@@ -2060,9 +2063,23 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
         Tool::Move => Some("Drag or use the arrow keys  ·  Enter drops the pixels"),
         Tool::Hand => Some("Drag to pan  ·  Mouse wheel zooms"),
         Tool::Line => Some("Shift snaps to 45°"),
+        Tool::Freehand => Some("Drag to draw  ·  releasing closes the shape"),
+        Tool::Polygon => {
+            Some("Click to add points  ·  click the first point, double-click or Enter to close  ·  Esc cancels")
+        }
         _ => None,
     };
-    if matches!(tool, Tool::Pencil | Tool::Eraser | Tool::Line | Tool::Rectangle | Tool::Ellipse | Tool::Fill) {
+    if matches!(
+        tool,
+        Tool::Pencil
+            | Tool::Eraser
+            | Tool::Line
+            | Tool::Rectangle
+            | Tool::Ellipse
+            | Tool::Fill
+            | Tool::Freehand
+            | Tool::Polygon
+    ) {
         toggle(c, &mut x, "Mirror X", app.mirror_x, Cmd::ToggleMirrorX, "Mirror across the vertical centre line");
         toggle(c, &mut x, "Mirror Y", app.mirror_y, Cmd::ToggleMirrorY, "Mirror across the horizontal centre line");
     }
@@ -2774,7 +2791,7 @@ fn status_bar(app: &mut App, c: &mut Ctx, r: Rect) {
 
 // ------------------------------------------------------------------ dialogs
 
-const SHORTCUTS: [(&str, &str); 40] = [
+const SHORTCUTS: [(&str, &str); 42] = [
     ("New sprite", "Ctrl+N"),
     ("Open", "Ctrl+O"),
     ("Save / Save as", "Ctrl+S / Ctrl+Shift+S"),
@@ -2790,6 +2807,8 @@ const SHORTCUTS: [(&str, &str); 40] = [
     ("Select / Pencil / Eraser", "M / B / E"),
     ("Fill / Eyedropper", "G / I"),
     ("Line / Rectangle / Ellipse", "L / U / O"),
+    ("Freehand / Polygon", "F / P"),
+    ("Finish / cancel polygon", "Enter or double-click / Esc"),
     ("Brush size", "[ / ]"),
     ("Move / Hand", "V / H"),
     ("Swap colours", "X"),
@@ -3028,7 +3047,7 @@ fn command_list(app: &App) -> Vec<Entry> {
     v
 }
 
-const TOOL_KEYS: [&str; 10] = ["M", "B", "E", "G", "I", "L", "U", "O", "V", "H"];
+const TOOL_KEYS: [&str; 12] = ["M", "B", "E", "G", "I", "L", "U", "O", "F", "P", "V", "H"];
 
 /// Entries matching every word of `query` (case-insensitive), best first:
 /// matches in the command name beat matches in the menu name, and earlier

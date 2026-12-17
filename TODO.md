@@ -99,10 +99,10 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Filled rectangle
 - [x] Ellipse tool
 - [x] Filled ellipse
-- [ ] Polygon tool
+- [x] Polygon tool
 - [ ] Curve tool
 - [ ] Bezier tool
-- [ ] Freehand tool
+- [x] Freehand tool
 - [ ] Spray tool
 - [ ] Airbrush tool
 - [x] Bucket fill

@@ -376,6 +376,8 @@ pub struct App {
     /// When the pointer first moved from the submenu's row onto another row of
     /// the menu. The submenu closes only after a short pause there.
     pub submenu_leave: Option<std::time::Instant>,
+    /// The polygon being drawn with clicks, if any.
+    pub polygon: Option<crate::tools::PolygonDraft>,
     pub panels: PanelState,
     pub hover_px: Option<(i32, i32)>,
     pub recent: Vec<PathBuf>,
@@ -477,6 +479,7 @@ impl App {
             popup: None,
             submenu: None,
             submenu_leave: None,
+            polygon: None,
             frames_advanced: false,
             frame_anchor: 0,
             panels: PanelState::default(),
@@ -550,6 +553,7 @@ impl App {
     /// until another document is loaded. The palette is copied, so a new
     /// document starts with the current colours.
     fn stash(&mut self) -> Document {
+        self.finish_polygon();
         Document {
             doc: std::mem::replace(&mut self.doc, Sprite::new(1, 1)),
             layer: std::mem::take(&mut self.layer),
@@ -939,6 +943,11 @@ impl App {
 
     pub fn run(&mut self, cmd: Cmd) {
         use Cmd::*;
+        // A polygon in progress is completed before anything that would change
+        // which picture it is drawn on, or the tool.
+        if self.polygon.is_some() && matches!(cmd, SetTool(_) | Undo | Redo | LayerSelect(_) | FrameSelect(_)) {
+            self.finish_polygon();
+        }
         let keeps_floating = matches!(
             cmd,
             Nudge(..)
@@ -1823,6 +1832,14 @@ impl App {
                 Key::Period => Some(Cmd::FrameNext),
                 Key::Home => Some(Cmd::FrameFirst),
                 Key::End => Some(Cmd::FrameLast),
+                Key::Enter | Key::NumPadEnter if self.polygon.is_some() => {
+                    self.finish_polygon();
+                    None
+                }
+                Key::Escape if self.polygon.is_some() => {
+                    self.cancel_polygon();
+                    None
+                }
                 Key::Enter | Key::NumPadEnter => {
                     if self.floating.is_some() {
                         self.commit_floating();
@@ -1855,6 +1872,8 @@ impl App {
                 Key::O => Some(Cmd::SetTool(Tool::Ellipse)),
                 Key::V => Some(Cmd::SetTool(Tool::Move)),
                 Key::H => Some(Cmd::SetTool(Tool::Hand)),
+                Key::F => Some(Cmd::SetTool(Tool::Freehand)),
+                Key::P => Some(Cmd::SetTool(Tool::Polygon)),
                 Key::X => Some(Cmd::SwapColors),
                 _ => None,
             };

@@ -19,6 +19,8 @@ pub enum Icon {
     Picker,
     Rectangle,
     Ellipse,
+    Freehand,
+    Polygon,
     Move,
     Hand,
     Layers,
@@ -244,6 +246,15 @@ fn ops(icon: Icon) -> (Vec<Op>, bool, bool) {
         ],
         Icon::Rectangle => rect_stroke(2.5, 2.5, 11.0, 11.0, 1.6),
         Icon::Ellipse => vec![paint(Ring((8.0, 8.0), 5.6, 1.6))],
+        Icon::Freehand => {
+            let pts =
+                [(3.0, 11.5), (1.8, 7.0), (4.6, 2.6), (10.0, 2.4), (13.6, 5.4), (12.0, 10.6), (7.8, 13.6), (4.2, 13.2)];
+            (0..pts.len()).map(|i| paint(Seg(pts[i], pts[(i + 1) % pts.len()], 1.4))).collect()
+        }
+        Icon::Polygon => {
+            let pts = [(8.0, 2.0), (14.0, 6.4), (11.8, 13.5), (4.2, 13.5), (2.0, 6.4)];
+            (0..pts.len()).map(|i| paint(Seg(pts[i], pts[(i + 1) % pts.len()], 1.4))).collect()
+        }
         Icon::Move => vec![
             paint(Seg((8.0, 2.5), (8.0, 13.5), 1.5)),
             paint(Seg((2.5, 8.0), (13.5, 8.0), 1.5)),
