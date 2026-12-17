@@ -4,6 +4,10 @@
 use crate::core::{over, IRect, Rgba, CLEAR};
 use std::ops::Range;
 
+/// The largest sprite, in pixels, that RotSprite rotation handles: it enlarges each cel
+/// 8× first, which takes too much memory for bigger artwork.
+pub const ROTATE_MAX_PIXELS: usize = 256 * 256;
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct Image {
     pub w: usize,
@@ -101,6 +105,92 @@ impl Image {
         for y in 0..self.h as i32 {
             for x in 0..self.w as i32 {
                 o.set(y, self.w as i32 - 1 - x, self.get(x, y));
+            }
+        }
+        o
+    }
+
+    /// Rotates by `degrees` clockwise about the centre, keeping the same size (corners that
+    /// leave the canvas are cut off). The RotSprite method: the image is enlarged 8× with
+    /// Scale2x so the staircase steps are smoothed, rotated with nearest neighbour, then each
+    /// 8×8 block takes its most common colour. Only colours already in the image appear.
+    /// Returns None when the image is too large to enlarge in memory.
+    pub fn rotated_by(&self, degrees: f64) -> Option<Image> {
+        if self.w * self.h > ROTATE_MAX_PIXELS {
+            return None;
+        }
+        if degrees.rem_euclid(360.0) == 0.0 {
+            return Some(self.clone());
+        }
+        let big = self.scale2x().scale2x().scale2x();
+        let (bw, bh) = (big.w as f64, big.h as f64);
+        let (cx, cy) = (bw / 2.0, bh / 2.0);
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        // Turned pixels: each destination pixel looks back to the source pixel it came from.
+        let mut turned = Image::new(big.w, big.h);
+        for y in 0..big.h {
+            for x in 0..big.w {
+                let dx = x as f64 + 0.5 - cx;
+                let dy = y as f64 + 0.5 - cy;
+                let sx = cx + dx * cos + dy * sin;
+                let sy = cy - dx * sin + dy * cos;
+                if sx >= 0.0 && sy >= 0.0 && sx < bw && sy < bh {
+                    turned.px[y * big.w + x] = big.px[sy as usize * big.w + sx as usize];
+                }
+            }
+        }
+        let mut out = Image::new(self.w, self.h);
+        for by in 0..self.h {
+            for bx in 0..self.w {
+                let mut counts: Vec<(Rgba, u32)> = Vec::new();
+                for y in 0..8 {
+                    for x in 0..8 {
+                        let c = turned.px[(by * 8 + y) * big.w + bx * 8 + x];
+                        match counts.iter_mut().find(|(k, _)| *k == c) {
+                            Some(entry) => entry.1 += 1,
+                            None => counts.push((c, 1)),
+                        }
+                    }
+                }
+                // Ties go to the colour seen first, so the result is the same on every run.
+                let mut best = (CLEAR, 0);
+                for (c, n) in counts {
+                    if n > best.1 {
+                        best = (c, n);
+                    }
+                }
+                out.px[by * self.w + bx] = best.0;
+            }
+        }
+        Some(out)
+    }
+
+    /// Scale2x: doubles the image in each direction, smoothing diagonal edges without
+    /// creating new colours. Edge pixels are read from the nearest pixel inside the image.
+    fn scale2x(&self) -> Image {
+        let mut o = Image::new(self.w * 2, self.h * 2);
+        let at = |x: i32, y: i32| {
+            let cx = x.clamp(0, self.w as i32 - 1);
+            let cy = y.clamp(0, self.h as i32 - 1);
+            self.px[cy as usize * self.w + cx as usize]
+        };
+        for y in 0..self.h as i32 {
+            for x in 0..self.w as i32 {
+                let e = at(x, y);
+                let b = at(x, y - 1); // up
+                let d = at(x - 1, y); // left
+                let f = at(x + 1, y); // right
+                let h = at(x, y + 1); // down
+                let e0 = if d == b && b != f && d != h { d } else { e };
+                let e1 = if b == f && b != d && f != h { f } else { e };
+                let e2 = if d == h && d != b && h != f { d } else { e };
+                let e3 = if h == f && d != h && b != f { f } else { e };
+                let (ox, oy) = (x as usize * 2, y as usize * 2);
+                let w = o.w;
+                o.px[oy * w + ox] = e0;
+                o.px[oy * w + ox + 1] = e1;
+                o.px[(oy + 1) * w + ox] = e2;
+                o.px[(oy + 1) * w + ox + 1] = e3;
             }
         }
         o
@@ -644,6 +734,50 @@ mod tests {
         s.remove_frame(3);
         assert_eq!(s.animations.len(), 1);
         assert_eq!(s.frames.len(), 3);
+    }
+
+    #[test]
+    fn rotation_by_zero_keeps_the_image() {
+        let mut img = Image::new(5, 4);
+        img.set(1, 2, [255, 0, 0, 255]);
+        assert_eq!(img.rotated_by(0.0), Some(img.clone()));
+        assert_eq!(img.rotated_by(360.0), Some(img.clone()));
+    }
+
+    #[test]
+    fn rotation_only_uses_colours_already_in_the_image() {
+        let (red, blue) = ([255, 0, 0, 255], [0, 0, 255, 255]);
+        let mut img = Image::new(6, 5);
+        for i in 0..img.px.len() {
+            img.px[i] = if (i * 7) % 3 == 0 {
+                red
+            } else if i % 4 == 0 {
+                blue
+            } else {
+                CLEAR
+            };
+        }
+        for degrees in [17.0, 45.0, 90.0, 200.0] {
+            let out = img.rotated_by(degrees).unwrap();
+            assert_eq!((out.w, out.h), (img.w, img.h), "size is kept");
+            assert!(out.px.iter().all(|c| img.px.contains(c)), "no new colours at {degrees}°");
+        }
+    }
+
+    #[test]
+    fn a_square_turned_by_45_degrees_keeps_its_centre_and_loses_its_corners() {
+        let red = [255, 0, 0, 255];
+        let mut img = Image::new(8, 8);
+        img.px.iter_mut().for_each(|p| *p = red);
+        let out = img.rotated_by(45.0).unwrap();
+        assert_eq!(out.get(4, 4), red);
+        assert_eq!(out.get(0, 0), CLEAR);
+        assert_eq!(out.get(7, 7), CLEAR);
+    }
+
+    #[test]
+    fn rotation_refuses_sprites_too_large_to_enlarge() {
+        assert!(Image::new(300, 300).rotated_by(10.0).is_none());
     }
 
     #[test]

@@ -1735,6 +1735,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Flip Vertical", "", Cmd::FlipV, true),
             act("Rotate 90° Clockwise", "", Cmd::RotateCw, true),
             act("Rotate 90° Anticlockwise", "", Cmd::RotateCcw, true),
+            act("Rotate by Angle…", "", Cmd::RotateAngle, true),
         ],
         PopupKind::Menu(3) | PopupKind::LayerCtx => vec![
             act("New Layer", "Ctrl+Shift+N", Cmd::LayerNew, true),
@@ -3739,6 +3740,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::CanvasSize => ("Canvas Size", vec!["Width (px)", "Height (px)"], vec!["Resize", "Cancel"]),
         ModalKind::ResizeSprite => ("Resize Sprite", vec!["Width (px)", "Height (px)"], vec!["Resize", "Cancel"]),
         ModalKind::GridSize => ("Grid Size", vec!["Spacing (pixels)"], vec!["Apply", "Cancel"]),
+        ModalKind::RotateAngle => ("Rotate by Angle", vec!["Angle (0–359°, clockwise)"], vec!["Rotate", "Cancel"]),
         ModalKind::SpriteProperties => ("Sprite Properties", vec![], vec!["Done"]),
         ModalKind::Background => ("Background Colour", vec!["Colour (#RRGGBB, or none)"], vec!["Apply", "Cancel"]),
         ModalKind::Rename => ("Rename Layer", vec!["Name"], vec!["Rename", "Cancel"]),
@@ -3766,6 +3768,9 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::CanvasSize => vec!["The artwork stays centred.".into()],
         ModalKind::ResizeSprite => vec!["Every frame and layer is scaled. Pixels stay hard-edged.".into()],
         ModalKind::GridSize => vec!["Stronger lines every this many sprite pixels.".into()],
+        ModalKind::RotateAngle => {
+            vec!["Turns every frame and layer. Edges are smoothed; colours stay the same.".into()]
+        }
         ModalKind::SpriteProperties => props.clone(),
         ModalKind::Background => vec!["Shown behind the artwork in the editor and in exports.".into()],
         ModalKind::About => vec![

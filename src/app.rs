@@ -41,6 +41,8 @@ pub enum Cmd {
     FlipV,
     RotateCw,
     RotateCcw,
+    /// Opens the dialog that asks for an angle and rotates every cel by it.
+    RotateAngle,
     LayerNew,
     LayerDuplicate,
     LayerDelete,
@@ -195,6 +197,8 @@ pub enum ModalKind {
     Preferences,
     /// The onion skin settings, from the Frames header.
     OnionSkin,
+    /// Rotate the whole sprite by an angle in degrees.
+    RotateAngle,
     SaveLayout,
     /// Find and run any menu command by name (the UI runs the choice).
     CommandSearch,
@@ -226,6 +230,7 @@ impl Modal {
                 | ModalKind::CanvasSize
                 | ModalKind::ResizeSprite
                 | ModalKind::GridSize
+                | ModalKind::RotateAngle
                 | ModalKind::Duration
                 | ModalKind::GifScale
                 | ModalKind::Preferences
@@ -644,6 +649,20 @@ impl App {
     pub fn set_status(&mut self, s: impl Into<String>) {
         self.status = s.into();
         self.status_age = 0.0;
+    }
+
+    /// Rotates every cel of every frame by `degrees` clockwise (RotSprite method), keeping
+    /// the canvas size. Fails, without changing anything, when the sprite is too large.
+    fn rotate_sprite(&mut self, degrees: f64) -> Result<(), String> {
+        let (w, h) = (self.doc.w, self.doc.h);
+        if w * h > crate::doc::ROTATE_MAX_PIXELS {
+            return Err("Rotation by angle works on sprites up to 256×256 pixels in total".into());
+        }
+        self.push_undo();
+        self.doc.map_cels(w, h, |img| img.rotated_by(degrees).unwrap_or_else(|| img.clone()));
+        self.selection = None;
+        self.set_status(format!("Rotated {degrees}°"));
+        Ok(())
     }
 
     pub fn cel(&self) -> &Image {
@@ -1561,6 +1580,7 @@ impl App {
                 let f = vec![self.grid_size.to_string()];
                 self.modal = Some(Modal::new(ModalKind::GridSize, f));
             }
+            RotateAngle => self.modal = Some(Modal::new(ModalKind::RotateAngle, vec!["15".to_string()])),
             ToggleTransparent => self.show_transparent = !self.show_transparent,
             ToggleOnion => self.onion = !self.onion,
             AdjustOnionBefore(d) => {
@@ -1856,6 +1876,10 @@ impl App {
                     }
                 })
             }
+            ModalKind::RotateAngle => match num(&m.fields[0]) {
+                Some(d @ 0..=359) => self.rotate_sprite(d as f64),
+                _ => Err("Angle must be 0–359 degrees".into()),
+            },
             ModalKind::GridSize => match num(&m.fields[0]) {
                 Some(n @ 2..=64) => {
                     self.grid_size = n as u32;
@@ -2302,6 +2326,23 @@ mod tests {
         app.modal.as_mut().unwrap().fields = vec!["none".into()];
         app.modal_accept(0);
         assert_eq!(app.doc.background, None);
+    }
+
+    #[test]
+    fn rotate_by_angle_dialog_turns_every_frame_and_can_be_undone() {
+        let mut app = App::new();
+        app.doc = Sprite::new(8, 8);
+        app.doc.cel_mut(0, 0).px.iter_mut().for_each(|p| *p = [9, 9, 9, 255]);
+        app.run(Cmd::RotateAngle);
+        app.modal.as_mut().unwrap().fields = vec!["400".into()];
+        app.modal_accept(0);
+        assert!(app.modal.is_some(), "out-of-range angles are refused");
+        app.modal.as_mut().unwrap().fields = vec!["45".into()];
+        app.modal_accept(0);
+        assert!(app.modal.is_none());
+        assert_eq!(app.doc.cel(0, 0).get(0, 0), CLEAR, "the corners were turned away");
+        app.run(Cmd::Undo);
+        assert_eq!(app.doc.cel(0, 0).get(0, 0), [9, 9, 9, 255]);
     }
 
     #[test]
