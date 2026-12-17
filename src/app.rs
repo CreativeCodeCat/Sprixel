@@ -698,6 +698,7 @@ impl App {
             self.tabs.push(None);
             self.active_tab = 0;
             self.reset_document(Sprite::new(64, 64), None, "Untitled".into());
+            self.use_default_palette();
         } else {
             self.active_tab = self.active_tab.min(self.tabs.len() - 1);
             let next = self.tabs[self.active_tab].take().expect("inactive tabs hold their document");
@@ -734,6 +735,13 @@ impl App {
         self.panels.layer_scroll = 0;
         self.panels.frame_scroll = 0;
         self.panels.palette_scroll = 0;
+    }
+
+    /// Gives the active document the default palette, as a new sprite starts with.
+    /// The primary colour is kept, and selected if it is in the default palette.
+    fn use_default_palette(&mut self) {
+        self.palette = DEFAULT_PALETTE.to_vec();
+        self.palette_sel = self.palette.iter().position(|&c| c == self.primary).unwrap_or(usize::MAX);
     }
 
     pub(crate) fn stem(path: &Path) -> String {
@@ -775,6 +783,13 @@ impl App {
         match result {
             Ok((doc, palette)) => {
                 let name = Self::stem(&path);
+                // Only a project keeps its own palette; an import gets the colours its pixels use.
+                let palette = if is_import {
+                    let colours = doc.colours_used();
+                    Some(if colours.is_empty() { DEFAULT_PALETTE.to_vec() } else { colours })
+                } else {
+                    palette
+                };
                 self.open_tab_slot(false);
                 self.reset_document(doc, if is_import { None } else { Some(path.clone()) }, name);
                 if let Some(p) = palette {
@@ -1542,6 +1557,7 @@ impl App {
                     if m.kind == ModalKind::NewSprite {
                         self.open_tab_slot(false);
                         self.reset_document(Sprite::new(w, h), None, "Untitled".into());
+                        self.use_default_palette();
                         self.set_status(format!("New {w} × {h} sprite"));
                     } else if (w, h) != (self.doc.w, self.doc.h) {
                         self.push_undo();
@@ -2203,6 +2219,39 @@ mod tests {
         assert_eq!(app.cel().get(1, 0), CLEAR);
         app.run(Cmd::NextTab);
         assert_eq!(app.cel().get(2, 0), [255, 0, 0, 255], "undo in one tab leaves the other alone");
+    }
+
+    #[test]
+    fn new_sprites_start_with_the_default_palette_and_projects_bring_their_own() {
+        let dir = std::env::temp_dir().join(format!("sprixel-palette-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("p.sprixel");
+        let saved = vec![[9, 8, 7, 255], [1, 1, 1, 255]];
+        crate::formats::save_project(&path, &Sprite::new(4, 4), &saved).unwrap();
+
+        let mut app = App::new();
+        app.palette = vec![[1, 2, 3, 255]];
+        accept_new(&mut app);
+        assert_eq!(app.palette, DEFAULT_PALETTE.to_vec(), "a new sprite resets to the default palette");
+
+        app.palette = vec![[1, 2, 3, 255]];
+        app.open_path(&path);
+        assert_eq!(app.palette, saved, "opening a project uses the palette saved in it");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn imported_pngs_get_only_the_colours_they_use() {
+        let dir = std::env::temp_dir().join(format!("sprixel-import-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("pic.png");
+        let mut img = Image::new(3, 1);
+        img.px = vec![[200, 10, 10, 255], [0, 0, 0, 0], [200, 10, 10, 255]];
+        crate::formats::save_png(&path, &img).unwrap();
+        let mut app = App::new();
+        app.open_path(&path);
+        assert_eq!(app.palette, vec![[200, 10, 10, 255]], "only the colours in the layers, none repeated");
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

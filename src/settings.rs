@@ -6,9 +6,9 @@
 //! `~/.local/state/sprixel/`). On Windows both use `%APPDATA%\Sprixel`.
 
 use crate::app::{App, Modal, ModalKind};
-use crate::core::{rgba_to_u32, Rgba};
+use crate::core::rgba_to_u32;
 use crate::formats;
-use crate::palette::{hex, parse_hex};
+use crate::palette::parse_hex;
 use crate::ui::{Theme, WorkspaceLayout};
 use std::path::{Path, PathBuf};
 
@@ -111,8 +111,6 @@ pub struct Settings {
     pub ui_scale: f32,
     pub window: (usize, usize),
     pub recent: Vec<PathBuf>,
-    /// The palette last used, offered to new sprites.
-    pub palette: Option<Vec<Rgba>>,
     pub theme: String,
     /// Seconds between recovery autosaves; 0 turns the timer off.
     pub autosave_secs: u32,
@@ -153,7 +151,6 @@ impl Default for Settings {
             last_file: None,
             open_files: Vec::new(),
             custom_title_bar: true,
-            palette: None,
         }
     }
 }
@@ -236,15 +233,7 @@ impl Settings {
                         s.open_files.push(PathBuf::from(v));
                     }
                 }
-                "recent" => {
-                    if !v.is_empty() && s.recent.len() < MAX_RECENT {
-                        s.recent.push(PathBuf::from(v));
-                    }
-                }
-                "palette" => {
-                    let colors: Option<Vec<Rgba>> = v.split(',').map(parse_hex).collect();
-                    s.palette = colors.filter(|c| !c.is_empty());
-                }
+                "recent" if !v.is_empty() && s.recent.len() < MAX_RECENT => s.recent.push(PathBuf::from(v)),
                 _ => {}
             }
         }
@@ -271,9 +260,6 @@ impl Settings {
         kv("contiguous_fill", self.contiguous.to_string());
         kv("ui_scale", self.ui_scale.to_string());
         kv("window", format!("{}x{}", self.window.0, self.window.1));
-        if let Some(p) = &self.palette {
-            kv("palette", p.iter().map(|c| hex(*c)).collect::<Vec<_>>().join(","));
-        }
         kv("theme", self.theme.clone());
         kv("autosave_seconds", self.autosave_secs.to_string());
         kv("undo_steps", self.undo_limit.to_string());
@@ -327,10 +313,6 @@ impl App {
         self.undo_limit = s.undo_limit;
         self.restore_session = s.restore_session;
         self.custom_title_bar = s.custom_title_bar;
-        if let Some(p) = &s.palette {
-            self.palette = p.clone();
-            self.palette_sel = self.palette.iter().position(|&c| c == self.primary).unwrap_or(usize::MAX);
-        }
     }
 
     pub fn settings(&self, window: (usize, usize)) -> Settings {
@@ -358,7 +340,6 @@ impl App {
             last_file: self.file.clone(),
             open_files: self.tab_titles().into_iter().filter_map(|(_, _, f)| f).collect(),
             custom_title_bar: self.custom_title_bar,
-            palette: Some(self.palette.clone()),
         }
     }
 
@@ -611,7 +592,6 @@ mod tests {
             ui_scale: 1.5,
             window: (1600, 900),
             recent: vec![PathBuf::from("/a/b c.sprixel"), PathBuf::from("/x.png")],
-            palette: Some(vec![[1, 2, 3, 255], [4, 5, 6, 7]]),
             theme: "Light".into(),
             autosave_secs: 0,
             undo_limit: 50,
@@ -671,10 +651,16 @@ mod tests {
 
     #[test]
     fn bad_values_fall_back() {
-        let s = Settings::parse("brush = 99\nui_scale = nope\nwindow = 5x5\nunknown = 1\npalette = #zz");
+        let s = Settings::parse("brush = 99\nui_scale = nope\nwindow = 5x5\nunknown = 1");
         assert_eq!(s.brush, 8);
         assert_eq!(s.ui_scale, 1.0);
         assert_eq!(s.window, (480, 360));
-        assert_eq!(s.palette, None);
+    }
+
+    #[test]
+    fn an_old_palette_line_is_ignored() {
+        // Palettes are no longer remembered between sessions; the line from older versions is skipped.
+        let s = Settings::parse("palette = #010203,#040506\nbrush = 3");
+        assert_eq!(s.brush, 3);
     }
 }

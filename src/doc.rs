@@ -289,6 +289,23 @@ impl Sprite {
         }
     }
 
+    /// The distinct colours of every cel, in the order they first appear. Fully
+    /// transparent pixels are left out.
+    pub fn colours_used(&self) -> Vec<Rgba> {
+        let mut seen = std::collections::HashSet::new();
+        let mut colours = Vec::new();
+        for frame in &self.frames {
+            for cel in &frame.cels {
+                for &c in cel.px.iter().filter(|c| c[3] != 0) {
+                    if seen.insert(c) {
+                        colours.push(c);
+                    }
+                }
+            }
+        }
+        colours
+    }
+
     pub fn from_image(img: Image) -> Self {
         let (w, h) = (img.w, img.h);
         Self {
