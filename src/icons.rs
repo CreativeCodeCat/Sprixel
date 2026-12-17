@@ -14,6 +14,7 @@ pub enum Icon {
     Check,
     Select,
     Pencil,
+    Brush,
     Eraser,
     Fill,
     Picker,
@@ -291,6 +292,7 @@ fn ops(icon: Icon) -> (Vec<Op>, bool, bool) {
             let pts = [(2.0, 13.0), (5.0, 6.5), (8.0, 5.5), (11.0, 6.5), (14.0, 3.0)];
             (0..pts.len() - 1).map(|i| paint(Seg(pts[i], pts[i + 1], 1.4))).collect()
         }
+        Icon::Brush => vec![paint(Seg((3.0, 13.0), (10.5, 5.5), 2.6)), paint(Seg((10.5, 5.5), (13.5, 2.5), 1.0))],
         Icon::Bezier => {
             // A cubic curve from the bottom left to the top right, pulled by two control points.
             let at = |t: f32| {

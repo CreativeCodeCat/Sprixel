@@ -25,7 +25,90 @@ pub fn brush_offsets(size: i32) -> Vec<(i32, i32)> {
     v
 }
 
+/// Which brush setting a stepper changes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BrushField {
+    Hardness,
+    Opacity,
+    Spacing,
+    Angle,
+    Rotation,
+}
+
+/// The pixels of the Brush tool's nib at `size` with its long side turned by `angle` degrees,
+/// each with how much paint it takes (0 to 1). The nib is a flat oval: its long side is `size`
+/// and its short side half of that. `hardness` 1 gives a hard edge; below 1 the paint fades
+/// from the centre out to the edge.
+pub fn nib_offsets(size: i32, angle: f32, hardness: f32) -> Vec<(i32, i32, f32)> {
+    let a = size.max(1) as f32 / 2.0;
+    let b = (a * 0.5).max(0.5);
+    let (sin, cos) = angle.to_radians().sin_cos();
+    let h = hardness.clamp(0.0, 1.0);
+    let r = a.ceil() as i32 + 1;
+    let mut v = Vec::new();
+    for dy in -r..=r {
+        for dx in -r..=r {
+            let (x, y) = (dx as f32, dy as f32);
+            // Positions along the nib's own axes.
+            let (u, w) = (x * cos + y * sin, -x * sin + y * cos);
+            let d = ((u / a).powi(2) + (w / b).powi(2)).sqrt();
+            if d > 1.0 {
+                continue;
+            }
+            let cov = if h >= 1.0 || d <= h { 1.0 } else { (1.0 - d) / (1.0 - h) };
+            v.push((dx, dy, cov));
+        }
+    }
+    v
+}
+
+/// The angle of one dab: `base` turned by up to `rotation` percent of 90 degrees either way.
+/// `rnd` is any random number, so the turn is random from dab to dab.
+pub fn dab_angle(base: f32, rotation: i32, rnd: u32) -> f32 {
+    let unit = rnd as f32 / u32::MAX as f32 * 2.0 - 1.0;
+    base + unit * rotation as f32 / 100.0 * 90.0
+}
+
 impl App {
+    /// How far the pen travels between dabs of the Brush tool, in pixels.
+    pub(crate) fn brush_interval(&self) -> f64 {
+        (self.brush as f64 * self.brush_spacing as f64 / 100.0).max(1.0)
+    }
+
+    /// Moves one Brush setting by `steps` notches, within its range.
+    pub(crate) fn adjust_brush(&mut self, field: BrushField, steps: i32) {
+        match field {
+            BrushField::Hardness => self.brush_hardness = (self.brush_hardness + 10 * steps).clamp(0, 100),
+            BrushField::Opacity => self.brush_opacity = (self.brush_opacity + 10 * steps).clamp(1, 100),
+            BrushField::Spacing => self.brush_spacing = (self.brush_spacing + 5 * steps).clamp(5, 200),
+            BrushField::Angle => self.brush_angle = (self.brush_angle + 15 * steps).clamp(0, 180),
+            BrushField::Rotation => self.brush_rotation = (self.brush_rotation + 10 * steps).clamp(0, 100),
+        }
+    }
+
+    /// One dab of the Brush tool centred on `p`: the nib's footprint, with its soft edge and
+    /// opacity, blended over what is there (and mirrored like other tools).
+    pub(crate) fn brush_dab(&mut self, p: (i32, i32), color: Rgba, seed: &mut u32) {
+        let angle = dab_angle(self.brush_angle as f32, self.brush_rotation, crate::tools::next_rand(seed));
+        let hardness = self.brush_hardness as f32 / 100.0;
+        let opacity = self.brush_opacity as f32 / 100.0;
+        let (w, h) = (self.doc.w as i32, self.doc.h as i32);
+        for (dx, dy, cov) in nib_offsets(self.brush, angle, hardness) {
+            let a = (color[3] as f32 * cov * opacity).round() as u8;
+            if a == 0 {
+                continue;
+            }
+            let src = [color[0], color[1], color[2], a];
+            for (x, y) in self.mirrored(p.0 + dx, p.1 + dy) {
+                if x < 0 || y < 0 || x >= w || y >= h {
+                    continue;
+                }
+                let out = crate::core::over(self.cel().get(x, y), src);
+                self.plot(x, y, out);
+            }
+        }
+    }
+
     pub(crate) fn plot(&mut self, x: i32, y: i32, c: Rgba) {
         if self.selection.is_none_or(|s| s.contains(x, y)) {
             self.cel_mut().set(x, y, c);
@@ -74,6 +157,10 @@ impl App {
             | Tool::FilledEllipse
             | Tool::Freehand
             | Tool::Polygon => brush_offsets(self.brush),
+            Tool::Brush => nib_offsets(self.brush, self.brush_angle as f32, self.brush_hardness as f32 / 100.0)
+                .into_iter()
+                .map(|(x, y, _)| (x, y))
+                .collect(),
             _ => vec![(0, 0)],
         };
         offsets.iter().flat_map(|&(dx, dy)| self.mirrored(p.0 + dx, p.1 + dy)).collect()

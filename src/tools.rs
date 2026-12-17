@@ -11,6 +11,7 @@ use crate::platform::Input;
 pub enum Tool {
     Select,
     Pencil,
+    Brush,
     Eraser,
     Fill,
     Picker,
@@ -43,7 +44,7 @@ impl Tool {
     /// the tool last used from it, and a side menu lists the rest.
     pub const GROUPS: [&'static [Tool]; 12] = [
         &[Tool::Select],
-        &[Tool::Pencil, Tool::Spray, Tool::Airbrush],
+        &[Tool::Pencil, Tool::Brush, Tool::Spray, Tool::Airbrush],
         &[Tool::Eraser],
         &[Tool::Picker],
         &[Tool::Zoom, Tool::Hand],
@@ -66,9 +67,10 @@ impl Tool {
         }
     }
     /// Every tool, in the order of `GROUPS`.
-    pub const ALL: [Tool; 27] = [
+    pub const ALL: [Tool; 28] = [
         Tool::Select,
         Tool::Pencil,
+        Tool::Brush,
         Tool::Spray,
         Tool::Airbrush,
         Tool::Eraser,
@@ -100,6 +102,7 @@ impl Tool {
         match self {
             Tool::Select => "M",
             Tool::Pencil => "B",
+            Tool::Brush => "",
             Tool::Eraser => "E",
             Tool::Fill => "G",
             Tool::Picker => "I",
@@ -130,6 +133,7 @@ impl Tool {
         match self {
             Tool::Select => Icon::Select,
             Tool::Pencil => Icon::Pencil,
+            Tool::Brush => Icon::Brush,
             Tool::Eraser => Icon::Eraser,
             Tool::Fill => Icon::Fill,
             Tool::Picker => Icon::Picker,
@@ -161,6 +165,7 @@ impl Tool {
         match self {
             Tool::Select => "Rectangular Marquee (M)",
             Tool::Pencil => "Pencil (B)",
+            Tool::Brush => "Brush",
             Tool::Eraser => "Eraser (E)",
             Tool::Fill => "Fill (G)",
             Tool::Picker => "Eyedropper (I)",
@@ -269,6 +274,15 @@ pub enum Drag {
         to: Rgba,
         button: usize,
     },
+    /// A brush stroke in progress: the distance walked since the last dab, and the random
+    /// state that turns each dab.
+    Brush {
+        last: (i32, i32),
+        dist: f64,
+        seed: u32,
+        color: Rgba,
+        button: usize,
+    },
     /// A Bezier curve being placed: `part` is the point dragged (0 end, 1 and 2 control points, 3 start).
     Bezier {
         part: usize,
@@ -311,6 +325,7 @@ impl Drag {
             | Drag::Curve { button, .. }
             | Drag::Gradient { button, .. }
             | Drag::Bezier { button, .. }
+            | Drag::Brush { button, .. }
             | Drag::Smudge { button, .. }
             | Drag::Shade { button, .. }
             | Drag::Replace { button, .. } => *button,
@@ -327,7 +342,7 @@ pub struct PolygonDraft {
 }
 
 /// One step of a xorshift random generator (the state must not be zero).
-fn next_rand(seed: &mut u32) -> u32 {
+pub(crate) fn next_rand(seed: &mut u32) -> u32 {
     *seed ^= *seed << 13;
     *seed ^= *seed >> 17;
     *seed ^= *seed << 5;
@@ -861,6 +876,15 @@ impl App {
                 }
                 self.canvas_drag(p, mouse, inp.shift);
             }
+            Tool::Brush => {
+                if self.layer_blocked() {
+                    return;
+                }
+                self.push_undo();
+                let mut seed = ((p.0 as u32).wrapping_mul(2_654_435_761) ^ (p.1 as u32).wrapping_mul(40_503)) | 1;
+                self.brush_dab(p, color, &mut seed);
+                self.drag = Some(Drag::Brush { last: p, dist: 0.0, seed, color, button });
+            }
             Tool::Bezier => {
                 if self.bezier.is_some() {
                     self.bezier_press(p, button);
@@ -1024,6 +1048,22 @@ impl App {
                         let c = [mix(from[0], to[0]), mix(from[1], to[1]), mix(from[2], to[2]), mix(from[3], to[3])];
                         self.cel_mut().set(x, y, c);
                     }
+                }
+            }
+            Drag::Brush { last, dist, seed, color, .. } => {
+                if *last != p {
+                    let (from, c, mut d, mut s) = (*last, *color, *dist, *seed);
+                    let interval = self.brush_interval();
+                    for pt in line_points(from, p).into_iter().skip(1) {
+                        d += 1.0;
+                        if d >= interval {
+                            d = 0.0;
+                            self.brush_dab(pt, c, &mut s);
+                        }
+                    }
+                    *last = p;
+                    *dist = d;
+                    *seed = s;
                 }
             }
             Drag::Bezier { part, .. } => {
@@ -1890,6 +1930,81 @@ mod tests {
         assert_eq!(cel.get(9, 1), app.primary);
         assert_eq!(cel.get(5, 5), app.primary, "the bent curve passes through the middle");
         assert_eq!(cel.get(5, 1), CLEAR, "and not along the old straight line");
+    }
+
+    #[test]
+    fn brush_dab_at_full_hardness_and_opacity_is_the_primary_colour() {
+        let mut app = sketch_app();
+        app.tool = Tool::Brush;
+        app.brush = 3;
+        app.primary = [9, 9, 9, 255];
+        app.canvas_press(0, (6, 6), (0, 0), &input());
+        app.canvas_release();
+        let cel = app.doc.cel(0, 0);
+        assert_eq!(cel.get(6, 6), app.primary);
+        assert_eq!(cel.get(7, 6), app.primary, "the flat nib reaches one pixel to the side");
+        assert_eq!(cel.get(6, 8), CLEAR, "and not as far down");
+    }
+
+    #[test]
+    fn brush_hardness_zero_fades_the_edge_of_the_dab() {
+        let mut app = sketch_app();
+        app.tool = Tool::Brush;
+        app.brush = 5;
+        app.brush_hardness = 0;
+        app.primary = [9, 9, 9, 255];
+        app.canvas_press(0, (6, 6), (0, 0), &input());
+        app.canvas_release();
+        let cel = app.doc.cel(0, 0);
+        assert_eq!(cel.get(6, 6), app.primary, "the centre is still solid");
+        let edge = cel.get(7, 6)[3];
+        assert!(edge > 0 && edge < 255, "the pixel beside it is part way: {edge}");
+    }
+
+    #[test]
+    fn brush_opacity_lays_down_only_part_of_the_colour() {
+        let mut app = sketch_app();
+        app.tool = Tool::Brush;
+        app.brush_opacity = 50;
+        app.primary = [9, 9, 9, 255];
+        app.canvas_press(0, (6, 6), (0, 0), &input());
+        app.canvas_release();
+        assert_eq!(app.doc.cel(0, 0).get(6, 6), [9, 9, 9, 128]);
+    }
+
+    #[test]
+    fn brush_spacing_puts_dabs_a_set_distance_apart_along_a_stroke() {
+        let mut app = sketch_app();
+        app.tool = Tool::Brush;
+        app.brush_spacing = 300;
+        app.primary = [9, 9, 9, 255];
+        let inp = input();
+        app.canvas_press(0, (0, 5), (0, 0), &inp);
+        app.canvas_drag((11, 5), (0, 0), false);
+        app.canvas_release();
+        let cel = app.doc.cel(0, 0);
+        assert_eq!(cel.get(0, 5), app.primary, "a dab where the stroke starts");
+        assert_eq!(cel.get(3, 5), app.primary);
+        assert_eq!(cel.get(6, 5), app.primary);
+        assert_eq!(cel.get(1, 5), CLEAR, "no dab between them");
+        assert_eq!(cel.get(2, 5), CLEAR);
+    }
+
+    #[test]
+    fn brush_angle_turns_the_long_side_of_the_nib() {
+        let dab = |angle: i32| {
+            let mut app = sketch_app();
+            app.tool = Tool::Brush;
+            app.brush = 7;
+            app.brush_angle = angle;
+            app.primary = [9, 9, 9, 255];
+            app.canvas_press(0, (6, 6), (0, 0), &input());
+            app.canvas_release();
+            let cel = app.doc.cel(0, 0);
+            (cel.get(9, 6)[3] > 0, cel.get(6, 9)[3] > 0)
+        };
+        assert_eq!(dab(0), (true, false), "flat along the x axis");
+        assert_eq!(dab(90), (false, true), "turned to run along the y axis");
     }
 
     #[test]

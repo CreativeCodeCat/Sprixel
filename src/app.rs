@@ -119,6 +119,7 @@ pub enum Cmd {
     SwapColors,
     BrushSmaller,
     BrushBigger,
+    AdjustBrush(crate::brushes::BrushField, i32),
     ToggleMirrorX,
     ToggleMirrorY,
     ToggleFilled,
@@ -316,6 +317,13 @@ pub struct App {
     pub tool: Tool,
     /// Brush diameter in pixels (1–8).
     pub brush: i32,
+    /// Brush tool settings: hardness, opacity and spacing in percent, angle in degrees,
+    /// rotation as a percent of 90 degrees.
+    pub brush_hardness: i32,
+    pub brush_opacity: i32,
+    pub brush_spacing: i32,
+    pub brush_angle: i32,
+    pub brush_rotation: i32,
     /// Text tool options: pixels per font pixel (1 to 3), and whether text gets a background.
     /// Pixel font: pixels per font pixel. Outline font: size in pixels.
     pub text_size: i32,
@@ -460,6 +468,11 @@ impl App {
             frame: 0,
             tool: Tool::Pencil,
             brush: 1,
+            brush_hardness: 100,
+            brush_opacity: 100,
+            brush_spacing: 25,
+            brush_angle: 0,
+            brush_rotation: 0,
             text_size: 1,
             text_background: false,
             text_font: None,
@@ -1461,6 +1474,7 @@ impl App {
             SwapColors => std::mem::swap(&mut self.primary, &mut self.secondary),
             BrushSmaller => self.brush = (self.brush - 1).max(1),
             BrushBigger => self.brush = (self.brush + 1).min(8),
+            AdjustBrush(field, steps) => self.adjust_brush(field, steps),
             ToggleMirrorX => self.mirror_x = !self.mirror_x,
             ToggleMirrorY => self.mirror_y = !self.mirror_y,
             ToggleFilled => self.fill_shapes = !self.fill_shapes,

@@ -2167,6 +2167,7 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
             | Tool::Smudge
             | Tool::Shading
             | Tool::ColourReplace
+            | Tool::Brush
     ) {
         let (d, w) = stepper(c, x, r, "Size", app.brush, "Brush size ([ and ])");
         match d.signum() {
@@ -2175,6 +2176,34 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
             _ => {}
         }
         x += w + 22;
+    }
+    if tool == Tool::Brush {
+        let fields = [
+            (crate::brushes::BrushField::Hardness, "Hardness", app.brush_hardness, "Hard edge at 100, soft at 0"),
+            (crate::brushes::BrushField::Opacity, "Opacity", app.brush_opacity, "How much paint each dab lays down"),
+            (
+                crate::brushes::BrushField::Spacing,
+                "Spacing",
+                app.brush_spacing,
+                "Distance between dabs, as a percent of the size",
+            ),
+            (crate::brushes::BrushField::Angle, "Angle", app.brush_angle, "Turns the flat nib, in degrees"),
+            (
+                crate::brushes::BrushField::Rotation,
+                "Rotation",
+                app.brush_rotation,
+                "Random turn of each dab, up to 90 degrees at 100",
+            ),
+        ];
+        for (field, label, value, tip) in fields {
+            let (d, w) = stepper(c, x, r, label, value, tip);
+            match d.signum() {
+                -1 => c.cmds.push(Cmd::AdjustBrush(field, -1)),
+                1 => c.cmds.push(Cmd::AdjustBrush(field, 1)),
+                _ => {}
+            }
+            x += w + 22;
+        }
     }
     let toggle = |c: &mut Ctx, x: &mut i32, label: &str, on: bool, cmd: Cmd, tip: &str| {
         let (hit, w) = checkbox(c, *x, r, label, on);
@@ -2252,6 +2281,9 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
         Tool::Jumble => Some("Drag to shuffle the pixels under the brush  ·  Size sets the brush"),
         Tool::Curve => Some("Drag a line, drag again to bend it  ·  Enter places it  ·  Esc cancels"),
         Tool::Bezier => Some("Drag the ends, click twice for the control points  ·  Enter places it  ·  Esc cancels"),
+        Tool::Brush => {
+            Some("Drag to paint with the flat nib  ·  Hardness, Opacity, Spacing, Angle and Rotation shape it")
+        }
         Tool::Smudge => Some("Drag to smear the colours under the brush  ·  Size sets the brush"),
         Tool::Shading => Some("Drag to lighten with the left button, darken with the right  ·  Size sets the brush"),
         Tool::ColourReplace => {
