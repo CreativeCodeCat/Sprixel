@@ -2,7 +2,7 @@
 //! clipboard, playback and the modal dialogs' logic.
 
 use crate::core::{IRect, Rect, Rgba, CLEAR};
-use crate::doc::{Frame, Image, Layer, Sprite};
+use crate::doc::{Frame, Guide, Image, Layer, Sprite};
 use crate::formats;
 use crate::history::Snapshot;
 use crate::palette::{hex, parse_hex, Picker, DEFAULT_PALETTE};
@@ -91,6 +91,7 @@ pub enum Cmd {
     NewWindow,
     ToggleGrid,
     ToggleRulers,
+    ClearGuides,
     GridSize,
     SpriteProperties,
     BackgroundColour,
@@ -296,6 +297,8 @@ pub struct App {
     pub looping: bool,
     pub(crate) play_acc: f64,
     pub selection: Option<IRect>,
+    /// Index of the guide being dragged out of a ruler.
+    pub guide_drag: Option<usize>,
     pub(crate) floating: Option<Floating>,
     pub(crate) clipboard: Option<(Image, i32, i32)>,
     pub(crate) undo: Vec<Snapshot>,
@@ -383,6 +386,7 @@ impl App {
             looping: true,
             play_acc: 0.0,
             selection: None,
+            guide_drag: None,
             floating: None,
             clipboard: None,
             undo: Vec::new(),
@@ -1144,6 +1148,13 @@ impl App {
             }
             ToggleGrid => self.show_grid = !self.show_grid,
             ToggleRulers => self.show_rulers = !self.show_rulers,
+            ClearGuides => {
+                if !self.doc.guides.is_empty() {
+                    self.push_undo();
+                    self.doc.guides.clear();
+                    self.dirty = true;
+                }
+            }
             SpriteProperties => self.modal = Some(Modal::new(ModalKind::SpriteProperties, vec![])),
             BackgroundColour => {
                 let f = vec![match self.doc.background {
@@ -1210,6 +1221,39 @@ impl App {
         }
         if matches!(cmd, FrameNew | FrameDuplicate | FrameDelete) {
             self.playing = false;
+        }
+    }
+
+    /// Starts a guide where the pointer is on a ruler. `horizontal` guides run across the sprite.
+    pub fn guide_press(&mut self, horizontal: bool, p: (i32, i32)) {
+        self.push_undo();
+        let guide = if horizontal { Guide::Horizontal(p.1) } else { Guide::Vertical(p.0) };
+        self.doc.guides.push(guide);
+        self.guide_drag = Some(self.doc.guides.len() - 1);
+        self.dirty = true;
+    }
+
+    /// Moves the guide being dragged to the pointer, unclamped so that dragging off the sprite is visible.
+    pub fn guide_move(&mut self, p: (i32, i32)) {
+        let Some(i) = self.guide_drag else { return };
+        if let Some(g) = self.doc.guides.get_mut(i) {
+            *g = match *g {
+                Guide::Horizontal(_) => Guide::Horizontal(p.1),
+                Guide::Vertical(_) => Guide::Vertical(p.0),
+            };
+        }
+    }
+
+    /// Ends a guide drag. A guide released off the sprite is removed.
+    pub fn guide_release(&mut self) {
+        let Some(i) = self.guide_drag.take() else { return };
+        let off = match self.doc.guides.get(i) {
+            Some(Guide::Horizontal(y)) => !(0..=self.doc.h as i32).contains(y),
+            Some(Guide::Vertical(x)) => !(0..=self.doc.w as i32).contains(x),
+            None => false,
+        };
+        if off && i < self.doc.guides.len() {
+            self.doc.guides.remove(i);
         }
     }
 
@@ -1585,6 +1629,24 @@ mod tests {
         assert_eq!(lines[3], "Duration: 350 ms");
         app.run(Cmd::SpriteProperties);
         assert_eq!(app.modal.as_ref().map(|m| &m.kind), Some(&ModalKind::SpriteProperties));
+    }
+
+    #[test]
+    fn guides_are_pulled_from_rulers_and_removed_off_sprite() {
+        let mut app = App::new();
+        app.doc = Sprite::new(8, 8);
+        app.guide_press(true, (0, 3));
+        app.guide_move((0, 5));
+        app.guide_release();
+        assert_eq!(app.doc.guides, vec![Guide::Horizontal(5)]);
+
+        app.guide_press(false, (2, 0));
+        app.guide_move((-1, 0));
+        app.guide_release();
+        assert_eq!(app.doc.guides, vec![Guide::Horizontal(5)], "a guide dragged off the sprite is removed");
+
+        app.run(Cmd::ClearGuides);
+        assert!(app.doc.guides.is_empty());
     }
 
     #[test]

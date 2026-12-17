@@ -3,6 +3,7 @@
 
 use crate::app::App;
 use crate::core::{mix, rgba_to_u32, Rect};
+use crate::doc::Guide;
 use crate::platform::CursorStyle;
 use crate::tools::Tool;
 use crate::ui::{Ctx, WHITE};
@@ -107,6 +108,25 @@ pub(crate) fn canvas_view(app: &mut App, c: &mut Ctx, r: Rect) {
     // Input.
     let (mx, my) = (c.inp.pmx, c.inp.pmy);
     let p = app.screen_to_doc(mx, my);
+    // Guides: press a ruler to pull a guide out, drag it, and release it off the sprite to remove it.
+    if rulers && app.guide_drag.is_none() && !c.inp.used && c.inp.pressed[0] {
+        let top = Rect::new(view.x + RULER, view.y, view.w - RULER, RULER);
+        let left = Rect::new(view.x, view.y + RULER, RULER, view.h - RULER);
+        if c.hover(top) {
+            c.inp.used = true;
+            app.guide_press(true, p);
+        } else if c.hover(left) {
+            c.inp.used = true;
+            app.guide_press(false, p);
+        }
+    }
+    if app.guide_drag.is_some() {
+        if c.inp.down[0] {
+            app.guide_move(p);
+        } else {
+            app.guide_release();
+        }
+    }
     let over = c.hover(content);
     app.hover_px = (over && app.doc.bounds().contains(p.0, p.1)).then_some(p);
     let wheel = c.take_wheel(content);
@@ -290,6 +310,21 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
                 let dx = ((px - ox) * step).min(w - 1);
                 c.cv.fill_p(Rect::new(px, py, 1, 1), pixel(dx, dy));
             }
+        }
+    }
+
+    // Guides: one-pixel lines across the whole sprite.
+    for g in &app.doc.guides {
+        match *g {
+            Guide::Horizontal(y) if (0..=h).contains(&y) => {
+                let gy = oy + (y as f32 * z).floor() as i32;
+                c.cv.fill_p(Rect::new(sprite.x, gy, sprite.w, 1), th.accent);
+            }
+            Guide::Vertical(x) if (0..=w).contains(&x) => {
+                let gx = ox + (x as f32 * z).floor() as i32;
+                c.cv.fill_p(Rect::new(gx, sprite.y, 1, sprite.h), th.accent);
+            }
+            _ => {}
         }
     }
 

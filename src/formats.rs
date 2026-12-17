@@ -142,7 +142,7 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
         }
         _ => None,
     };
-    Ok((Sprite { w, h, layers, frames, background }, palette))
+    Ok((Sprite { w, h, layers, frames, background, guides: Vec::new() }, palette))
 }
 
 pub fn load_png(path: &Path) -> Result<Image, String> {

@@ -174,6 +174,13 @@ pub struct Frame {
     pub cels: Vec<Image>,
 }
 
+/// A guide line at a sprite pixel position: the row (horizontal) or column (vertical) it sits on.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Guide {
+    Horizontal(i32),
+    Vertical(i32),
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct Sprite {
     pub w: usize,
@@ -182,6 +189,8 @@ pub struct Sprite {
     pub frames: Vec<Frame>,
     /// Colour behind the artwork in the editor and in exports; None is transparent.
     pub background: Option<Rgba>,
+    /// Guide lines shown on the canvas. They are not saved in the file.
+    pub guides: Vec<Guide>,
 }
 
 impl Sprite {
@@ -192,6 +201,7 @@ impl Sprite {
             layers: vec![Layer::new("Layer 1")],
             frames: vec![Frame { duration: 100, cels: vec![Image::new(w, h)] }],
             background: None,
+            guides: Vec::new(),
         }
     }
 
@@ -203,6 +213,7 @@ impl Sprite {
             layers: vec![Layer::new("Layer 1")],
             frames: vec![Frame { duration: 100, cels: vec![img] }],
             background: None,
+            guides: Vec::new(),
         }
     }
 

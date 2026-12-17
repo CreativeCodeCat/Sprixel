@@ -1377,6 +1377,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
                 Sep,
                 chk("Grid", "Ctrl+G", Cmd::ToggleGrid, app.show_grid),
                 chk("Rulers", "", Cmd::ToggleRulers, app.show_rulers),
+                act("Clear Guides", "", Cmd::ClearGuides, !app.doc.guides.is_empty()),
                 act("Grid Size…", "", Cmd::GridSize, true),
                 chk("Show Transparent", "", Cmd::ToggleTransparent, app.show_transparent),
                 chk("Onion Skin", "F3", Cmd::ToggleOnion, app.onion),
