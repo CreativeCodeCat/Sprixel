@@ -47,3 +47,14 @@ These rules apply to every change an agent makes in this repository.
 20. Commit only when asked, and never push without being asked.
 21. Don't commit files you didn't create or weren't asked to include. Mention them instead.
 22. Leave the working tree buildable at every commit.
+23. Start every commit subject with one of these types, in lower case, then a colon and a short summary, for example `feat: per-layer onion skin`:
+    - Enhancements: `feat`, `perf`, `style`, `ui`, `ux`
+    - Bug fixes: `fix`, `bug`, `hotfix`, `emergency`
+    - `refactor`, `doc`, `test`, `security`, `revert`
+    - Localisation: `lang` or `i18n`
+    - Feature removals: `remove`, `drop` or `deprecated`
+    - Dependencies: `deps` or `dependency`
+    - Meta: `config`, `pipeline`, `release`, `version`
+    - Infrastructure and maintenance: `infra`, `ops`, `housekeeping` or `cleanup`
+
+    The changelog leaves out commits of type `chore`, `build`, `fixes`, `ci` and `changelog`, so don't use those types for a change that should appear in it. A commit that really is only housekeeping can use `chore`.
