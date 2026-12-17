@@ -712,6 +712,8 @@ fn palette_grid(bottom: bool, panel_w: i32) -> (i32, i32) {
 
 /// Largest a palette swatch gets, however wide its panel is.
 const SWATCH_MAX: i32 = 30;
+/// Fewest swatch rows the palette can be dragged to show, however few colours it holds.
+const PAL_ROWS_MIN: i32 = 6;
 
 impl Layout {
     fn new(app: &App, w: i32, h: i32) -> Self {
@@ -836,6 +838,8 @@ fn stack_panels(
     let rows = (app.palette.len() as i32 + 1 + cols - 1) / cols;
     let pal_fit = HEAD + 10 + rows * (s + PAL_GAP) + 6;
     let pal_min = (HEAD + 10 + s + PAL_GAP + 6).min(pal_fit);
+    // The palette can be dragged taller than its colours need, so there is room to add more.
+    let pal_max = pal_fit.max(HEAD + 10 + PAL_ROWS_MIN * (s + PAL_GAP) + 6);
     let mut heights: Vec<i32> = ps
         .iter()
         .map(|&k| match (k, lay.collapsed(k)) {
@@ -846,7 +850,7 @@ fn stack_panels(
                 lay.frames_h.clamp(min, FRAMES_MAX.max(min))
             }
             (PanelKind::Palette, false) if lay.palette_h == 0 => pal_fit,
-            (PanelKind::Palette, false) => lay.palette_h.clamp(pal_min, pal_fit),
+            (PanelKind::Palette, false) => lay.palette_h.clamp(pal_min, pal_max),
             (PanelKind::Preview, false) => lay.preview_h.clamp(HEAD + 60, PREVIEW_MAX),
         })
         .collect();
@@ -3965,8 +3969,19 @@ mod start_page_tests {
 
 #[cfg(test)]
 mod home_layout_tests {
-    use super::Layout;
+    use super::{Layout, PanelKind};
     use crate::app::App;
+
+    #[test]
+    fn the_palette_can_be_dragged_taller_than_its_colours_need() {
+        let mut app = App::new();
+        app.start_page = false;
+        app.palette = vec![[1, 2, 3, 255]; 9];
+        let fit = Layout::new(&app, 1280, 820).rect_of(PanelKind::Palette).expect("palette is laid out").h;
+        app.panels.layout.palette_h = 300;
+        let roomy = Layout::new(&app, 1280, 820).rect_of(PanelKind::Palette).expect("palette is laid out").h;
+        assert!(roomy > fit + 100, "dragged to 300 it is {roomy} tall, against {fit} when it fits its colours");
+    }
 
     #[test]
     fn the_start_page_takes_the_space_under_the_menu_bar() {
