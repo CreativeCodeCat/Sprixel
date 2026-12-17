@@ -93,6 +93,8 @@ pub struct Settings {
     pub show_grid: bool,
     /// Spacing of the stronger grid lines, in sprite pixels.
     pub grid_size: u32,
+    /// Snap guides and moved selections to grid lines.
+    pub snap_to_grid: bool,
     pub show_transparent: bool,
     /// Rulers along the top and left edges of the canvas.
     pub show_rulers: bool,
@@ -128,6 +130,7 @@ impl Default for Settings {
         Self {
             show_grid: true,
             grid_size: 8,
+            snap_to_grid: false,
             show_transparent: true,
             show_rulers: false,
             onion: false,
@@ -161,6 +164,7 @@ impl Settings {
             let flag = v == "true";
             match key {
                 "show_grid" => s.show_grid = flag,
+                "snap_to_grid" => s.snap_to_grid = flag,
                 "grid_size" => {
                     if let Ok(n) = v.parse::<u32>() {
                         s.grid_size = n.clamp(2, 64);
@@ -247,6 +251,7 @@ impl Settings {
         let mut t = String::from("# Sprixel settings (rewritten when Sprixel exits)\n");
         let mut kv = |k: &str, v: String| t.push_str(&format!("{k} = {v}\n"));
         kv("show_grid", self.show_grid.to_string());
+        kv("snap_to_grid", self.snap_to_grid.to_string());
         kv("grid_size", self.grid_size.to_string());
         kv("show_transparent", self.show_transparent.to_string());
         kv("rulers", self.show_rulers.to_string());
@@ -298,6 +303,7 @@ impl Settings {
 impl App {
     pub fn apply_settings(&mut self, s: &Settings) {
         self.show_grid = s.show_grid;
+        self.snap_to_grid = s.snap_to_grid;
         self.grid_size = s.grid_size;
         self.show_transparent = s.show_transparent;
         self.show_rulers = s.show_rulers;
@@ -324,6 +330,7 @@ impl App {
     pub fn settings(&self, window: (usize, usize)) -> Settings {
         Settings {
             show_grid: self.show_grid,
+            snap_to_grid: self.snap_to_grid,
             grid_size: self.grid_size,
             show_transparent: self.show_transparent,
             show_rulers: self.show_rulers,
@@ -575,6 +582,8 @@ mod tests {
     #[test]
     fn rulers_setting_loads() {
         assert!(Settings::parse("rulers = true").show_rulers);
+        assert!(Settings::parse("snap_to_grid = true").snap_to_grid);
+        assert!(!Settings::parse("").snap_to_grid);
         assert!(!Settings::parse("").show_rulers);
     }
 

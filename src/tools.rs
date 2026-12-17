@@ -431,9 +431,10 @@ impl App {
                 self.selection = if p == *start || r.is_empty() { None } else { Some(r) };
             }
             Drag::Move { start, orig, .. } => {
+                let (dx, dy) = (self.snap_coord(p.0 - start.0), self.snap_coord(p.1 - start.1));
                 if let Some(f) = &mut self.floating {
-                    f.x = orig.0 + p.0 - start.0;
-                    f.y = orig.1 + p.1 - start.1;
+                    f.x = orig.0 + dx;
+                    f.y = orig.1 + dy;
                 }
                 self.apply_floating();
             }

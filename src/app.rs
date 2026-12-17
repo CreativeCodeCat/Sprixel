@@ -90,6 +90,7 @@ pub enum Cmd {
     TogglePanelFloat(PanelKind),
     NewWindow,
     ToggleGrid,
+    ToggleSnapGrid,
     ToggleRulers,
     ClearGuides,
     GridSize,
@@ -289,6 +290,8 @@ pub struct App {
     pub show_grid: bool,
     /// Spacing of the stronger grid lines, in sprite pixels.
     pub grid_size: u32,
+    /// Guides and moved selections snap to grid lines.
+    pub snap_to_grid: bool,
     pub show_transparent: bool,
     /// Rulers along the top and left edges of the canvas.
     pub show_rulers: bool,
@@ -379,6 +382,7 @@ impl App {
             fit_pending: true,
             show_grid: true,
             grid_size: 8,
+            snap_to_grid: false,
             show_transparent: true,
             show_rulers: false,
             onion: false,
@@ -830,6 +834,7 @@ impl App {
                 | SetZoom(_)
                 | SetUiScale(_)
                 | ToggleGrid
+                | ToggleSnapGrid
                 | ToggleRulers
                 | ToggleTransparent
                 | ToggleOnion
@@ -1147,6 +1152,7 @@ impl App {
                 }
             }
             ToggleGrid => self.show_grid = !self.show_grid,
+            ToggleSnapGrid => self.snap_to_grid = !self.snap_to_grid,
             ToggleRulers => self.show_rulers = !self.show_rulers,
             ClearGuides => {
                 if !self.doc.guides.is_empty() {
@@ -1225,7 +1231,17 @@ impl App {
     }
 
     /// Starts a guide where the pointer is on a ruler. `horizontal` guides run across the sprite.
+    /// Rounds a sprite coordinate (or a move distance) to the nearest grid line when snapping is on.
+    pub(crate) fn snap_coord(&self, v: i32) -> i32 {
+        if !self.snap_to_grid {
+            return v;
+        }
+        let g = self.grid_size.max(2) as f32;
+        (v as f32 / g).round() as i32 * g as i32
+    }
+
     pub fn guide_press(&mut self, horizontal: bool, p: (i32, i32)) {
+        let p = (self.snap_coord(p.0), self.snap_coord(p.1));
         self.push_undo();
         let guide = if horizontal { Guide::Horizontal(p.1) } else { Guide::Vertical(p.0) };
         self.doc.guides.push(guide);
@@ -1236,6 +1252,7 @@ impl App {
     /// Moves the guide being dragged to the pointer, unclamped so that dragging off the sprite is visible.
     pub fn guide_move(&mut self, p: (i32, i32)) {
         let Some(i) = self.guide_drag else { return };
+        let p = (self.snap_coord(p.0), self.snap_coord(p.1));
         if let Some(g) = self.doc.guides.get_mut(i) {
             *g = match *g {
                 Guide::Horizontal(_) => Guide::Horizontal(p.1),
@@ -1509,6 +1526,7 @@ impl App {
                 Key::D if c => Some(Cmd::Deselect),
                 Key::D if a => Some(Cmd::FrameDuplicate),
                 Key::J if c => Some(Cmd::LayerDuplicate),
+                Key::G if c && s => Some(Cmd::ToggleSnapGrid),
                 Key::G if c => Some(Cmd::ToggleGrid),
                 Key::RightBracket if c => Some(Cmd::LayerUp),
                 Key::LeftBracket if c => Some(Cmd::LayerDown),
@@ -1692,6 +1710,25 @@ mod tests {
         app.modal.as_mut().unwrap().fields = vec!["1".into()];
         app.modal_accept(0);
         assert_eq!(app.grid_size, 16, "values under 2 are refused");
+    }
+
+    #[test]
+    fn grid_snapping_rounds_guides_and_moves_to_grid_lines() {
+        let mut app = App::new();
+        app.grid_size = 8;
+        assert_eq!(app.snap_coord(13), 13, "snapping is off by default");
+        app.snap_to_grid = true;
+        assert_eq!(app.snap_coord(13), 16);
+        assert_eq!(app.snap_coord(11), 8);
+        assert_eq!(app.snap_coord(-3), 0);
+        app.run(Cmd::ToggleSnapGrid);
+        assert!(!app.snap_to_grid);
+        app.snap_to_grid = true;
+        app.guide_press(true, (5, 13));
+        assert!(matches!(app.doc.guides.last(), Some(Guide::Horizontal(16))));
+        app.guide_move((6, 21));
+        assert!(matches!(app.doc.guides.last(), Some(Guide::Horizontal(24))));
+        app.guide_release();
     }
 
     #[test]

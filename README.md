@@ -22,7 +22,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It draws its own in
 - **Editing:** undo and redo. Cut, copy and paste work with a floating selection that you can drag or nudge with the arrow keys.
 - **Sprite:** flip, rotate 90° and change the canvas size. Sprite Properties shows the size, layers, frames, duration and background. A background colour (Sprite › Background Colour) sits behind the artwork in the editor and in exports. Resize the whole sprite (every frame and layer), crop to the selection, or trim transparent pixels from the edges.
 - **View:** zoom from 0.25× to 64× (mouse wheel zooms at the pointer), fit to window, and pan.
-  - Pixel grid with a stronger line every 8 pixels by default. Change the spacing in View › Grid Size (2–64 pixels), and the sprite has a thin outline. View › Rulers adds sprite-pixel rulers along the top and left edges. Press a ruler and drag to pull out a guide; drag it off the sprite to remove it, and clear them all from View › Clear Guides. Guides are not saved in the file yet.
+  - Pixel grid with a stronger line every 8 pixels by default. Change the spacing in View › Grid Size (2–64 pixels), and the sprite has a thin outline. View › Rulers adds sprite-pixel rulers along the top and left edges. Press a ruler and drag to pull out a guide; drag it off the sprite to remove it, and clear them all from View › Clear Guides. View › Snap to Grid (`Ctrl+Shift+G`) snaps guides to grid lines and moves a selection in grid steps. Guides are not saved in the file yet.
   - Transparency checkerboard can be turned off.
   - Interface scale of 100%, 125%, 150% or 200% for high-DPI screens (View menu or Preferences). The sprite itself always maps to whole screen pixels.
 - **Files:** native `.sprixel` projects and PNG import. Exports are PNG (current frame), a horizontal sprite sheet and an animated GIF with a scale factor. File › Open lists your recent files.
@@ -94,7 +94,7 @@ Press `F1` inside Sprixel for the full list.
 | Square / circle, 45° line | `Shift`+drag |
 | Pan | `Space`+drag, middle drag, or the Hand tool |
 | Zoom in / out, fit, actual size | `+` / `-` or mouse wheel, `Ctrl+0`, `Ctrl+1` |
-| Grid, onion skin | `Ctrl+G`, `F3` |
+| Grid, snap to grid, onion skin | `Ctrl+G`, `Ctrl+Shift+G`, `F3` |
 | New / duplicate / merge down / rename layer | `Ctrl+Shift+N` / `Ctrl+J` / `Ctrl+E` / `F2` |
 | Move layer up / down | `Ctrl+]` / `Ctrl+[` |
 | New / duplicate / delete frame | `Alt+N` / `Alt+D` / `Alt+Del` |

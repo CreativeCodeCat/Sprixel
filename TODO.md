@@ -68,7 +68,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Canvas grid
 - [x] Pixel grid
 - [x] Custom grid size
-- [ ] Grid snapping
+- [x] Grid snapping — View › Snap to Grid (`Ctrl+Shift+G`) snaps guides and moved selections to grid lines
 - [~] Guides — pulled from the rulers and cleared from the View menu; not saved in the file, and existing guides can't be moved yet
 - [x] Rulers
 - [x] Canvas centering
