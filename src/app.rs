@@ -91,6 +91,7 @@ pub enum Cmd {
     NewWindow,
     ToggleGrid,
     ToggleSnapGrid,
+    ToggleSplitView,
     ToggleRulers,
     ClearGuides,
     GridSize,
@@ -236,6 +237,9 @@ pub struct Document {
     pub(crate) palette_sel: usize,
     pub(crate) zoom: f32,
     pub(crate) pan: (f32, f32),
+    pub(crate) split_view: bool,
+    pub(crate) active_pane: usize,
+    pub(crate) other_view: (f32, (f32, f32)),
     pub(crate) fit_pending: bool,
     pub(crate) playing: bool,
     pub(crate) play_acc: f64,
@@ -285,6 +289,12 @@ pub struct App {
     /// Size of the interface (not the sprite): 1.0 = 100%.
     pub ui_scale: f32,
     pub pan: (f32, f32),
+    /// Split canvas: whether two panes show the sprite side by side.
+    pub split_view: bool,
+    /// 0 for the left pane, 1 for the right. The active pane's zoom and pan are `zoom` and `pan`.
+    pub active_pane: usize,
+    /// The inactive pane's zoom and pan.
+    pub other_view: (f32, (f32, f32)),
     pub view: Rect,
     pub fit_pending: bool,
     pub show_grid: bool,
@@ -378,6 +388,9 @@ impl App {
             zoom: 8.0,
             ui_scale: 1.0,
             pan: (0.0, 0.0),
+            split_view: false,
+            active_pane: 0,
+            other_view: (1.0, (0.0, 0.0)),
             view: Rect::default(),
             fit_pending: true,
             show_grid: true,
@@ -480,6 +493,9 @@ impl App {
             palette_sel: self.palette_sel,
             zoom: self.zoom,
             pan: self.pan,
+            split_view: self.split_view,
+            active_pane: self.active_pane,
+            other_view: self.other_view,
             fit_pending: self.fit_pending,
             playing: std::mem::take(&mut self.playing),
             play_acc: std::mem::take(&mut self.play_acc),
@@ -505,6 +521,9 @@ impl App {
         self.palette_sel = d.palette_sel;
         self.zoom = d.zoom;
         self.pan = d.pan;
+        self.split_view = d.split_view;
+        self.active_pane = d.active_pane;
+        self.other_view = d.other_view;
         self.fit_pending = d.fit_pending;
         self.playing = d.playing;
         self.play_acc = d.play_acc;
@@ -835,6 +854,7 @@ impl App {
                 | SetUiScale(_)
                 | ToggleGrid
                 | ToggleSnapGrid
+                | ToggleSplitView
                 | ToggleRulers
                 | ToggleTransparent
                 | ToggleOnion
@@ -1153,6 +1173,14 @@ impl App {
             }
             ToggleGrid => self.show_grid = !self.show_grid,
             ToggleSnapGrid => self.snap_to_grid = !self.snap_to_grid,
+            ToggleSplitView => {
+                self.split_view = !self.split_view;
+                if self.split_view {
+                    self.other_view = (self.zoom, self.pan);
+                }
+                // The live view becomes the left pane, or the only view when split is off.
+                self.active_pane = 0;
+            }
             ToggleRulers => self.show_rulers = !self.show_rulers,
             ClearGuides => {
                 if !self.doc.guides.is_empty() {
@@ -1231,6 +1259,16 @@ impl App {
     }
 
     /// Starts a guide where the pointer is on a ruler. `horizontal` guides run across the sprite.
+    /// Makes the other split pane the active one, swapping its zoom and pan in.
+    pub(crate) fn switch_pane(&mut self) {
+        let live = (self.zoom, self.pan);
+        let (z, pan) = self.other_view;
+        self.zoom = z;
+        self.pan = pan;
+        self.other_view = live;
+        self.active_pane = 1 - self.active_pane;
+    }
+
     /// Rounds a sprite coordinate (or a move distance) to the nearest grid line when snapping is on.
     pub(crate) fn snap_coord(&self, v: i32) -> i32 {
         if !self.snap_to_grid {
@@ -1729,6 +1767,27 @@ mod tests {
         app.guide_move((6, 21));
         assert!(matches!(app.doc.guides.last(), Some(Guide::Horizontal(24))));
         app.guide_release();
+    }
+
+    #[test]
+    fn split_view_keeps_each_pane_its_own_zoom_and_pan() {
+        let mut app = App::new();
+        app.zoom = 4.0;
+        app.run(Cmd::ToggleSplitView);
+        assert!(app.split_view);
+        assert_eq!(app.other_view.0, 4.0, "the second pane starts as the first");
+        app.zoom = 8.0;
+        app.pan = (3.0, 0.0);
+        app.switch_pane();
+        assert_eq!(app.active_pane, 1);
+        assert_eq!(app.zoom, 4.0, "switching brings back the other pane's zoom");
+        app.switch_pane();
+        assert_eq!(app.zoom, 8.0);
+        assert_eq!(app.pan, (3.0, 0.0));
+        app.run(Cmd::ToggleSplitView);
+        assert!(!app.split_view);
+        assert_eq!(app.active_pane, 0);
+        assert_eq!(app.zoom, 8.0, "the active pane's view stays when split is turned off");
     }
 
     #[test]

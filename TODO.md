@@ -75,7 +75,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Canvas navigation
 - [x] Canvas zoom
 - [x] Canvas pan
-- [ ] Multiple canvas views
+- [x] Multiple canvas views — View › Split View shows two panes of the sprite, each with its own zoom and pan; hover a pane to work in it
 
 ## 03. Drawing tools
 

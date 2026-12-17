@@ -1378,6 +1378,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
                 chk("Grid", "Ctrl+G", Cmd::ToggleGrid, app.show_grid),
                 chk("Snap to Grid", "Ctrl+Shift+G", Cmd::ToggleSnapGrid, app.snap_to_grid),
                 chk("Rulers", "", Cmd::ToggleRulers, app.show_rulers),
+                chk("Split View", "", Cmd::ToggleSplitView, app.split_view),
                 act("Clear Guides", "", Cmd::ClearGuides, !app.doc.guides.is_empty()),
                 act("Grid Size…", "", Cmd::GridSize, true),
                 chk("Show Transparent", "", Cmd::ToggleTransparent, app.show_transparent),

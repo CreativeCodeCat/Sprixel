@@ -82,10 +82,46 @@ impl App {
 /// Width of the ruler strips along the top and left edges, in logical pixels.
 const RULER: i32 = 16;
 
+/// Gap between the two panes of a split canvas, in logical pixels.
+const PANE_GAP: i32 = 4;
+/// Narrowest pane a split canvas will draw; below this it shows one pane.
+const PANE_MIN: i32 = 120;
+
 pub(crate) fn canvas_view(app: &mut App, c: &mut Ctx, r: Rect) {
     let th = c.th;
     c.cv.panel(r, 6, th.canvas, th.border);
-    let view = r.inset(1);
+    let area = r.inset(1);
+    if !app.split_view || area.w < PANE_MIN * 2 + PANE_GAP {
+        canvas_pane(app, c, area, false);
+        return;
+    }
+    let half = (area.w - PANE_GAP) / 2;
+    let left = Rect::new(area.x, area.y, half, area.h);
+    let right = Rect::new(area.x + half + PANE_GAP, area.y, area.w - half - PANE_GAP, area.h);
+    c.cv.fill(Rect::new(area.x + half, area.y, PANE_GAP, area.h), th.border);
+    // Hovering the other pane makes it active, so its input and zoom apply to it. Not while dragging.
+    if app.drag.is_none() && app.guide_drag.is_none() {
+        let over_other = if app.active_pane == 0 { c.hover(right) } else { c.hover(left) };
+        if over_other {
+            app.switch_pane();
+        }
+    }
+    let left_active = app.active_pane == 0;
+    canvas_pane(app, c, left, !left_active);
+    canvas_pane(app, c, right, left_active);
+}
+
+/// Draws one pane of the canvas. An inactive pane is drawn with its own zoom and
+/// pan, and takes no input.
+fn canvas_pane(app: &mut App, c: &mut Ctx, area: Rect, inactive: bool) {
+    let live = inactive.then(|| {
+        let saved = (app.zoom, app.pan, app.view);
+        let (z, pan) = app.other_view;
+        app.zoom = z;
+        app.pan = pan;
+        saved
+    });
+    let view = area;
     // With rulers on, the sprite area starts after the strips.
     let rulers = app.show_rulers && view.w > RULER * 2 && view.h > RULER * 2;
     let content = if rulers { Rect::new(view.x + RULER, view.y + RULER, view.w - RULER, view.h - RULER) } else { view };
@@ -93,7 +129,7 @@ pub(crate) fn canvas_view(app: &mut App, c: &mut Ctx, r: Rect) {
     // screen pixels at any UI scale.
     let view_p = c.cv.sr(content);
     app.view = view_p;
-    if app.fit_pending && content.w > 0 && content.h > 0 {
+    if app.fit_pending && !inactive && content.w > 0 && content.h > 0 {
         app.zoom_fit();
         app.fit_pending = false;
     }
@@ -103,6 +139,13 @@ pub(crate) fn canvas_view(app: &mut App, c: &mut Ctx, r: Rect) {
     c.cv.pop_clip(old);
     if rulers {
         draw_rulers(app, c, view, content);
+    }
+    if let Some((z, pan, live_view)) = live {
+        app.other_view = (app.zoom, app.pan);
+        app.zoom = z;
+        app.pan = pan;
+        app.view = live_view;
+        return;
     }
 
     // Input.
