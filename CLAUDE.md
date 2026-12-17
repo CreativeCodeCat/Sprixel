@@ -13,7 +13,7 @@ These rules apply to every change an agent makes in this repository.
 ## Features
 
 6. [TODO.md](TODO.md) is the feature specification. Check it before adding a feature, and mark items `[~]` while in progress and `[x]` when done.
-7. Sprixel is a clean-room implementation. Never copy code, art, icons, palettes or file formats from other editors. Write it independently.
+7. Sprixel is a clean-room implementation. Never copy code, art, icons or palettes from other editors. Other editors' file formats may be read for import, but only from their public format documentation, and write the reader independently.
 
 ## Before reporting work as done
 

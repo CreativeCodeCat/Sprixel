@@ -25,7 +25,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It draws its own in
   - Pixel grid with a stronger line every 8 pixels by default. Change the spacing in View › Grid Size (2–64 pixels), and the sprite has a thin outline. View › Split View shows the sprite in two panes with their own zoom and pan; hovering a pane makes it the one you work in. View › Rulers adds sprite-pixel rulers along the top and left edges. Press a ruler and drag to pull out a guide, or press near an existing guide to move it; drag it off the sprite to remove it, and clear them all from View › Clear Guides. View › Snap to Grid (`Ctrl+Shift+G`) snaps guides to grid lines and moves a selection in grid steps. Guides are saved in the file.
   - Transparency checkerboard can be turned off.
   - Interface scale of 100%, 125%, 150% or 200% for high-DPI screens (View menu or Preferences). The sprite itself always maps to whole screen pixels.
-- **Files:** native `.sprixel` projects and PNG import. Exports are PNG (current frame), a horizontal sprite sheet and an animated GIF with a scale factor. File › Open lists your recent files.
+- **Files:** native `.sprixel` projects, PNG import, and Aseprite `.ase` / `.aseprite` import (layers, frames, cels, palette and frame durations; group layers are flattened, and tilemaps and blend modes are not imported). Exports are PNG (current frame), a horizontal sprite sheet and an animated GIF with a scale factor. File › Open lists your recent files.
 - **Tabs:** open several sprites at once, each with its own undo history, selection, view and palette. Tools, colours and the clipboard are shared, so you can copy from one sprite and paste into another.
   - New and Open use a new tab. An untouched blank sprite is replaced instead, and opening a file that's already open switches to its tab.
   - Close (`Ctrl+W`) asks about unsaved changes. Reopen Closed (`Ctrl+Shift+T`) brings back the last 10 closed tabs as they were, undo history included.
@@ -181,7 +181,7 @@ The code follows the module plan in [LAYOUT.md](LAYOUT.md), which also lists the
 | [tools.rs](src/tools.rs) | What each tool does on the canvas; lines, rectangles, ellipses and fills. |
 | [brushes.rs](src/brushes.rs) | Brush shapes and sizes, mirroring, pixel-perfect strokes. |
 | [palette.rs](src/palette.rs) | Default palette, hex and HSV conversion, the colour picker model, palette files. |
-| [formats.rs](src/formats.rs) | `.sprixel` load/save, PNG import/export, sprite sheet and GIF export. |
+| [formats.rs](src/formats.rs) | `.sprixel` load/save, PNG import/export, Aseprite import, sprite sheet and GIF export. |
 | [settings.rs](src/settings.rs) | Settings file, recent files, recovery files, theme files. |
 | [renderer.rs](src/renderer.rs) | Software renderer with UI scaling: clipping, rounded panels, text (`fontdue`), icons. |
 | [canvas.rs](src/canvas.rs) | The sprite viewport: zoom, pan, drawing the sprite and its overlays, canvas input. |
@@ -196,7 +196,7 @@ To render the UI to an image without opening a window (useful for screenshots), 
 
 ## Scope and compatibility
 
-This is an independent implementation inspired by common pixel-art editor workflows. It does not contain source code from other editors and does not read or write their file formats.
+This is an independent implementation inspired by common pixel-art editor workflows. It does not contain source code from other editors. It can import Aseprite `.ase` and `.aseprite` files, written from the public format documentation; it does not write them.
 
 ## License
 

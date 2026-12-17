@@ -683,8 +683,12 @@ impl App {
     }
 
     fn open_dialog(&mut self) {
-        let filters: &[(&str, &[&str])] =
-            &[("Sprites", &["sprixel", "png"]), ("Sprixel project", &["sprixel"]), ("PNG image", &["png"])];
+        let filters: &[(&str, &[&str])] = &[
+            ("Sprites", &["sprixel", "png", "ase", "aseprite"]),
+            ("Sprixel project", &["sprixel"]),
+            ("PNG image", &["png"]),
+            ("Aseprite file", &["ase", "aseprite"]),
+        ];
         let Some(path) = platform::open_file_dialog("Open", filters) else {
             return;
         };
@@ -699,9 +703,14 @@ impl App {
             return;
         }
         let path = path.to_path_buf();
-        let is_png = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png"));
+        let ext = |e: &str| path.extension().is_some_and(|x| x.eq_ignore_ascii_case(e));
+        let is_png = ext("png");
+        // Imported files (PNG, Aseprite) have no .sprixel path yet, so Save asks where to put one.
+        let is_import = is_png || ext("ase") || ext("aseprite");
         let result = if is_png {
             formats::load_png(&path).map(|img| (Sprite::from_image(img), None))
+        } else if is_import {
+            formats::load_aseprite(&path)
         } else {
             formats::load_project(&path)
         };
@@ -709,7 +718,7 @@ impl App {
             Ok((doc, palette)) => {
                 let name = Self::stem(&path);
                 self.open_tab_slot(false);
-                self.reset_document(doc, if is_png { None } else { Some(path.clone()) }, name);
+                self.reset_document(doc, if is_import { None } else { Some(path.clone()) }, name);
                 if let Some(p) = palette {
                     self.palette = p;
                     self.palette_sel = 0;

@@ -463,6 +463,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 
 - [x] Native Sprixel format (.sprixel)
 - [x] PNG — import and export
+- [x] Aseprite — import `.ase` and `.aseprite` files: layers, frames, raw, compressed and linked cels, palette and frame durations; group layers are flattened; tilemaps and blend modes are not imported
 - [~] GIF — animated export only
 - [ ] JPEG
 - [ ] BMP

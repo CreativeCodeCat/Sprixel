@@ -221,6 +221,477 @@ fn upscale(img: &Image, s: usize) -> Image {
     o
 }
 
+// ------------------------------------------------------------ Aseprite import
+
+/// Reads an Aseprite `.ase` or `.aseprite` file. Layers, frames, cels (raw,
+/// compressed and linked), frame durations and the palette are imported.
+/// Group layers are flattened: their child layers are kept. Tilemap layers
+/// are not supported, and blend modes are not imported.
+pub fn load_aseprite(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
+    let raw = std::fs::read(path).map_err(|e| e.to_string())?;
+    parse_aseprite(&raw)
+}
+
+/// Bounds-checked little-endian reader over a byte slice.
+struct AseReader<'a> {
+    b: &'a [u8],
+    i: usize,
+}
+
+impl<'a> AseReader<'a> {
+    fn bytes(&mut self, n: usize) -> Result<&'a [u8], String> {
+        let end = self.i.checked_add(n).filter(|&e| e <= self.b.len()).ok_or("The Aseprite file is truncated")?;
+        let s = &self.b[self.i..end];
+        self.i = end;
+        Ok(s)
+    }
+
+    fn rest(&mut self) -> &'a [u8] {
+        let s = &self.b[self.i..];
+        self.i = self.b.len();
+        s
+    }
+
+    fn u8(&mut self) -> Result<u8, String> {
+        Ok(self.bytes(1)?[0])
+    }
+
+    fn u16(&mut self) -> Result<u16, String> {
+        Ok(u16::from_le_bytes(self.bytes(2)?.try_into().unwrap()))
+    }
+
+    fn i16(&mut self) -> Result<i16, String> {
+        Ok(i16::from_le_bytes(self.bytes(2)?.try_into().unwrap()))
+    }
+
+    fn u32(&mut self) -> Result<u32, String> {
+        Ok(u32::from_le_bytes(self.bytes(4)?.try_into().unwrap()))
+    }
+
+    /// A STRING: a WORD byte count, then UTF-8 bytes.
+    fn string(&mut self) -> Result<String, String> {
+        let n = self.u16()? as usize;
+        Ok(String::from_utf8_lossy(self.bytes(n)?).into_owned())
+    }
+}
+
+/// A layer chunk, in file order (cels refer to layers by this order).
+struct AseLayer {
+    name: String,
+    visible: bool,
+    opacity: u8,
+    group: bool,
+    background: bool,
+}
+
+/// The pixel data of a cel, or the frame whose cel on the same layer it links to.
+enum AseCelBody {
+    Pixels { w: usize, h: usize, data: Vec<u8> },
+    Linked(usize),
+}
+
+struct AseCel {
+    layer: usize,
+    x: i32,
+    y: i32,
+    opacity: u8,
+    body: AseCelBody,
+}
+
+struct AseFrame {
+    duration: u32,
+    cels: Vec<AseCel>,
+}
+
+/// A cel's pixels as RGBA: width, height and the pixels row by row.
+type AseBlock = (usize, usize, Vec<Rgba>);
+
+/// Largest palette the importer accepts.
+const ASE_MAX_PALETTE: usize = 1024;
+
+fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
+    let mut r = AseReader { b: raw, i: 0 };
+    r.u32()?; // file size
+    if r.u16()? != 0xA5E0 {
+        return Err("This is not an Aseprite file".into());
+    }
+    let frame_count = r.u16()? as usize;
+    let w = r.u16()? as usize;
+    let h = r.u16()? as usize;
+    let depth = r.u16()?;
+    let flags = r.u32()?;
+    let speed = r.u16()? as u32;
+    r.bytes(8)?; // two zero DWORDs
+    let transparent = r.u8()?;
+    r.bytes(99)?; // the rest of the 128-byte header (from byte 29), which is not needed
+    if !matches!(depth, 8 | 16 | 32) {
+        return Err(format!("Unsupported Aseprite colour depth {depth}"));
+    }
+    if w == 0 || h == 0 || w > MAX_SIDE as usize || h > MAX_SIDE as usize {
+        return Err("Aseprite canvas size is out of range".into());
+    }
+    let bpp = (depth / 8) as usize;
+    let layer_opacity_valid = flags & 1 != 0;
+
+    let mut layers = Vec::new();
+    let mut frames = Vec::new();
+    let mut palette_new: Option<Vec<Rgba>> = None;
+    let mut palette_old: Option<Vec<Rgba>> = None;
+    for _ in 0..frame_count {
+        let start = r.i;
+        let frame_bytes = r.u32()? as usize;
+        if r.u16()? != 0xF1FA {
+            return Err("Corrupt Aseprite frame".into());
+        }
+        let old_count = r.u16()? as u32;
+        let duration = r.u16()? as u32;
+        r.bytes(2)?;
+        let new_count = r.u32()?;
+        let count = if new_count != 0 { new_count } else { old_count };
+        let mut cels = Vec::new();
+        for _ in 0..count {
+            let size = r.u32()? as usize;
+            if size < 6 {
+                return Err("Corrupt Aseprite chunk".into());
+            }
+            let kind = r.u16()?;
+            let mut c = AseReader { b: r.bytes(size - 6)?, i: 0 };
+            match kind {
+                0x2004 => {
+                    let layer_flags = c.u16()?;
+                    let layer_type = c.u16()?;
+                    c.bytes(2 + 2 + 2 + 2)?; // child level, default width and height, blend mode
+                    let opacity = c.u8()?;
+                    c.bytes(3)?;
+                    let name = c.string()?;
+                    if layer_type == 2 {
+                        return Err("Aseprite tilemap layers are not supported yet".into());
+                    }
+                    layers.push(AseLayer {
+                        name,
+                        visible: layer_flags & 1 != 0,
+                        opacity: if layer_opacity_valid { opacity } else { 255 },
+                        group: layer_type == 1,
+                        background: layer_flags & 8 != 0,
+                    });
+                }
+                0x2005 => cels.push(read_ase_cel(&mut c, bpp)?),
+                0x2019 => {
+                    let mut pal = palette_new.take().unwrap_or_default();
+                    read_ase_palette(&mut c, &mut pal)?;
+                    palette_new = Some(pal);
+                }
+                0x0004 | 0x0011 if palette_new.is_none() => {
+                    palette_old = Some(read_ase_old_palette(&mut c, kind == 0x0011)?);
+                }
+                _ => {}
+            }
+        }
+        frames.push(AseFrame { duration, cels });
+        r.i = start + frame_bytes;
+        if r.i > raw.len() {
+            return Err("The Aseprite file is truncated".into());
+        }
+    }
+
+    // Sprixel's layers, bottom first. Group layers are dropped; their children stay.
+    let mut map = vec![None; layers.len()];
+    let mut out_layers = Vec::new();
+    for (i, l) in layers.iter().enumerate() {
+        if !l.group {
+            map[i] = Some(out_layers.len());
+            out_layers.push(Layer { name: l.name.clone(), visible: l.visible, opacity: l.opacity });
+        }
+    }
+    if out_layers.is_empty() {
+        return Err("The Aseprite file has no layers to import".into());
+    }
+
+    let palette = palette_new.or(palette_old).filter(|p| !p.is_empty());
+    // Converted pixels per frame and sprixel layer, kept so linked cels can copy them.
+    let mut blocks: Vec<Vec<Option<AseBlock>>> = Vec::new();
+    let mut out_frames = Vec::new();
+    for (fi, f) in frames.iter().enumerate() {
+        let mut row: Vec<Option<AseBlock>> = vec![None; out_layers.len()];
+        let mut cels: Vec<Image> = (0..out_layers.len()).map(|_| Image::new(w, h)).collect();
+        for cel in &f.cels {
+            let Some(li) = map.get(cel.layer).copied().flatten() else { continue };
+            let (bw, bh, px) = match &cel.body {
+                AseCelBody::Pixels { w, h, data } => {
+                    let px = to_rgba(data, depth, palette.as_deref(), transparent, !layers[cel.layer].background);
+                    (*w, *h, px)
+                }
+                AseCelBody::Linked(src) => {
+                    let block = blocks.get(*src).and_then(|b| b.get(li)).and_then(|b| b.clone());
+                    match block {
+                        Some(block) => block,
+                        None => return Err(format!("Frame {} links to a cel that is not there", fi + 1)),
+                    }
+                }
+            };
+            let target = &mut cels[li];
+            for yy in 0..bh {
+                for xx in 0..bw {
+                    let mut p = px[yy * bw + xx];
+                    if cel.opacity < 255 {
+                        p[3] = (p[3] as u32 * cel.opacity as u32 / 255) as u8;
+                    }
+                    target.set(cel.x + xx as i32, cel.y + yy as i32, p);
+                }
+            }
+            row[li] = Some((bw, bh, px));
+        }
+        blocks.push(row);
+        out_frames.push(Frame { duration: if f.duration > 0 { f.duration } else { speed.max(1) }, cels });
+    }
+    if out_frames.is_empty() {
+        out_frames
+            .push(Frame { duration: speed.max(1), cels: (0..out_layers.len()).map(|_| Image::new(w, h)).collect() });
+    }
+    let sprite = Sprite { w, h, layers: out_layers, frames: out_frames, background: None, guides: Vec::new() };
+    Ok((sprite, palette))
+}
+
+/// A cel chunk: raw or zlib-compressed pixels, or a link to another frame.
+fn read_ase_cel(c: &mut AseReader, bpp: usize) -> Result<AseCel, String> {
+    let layer = c.u16()? as usize;
+    let x = c.i16()? as i32;
+    let y = c.i16()? as i32;
+    let opacity = c.u8()?;
+    let kind = c.u16()?;
+    c.i16()?; // z-index: Sprixel draws layers in their order
+    c.bytes(5)?;
+    let body = match kind {
+        0 | 2 => {
+            let w = c.u16()? as usize;
+            let h = c.u16()? as usize;
+            let need = w * h * bpp;
+            let data = if kind == 0 {
+                c.bytes(need)?.to_vec()
+            } else {
+                let mut out = Vec::with_capacity(need);
+                flate2::read::ZlibDecoder::new(c.rest())
+                    .read_to_end(&mut out)
+                    .map_err(|_| "A compressed Aseprite cel is corrupt".to_string())?;
+                if out.len() != need {
+                    return Err("A compressed Aseprite cel has the wrong size".into());
+                }
+                out
+            };
+            AseCelBody::Pixels { w, h, data }
+        }
+        1 => AseCelBody::Linked(c.u16()? as usize),
+        _ => return Err("Aseprite tilemap cels are not supported yet".into()),
+    };
+    Ok(AseCel { layer, x, y, opacity, body })
+}
+
+/// Converts cel pixels to RGBA. Indexed pixels use the palette; on non-background
+/// layers the header's transparent index becomes fully transparent.
+fn to_rgba(data: &[u8], depth: u16, palette: Option<&[Rgba]>, transparent: u8, index_transparent: bool) -> Vec<Rgba> {
+    match depth {
+        32 => data.as_chunks::<4>().0.to_vec(),
+        16 => data.as_chunks::<2>().0.iter().map(|&[v, a]| [v, v, v, a]).collect(),
+        _ => data
+            .iter()
+            .map(|&i| {
+                if index_transparent && i == transparent {
+                    return [0, 0, 0, 0];
+                }
+                palette.and_then(|p| p.get(i as usize).copied()).unwrap_or([i, i, i, 255])
+            })
+            .collect(),
+    }
+}
+
+/// A palette chunk: the entries from `first` to `last` are replaced, and the palette is resized to `size`.
+fn read_ase_palette(c: &mut AseReader, pal: &mut Vec<Rgba>) -> Result<(), String> {
+    let size = c.u32()? as usize;
+    let first = c.u32()? as usize;
+    let last = c.u32()? as usize;
+    c.bytes(8)?;
+    if size > ASE_MAX_PALETTE {
+        return Err("The Aseprite palette is too large".into());
+    }
+    pal.resize(size, [0, 0, 0, 255]);
+    for i in first..=last {
+        let flags = c.u16()?;
+        let rgba = [c.u8()?, c.u8()?, c.u8()?, c.u8()?];
+        if flags & 1 != 0 {
+            c.string()?; // colour name
+        }
+        if let Some(slot) = pal.get_mut(i) {
+            *slot = rgba;
+        }
+    }
+    Ok(())
+}
+
+/// Old palette chunks (0x0004 and 0x0011): packets of RGB colours. 0x0011 stores 6-bit channels.
+fn read_ase_old_palette(c: &mut AseReader, six_bit: bool) -> Result<Vec<Rgba>, String> {
+    let packets = c.u16()?;
+    let mut pal: Vec<Rgba> = Vec::new();
+    let mut index = 0usize;
+    for _ in 0..packets {
+        index += c.u8()? as usize;
+        let mut n = c.u8()? as usize;
+        if n == 0 {
+            n = 256;
+        }
+        for _ in 0..n {
+            let mut rgb = [c.u8()?, c.u8()?, c.u8()?];
+            if six_bit {
+                for v in &mut rgb {
+                    *v = (*v as u32 * 255 / 63) as u8;
+                }
+            }
+            if pal.len() <= index {
+                pal.resize(index + 1, [0, 0, 0, 255]);
+            }
+            pal[index] = [rgb[0], rgb[1], rgb[2], 255];
+            index += 1;
+        }
+    }
+    Ok(pal)
+}
+
+#[cfg(test)]
+mod ase_tests {
+    use super::*;
+
+    fn chunk(kind: u16, data: &[u8]) -> Vec<u8> {
+        let mut v = ((data.len() + 6) as u32).to_le_bytes().to_vec();
+        v.extend_from_slice(&kind.to_le_bytes());
+        v.extend_from_slice(data);
+        v
+    }
+
+    fn layer(name: &str) -> Vec<u8> {
+        let mut d = 1u16.to_le_bytes().to_vec(); // visible
+        d.extend_from_slice(&0u16.to_le_bytes()); // normal layer
+        d.extend_from_slice(&[0u8; 8]); // child level, default size, blend mode
+        d.push(255); // opacity
+        d.extend_from_slice(&[0u8; 3]);
+        d.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        d.extend_from_slice(name.as_bytes());
+        chunk(0x2004, &d)
+    }
+
+    fn cel(layer: u16, x: i16, y: i16, kind: u16, body: &[u8]) -> Vec<u8> {
+        let mut d = layer.to_le_bytes().to_vec();
+        d.extend_from_slice(&x.to_le_bytes());
+        d.extend_from_slice(&y.to_le_bytes());
+        d.push(255);
+        d.extend_from_slice(&kind.to_le_bytes());
+        d.extend_from_slice(&0i16.to_le_bytes());
+        d.extend_from_slice(&[0u8; 5]);
+        d.extend_from_slice(body);
+        chunk(0x2005, &d)
+    }
+
+    fn frame(duration: u16, chunks: &[Vec<u8>]) -> Vec<u8> {
+        let body: Vec<u8> = chunks.concat();
+        let mut f = ((body.len() + 16) as u32).to_le_bytes().to_vec();
+        f.extend_from_slice(&0xF1FAu16.to_le_bytes());
+        f.extend_from_slice(&(chunks.len() as u16).to_le_bytes());
+        f.extend_from_slice(&duration.to_le_bytes());
+        f.extend_from_slice(&[0u8; 2]);
+        f.extend_from_slice(&0u32.to_le_bytes()); // new chunk count 0: use the old count
+        f.extend_from_slice(&body);
+        f
+    }
+
+    fn file(w: u16, h: u16, depth: u16, transparent: u8, frames: &[Vec<u8>]) -> Vec<u8> {
+        let mut out = vec![0u8; 128];
+        out[4..6].copy_from_slice(&0xA5E0u16.to_le_bytes());
+        out[6..8].copy_from_slice(&(frames.len() as u16).to_le_bytes());
+        out[8..10].copy_from_slice(&w.to_le_bytes());
+        out[10..12].copy_from_slice(&h.to_le_bytes());
+        out[12..14].copy_from_slice(&depth.to_le_bytes());
+        out[14..18].copy_from_slice(&1u32.to_le_bytes());
+        out[18..20].copy_from_slice(&100u16.to_le_bytes());
+        out[28] = transparent;
+        for f in frames {
+            out.extend_from_slice(f);
+        }
+        let len = out.len() as u32;
+        out[0..4].copy_from_slice(&len.to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn imports_raw_and_linked_rgba_cels() {
+        let raw_cel = {
+            let mut b = 2u16.to_le_bytes().to_vec();
+            b.extend_from_slice(&2u16.to_le_bytes());
+            for _ in 0..4 {
+                b.extend_from_slice(&[200, 10, 10, 255]);
+            }
+            b
+        };
+        let frames =
+            [frame(250, &[layer("Ink"), cel(0, 0, 0, 0, &raw_cel)]), frame(0, &[cel(0, 1, 1, 1, &0u16.to_le_bytes())])];
+        let (s, pal) = parse_aseprite(&file(3, 3, 32, 0, &frames)).unwrap();
+        assert_eq!((s.w, s.h), (3, 3));
+        assert_eq!(s.layers[0].name, "Ink");
+        assert_eq!(s.frames[0].duration, 250);
+        assert_eq!(s.frames[1].duration, 100, "a zero duration falls back to the header speed");
+        assert_eq!(s.frames[0].cels[0].get(1, 1), [200, 10, 10, 255]);
+        assert_eq!(s.frames[0].cels[0].get(2, 2), [0, 0, 0, 0], "outside the 2×2 cel stays empty");
+        assert_eq!(s.frames[1].cels[0].get(2, 2), [200, 10, 10, 255], "the linked cel is placed at its own position");
+        assert_eq!(s.frames[1].cels[0].get(0, 0), [0, 0, 0, 0]);
+        assert_eq!(pal, None);
+    }
+
+    #[test]
+    fn loads_an_aseprite_file_from_disk() {
+        let raw_cel = {
+            let mut b = 1u16.to_le_bytes().to_vec();
+            b.extend_from_slice(&1u16.to_le_bytes());
+            b.extend_from_slice(&[1, 2, 3, 255]);
+            b
+        };
+        let bytes = file(1, 1, 32, 0, &[frame(120, &[layer("Dot"), cel(0, 0, 0, 0, &raw_cel)])]);
+        let path = std::env::temp_dir().join(format!("sprixel-ase-{}.aseprite", std::process::id()));
+        std::fs::write(&path, bytes).unwrap();
+        let (s, _) = load_aseprite(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_eq!(s.frames[0].cels[0].get(0, 0), [1, 2, 3, 255]);
+    }
+
+    #[test]
+    fn rejects_files_that_are_not_aseprite() {
+        assert!(parse_aseprite(b"SPRX not an aseprite file at all, just some bytes to read past").is_err());
+    }
+
+    #[test]
+    fn imports_compressed_indexed_cels_with_palette_and_transparency() {
+        use flate2::write::ZlibEncoder;
+        // Palette chunk: two entries, each a flags WORD (no name) then R, G, B, A.
+        let mut pal_data = 2u32.to_le_bytes().to_vec(); // new palette size
+        pal_data.extend_from_slice(&0u32.to_le_bytes()); // first entry
+        pal_data.extend_from_slice(&1u32.to_le_bytes()); // last entry
+        pal_data.extend_from_slice(&[0u8; 8]);
+        pal_data.extend_from_slice(&0u16.to_le_bytes());
+        pal_data.extend_from_slice(&[0, 0, 0, 255]);
+        pal_data.extend_from_slice(&0u16.to_le_bytes());
+        pal_data.extend_from_slice(&[255, 0, 0, 255]);
+
+        let indices = [0u8, 1u8];
+        let mut z = ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        z.write_all(&indices).unwrap();
+        let compressed = z.finish().unwrap();
+        let mut body = 2u16.to_le_bytes().to_vec();
+        body.extend_from_slice(&1u16.to_le_bytes());
+        body.extend_from_slice(&compressed);
+        let f = frame(100, &[layer("Art"), chunk(0x2019, &pal_data), cel(0, 0, 0, 2, &body)]);
+        let (s, p) = parse_aseprite(&file(2, 1, 8, 0, &[f])).unwrap();
+        assert_eq!(p, Some(vec![[0, 0, 0, 255], [255, 0, 0, 255]]));
+        assert_eq!(s.frames[0].cels[0].get(0, 0)[3], 0, "the transparent index is see-through");
+        assert_eq!(s.frames[0].cels[0].get(1, 0), [255, 0, 0, 255]);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
