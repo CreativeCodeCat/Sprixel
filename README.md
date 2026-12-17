@@ -15,7 +15,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It draws its own in
   - Mirror drawing across the vertical and/or horizontal centre line.
 - **Colours:** primary and secondary colours. The left mouse button paints with the primary colour and the right button with the secondary.
 - **Colour picker:** a saturation/value square, a hue bar, an alpha bar and a hex field. It shows the new colour next to the original.
-- **Palette:** add, edit, remove and reset colours. Palettes can be imported from GIMP (`.gpl`), Lospec (`.hex`) or the colours of a PNG, and exported as `.gpl` or `.hex`. The palette is saved with the project.
+- **Palette:** add, edit, remove and reset colours. Docked in the row under the canvas, the swatches are smaller and pack in more columns. Palettes can be imported from GIMP (`.gpl`), Lospec (`.hex`) or the colours of a PNG, and exported as `.gpl` or `.hex`. The palette is saved with the project.
 - **Layers:** add, duplicate, delete, rename, merge down, show or hide, and set opacity. Reorder layers by dragging them or with the arrow buttons. Each layer has a thumbnail.
 - **Frames:** add, duplicate, delete and reorder frames by dragging, and set a duration for each one. Thumbnails show every frame.
 - **Playback:** play, pause and loop an animation, with optional onion skinning.
@@ -32,8 +32,8 @@ Sprixel is a pixel-art and animation editor written in Rust. It draws its own in
   - Middle-click a tab to close it. Sprite › Duplicate Sprite opens a copy in a new tab.
 - **Command search** (`Ctrl+K`): type part of any menu command or tool name, then press `Enter` to run it. It shows each command's shortcut.
 - **Themes:** Dark and Light built in, plus your own theme files (see [Themes](#themes)).
-- **Workspace:** drag the gaps between the canvas and the panels to resize the panel columns and the Layers, Frames and Palette panels. Frame thumbnails grow with the Frames panel, and the palette scrolls when it's short. Double-click a gap to reset it.
-  - Drag a panel's header to the left or right column to dock it, or out over the canvas to float it. Floating panels are resized from their corner. Click a header to collapse the panel.
+- **Workspace:** drag the gaps between the canvas and the panels to resize the panel columns and the Layers, Frames, Palette and Preview panels. The Preview panel shows the current frame scaled to fit, and plays with the animation; docked, its height can be dragged (and is remembered), and floating it can be resized from its corner; it floats over the canvas by default. Scroll over it to zoom, drag it to pan when it's zoomed in, and click the zoom label in its corner to fit again. Frame thumbnails grow with the Frames panel, and the palette scrolls when it's short. Double-click a gap to reset it.
+  - Drag a panel's header to the left or right column, or to the row under the canvas, to dock it, or out over the canvas to float it. The row under the canvas holds panels side by side; drag its top edge to make it taller or shorter. The Preview panel's header has play/pause and collapse buttons. Floating panels are resized from their corner. Click a header to collapse the panel.
   - The Window menu saves named layouts, switches between them, resets the layout, floats or docks panels, and opens a New Window. Each window is independent (its own tabs and undo history); documents can't be moved between windows yet.
 - **Window:** Sprixel draws its own title bar by default, with minimise, maximise and close in the top bar. Drag the bar to move the window, drag an edge or corner to resize it, and double-click the bar to maximise. Fullscreen is F11 (View menu). Preferences can switch back to the system title bar.
 - **Preferences** (Edit › Preferences, `Ctrl+,`): theme, interface size, reopening your tabs at startup, the autosave interval and how many undo steps to keep.

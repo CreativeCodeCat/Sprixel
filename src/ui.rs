@@ -356,16 +356,18 @@ pub enum PanelKind {
     Layers,
     Frames,
     Palette,
+    Preview,
 }
 
 impl PanelKind {
-    pub const ALL: [PanelKind; 3] = [PanelKind::Layers, PanelKind::Frames, PanelKind::Palette];
+    pub const ALL: [PanelKind; 4] = [PanelKind::Layers, PanelKind::Frames, PanelKind::Palette, PanelKind::Preview];
 
     pub fn name(self) -> &'static str {
         match self {
             PanelKind::Layers => "Layers",
             PanelKind::Frames => "Frames",
             PanelKind::Palette => "Palette",
+            PanelKind::Preview => "Preview",
         }
     }
 
@@ -373,8 +375,13 @@ impl PanelKind {
         self as usize
     }
 
+    /// The letter this panel has in the saved layout order. Palette and Preview
+    /// both start with P, so Preview uses V.
     fn letter(self) -> char {
-        self.name().chars().next().unwrap_or('?')
+        match self {
+            PanelKind::Preview => 'V',
+            _ => self.name().chars().next().unwrap_or('?'),
+        }
     }
 
     fn from_letter(c: char) -> Option<Self> {
@@ -387,6 +394,7 @@ impl PanelKind {
             PanelKind::Layers => (RIGHT_W, 280),
             PanelKind::Frames => (360, FRAMES_H),
             PanelKind::Palette => (RIGHT_W, 200),
+            PanelKind::Preview => (240, 220),
         }
     }
 }
@@ -397,6 +405,8 @@ impl PanelKind {
 pub enum Dock {
     Left,
     Right,
+    /// A row under the canvas, between the two columns.
+    Bottom,
     Floating(Rect),
 }
 
@@ -416,10 +426,15 @@ pub struct WorkspaceLayout {
     pub layers_collapsed: bool,
     pub frames_collapsed: bool,
     pub palette_collapsed: bool,
+    pub preview_collapsed: bool,
+    /// Height of the row of panels docked at the bottom.
+    pub bottom_h: i32,
+    /// Height of the Preview panel when docked.
+    pub preview_h: i32,
     /// Where each panel is, indexed by `PanelKind`.
-    pub dock: [Dock; 3],
+    pub dock: [Dock; 4],
     /// Top-to-bottom order of panels within their columns.
-    pub order: [PanelKind; 3],
+    pub order: [PanelKind; 4],
 }
 
 impl Default for WorkspaceLayout {
@@ -432,7 +447,11 @@ impl Default for WorkspaceLayout {
             layers_collapsed: false,
             frames_collapsed: false,
             palette_collapsed: false,
-            dock: [Dock::Right; 3],
+            preview_collapsed: false,
+            bottom_h: BOTTOM_H,
+            preview_h: PREVIEW_H,
+            // Preview floats in the canvas's top-left corner by default, clear of the row under the canvas.
+            dock: [Dock::Right, Dock::Right, Dock::Right, Dock::Floating(Rect::new(72, 200, 210, 220))],
             order: PanelKind::ALL,
         }
     }
@@ -444,6 +463,7 @@ impl WorkspaceLayout {
             PanelKind::Layers => self.layers_collapsed,
             PanelKind::Frames => self.frames_collapsed,
             PanelKind::Palette => self.palette_collapsed,
+            PanelKind::Preview => self.preview_collapsed,
         }
     }
 
@@ -452,6 +472,7 @@ impl WorkspaceLayout {
             PanelKind::Layers => &mut self.layers_collapsed,
             PanelKind::Frames => &mut self.frames_collapsed,
             PanelKind::Palette => &mut self.palette_collapsed,
+            PanelKind::Preview => &mut self.preview_collapsed,
         };
         *c = !*c;
     }
@@ -470,7 +491,9 @@ impl WorkspaceLayout {
             None => there.last().map(|&i| i + 1).unwrap_or(order.len()),
         };
         order.insert(at, k);
-        self.order = [order[0], order[1], order[2]];
+        if let Ok(order) = order.try_into() {
+            self.order = order;
+        }
     }
 
     /// `272,166,0,010,272,R;R;F:400:160:272:280,LFP`: right width, frames
@@ -482,30 +505,40 @@ impl WorkspaceLayout {
         let dock = |d: Dock| match d {
             Dock::Left => "L".to_string(),
             Dock::Right => "R".to_string(),
+            Dock::Bottom => "B".to_string(),
             Dock::Floating(r) => format!("F:{}:{}:{}:{}", r.x, r.y, r.w, r.h),
         };
         format!(
-            "{},{},{},{}{}{},{},{},{}",
+            "{},{},{},{}{}{}{},{},{},{},{},{}",
             self.right_w,
             self.frames_h,
             self.palette_h,
             flag(self.layers_collapsed),
             flag(self.frames_collapsed),
             flag(self.palette_collapsed),
+            flag(self.preview_collapsed),
             self.left_w,
             self.dock.map(dock).join(";"),
-            self.order.iter().map(|k| k.letter()).collect::<String>()
+            self.order.iter().map(|k| k.letter()).collect::<String>(),
+            self.bottom_h,
+            self.preview_h
         )
     }
 
     pub fn parse(s: &str) -> Option<Self> {
         let parts: Vec<&str> = s.trim().split(',').collect();
+        // Four parts, or seven, or eight with the bottom row height (the newest).
         let (w, f, p, flags) = match parts[..] {
-            [w, f, p, flags] | [w, f, p, flags, _, _, _] => (w, f, p, flags),
+            [w, f, p, flags, ..] if matches!(parts.len(), 4 | 7 | 8 | 9) => (w, f, p, flags),
             _ => return None,
         };
+        // Three flags in layouts saved before Preview existed, four after.
         let flags: Vec<bool> = flags.chars().map(|c| c == '1').collect();
-        let [layers, frames, palette] = flags[..] else { return None };
+        let (layers, frames, palette, preview) = match flags[..] {
+            [a, b, c] => (a, b, c, false),
+            [a, b, c, d] => (a, b, c, d),
+            _ => return None,
+        };
         let mut l = Self {
             right_w: w.parse().ok()?,
             frames_h: f.parse().ok()?,
@@ -513,15 +546,23 @@ impl WorkspaceLayout {
             layers_collapsed: layers,
             frames_collapsed: frames,
             palette_collapsed: palette,
+            preview_collapsed: preview,
             ..Self::default()
         };
-        if let [_, _, _, _, left, docks, order] = parts[..] {
+        if let Some(b) = parts.get(7) {
+            l.bottom_h = b.parse().ok()?;
+        }
+        if let Some(h) = parts.get(8) {
+            l.preview_h = h.parse().ok()?;
+        }
+        if let [_, _, _, _, left, docks, order, ..] = parts[..] {
             l.left_w = left.parse().ok()?;
-            let docks: Vec<Dock> = docks
+            let mut docks: Vec<Dock> = docks
                 .split(';')
                 .map(|d| match d {
                     "L" => Some(Dock::Left),
                     "R" => Some(Dock::Right),
+                    "B" => Some(Dock::Bottom),
                     _ => {
                         let n: Vec<i32> =
                             d.strip_prefix("F:")?.split(':').map(|v| v.parse().ok()).collect::<Option<_>>()?;
@@ -530,8 +571,15 @@ impl WorkspaceLayout {
                     }
                 })
                 .collect::<Option<_>>()?;
+            // Layouts saved before Preview existed have three docks and no Preview in the order.
+            if docks.len() == 3 {
+                docks.push(Self::default().dock[PanelKind::Preview.index()]);
+            }
             l.dock = docks.try_into().ok()?;
-            let order: Vec<PanelKind> = order.chars().map(PanelKind::from_letter).collect::<Option<_>>()?;
+            let mut order: Vec<PanelKind> = order.chars().map(PanelKind::from_letter).collect::<Option<_>>()?;
+            if !order.contains(&PanelKind::Preview) {
+                order.push(PanelKind::Preview);
+            }
             if PanelKind::ALL.iter().any(|k| !order.contains(k)) {
                 return None;
             }
@@ -547,6 +595,8 @@ impl WorkspaceLayout {
 pub enum SplitKind {
     LeftColumn,
     RightColumn,
+    /// The edge between the canvas and the bottom row.
+    BottomRow,
     Between(PanelKind, PanelKind),
 }
 
@@ -560,6 +610,8 @@ pub struct SplitDrag {
     pub right_w: i32,
     pub frames_h: i32,
     pub palette_h: i32,
+    pub bottom_h: i32,
+    pub preview_h: i32,
 }
 
 /// A panel header being dragged (to dock or float the panel) or a floating
@@ -595,11 +647,15 @@ struct Layout {
     /// The panel columns, when they hold panels.
     left: Option<Rect>,
     right: Option<Rect>,
+    /// The row of panels docked at the bottom, between the columns.
+    bottom: Option<Rect>,
     splits: Vec<Split>,
 }
 
-const PAL_COLS: i32 = 7;
+const PAL_COLS: i32 = 8;
 const PAL_GAP: i32 = 5;
+/// Swatch size when the palette is docked in the bottom row.
+const BOTTOM_SWATCH: i32 = 18;
 const RIGHT_W: i32 = 272;
 const RIGHT_MIN: i32 = 220;
 const RIGHT_MAX: i32 = 560;
@@ -609,12 +665,35 @@ const FRAMES_MIN: i32 = 144;
 const FRAMES_MAX: i32 = 256;
 const LAYERS_MIN: i32 = HEAD + 70 + 40;
 const TAB_H: i32 = 32;
+/// The bottom row of panels: default and smallest height.
+const BOTTOM_H: i32 = 200;
+const BOTTOM_MIN: i32 = HEAD + 60;
+/// Tallest the bottom row can be; the canvas keeps its minimum height.
+const BOTTOM_MAX_ROW: i32 = 2000;
+/// Canvas height kept free when the bottom row is made taller.
+const CANVAS_H_MIN: i32 = 160;
+/// How far above the bottom edge of the canvas a panel must be dropped to dock there when no bottom row exists.
+const BOTTOM_ZONE: i32 = 56;
 /// Canvas space kept free when the panel columns are widened.
 const CANVAS_MIN: i32 = 240;
 
-fn swatch_size(panel_w: i32) -> i32 {
-    (panel_w - 20 - (PAL_COLS - 1) * PAL_GAP) / PAL_COLS
+/// Swatch size and columns for the palette: in a column the swatches fill the width,
+/// in the bottom row they are small and pack in more columns.
+fn palette_grid(bottom: bool, panel_w: i32) -> (i32, i32) {
+    if bottom {
+        let cols = ((panel_w - 20 + PAL_GAP) / (BOTTOM_SWATCH + PAL_GAP)).max(1);
+        (BOTTOM_SWATCH, cols)
+    } else {
+        // As many columns as fit at the largest swatch size, but at least PAL_COLS;
+        // then the swatches grow to fill the width, up to SWATCH_MAX.
+        let cols = ((panel_w - 20 + PAL_GAP) / (SWATCH_MAX + PAL_GAP)).max(PAL_COLS);
+        let s = ((panel_w - 20 - (cols - 1) * PAL_GAP) / cols).min(SWATCH_MAX);
+        (s, cols)
+    }
 }
+
+/// Largest a palette swatch gets, however wide its panel is.
+const SWATCH_MAX: i32 = 30;
 
 impl Layout {
     fn new(app: &App, w: i32, h: i32) -> Self {
@@ -657,8 +736,26 @@ impl Layout {
             stack_panels(app, r, &right_ps, &mut panels, &mut splits);
             x1 = r.x - 8;
         }
+        // The bottom row sits under the canvas, between the columns.
+        let bottom_ps = column(Dock::Bottom);
+        let band_h = if bottom_ps.is_empty() {
+            0
+        } else {
+            lay.bottom_h.clamp(BOTTOM_MIN, (bottom - top - TAB_H - 4 - CANVAS_H_MIN).max(BOTTOM_MIN))
+        };
+        let band = (band_h > 0).then(|| Rect::new(x0, bottom - band_h, x1 - x0, band_h));
         let tabs = Rect::new(x0, top, x1 - x0, TAB_H);
-        let view = Rect::new(x0, top + TAB_H + 4, x1 - x0, bottom - top - TAB_H - 4);
+        let view_bottom = band.map(|b| b.y - 8).unwrap_or(bottom);
+        let view = Rect::new(x0, top + TAB_H + 4, x1 - x0, view_bottom - top - TAB_H - 4);
+        if let Some(b) = band {
+            let n = bottom_ps.len() as i32;
+            let pw = ((b.w - 8 * (n - 1)) / n).max(40);
+            for (i, &k) in bottom_ps.iter().enumerate() {
+                let h = if lay.collapsed(k) { HEAD } else { b.h };
+                panels.push((k, Rect::new(b.x + i as i32 * (pw + 8), b.y, pw, h)));
+            }
+            splits.push(Split { rect: Rect::new(b.x, b.y - 8, b.w, 8), kind: SplitKind::BottomRow });
+        }
 
         // Floating panels stay inside the window.
         for k in lay.order {
@@ -670,7 +767,7 @@ impl Layout {
                 panels.push((k, Rect::new(fx, fy, fw, fh)));
             }
         }
-        Self { menubar, toolbar, options, tools, view, status, tabs, panels, left, right, splits }
+        Self { menubar, toolbar, options, tools, view, status, tabs, panels, left, right, bottom: band, splits }
     }
 
     fn rect_of(&self, k: PanelKind) -> Option<Rect> {
@@ -683,8 +780,8 @@ impl Layout {
 /// runs short the palette shrinks first, then the frames.
 fn stack_panels(app: &App, col: Rect, ps: &[PanelKind], panels: &mut Vec<(PanelKind, Rect)>, splits: &mut Vec<Split>) {
     let lay = &app.panels.layout;
-    let s = swatch_size(col.w);
-    let rows = (app.palette.len() as i32 + 1 + PAL_COLS - 1) / PAL_COLS;
+    let (s, cols) = palette_grid(false, col.w);
+    let rows = (app.palette.len() as i32 + 1 + cols - 1) / cols;
     let pal_fit = HEAD + 10 + rows * (s + PAL_GAP) + 6;
     let pal_min = (HEAD + 10 + s + PAL_GAP + 6).min(pal_fit);
     let mut heights: Vec<i32> = ps
@@ -695,11 +792,13 @@ fn stack_panels(app: &App, col: Rect, ps: &[PanelKind], panels: &mut Vec<(PanelK
             (PanelKind::Frames, false) => lay.frames_h.clamp(FRAMES_MIN, FRAMES_MAX),
             (PanelKind::Palette, false) if lay.palette_h == 0 => pal_fit,
             (PanelKind::Palette, false) => lay.palette_h.clamp(pal_min, pal_fit),
+            (PanelKind::Preview, false) => lay.preview_h.clamp(HEAD + 60, PREVIEW_MAX),
         })
         .collect();
     let avail = col.h - 8 * (ps.len() as i32 - 1).max(0);
     let mut over = heights.iter().sum::<i32>() - avail;
-    for (kind, min) in [(PanelKind::Palette, pal_min), (PanelKind::Frames, FRAMES_MIN)] {
+    for (kind, min) in [(PanelKind::Palette, pal_min), (PanelKind::Frames, FRAMES_MIN), (PanelKind::Preview, HEAD + 60)]
+    {
         if let Some(i) = ps.iter().position(|&k| k == kind && !lay.collapsed(k)) {
             if over > 0 {
                 let cut = over.min(heights[i] - min).max(0);
@@ -814,12 +913,14 @@ fn splitters(app: &mut App, c: &mut Ctx, lay: &Layout) {
             match d.kind {
                 SplitKind::RightColumn => l.right_w = (d.right_w - dx).clamp(RIGHT_MIN, RIGHT_MAX),
                 SplitKind::LeftColumn => l.left_w = (d.left_w + dx).clamp(RIGHT_MIN, RIGHT_MAX),
+                SplitKind::BottomRow => l.bottom_h = (d.bottom_h - dy).clamp(BOTTOM_MIN, BOTTOM_MAX_ROW),
                 SplitKind::Between(above, below) => {
                     // The panels with a set height change; Layers takes up the rest.
                     for (k, delta) in [(above, dy), (below, -dy)] {
                         match k {
                             PanelKind::Frames => l.frames_h = (d.frames_h + delta).clamp(FRAMES_MIN, FRAMES_MAX),
                             PanelKind::Palette => l.palette_h = (d.palette_h + delta).max(1),
+                            PanelKind::Preview => l.preview_h = (d.preview_h + delta).clamp(HEAD + 60, PREVIEW_MAX),
                             PanelKind::Layers => {}
                         }
                     }
@@ -847,9 +948,11 @@ fn splitters(app: &mut App, c: &mut Ctx, lay: &Layout) {
                 match sp.kind {
                     SplitKind::RightColumn => l.right_w = RIGHT_W,
                     SplitKind::LeftColumn => l.left_w = RIGHT_W,
+                    SplitKind::BottomRow => l.bottom_h = BOTTOM_H,
                     SplitKind::Between(..) => {
                         l.frames_h = FRAMES_H;
                         l.palette_h = 0;
+                        l.preview_h = PREVIEW_H;
                     }
                 }
                 app.settings_dirty = true;
@@ -862,6 +965,8 @@ fn splitters(app: &mut App, c: &mut Ctx, lay: &Layout) {
                     right_w: lay.right.map(|r| r.w).unwrap_or(l.right_w),
                     frames_h: height(PanelKind::Frames),
                     palette_h: height(PanelKind::Palette),
+                    bottom_h: lay.bottom.map(|r| r.h).unwrap_or(l.bottom_h),
+                    preview_h: height(PanelKind::Preview),
                 });
             }
         }
@@ -874,19 +979,31 @@ fn drop_target(app: &App, lay: &Layout, k: PanelKind, mx: i32, my: i32) -> Optio
     // A column that's empty still accepts panels near its window edge.
     let left = lay.left.map(|r| r.inset(-12)).unwrap_or(Rect::new(lay.tools.right(), lay.view.y, 64, lay.view.h));
     let right = lay.right.map(|r| r.inset(-12)).unwrap_or(Rect::new(lay.view.right() - 56, lay.view.y, 64, lay.view.h));
+    // The bottom row, or the bottom edge of the canvas when there's no row yet.
+    let bottom = lay.bottom.map(|r| r.inset(-12)).unwrap_or(Rect::new(
+        lay.view.x,
+        lay.view.bottom() - BOTTOM_ZONE,
+        lay.view.w,
+        BOTTOM_ZONE,
+    ));
     let side = if left.contains(mx, my) {
         Dock::Left
     } else if right.contains(mx, my) {
         Dock::Right
+    } else if bottom.contains(mx, my) {
+        Dock::Bottom
     } else {
         return None;
     };
+    // Along a column the index counts panels above the pointer; along the bottom row, panels left of it.
     let lay_ws = &app.panels.layout;
     let index = lay_ws
         .order
         .iter()
         .filter(|&&p| p != k && lay_ws.dock_of(p) == side)
-        .filter(|&&p| lay.rect_of(p).is_some_and(|r| r.y + r.h / 2 < my))
+        .filter(|&&p| {
+            lay.rect_of(p).is_some_and(|r| if side == Dock::Bottom { r.x + r.w / 2 < mx } else { r.y + r.h / 2 < my })
+        })
         .count();
     Some((side, index))
 }
@@ -913,7 +1030,11 @@ fn track_panel_drag(app: &mut App, c: &mut Ctx, lay: &Layout) {
             match drop_target(app, lay, d.kind, mx, my) {
                 Some((side, index)) => {
                     // Show where the panel would dock.
-                    let col = if side == Dock::Left { lay.left } else { lay.right };
+                    let col = match side {
+                        Dock::Left => lay.left,
+                        Dock::Bottom => lay.bottom,
+                        _ => lay.right,
+                    };
                     let others: Vec<Rect> = app
                         .panels
                         .layout
@@ -923,6 +1044,13 @@ fn track_panel_drag(app: &mut App, c: &mut Ctx, lay: &Layout) {
                         .filter_map(|&p| lay.rect_of(p))
                         .collect();
                     match col {
+                        Some(col) if side == Dock::Bottom => {
+                            let x = match others.get(index) {
+                                Some(r) => r.x - 4,
+                                None => others.last().map(|r| r.right() + 4).unwrap_or(col.x + 2),
+                            };
+                            c.cv.fill_round(Rect::new(x - 2, col.y, 4, col.h), 2, th.accent);
+                        }
                         Some(col) => {
                             let y = match others.get(index) {
                                 Some(r) => r.y - 4,
@@ -931,10 +1059,12 @@ fn track_panel_drag(app: &mut App, c: &mut Ctx, lay: &Layout) {
                             c.cv.fill_round(Rect::new(col.x, y - 2, col.w, 4), 2, th.accent);
                         }
                         None => {
-                            let zone = if side == Dock::Left {
-                                Rect::new(lay.view.x, lay.view.y, RIGHT_W, lay.view.h)
-                            } else {
-                                Rect::new(lay.view.right() - RIGHT_W, lay.view.y, RIGHT_W, lay.view.h)
+                            let zone = match side {
+                                Dock::Left => Rect::new(lay.view.x, lay.view.y, RIGHT_W, lay.view.h),
+                                Dock::Bottom => {
+                                    Rect::new(lay.view.x, lay.view.bottom() - BOTTOM_ZONE, lay.view.w, BOTTOM_ZONE)
+                                }
+                                _ => Rect::new(lay.view.right() - RIGHT_W, lay.view.y, RIGHT_W, lay.view.h),
                             };
                             c.cv.blend_fill(zone, th.accent, 60);
                             c.cv.stroke(zone, th.accent);
@@ -993,6 +1123,106 @@ fn draw_panel(app: &mut App, c: &mut Ctx, kind: PanelKind, r: Rect) {
         PanelKind::Layers => layers_panel(app, c, r),
         PanelKind::Frames => frames_panel(app, c, r),
         PanelKind::Palette => palette_panel(app, c, r),
+        PanelKind::Preview => preview_panel(app, c, r),
+    }
+}
+
+/// Height of the Preview panel when docked.
+const PREVIEW_H: i32 = 200;
+/// Tallest the docked Preview panel can be made.
+const PREVIEW_MAX: i32 = 720;
+
+/// The Preview panel: the current frame, scaled to fit, with play and collapse buttons.
+/// While the animation plays, the preview plays with it.
+fn preview_panel(app: &mut App, c: &mut Ctx, r: Rect) {
+    let th = c.th;
+    let collapsed = app.panels.layout.preview_collapsed;
+    c.cv.panel(r, 6, th.panel, th.border);
+    let head = Rect::new(r.x, r.y, r.w, HEAD);
+    c.cv.icon(Icon::Play, head.x + 12, head.y + (HEAD - 18) / 2, 18, th.text);
+    c.cv.text_mid(head.x + 40, head, "Preview", FS_TITLE, th.text);
+    let collapse = Rect::new(head.right() - 34, head.y + 6, 26, HEAD - 12);
+    let play = Rect::new(collapse.x - 30, head.y + 6, 26, HEAD - 12);
+    let play_tip = if app.playing { "Pause (Enter)" } else { "Play (Enter)" };
+    let play_hit = flat_button(c, play, if app.playing { Icon::Pause } else { Icon::Play }, 16, true, play_tip);
+    if play_hit {
+        app.run(Cmd::PlayToggle);
+    }
+    let collapse_hit = flat_button(
+        c,
+        collapse,
+        if collapsed { Icon::Plus } else { Icon::Minus },
+        16,
+        true,
+        if collapsed { "Expand" } else { "Collapse" },
+    );
+    if collapse_hit {
+        app.panels.layout.toggle_collapsed(PanelKind::Preview);
+    }
+    let h = !play_hit && !collapse_hit && c.click(head);
+    if h {
+        begin_panel_drag(app, c, PanelKind::Preview, r);
+    }
+    if r.h > HEAD {
+        c.cv.fill(Rect::new(r.x + 1, head.bottom() - 1, r.w - 2, 1), th.border);
+    }
+    if collapsed {
+        return;
+    }
+    let well = Rect::new(r.x + 8, head.bottom() + 8, r.w - 16, r.bottom() - head.bottom() - 16);
+    if well.w > 8 && well.h > 8 {
+        c.cv.panel(well, 4, th.canvas, th.border);
+        let inner = well.inset(6);
+        // The wheel zooms; the label in the corner shows the zoom and resets it to fit.
+        let wheel = c.take_wheel(well);
+        if wheel != 0.0 {
+            let k = if wheel > 0.0 { 1.25 } else { 0.8 };
+            app.preview_zoom = (app.preview_zoom * k).clamp(0.25, 8.0);
+        }
+        let (dw, dh) = (app.doc.w as f32, app.doc.h as f32);
+        let fit = (inner.w as f32 / dw).min(inner.h as f32 / dh);
+        let scale = fit * app.preview_zoom;
+        let (w, h) = (((dw * scale) as i32).max(1), ((dh * scale) as i32).max(1));
+        // Panning: the frame can move only as far as it overhangs the well.
+        let (max_x, max_y) = (((w - inner.w) / 2).max(0), ((h - inner.h) / 2).max(0));
+        let big = max_x > 0 || max_y > 0;
+        let tip_text = if (app.preview_zoom - 1.0).abs() < 1e-3 {
+            "FIT".to_string()
+        } else {
+            format!("{:.0}%", app.preview_zoom * 100.0)
+        };
+        let lw = c.cv.pixel_text_width(&tip_text, 1) + 8;
+        let tag = Rect::new(well.right() - lw - 6, well.bottom() - 16, lw, 12);
+        let tag_hit = c.click(tag);
+        if tag_hit {
+            app.preview_zoom = 1.0;
+            app.preview_pan = (0, 0);
+        }
+        if big && !tag_hit && c.click(well) {
+            app.preview_drag = Some((c.inp.mx, c.inp.my));
+        }
+        if let Some((lx, ly)) = app.preview_drag {
+            if c.inp.down[0] {
+                let (px, py) = app.preview_pan;
+                let (nx, ny) = (px + c.inp.mx - lx, py + c.inp.my - ly);
+                app.preview_pan = (nx.clamp(-max_x, max_x), ny.clamp(-max_y, max_y));
+                app.preview_drag = Some((c.inp.mx, c.inp.my));
+                c.cursor = CursorStyle::ClosedHand;
+            } else {
+                app.preview_drag = None;
+            }
+        } else if big && c.hover(well) {
+            c.cursor = CursorStyle::OpenHand;
+        }
+        app.preview_pan = (app.preview_pan.0.clamp(-max_x, max_x), app.preview_pan.1.clamp(-max_y, max_y));
+        let (ox, oy) = app.preview_pan;
+        let dest = Rect::new(inner.x + (inner.w - w) / 2 + ox, inner.y + (inner.h - h) / 2 + oy, w, h);
+        let old = c.cv.push_clip(inner);
+        thumbnail(c, dest, &app.doc, app.frame, None);
+        c.cv.pop_clip(old);
+        c.cv.fill(tag, th.panel);
+        c.cv.pixel_text(tag.x + 4, tag.y + 2, &tip_text, 1, th.dim);
+        c.tip(tag, "Zoom: scroll over the preview. Drag to pan. Click to fit.");
     }
 }
 
@@ -2050,10 +2280,12 @@ fn palette_panel(app: &mut App, c: &mut Ctx, r: Rect) {
     if collapsed {
         return;
     }
-    let s = swatch_size(r.w);
+    // In the bottom row the swatches are small and pack in more columns.
+    let bottom = app.panels.layout.dock_of(PanelKind::Palette) == Dock::Bottom;
+    let (s, cols) = palette_grid(bottom, r.w);
     // The swatches scroll when the panel is shorter than they need.
     let area = Rect::new(r.x + 1, r.y + HEAD, r.w - 2, r.h - HEAD - 1);
-    let rows = (app.palette.len() as i32 + 1 + PAL_COLS - 1) / PAL_COLS;
+    let rows = (app.palette.len() as i32 + 1 + cols - 1) / cols;
     let max_scroll = (10 + rows * (s + PAL_GAP) + 6 - area.h).max(0);
     let wheel = c.take_wheel(area);
     app.panels.palette_scroll =
@@ -2061,8 +2293,8 @@ fn palette_panel(app: &mut App, c: &mut Ctx, r: Rect) {
     let old = c.cv.push_clip(area);
     let (x0, y0) = (r.x + 10, area.y + 10 - app.panels.palette_scroll);
     for i in 0..=app.palette.len() {
-        let col = i as i32 % PAL_COLS;
-        let row = i as i32 / PAL_COLS;
+        let col = i as i32 % cols;
+        let row = i as i32 / cols;
         let full = Rect::new(x0 + col * (s + PAL_GAP), y0 + row * (s + PAL_GAP), s, s);
         let sr = full.intersect(&area);
         if sr.is_empty() {
@@ -2767,7 +2999,10 @@ mod tests {
         assert_eq!(WorkspaceLayout::parse("a,2,3,000"), None);
         // Settings from before docking still load, with every panel on the right.
         let old = WorkspaceLayout::parse("300,180,0,010").unwrap();
-        assert_eq!((old.right_w, old.frames_collapsed, old.dock), (300, true, [Dock::Right; 3]));
+        assert_eq!((old.right_w, old.frames_collapsed), (300, true));
+        assert_eq!(old.dock[..3], [Dock::Right; 3]);
+        assert_eq!(old.dock[3], WorkspaceLayout::default().dock[3], "Preview takes its floating default");
+        assert_eq!(old.order.last(), Some(&PanelKind::Preview), "Preview is added to an older order");
     }
 
     #[test]
@@ -2817,12 +3052,49 @@ mod tests {
     }
 
     #[test]
+    fn palette_swatches_are_capped_at_30_pixels() {
+        assert_eq!(palette_grid(false, 1000).0, SWATCH_MAX);
+        assert!(palette_grid(false, RIGHT_W).0 < SWATCH_MAX, "a narrow side column keeps its width-based size");
+        let (s, cols) = palette_grid(false, 560);
+        assert!(cols > PAL_COLS && s <= SWATCH_MAX, "a wide side column fits more swatches instead of bigger ones");
+        assert_eq!(palette_grid(true, 500).0, BOTTOM_SWATCH);
+    }
+
+    #[test]
+    fn bottom_row_sits_under_the_canvas_between_the_columns() {
+        let mut app = App::new();
+        app.panels.layout.dock_panel(PanelKind::Layers, Dock::Bottom, 0);
+        let lay = Layout::new(&app, 1280, 820);
+        let band = lay.bottom.expect("a bottom row");
+        let layers = rect(&lay, PanelKind::Layers);
+        assert_eq!((layers.x, layers.y), (band.x, band.y), "the first bottom panel starts the row");
+        assert!(lay.view.bottom() <= band.y - 8, "the canvas stops above the row");
+        assert!(band.x > lay.tools.right(), "the row starts after the tool column");
+        assert!(lay.right.is_some_and(|r| r.x >= band.right()), "the right column stays beside the row");
+        app.panels.layout.dock_panel(PanelKind::Layers, Dock::Right, 0);
+        assert!(Layout::new(&app, 1280, 820).bottom.is_none(), "with nothing docked at the bottom there is no row");
+    }
+
+    #[test]
+    fn bottom_row_height_and_preview_collapse_are_saved() {
+        let mut l = WorkspaceLayout::default();
+        l.dock_panel(PanelKind::Frames, Dock::Bottom, 0);
+        l.bottom_h = 260;
+        l.preview_collapsed = true;
+        l.preview_h = 320;
+        assert_eq!(WorkspaceLayout::parse(&l.to_text()), Some(l));
+        // Layouts saved before the bottom row have no height part, so it takes the default.
+        let older = WorkspaceLayout::parse("300,180,0,0100,272,R;R;R;F:72:200:210:220,LFPV").unwrap();
+        assert_eq!(older.bottom_h, BOTTOM_H);
+    }
+
+    #[test]
     fn dock_order_and_floating() {
         let mut l = WorkspaceLayout::default();
         l.dock_panel(PanelKind::Palette, Dock::Right, 0);
-        assert_eq!(l.order, [PanelKind::Palette, PanelKind::Layers, PanelKind::Frames]);
+        assert_eq!(l.order, [PanelKind::Palette, PanelKind::Layers, PanelKind::Frames, PanelKind::Preview]);
         l.dock_panel(PanelKind::Palette, Dock::Right, 99);
-        assert_eq!(l.order, [PanelKind::Layers, PanelKind::Frames, PanelKind::Palette]);
+        assert_eq!(l.order, [PanelKind::Layers, PanelKind::Frames, PanelKind::Palette, PanelKind::Preview]);
 
         let mut app = App::new();
         app.panels.layout.dock[PanelKind::Frames.index()] = Dock::Floating(Rect::new(5000, 300, 360, 180));

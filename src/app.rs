@@ -310,6 +310,12 @@ pub struct App {
     pub show_rulers: bool,
     pub onion: bool,
     pub playing: bool,
+    /// Zoom of the Preview panel, relative to fitting the frame in it (1.0 = fit).
+    pub preview_zoom: f32,
+    /// Offset of the Preview panel's frame, in screen pixels, while zoomed in.
+    pub preview_pan: (i32, i32),
+    /// The pointer's last position while dragging the Preview's frame.
+    pub preview_drag: Option<(i32, i32)>,
     pub looping: bool,
     pub(crate) play_acc: f64,
     pub selection: Option<IRect>,
@@ -405,6 +411,9 @@ impl App {
             show_rulers: false,
             onion: false,
             playing: false,
+            preview_zoom: 1.0,
+            preview_pan: (0, 0),
+            preview_drag: None,
             looping: true,
             play_acc: 0.0,
             selection: None,
