@@ -716,19 +716,24 @@ const SWATCH_MAX: i32 = 30;
 impl Layout {
     fn new(app: &App, w: i32, h: i32) -> Self {
         let lay = &app.panels.layout;
+        // With no sprite open (the start page), the tools, panels, tab bar and status bar are hidden.
+        let home = app.start_page;
         let menubar = Rect::new(0, 0, w, 48);
         let toolbar = Rect::new(8, menubar.bottom() + 8, w - 16, 44);
         let options = Rect::new(8, toolbar.bottom() + 6, w - 16, 34);
         let status = Rect::new(0, h - 28, w, 28);
-        let top = options.bottom() + 8;
-        let bottom = status.y - 8;
+        let top = if home { menubar.bottom() + 8 } else { options.bottom() + 8 };
+        let bottom = if home { h - 8 } else { status.y - 8 };
         let tools = Rect::new(8, top, 52, bottom - top);
 
         let column = |side: Dock| -> Vec<PanelKind> {
+            if home {
+                return Vec::new();
+            }
             lay.order.iter().copied().filter(|&k| lay.dock_of(k) == side && !lay.is_hidden(k)).collect()
         };
         let (left_ps, right_ps) = (column(Dock::Left), column(Dock::Right));
-        let (mut x0, mut x1) = (tools.right() + 8, w - 8);
+        let (mut x0, mut x1) = if home { (8, w - 8) } else { (tools.right() + 8, w - 8) };
         // Column widths, narrowed if the canvas would get too small.
         let mut right_w = if right_ps.is_empty() { 0 } else { lay.right_w.clamp(RIGHT_MIN, RIGHT_MAX) };
         let mut left_w = if left_ps.is_empty() { 0 } else { lay.left_w.clamp(RIGHT_MIN, RIGHT_MAX) };
@@ -769,7 +774,11 @@ impl Layout {
         let band = (band_h > 0).then(|| Rect::new(x0, bottom - band_h, x1 - x0, band_h));
         let tabs = Rect::new(x0, top, x1 - x0, TAB_H);
         let view_bottom = band.map(|b| b.y - 8).unwrap_or(bottom);
-        let view = Rect::new(x0, top + TAB_H + 4, x1 - x0, view_bottom - top - TAB_H - 4);
+        let view = if home {
+            Rect::new(x0, top, x1 - x0, view_bottom - top)
+        } else {
+            Rect::new(x0, top + TAB_H + 4, x1 - x0, view_bottom - top - TAB_H - 4)
+        };
         if let Some(b) = band {
             let n = bottom_ps.len() as i32;
             let pw = ((b.w - 8 * (n - 1)) / n).max(40);
@@ -785,7 +794,7 @@ impl Layout {
 
         // Floating panels stay inside the window.
         for k in lay.order {
-            if lay.is_hidden(k) {
+            if lay.is_hidden(k) || home {
                 continue;
             }
             if let Dock::Floating(r) = lay.dock_of(k) {
@@ -1329,22 +1338,33 @@ pub fn draw(app: &mut App, c: &mut Ctx) {
         .any(|&(k, r)| matches!(app.panels.layout.dock_of(k), Dock::Floating(_)) && r.contains(c.inp.mx, c.inp.my));
     let base_active = !modal && app.popup.is_none();
     c.active = base_active && !over_floating;
+    let home = app.start_page;
     window_edges(app, c);
-    toolbar(app, c, &lay);
-    tool_options(app, c, lay.options);
-    tool_column(app, c, &lay);
+    if !home {
+        toolbar(app, c, &lay);
+        tool_options(app, c, lay.options);
+        tool_column(app, c, &lay);
+    }
     for &(k, r) in &lay.panels {
         if !matches!(app.panels.layout.dock_of(k), Dock::Floating(_)) {
             draw_panel(app, c, k, r);
         }
     }
-    tab_bar(app, c, lay.tabs);
+    if !home {
+        tab_bar(app, c, lay.tabs);
+    }
     canvas_view(app, c, lay.view);
-    splitters(app, c, &lay);
-    status_bar(app, c, lay.status);
+    if !home {
+        splitters(app, c, &lay);
+    }
+    if !home {
+        status_bar(app, c, lay.status);
+    }
     c.active = base_active;
-    floating_panels(app, c, &lay);
-    track_panel_drag(app, c, &lay);
+    if !home {
+        floating_panels(app, c, &lay);
+        track_panel_drag(app, c, &lay);
+    }
 
     // The menu bar stays live while a menu is open so hovering switches menus.
     c.active = !modal;
@@ -1421,6 +1441,64 @@ pub fn logo_icon() -> (Vec<u8>, u32, u32) {
 }
 
 /// Draws the logo with its top-left at (x, y), each pixel `scale` px wide.
+/// The start page, shown in place of the canvas while no sprite is open: New, Open, and the
+/// recent files. Clicking a recent file opens it.
+pub(crate) fn start_page(app: &mut App, c: &mut Ctx, r: Rect) {
+    let th = c.th;
+    // Messages (such as a recent file that has gone missing) show at the foot of the page for a while.
+    // The idle "Ready" is left out.
+    if app.status_age < 6.0 && !app.status.is_empty() && app.status != "Ready" {
+        let msg = app.status.clone();
+        c.cv.text_mid(r.x + 16, Rect::new(r.x, r.bottom() - 32, r.w, 24), &msg, FS, th.dim);
+    }
+    let w = 420.min(r.w - 48).max(200);
+    let x = r.x + (r.w - w) / 2;
+    let mut y = r.y + 56;
+    draw_logo(c, x, y, 3);
+    c.cv.text_mid(x + 64, Rect::new(x + 64, y, w - 64, 48), "SPRIXEL", FS_TITLE, th.text);
+    y += 80;
+    let bw = (w - 8) / 2;
+    if text_button(c, Rect::new(x, y, bw, 34), "New Sprite…", true) {
+        c.cmds.push(Cmd::New);
+    }
+    if text_button(c, Rect::new(x + bw + 8, y, w - bw - 8, 34), "Open…", false) {
+        c.cmds.push(Cmd::Open);
+    }
+    y += 34 + 28;
+    c.cv.text_mid(x, Rect::new(x, y, w, 18), "RECENT FILES", FS_SMALL, th.dim);
+    y += 26;
+    if app.recent.is_empty() {
+        c.cv.text_mid(x, Rect::new(x, y, w, 20), "Sprites you save or open appear here.", FS, th.dim);
+        return;
+    }
+    for (i, path) in app.recent.iter().enumerate() {
+        let row = Rect::new(x, y, w, 44);
+        if row.bottom() > r.bottom() - 8 {
+            break;
+        }
+        let hov = c.hover(row);
+        c.cv.panel(row, 4, if hov { th.button_hover } else { th.button }, th.border);
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let folder = path.parent().map(|p| p.display().to_string()).unwrap_or_default();
+        c.cv.text_mid(row.x + 12, Rect::new(row.x, row.y + 4, row.w, 18), &name, FS, th.text);
+        c.cv.text_mid(row.x + 12, Rect::new(row.x, row.y + 22, row.w, 16), &shorten(&folder, 60), FS_SMALL, th.dim);
+        if c.click(row) {
+            c.cmds.push(Cmd::OpenRecent(i));
+        }
+        y += 52;
+    }
+}
+
+/// `s` with its start cut to `n` characters: the end of a long folder path is what matters.
+fn shorten(s: &str, n: usize) -> String {
+    let count = s.chars().count();
+    if count <= n {
+        s.to_string()
+    } else {
+        format!("…{}", s.chars().skip(count - n + 1).collect::<String>())
+    }
+}
+
 fn draw_logo(c: &mut Ctx, x: i32, y: i32, scale: i32) {
     for (row, line) in LOGO.iter().enumerate() {
         for (col, ch) in line.chars().enumerate() {
@@ -3511,6 +3589,13 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
 
 #[cfg(test)]
 mod tests {
+    /// An app with a sprite open, so the editor's panels and tab bar are laid out.
+    fn editing_app() -> App {
+        let mut app = App::new();
+        app.start_page = false;
+        app
+    }
+
     use super::*;
 
     fn rect(lay: &Layout, k: PanelKind) -> Rect {
@@ -3551,7 +3636,7 @@ mod tests {
 
     #[test]
     fn layout_uses_custom_sizes() {
-        let mut app = App::new();
+        let mut app = editing_app();
         app.panels.layout.right_w = 400;
         app.panels.layout.frames_h = 220;
         let lay = Layout::new(&app, 1600, 1000);
@@ -3562,7 +3647,7 @@ mod tests {
 
     #[test]
     fn layout_fits_a_small_window() {
-        let mut app = App::new();
+        let mut app = editing_app();
         app.panels.layout.right_w = 560;
         app.panels.layout.frames_h = FRAMES_MAX;
         let lay = Layout::new(&app, 700, 600);
@@ -3574,7 +3659,7 @@ mod tests {
 
     #[test]
     fn collapsed_panels_hide_their_dividers() {
-        let mut app = App::new();
+        let mut app = editing_app();
         app.panels.layout.frames_collapsed = true;
         let lay = Layout::new(&app, 1280, 820);
         assert_eq!(rect(&lay, PanelKind::Frames).h, HEAD);
@@ -3585,7 +3670,7 @@ mod tests {
 
     #[test]
     fn minimised_bottom_row_gives_its_space_back_to_the_canvas() {
-        let mut app = App::new();
+        let mut app = editing_app();
         app.panels.layout.dock_panel(PanelKind::Frames, Dock::Bottom, 0);
         let open = Layout::new(&app, 1280, 820);
         app.panels.layout.frames_collapsed = true;
@@ -3598,7 +3683,7 @@ mod tests {
 
     #[test]
     fn docking_left_adds_a_column() {
-        let mut app = App::new();
+        let mut app = editing_app();
         let before = Layout::new(&app, 1280, 820);
         app.panels.layout.dock_panel(PanelKind::Layers, Dock::Left, 0);
         let lay = Layout::new(&app, 1280, 820);
@@ -3612,7 +3697,7 @@ mod tests {
 
     #[test]
     fn hidden_panels_are_not_laid_out_and_are_saved() {
-        let mut app = App::new();
+        let mut app = editing_app();
         let before = Layout::new(&app, 1280, 820);
         assert!(before.panels.iter().any(|(k, _)| *k == PanelKind::Frames));
         app.run(Cmd::TogglePanelVisible(PanelKind::Frames));
@@ -3636,7 +3721,7 @@ mod tests {
 
     #[test]
     fn bottom_row_sits_under_the_canvas_between_the_columns() {
-        let mut app = App::new();
+        let mut app = editing_app();
         app.panels.layout.dock_panel(PanelKind::Layers, Dock::Bottom, 0);
         let lay = Layout::new(&app, 1280, 820);
         let band = lay.bottom.expect("a bottom row");
@@ -3670,7 +3755,7 @@ mod tests {
         l.dock_panel(PanelKind::Palette, Dock::Right, 99);
         assert_eq!(l.order, [PanelKind::Layers, PanelKind::Frames, PanelKind::Palette, PanelKind::Preview]);
 
-        let mut app = App::new();
+        let mut app = editing_app();
         app.panels.layout.dock[PanelKind::Frames.index()] = Dock::Floating(Rect::new(5000, 300, 360, 180));
         let lay = Layout::new(&app, 1280, 820);
         let f = rect(&lay, PanelKind::Frames);
@@ -3682,7 +3767,7 @@ mod tests {
 
     #[test]
     fn command_search_ranking() {
-        let app = App::new();
+        let app = editing_app();
         let labels =
             |q: &str| -> Vec<String> { search_commands(command_list(&app), q).into_iter().map(|e| e.label).collect() };
         assert_eq!(labels("sav")[..2], ["File › Save".to_string(), "File › Save As…".to_string()]);
@@ -3702,7 +3787,7 @@ mod tests {
 
     #[test]
     fn saved_layouts() {
-        let mut app = App::new();
+        let mut app = editing_app();
         app.panels.layout.right_w = 333;
         app.run(Cmd::SaveLayout);
         app.modal.as_mut().unwrap().fields[0] = "Wide".into();
@@ -3737,5 +3822,34 @@ mod menu_scroll_tests {
     #[test]
     fn a_scroll_past_the_end_shows_nothing_without_panicking() {
         assert_eq!(menu_window(&[28, 28], 5, 300), (0, 8));
+    }
+}
+
+#[cfg(test)]
+mod start_page_tests {
+    use super::shorten;
+
+    #[test]
+    fn long_folders_keep_their_end() {
+        assert_eq!(shorten("/a/b", 10), "/a/b");
+        assert_eq!(shorten("/very/long/folder/name", 8), "…er/name");
+    }
+}
+
+#[cfg(test)]
+mod home_layout_tests {
+    use super::Layout;
+    use crate::app::App;
+
+    #[test]
+    fn the_start_page_takes_the_space_under_the_menu_bar() {
+        let mut app = App::new();
+        let home = Layout::new(&app, 1280, 820);
+        assert!(home.panels.is_empty(), "no panels on the start page");
+        assert_eq!((home.view.x, home.view.y), (8, 56), "the page starts under the menu bar");
+        app.start_page = false;
+        let editing = Layout::new(&app, 1280, 820);
+        assert!(!editing.panels.is_empty(), "panels come back with a sprite open");
+        assert!(editing.view.y > home.view.y, "the tab bar and toolbars sit above the canvas");
     }
 }

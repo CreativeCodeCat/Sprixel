@@ -90,6 +90,10 @@ const PANE_MIN: i32 = 120;
 pub(crate) fn canvas_view(app: &mut App, c: &mut Ctx, r: Rect) {
     let th = c.th;
     c.cv.panel(r, 6, th.canvas, th.border);
+    if app.start_page {
+        crate::ui::start_page(app, c, r.inset(1));
+        return;
+    }
     let area = r.inset(1);
     if !app.split_view || area.w < PANE_MIN * 2 + PANE_GAP {
         canvas_pane(app, c, area, false);

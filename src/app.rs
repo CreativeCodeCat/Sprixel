@@ -385,6 +385,8 @@ pub struct App {
     pub status_age: f64,
     pub modal: Option<Modal>,
     pub popup: Option<Popup>,
+    /// Show the start page in place of the canvas: no sprite is open.
+    pub start_page: bool,
     /// First row shown of a top-level menu too tall for the window.
     pub popup_scroll: usize,
     /// Whether the Frames panel shows every animation as a column (Advanced) rather than one strip (Basic).
@@ -509,6 +511,7 @@ impl App {
             status_age: 0.0,
             modal: None,
             popup: None,
+            start_page: true,
             popup_scroll: 0,
             submenu: None,
             submenu_leave: None,
@@ -626,6 +629,7 @@ impl App {
 
     /// Makes `d` the active document.
     fn load(&mut self, d: Document) {
+        self.start_page = false;
         self.doc = d.doc;
         self.layer = d.layer;
         self.frame = d.frame;
@@ -752,6 +756,7 @@ impl App {
             self.active_tab = 0;
             self.reset_document(Sprite::new(64, 64), None, "Untitled".into());
             self.use_default_palette();
+            self.start_page = true;
         } else {
             self.active_tab = self.active_tab.min(self.tabs.len() - 1);
             let next = self.tabs[self.active_tab].take().expect("inactive tabs hold their document");
@@ -771,6 +776,7 @@ impl App {
 
     pub(crate) fn reset_document(&mut self, doc: Sprite, path: Option<PathBuf>, name: String) {
         self.doc = doc;
+        self.start_page = false;
         self.layer = self.doc.layers.len() - 1;
         self.frame = 0;
         self.selection = None;
@@ -2389,6 +2395,16 @@ mod tests {
         assert_eq!(app.cel().get(1, 0), CLEAR);
         app.run(Cmd::NextTab);
         assert_eq!(app.cel().get(2, 0), [255, 0, 0, 255], "undo in one tab leaves the other alone");
+    }
+
+    #[test]
+    fn the_start_page_hides_once_a_sprite_is_open_and_returns_when_the_last_tab_closes() {
+        let mut app = App::new();
+        assert!(app.start_page, "a fresh window shows the start page");
+        app.reset_document(Sprite::new(8, 8), None, "Test".into());
+        assert!(!app.start_page);
+        app.close_tab();
+        assert!(app.start_page, "closing the last tab shows the start page again");
     }
 
     #[test]
