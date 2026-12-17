@@ -50,8 +50,14 @@ code { font-family: ui-monospace, "JetBrains Mono", Consolas, monospace; font-si
 article h1 { font-size: 2rem; margin-bottom: .25rem; }
 article .meta { margin-bottom: 1.5rem; }
 article p, article li { color: #d3d8e2; }
-footer { color: var(--dim); font-size: .9rem; padding-top: 3rem; padding-bottom: 2rem; border-top: 1px solid var(--border); margin-top: 3rem; }
-footer a { color: var(--dim); }
+.site-footer { margin: 3rem 0 0; padding: 2.5rem 0 1.5rem; background: #14181f; border-top: 1px solid var(--border); max-width: none; }
+.footer-inner { max-width: var(--max); margin: 0 auto; padding: 0 1.25rem; }
+body.wide .footer-inner { max-width: 64rem; }
+.footer-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 1.5rem 2rem; }
+.footer-cols h4 { margin: 0 0 .6rem; font-size: 1rem; color: var(--text); }
+.footer-cols a { display: block; color: var(--dim); text-decoration: none; font-size: .95rem; line-height: 1.9; }
+.footer-cols a:hover { color: var(--text); text-decoration: underline; }
+.footer-bottom { margin: 2rem 0 0; text-align: center; color: var(--dim); font-size: .85rem; }
 
 [hidden] { display: none !important; }
 

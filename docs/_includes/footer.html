@@ -1,3 +1,26 @@
-<footer>
-  <p>Sprixel is free software under the GNU GPL v3. <a href="https://github.com/CreativeCodeCat/Sprixel">Source on GitHub</a>.</p>
+<footer class="site-footer">
+  <div class="footer-inner">
+    <div class="footer-cols">
+      <div>
+        <h4>Sprixel</h4>
+        <a href="{{ '/' | relative_url }}">Home</a>
+        <a href="{{ '/blog/' | relative_url }}">Blog</a>
+        <a href="https://github.com/CreativeCodeCat/Sprixel#run">Build it</a>
+      </div>
+      <div>
+        <h4>Project</h4>
+        <a href="https://github.com/CreativeCodeCat/Sprixel">GitHub</a>
+        <a href="https://github.com/CreativeCodeCat/Sprixel/issues">Issues</a>
+        <a href="https://github.com/CreativeCodeCat/Sprixel/blob/main/TODO.md">Roadmap</a>
+        <a href="https://github.com/CreativeCodeCat/Sprixel/blob/main/LICENSE">Licence (GPL-3.0)</a>
+      </div>
+      <div>
+        <h4>Documentation</h4>
+        <a href="https://github.com/CreativeCodeCat/Sprixel/blob/main/README.md">README</a>
+        <a href="https://github.com/CreativeCodeCat/Sprixel/blob/main/README.md#themes">Themes</a>
+        <a href="https://github.com/CreativeCodeCat/Sprixel/blob/main/LAYOUT.md">Code layout</a>
+      </div>
+    </div>
+    <p class="footer-bottom">© {{ site.time | date: "%Y" }} Sprixel contributors · Free software under the GNU GPL v3</p>
+  </div>
 </footer>
