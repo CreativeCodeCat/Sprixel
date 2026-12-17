@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Why Sprixel draws its own interface · Sprixel</title>
+  <link rel="icon" href="../img/icon-64.png">
+  <link rel="stylesheet" href="../css/site.css">
+</head>
+<body>
+  <header>
+    <a class="brand" href="../index.html"><img src="../img/icon-64.png" alt="">Sprixel</a>
+    <nav>
+      <a href="index.html">Blog</a>
+      <a href="https://github.com/CreativeCodeCat/Sprixel">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <article>
+      <h1>Why Sprixel draws its own interface</h1>
+      <p class="meta">December 2026</p>
+
+      <p>Most desktop applications build their interface from a widget toolkit: buttons, menus and text boxes that the toolkit lays out and draws. Sprixel doesn't. Every panel, menu and button is drawn by Sprixel into a plain framebuffer of pixels, and the window library only shows that buffer on screen.</p>
+
+      <p>That choice has a few consequences.</p>
+
+      <ul>
+        <li><strong>Pixel art needs exact pixels.</strong> The sprite is drawn in physical screen pixels, so each sprite pixel covers a whole number of screen pixels at every zoom and interface scale. A toolkit's scaling can blur that.</li>
+        <li><strong>One look everywhere.</strong> The same code draws the editor on Linux, macOS and Windows, so there are no per-platform widget differences to chase.</li>
+        <li><strong>Fewer dependencies.</strong> Sprixel needs a window library and a way to show a buffer, and nothing for widgets or fonts. The built-in pixel font is used for all text.</li>
+      </ul>
+
+      <p>The cost is real. Sprixel has to handle things a toolkit normally does for you: hit-testing, focus, keyboard navigation, accessibility and text input are all written by hand. Some of that is still on the list. The feature list in <a href="https://github.com/CreativeCodeCat/Sprixel/blob/main/TODO.md">TODO.md</a> tracks what is done and what is not.</p>
+
+      <p>So far the trade has been worth it. The interface is small, quick to draw, and it looks the same wherever you run it.</p>
+    </article>
+  </main>
+
+  <footer>
+    <p>Sprixel is free software under the GNU GPL v3. <a href="https://github.com/CreativeCodeCat/Sprixel">Source on GitHub</a>.</p>
+  </footer>
+</body>
+</html>

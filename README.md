@@ -45,11 +45,10 @@ Sprixel is a pixel-art and animation editor written in Rust. It draws its own in
 - Rust 1.88 or later (install via https://rustup.rs)
 - A desktop with Wayland or X11 (Linux), macOS or Windows
 - On Linux:
-  - fontconfig (`fc-match`) to find a UI font.
   - An XDG desktop portal or `zenity` for the Open and Save dialogs.
   - Building needs nothing beyond the Rust toolchain: the windowing library loads the desktop's libraries when it starts.
 
-The UI uses your desktop's sans-serif font. To use a different font, set `SPRIXEL_FONT=/path/to/font.ttf`. If no font can be loaded, Sprixel uses a small built-in bitmap font.
+All text uses Sprixel's built-in pixel font, the same one as the menu bar, so no system fonts are needed.
 
 ## Run
 

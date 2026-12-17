@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>One editor per window · Sprixel</title>
+  <link rel="icon" href="../img/icon-64.png">
+  <link rel="stylesheet" href="../css/site.css">
+</head>
+<body>
+  <header>
+    <a class="brand" href="../index.html"><img src="../img/icon-64.png" alt="">Sprixel</a>
+    <nav>
+      <a href="index.html">Blog</a>
+      <a href="https://github.com/CreativeCodeCat/Sprixel">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <article>
+      <h1>One editor per window</h1>
+      <p class="meta">December 2026</p>
+
+      <p>Sprixel can open more than one window. Each window is a separate editor with its own tabs, undo history, selection and recovery files. Nothing is shared between windows except the settings file.</p>
+
+      <p>Keeping each window independent made the code simpler. A window can't end up holding a document that another window is still editing. The cost is that a document can't be dragged from one window to another yet.</p>
+
+      <p>Settings are the one shared piece. The last window to close decides what gets saved, so the panel layout and preferences you leave behind are the ones that count.</p>
+
+      <p>Recovery works per window. If Sprixel stops unexpectedly, the next start offers to restore work from any window that is no longer running.</p>
+    </article>
+  </main>
+
+  <footer>
+    <p>Sprixel is free software under the GNU GPL v3. <a href="https://github.com/CreativeCodeCat/Sprixel">Source on GitHub</a>.</p>
+  </footer>
+</body>
+</html>
