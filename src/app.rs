@@ -149,6 +149,8 @@ pub enum Cmd {
     PaletteRemove,
     PaletteEdit,
     PaletteReset,
+    SetDefaultPalette,
+    ResetDefaultPalette,
     /// Replaces the palette with the built-in preset at this index.
     PalettePreset(usize),
     PaletteImport,
@@ -370,6 +372,8 @@ pub struct App {
     pub dither_pattern: Option<crate::brushes::DitherPattern>,
     /// The palette presets, read from the palette files at startup.
     pub palette_presets: Vec<PalettePreset>,
+    /// The palette new sprites and Reset Palette use, set from the palette menu. Empty means the built-in one.
+    pub default_palette: Vec<Rgba>,
     pub primary: Rgba,
     pub secondary: Rgba,
     pub palette: Vec<Rgba>,
@@ -524,6 +528,7 @@ impl App {
             dither: 50,
             dither_pattern: None,
             palette_presets: Vec::new(),
+            default_palette: Vec::new(),
             primary: DEFAULT_PALETTE[2],
             secondary: CLEAR,
             palette: DEFAULT_PALETTE.to_vec(),
@@ -855,10 +860,19 @@ impl App {
         self.panels.palette_scroll = 0;
     }
 
+    /// The palette new sprites start with: the one set from the palette menu, else the built-in one.
+    fn default_colours(&self) -> Vec<Rgba> {
+        if self.default_palette.is_empty() {
+            DEFAULT_PALETTE.to_vec()
+        } else {
+            self.default_palette.clone()
+        }
+    }
+
     /// Gives the active document the default palette, as a new sprite starts with.
     /// The primary colour is kept, and selected if it is in the default palette.
-    fn use_default_palette(&mut self) {
-        self.palette = DEFAULT_PALETTE.to_vec();
+    pub(crate) fn use_default_palette(&mut self) {
+        self.palette = self.default_colours();
         self.palette_sel = self.palette.iter().position(|&c| c == self.primary).unwrap_or(usize::MAX);
     }
 
@@ -904,7 +918,7 @@ impl App {
                 // Only a project keeps its own palette; an import gets the colours its pixels use.
                 let palette = if is_import {
                     let colours = doc.colours_used();
-                    Some(if colours.is_empty() { DEFAULT_PALETTE.to_vec() } else { colours })
+                    Some(if colours.is_empty() { self.default_colours() } else { colours })
                 } else {
                     palette
                 };
@@ -1091,6 +1105,8 @@ impl App {
                 | PaletteEdit
                 | PaletteRemove
                 | PaletteReset
+                | SetDefaultPalette
+                | ResetDefaultPalette
                 | PalettePreset(_)
                 | BrushSmaller
                 | BrushBigger
@@ -1606,9 +1622,19 @@ impl App {
             PaletteImport => self.import_palette(),
             PaletteExport => self.export_palette(),
             PaletteReset => {
-                self.palette = DEFAULT_PALETTE.to_vec();
+                self.palette = self.default_colours();
                 self.palette_sel = 0;
                 self.dirty = true;
+            }
+            SetDefaultPalette => {
+                self.default_palette = self.palette.clone();
+                self.settings_dirty = true;
+                self.set_status("Palette set as the default");
+            }
+            ResetDefaultPalette => {
+                self.default_palette.clear();
+                self.settings_dirty = true;
+                self.set_status("The built-in palette is the default again");
             }
             PalettePreset(i) => {
                 if let Some(p) = self.palette_presets.get(i) {
@@ -2544,6 +2570,26 @@ mod tests {
         app.open_path(&path);
         assert_eq!(app.palette, vec![[200, 10, 10, 255]], "only the colours in the layers, none repeated");
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_default_palette_is_used_by_new_sprites_and_reset() {
+        let mut app = App::new();
+        app.palette = vec![[9, 9, 9, 255], [8, 8, 8, 255]];
+        app.run(Cmd::SetDefaultPalette);
+        assert!(app.settings_dirty, "the default is saved with the settings");
+        assert!(!app.dirty, "setting the default is not an edit to the sprite");
+
+        app.palette = vec![[1, 2, 3, 255]];
+        app.run(Cmd::PaletteReset);
+        assert_eq!(app.palette, vec![[9, 9, 9, 255], [8, 8, 8, 255]], "reset uses the default");
+
+        accept_new(&mut app);
+        assert_eq!(app.palette, vec![[9, 9, 9, 255], [8, 8, 8, 255]], "a new sprite uses the default");
+
+        app.run(Cmd::ResetDefaultPalette);
+        app.run(Cmd::PaletteReset);
+        assert_eq!(app.palette, DEFAULT_PALETTE.to_vec(), "the built-in palette is back");
     }
 
     #[test]

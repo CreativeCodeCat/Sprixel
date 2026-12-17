@@ -1864,6 +1864,9 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Import Palette…", "", Cmd::PaletteImport, true),
             act("Export Palette…", "", Cmd::PaletteExport, true),
             act("Reset Palette", "", Cmd::PaletteReset, true),
+            Sep,
+            act("Set as Default Palette", "", Cmd::SetDefaultPalette, true),
+            act("Use Built-in Default", "", Cmd::ResetDefaultPalette, !app.default_palette.is_empty()),
         ],
         // Drawn as a list of colour strips by `draw_preset_list`, not as text items.
         PopupKind::PalettePresets => Vec::new(),

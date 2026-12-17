@@ -8,8 +8,9 @@
 
 use crate::app::{App, Modal, ModalKind};
 use crate::core::rgba_to_u32;
+use crate::core::Rgba;
 use crate::formats;
-use crate::palette::parse_hex;
+use crate::palette::{hex, parse_hex};
 use crate::ui::{Theme, WorkspaceLayout};
 use std::path::{Path, PathBuf};
 
@@ -194,6 +195,8 @@ pub struct Settings {
     pub open_files: Vec<PathBuf>,
     /// Sprixel's own title bar instead of the system one.
     pub custom_title_bar: bool,
+    /// The palette new sprites start with, set from the palette menu. Empty means the built-in one.
+    pub default_palette: Vec<Rgba>,
 }
 
 impl Default for Settings {
@@ -222,6 +225,7 @@ impl Default for Settings {
             last_file: None,
             open_files: Vec::new(),
             custom_title_bar: true,
+            default_palette: Vec::new(),
         }
     }
 }
@@ -263,6 +267,7 @@ impl Settings {
                     }
                 }
                 "pixel_perfect" => s.pixel_perfect = flag,
+                "default_palette" => s.default_palette = v.split(',').filter_map(parse_hex).collect(),
                 "contiguous_fill" => s.contiguous = flag,
                 "brush" => {
                     if let Ok(n) = v.parse::<i32>() {
@@ -337,6 +342,10 @@ impl Settings {
         kv("undo_steps", self.undo_limit.to_string());
         kv("restore_session", self.restore_session.to_string());
         kv("custom_title_bar", self.custom_title_bar.to_string());
+        if !self.default_palette.is_empty() {
+            let colours: Vec<String> = self.default_palette.iter().map(|&c| hex(c)).collect();
+            kv("default_palette", colours.join(","));
+        }
         t
     }
 
@@ -403,6 +412,8 @@ impl App {
         self.undo_limit = s.undo_limit;
         self.restore_session = s.restore_session;
         self.custom_title_bar = s.custom_title_bar;
+        self.default_palette = s.default_palette.clone();
+        self.use_default_palette();
     }
 
     pub fn settings(&self, window: (usize, usize)) -> Settings {
@@ -430,6 +441,7 @@ impl App {
             last_file: self.file.clone(),
             open_files: self.tab_titles().into_iter().filter_map(|(_, _, f)| f).collect(),
             custom_title_bar: self.custom_title_bar,
+            default_palette: self.default_palette.clone(),
         }
     }
 
@@ -809,6 +821,16 @@ mod tests {
         assert_eq!(s.brush, 8);
         assert_eq!(s.ui_scale, 1.0);
         assert_eq!(s.window, (480, 360));
+    }
+
+    #[test]
+    fn the_default_palette_is_saved_and_bad_colours_are_skipped() {
+        let s = Settings { default_palette: vec![[255, 0, 0, 255], [0, 128, 255, 255]], ..Settings::default() };
+        let text = s.to_text();
+        assert!(text.contains("default_palette = #FF0000,#0080FF"), "{text}");
+        assert_eq!(Settings::parse(&text).default_palette, s.default_palette);
+        assert!(Settings::parse("default_palette = #FF0000,nope,#00FF00").default_palette.len() == 2);
+        assert!(!Settings::default().to_text().contains("default_palette"), "the built-in palette is not written");
     }
 
     #[test]

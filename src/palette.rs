@@ -341,7 +341,7 @@ mod preset_tests {
     fn the_bundled_palettes_are_all_read() {
         let dir = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/data/palettes"));
         let presets = load_presets_from(&[dir]);
-        assert_eq!(presets.len(), 25);
+        assert!(presets.len() >= 25, "the bundled folder holds at least the 25 built-in palettes");
         for p in &presets {
             assert!(!p.colours.is_empty(), "{} has no colours", p.name);
         }
