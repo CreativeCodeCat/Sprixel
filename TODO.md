@@ -243,7 +243,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Save palette
 - [x] Import palette — .gpl, .hex, PNG
 - [x] Export palette — .gpl, .hex
-- [ ] Palette presets
+- [x] Palette presets
 - [~] Palette editor — add, edit, remove and reset colours
 - [ ] Palette sorting
 - [ ] Palette reordering

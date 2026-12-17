@@ -15,7 +15,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It draws its own in
   - Mirror drawing across the vertical and/or horizontal centre line.
 - **Colours:** primary and secondary colours. The left mouse button paints with the primary colour and the right button with the secondary.
 - **Colour picker:** a saturation/value square, a hue bar, an alpha bar and a hex field. It shows the new colour next to the original.
-- **Palette:** add, edit, remove and reset colours. Docked in the row under the canvas, the swatches are smaller and pack in more columns. Palettes can be imported from GIMP (`.gpl`), Lospec (`.hex`) or the colours of a PNG, and exported as `.gpl` or `.hex`. The palette is saved with the project; opening a PNG or Aseprite file gives a palette of only the colours its layers use.
+- **Palette:** add, edit, remove and reset colours. Docked in the row under the canvas, the swatches are smaller and pack in more columns. Palettes can be imported from GIMP (`.gpl`), Lospec (`.hex`) or the colours of a PNG, and exported as `.gpl` or `.hex`. Five built-in presets (from the ▾ button) replace the palette. The palette is saved with the project; opening a PNG or Aseprite file gives a palette of only the colours its layers use.
 - **Layers:** add, duplicate, delete, rename, merge down, show or hide, lock, and set opacity. Reorder layers by dragging them or with the arrow buttons. Each layer has a thumbnail. A locked layer can't be painted on, and its padlock is in the Layers list and the Frames timeline.
 - **Frames:** add, duplicate, delete and reorder frames by dragging, and set a duration for each one. Thumbnails show every frame. A sprite can hold several animations, each a run of frames. Basic (the default) shows the current animation's frames as one strip. Click the eye in the Frames header for Advanced, a timeline with the layers as rows and the frames as columns. Each cell has an eye: open where its layer shows in that frame, crossed out where it is hidden there. `+` adds a frame, a frame number or cell selects it, and a layer's name to select the layer. Clicking a cell's eye hides or shows that layer in that frame only; the Layers panel's eye still hides a layer everywhere. Right-click a frame or layer for its menu. Shift-click a frame to select the frames from the last one clicked to it. Each layer's FREE, COPY or LINK chip sets how its frames are continued: FREE keeps each frame's own picture, COPY gives the selected frames a one-time copy of the first one, and LINK makes them share one picture, so editing any of them changes all. A new frame follows each layer's mode too: a COPY layer gets a copy of the current frame's picture, and a LINK layer joins its link. Choosing COPY or LINK applies it to the selected frames at once, and Frames › Continue Frames re-applies every layer's mode to the selection. Playback, the frame keys and onion skin stay within the current animation, and exports show each frame as it is set.
 - **Playback:** play, pause and loop an animation, with optional onion skinning.
@@ -39,7 +39,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It draws its own in
 - **Window:** Sprixel draws its own title bar by default, with minimise, maximise and close in the top bar. Drag the bar to move the window, drag an edge or corner to resize it, and double-click the bar to maximise. Fullscreen is F11 (View menu). Preferences can switch back to the system title bar.
 - **Preferences** (Edit › Preferences, `Ctrl+,`): theme, interface size, reopening your tabs at startup, the autosave interval and how many undo steps to keep.
 - **Safety:** unsaved work in every tab is copied to recovery files every 30 seconds (adjustable in Preferences) and when Sprixel closes. If Sprixel crashes or closes with unsaved changes, it offers to restore them the next time it starts, each in its own tab. Quit asks about each tab with unsaved changes in turn.
-- **Settings:** grid and its spacing, transparency, onion skin, loop, panel layout and saved layouts, brush and fill options, theme, interface scale, window size, recent files and the open tabs are remembered between sessions. The palette is not: a new sprite starts with the default palette, and opening a project brings back the palette saved in it.
+- **Settings:** grid and its spacing, transparency, onion skin, loop, panel layout and saved layouts, brush and fill options, theme, interface scale and window size are remembered between sessions in `settings.conf`. Recent files, the open tabs and the last file are kept apart, in `history.json`. The palette is not: a new sprite starts with the default palette, and opening a project brings back the palette saved in it.
 
 ## Requirements
 
@@ -111,7 +111,7 @@ Press `F1` inside Sprixel for the full list.
 
 - **Layers:** drag a layer up or down to reorder it. Double-click to rename it, or right-click for the layer menu. The slider above the list sets the current layer's opacity.
 - **Frames:** drag a frame left or right to reorder it. Double-click to set its duration, or right-click for the frame menu.
-- **Palette:** click a swatch to make it the primary colour and right-click to make it the secondary. Double-click a swatch to edit it. The ▾ button has import, export and reset.
+- **Palette:** click a swatch to make it the primary colour and right-click to make it the secondary. Double-click a swatch to edit it. The ▾ button has presets, import, export and reset.
 - **Colour chips:** click the primary chip below the tools to edit it, or click the secondary chip to swap the two colours.
 - **Size control:** scroll the mouse wheel over it to change the brush size.
 
@@ -121,7 +121,8 @@ Closing the window with its title-bar button can't show the save prompt. Sprixel
 
 | What | Where (Linux) |
 |---|---|
-| Settings, recent files and saved layouts | `~/.config/sprixel/settings.conf` (or `$XDG_CONFIG_HOME/sprixel/`) |
+| Settings and saved layouts | `~/.config/sprixel/settings.conf` (or `$XDG_CONFIG_HOME/sprixel/`) |
+| Recent files, open tabs and the last file | `~/.local/state/sprixel/history.json`, a JSON file (or `$XDG_STATE_HOME/sprixel/`) |
 | Custom themes | `~/.config/sprixel/themes/*.theme` |
 | Recovery copies of unsaved work | `~/.local/state/sprixel/recovery-N.sprixel` and `recovery-N.txt`, one pair per unsaved tab (or `$XDG_STATE_HOME/sprixel/`) |
 
@@ -183,7 +184,7 @@ The code follows the module plan in [LAYOUT.md](LAYOUT.md), which also lists the
 | [brushes.rs](src/brushes.rs) | Brush shapes and sizes, mirroring, pixel-perfect strokes. |
 | [palette.rs](src/palette.rs) | Default palette, hex and HSV conversion, the colour picker model, palette files. |
 | [formats.rs](src/formats.rs) | `.sprixel` load/save, PNG import/export, Aseprite import, sprite sheet and GIF export. |
-| [settings.rs](src/settings.rs) | Settings file, recent files, recovery files, theme files. |
+| [settings.rs](src/settings.rs) | Settings file, history file (recent and open files), recovery files, theme files. |
 | [renderer.rs](src/renderer.rs) | Software renderer with UI scaling: clipping, rounded panels, text (`fontdue`), icons. |
 | [canvas.rs](src/canvas.rs) | The sprite viewport: zoom, pan, drawing the sprite and its overlays, canvas input. |
 | [icons.rs](src/icons.rs) | Icons as small vector drawings, rasterised with anti-aliasing at any size. |

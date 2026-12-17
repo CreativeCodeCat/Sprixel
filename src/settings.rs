@@ -1,9 +1,10 @@
 //! Persistent settings, the recent-files list, and crash-recovery files.
 //!
 //! Settings live in `$XDG_CONFIG_HOME/sprixel/settings.conf` (default
-//! `~/.config/sprixel/`) as `key = value` lines. The recovery copy of
-//! unsaved work lives in `$XDG_STATE_HOME/sprixel/` (default
-//! `~/.local/state/sprixel/`). On Windows both use `%APPDATA%\Sprixel`.
+//! `~/.config/sprixel/`) as `key = value` lines. The history (recent files,
+//! files open in tabs, the last file) lives beside the recovery files in
+//! `$XDG_STATE_HOME/sprixel/history.json`. The recovery copy of unsaved work
+//! is kept there too. On Windows all use `%APPDATA%\Sprixel`.
 
 use crate::app::{App, Modal, ModalKind};
 use crate::core::rgba_to_u32;
@@ -30,6 +31,71 @@ pub fn config_dir() -> Option<PathBuf> {
 
 pub fn state_dir() -> Option<PathBuf> {
     base_dir("XDG_STATE_HOME", ".local/state")
+}
+
+/// The files Sprixel remembers between sessions, kept in `history.json`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct History {
+    pub recent: Vec<PathBuf>,
+    pub open_files: Vec<PathBuf>,
+    pub last_file: Option<PathBuf>,
+}
+
+impl History {
+    /// The history as JSON: `recent` and `open_files` are arrays of paths, and
+    /// `last_file` is a path or `null`.
+    pub fn to_json(&self) -> String {
+        let paths = |v: &[PathBuf]| v.iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>();
+        let json = serde_json::json!({
+            "recent": paths(&self.recent),
+            "open_files": paths(&self.open_files),
+            "last_file": self.last_file.as_ref().map(|p| p.to_string_lossy().into_owned()),
+        });
+        serde_json::to_string_pretty(&json).unwrap_or_default()
+    }
+
+    /// Reads history from JSON. Text that isn't a JSON object gives `None`; entries
+    /// of the wrong type are skipped.
+    pub fn from_json(text: &str) -> Option<Self> {
+        let json: serde_json::Value = serde_json::from_str(text).ok()?;
+        json.as_object()?;
+        let list = |key: &str| -> Vec<PathBuf> {
+            json.get(key)
+                .and_then(|a| a.as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(|p| p.as_str())
+                .filter(|p| !p.is_empty())
+                .map(PathBuf::from)
+                .collect()
+        };
+        let mut recent = list("recent");
+        recent.truncate(MAX_RECENT);
+        Some(Self {
+            recent,
+            open_files: list("open_files"),
+            last_file: json.get("last_file").and_then(|p| p.as_str()).filter(|p| !p.is_empty()).map(PathBuf::from),
+        })
+    }
+
+    /// The history as last saved, if there is a readable file.
+    pub fn load() -> Option<Self> {
+        let text = std::fs::read_to_string(history_path()?).ok()?;
+        Self::from_json(&text)
+    }
+
+    pub fn save(&self) -> Result<(), String> {
+        let path = history_path().ok_or("No state directory")?;
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(path, self.to_json()).map_err(|e| e.to_string())
+    }
+}
+
+/// Where the history is kept: `history.json` in the state folder.
+pub fn history_path() -> Option<PathBuf> {
+    state_dir().map(|d| d.join("history.json"))
 }
 
 /// Every recovery file in the state folder, as (document, description)
@@ -227,6 +293,7 @@ impl Settings {
                 }
                 "restore_session" => s.restore_session = flag,
                 "custom_title_bar" => s.custom_title_bar = flag,
+                // Older versions kept the history here. It is read once and then moves to history.json.
                 "last_file" => s.last_file = (!v.is_empty()).then(|| PathBuf::from(v)),
                 "open_file" => {
                     if !v.is_empty() {
@@ -265,29 +332,47 @@ impl Settings {
         kv("undo_steps", self.undo_limit.to_string());
         kv("restore_session", self.restore_session.to_string());
         kv("custom_title_bar", self.custom_title_bar.to_string());
-        if let Some(f) = &self.last_file {
-            kv("last_file", f.display().to_string());
-        }
-        for f in &self.open_files {
-            kv("open_file", f.display().to_string());
-        }
-        for r in &self.recent {
-            kv("recent", r.display().to_string());
-        }
         t
     }
 
+    /// The history part of these settings, for `history.json`.
+    pub fn history(&self) -> History {
+        History { recent: self.recent.clone(), open_files: self.open_files.clone(), last_file: self.last_file.clone() }
+    }
+
+    /// Settings from `settings.conf`, with the history from `history.json`. A
+    /// `settings.conf` from an older version keeps its history until the first save.
+    /// Reads the settings at startup. History found in an older `settings.conf`
+    /// is moved to `history.json` straight away, and removed from the settings.
     pub fn load() -> Self {
-        config_dir()
-            .and_then(|d| std::fs::read_to_string(d.join("settings.conf")).ok())
-            .map(|t| Self::parse(&t))
-            .unwrap_or_default()
+        let text = config_dir().and_then(|d| std::fs::read_to_string(d.join("settings.conf")).ok()).unwrap_or_default();
+        let (s, moved) = Self::from_files(&text, History::load());
+        if moved {
+            s.save().ok();
+        }
+        s
+    }
+
+    /// The settings from `settings.conf` text and the history file (if any). The
+    /// history file wins. The flag says whether `conf` still holds history lines.
+    pub fn from_files(conf: &str, history: Option<History>) -> (Self, bool) {
+        let mut s = Self::parse(conf);
+        let legacy = conf
+            .lines()
+            .any(|l| l.split_once('=').is_some_and(|(k, _)| matches!(k.trim(), "recent" | "open_file" | "last_file")));
+        if let Some(h) = history {
+            s.recent = h.recent;
+            s.open_files = h.open_files;
+            s.last_file = h.last_file;
+        }
+        (s, legacy)
     }
 
     pub fn save(&self) -> Result<(), String> {
         let dir = config_dir().ok_or("No configuration directory")?;
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        std::fs::write(dir.join("settings.conf"), self.to_text()).map_err(|e| e.to_string())
+        std::fs::write(dir.join("settings.conf"), self.to_text()).map_err(|e| e.to_string())?;
+        self.history().save()
     }
 }
 
@@ -591,17 +676,81 @@ mod tests {
             brush: 5,
             ui_scale: 1.5,
             window: (1600, 900),
-            recent: vec![PathBuf::from("/a/b c.sprixel"), PathBuf::from("/x.png")],
             theme: "Light".into(),
             autosave_secs: 0,
             undo_limit: 50,
             restore_session: false,
-            last_file: Some(PathBuf::from("/art/hero.sprixel")),
-            open_files: vec![PathBuf::from("/art/hero.sprixel"), PathBuf::from("/art/tiles.png")],
             custom_title_bar: false,
             ..Settings::default()
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
+    }
+
+    #[test]
+    fn history_is_kept_out_of_settings_conf() {
+        let s = Settings {
+            recent: vec![PathBuf::from("/x.png")],
+            last_file: Some(PathBuf::from("/art/hero.sprixel")),
+            open_files: vec![PathBuf::from("/art/tiles.png")],
+            ..Settings::default()
+        };
+        let text = s.to_text();
+        assert!(!text.contains("recent") && !text.contains("open_file") && !text.contains("last_file"));
+        assert_eq!(s.history().recent, s.recent);
+    }
+
+    #[test]
+    fn history_round_trips_through_json() {
+        let h = History {
+            recent: vec![PathBuf::from("/a/b c.sprixel"), PathBuf::from("/x \"q\".png")],
+            open_files: vec![PathBuf::from("/art/hero.sprixel"), PathBuf::from("/art/tiles.png")],
+            last_file: Some(PathBuf::from("/art/hero.sprixel")),
+        };
+        let json = h.to_json();
+        assert!(json.contains("\"recent\": ["), "recent is a JSON array");
+        assert_eq!(History::from_json(&json), Some(h));
+        let none = History { last_file: None, ..Default::default() };
+        assert_eq!(History::from_json(&none.to_json()), Some(none));
+    }
+
+    #[test]
+    fn bad_history_is_ignored() {
+        assert_eq!(History::from_json("recent = /a"), None, "not JSON");
+        assert_eq!(History::from_json("[1, 2]"), None, "not an object");
+        let h = History::from_json(r#"{"recent": 3, "open_files": ["", 5, "/a.png"], "last_file": 7}"#).unwrap();
+        assert_eq!(h, History { open_files: vec![PathBuf::from("/a.png")], ..Default::default() });
+    }
+
+    #[test]
+    fn recent_files_are_capped_when_read() {
+        let list: Vec<String> = (0..20).map(|i| format!("\"/f{i}.png\"")).collect();
+        let h = History::from_json(&format!("{{\"recent\": [{}]}}", list.join(","))).unwrap();
+        assert_eq!(h.recent.len(), MAX_RECENT);
+    }
+
+    #[test]
+    fn old_history_lines_are_flagged_for_moving() {
+        let old = "recent = /a.sprixel\nbrush = 3";
+        let (s, moved) = Settings::from_files(old, None);
+        assert!(moved, "history lines in settings.conf are moved");
+        assert_eq!((s.recent.len(), s.brush), (1, 3));
+        let (_, moved) = Settings::from_files("brush = 3", None);
+        assert!(!moved, "settings without history have nothing to move");
+    }
+
+    #[test]
+    fn history_file_wins_over_old_lines() {
+        let h = History { recent: vec![PathBuf::from("/new.png")], ..Default::default() };
+        let (s, _) = Settings::from_files("recent = /old.png", Some(h));
+        assert_eq!(s.recent, vec![PathBuf::from("/new.png")]);
+    }
+
+    #[test]
+    fn history_in_old_settings_is_still_read() {
+        let s = Settings::parse("recent = /a.sprixel\nrecent = /b.png\nopen_file = /c.png\nlast_file = /a.sprixel");
+        assert_eq!(s.recent, vec![PathBuf::from("/a.sprixel"), PathBuf::from("/b.png")]);
+        assert_eq!(s.open_files, vec![PathBuf::from("/c.png")]);
+        assert_eq!(s.last_file, Some(PathBuf::from("/a.sprixel")));
     }
 
     #[test]

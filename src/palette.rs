@@ -148,6 +148,81 @@ pub const DEFAULT_PALETTE: [Rgba; 14] = [
     [0xe5, 0xe7, 0xeb, 255],
 ];
 
+/// A built-in palette offered from the palette menu. The colours are original
+/// choices made for Sprixel.
+pub struct Preset {
+    pub name: &'static str,
+    pub colours: &'static [Rgba],
+}
+
+pub const PRESETS: [Preset; 5] = [
+    Preset {
+        name: "Greyscale",
+        colours: &[
+            [0x11, 0x11, 0x11, 255],
+            [0x33, 0x33, 0x33, 255],
+            [0x55, 0x55, 0x55, 255],
+            [0x77, 0x77, 0x77, 255],
+            [0x99, 0x99, 0x99, 255],
+            [0xbb, 0xbb, 0xbb, 255],
+            [0xdd, 0xdd, 0xdd, 255],
+            [0xff, 0xff, 0xff, 255],
+        ],
+    },
+    Preset {
+        name: "Warm",
+        colours: &[
+            [0x3b, 0x1f, 0x2b, 255],
+            [0x7a, 0x2e, 0x3a, 255],
+            [0xb8, 0x47, 0x3a, 255],
+            [0xe0, 0x7a, 0x3f, 255],
+            [0xf2, 0xb8, 0x4b, 255],
+            [0xf7, 0xe7, 0xb4, 255],
+            [0x8c, 0x5e, 0x3c, 255],
+            [0x4d, 0x3a, 0x2e, 255],
+        ],
+    },
+    Preset {
+        name: "Cool",
+        colours: &[
+            [0x13, 0x23, 0x2f, 255],
+            [0x1e, 0x46, 0x58, 255],
+            [0x2a, 0x6f, 0x80, 255],
+            [0x47, 0xa3, 0xa8, 255],
+            [0x8c, 0xcf, 0xc4, 255],
+            [0xd5, 0xf0, 0xec, 255],
+            [0x5a, 0x6b, 0x9c, 255],
+            [0x2b, 0x2f, 0x4a, 255],
+        ],
+    },
+    Preset {
+        name: "Pastel",
+        colours: &[
+            [0xff, 0xd6, 0xe0, 255],
+            [0xff, 0xef, 0xb5, 255],
+            [0xc9, 0xf2, 0xc7, 255],
+            [0xb5, 0xe3, 0xff, 255],
+            [0xd9, 0xc6, 0xff, 255],
+            [0xff, 0xc8, 0xa2, 255],
+            [0xe8, 0xe8, 0xe8, 255],
+            [0x9a, 0xa5, 0xb1, 255],
+        ],
+    },
+    Preset {
+        name: "Earth",
+        colours: &[
+            [0x2b, 0x21, 0x18, 255],
+            [0x5c, 0x43, 0x30, 255],
+            [0x8a, 0x66, 0x42, 255],
+            [0xb5, 0x8f, 0x5c, 255],
+            [0xd4, 0xb4, 0x83, 255],
+            [0x6b, 0x7a, 0x46, 255],
+            [0x3f, 0x52, 0x33, 255],
+            [0xa7, 0xb5, 0x8a, 255],
+        ],
+    },
+];
+
 pub fn hex(c: Rgba) -> String {
     if c[3] == 255 {
         format!("#{:02X}{:02X}{:02X}", c[0], c[1], c[2])
@@ -220,6 +295,18 @@ mod tests {
         for c in [[255, 0, 0, 255], [12, 200, 99, 255], [0, 0, 0, 255], [255, 255, 255, 128], [91, 63, 168, 255]] {
             let (h, s, v) = rgb_to_hsv(c);
             assert_eq!(hsv_to_rgb(h, s, v, c[3]), c);
+        }
+    }
+
+    #[test]
+    fn presets_are_named_and_not_empty() {
+        let mut names: Vec<&str> = PRESETS.iter().map(|p| p.name).collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), PRESETS.len(), "preset names are unique");
+        for p in &PRESETS {
+            assert!((2..=16).contains(&p.colours.len()), "{} has a sensible size", p.name);
+            assert!(p.colours.iter().all(|c| c[3] == 255), "{} is opaque", p.name);
         }
     }
 

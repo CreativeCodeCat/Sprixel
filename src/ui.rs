@@ -6,7 +6,7 @@ use crate::canvas::{canvas_view, zoom_label, ZOOM_LEVELS};
 use crate::core::{rgba_to_u32, Rect, Rgba};
 use crate::doc::{FrameMode, Sprite};
 use crate::icons::Icon;
-use crate::palette::{hex, Picker};
+use crate::palette::{hex, Picker, PRESETS};
 use crate::platform::{CursorStyle, Edge, Input, Key, WindowRequest};
 use crate::renderer::Canvas;
 use crate::tools::Tool;
@@ -1772,26 +1772,43 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Edit Colour…", "", Cmd::PaletteEdit, true),
             act("Remove Colour", "", Cmd::PaletteRemove, app.palette.len() > 1),
             Sep,
+            Item::Submenu { label: "Presets", kind: PopupKind::PalettePresets },
             act("Import Palette…", "", Cmd::PaletteImport, true),
             act("Export Palette…", "", Cmd::PaletteExport, true),
             act("Reset Palette", "", Cmd::PaletteReset, true),
         ],
+        PopupKind::PalettePresets => {
+            PRESETS.iter().enumerate().map(|(i, p)| act(p.name, "", Cmd::PalettePreset(i), true)).collect()
+        }
     }
 }
+
+/// How long the pointer may rest on another row before an open submenu closes.
+const SUBMENU_PAUSE: std::time::Duration = std::time::Duration::from_millis(300);
 
 fn popup(app: &mut App, c: &mut Ctx) {
     let Some(p) = app.popup else {
         app.submenu = None;
+        app.submenu_leave = None;
         return;
     };
-    let (r, sub_row_hovered) = draw_menu(app, c, p);
-    // Moving to another row of the menu closes its submenu.
-    if !sub_row_hovered && c.hover(r) {
-        app.submenu = None;
+    let (r, sub_row_hovered) = draw_menu(app, c, p, None);
+    // Moving to another row of the menu closes its submenu, but only after a
+    // short pause: the pointer often crosses other rows on its way to the submenu.
+    if sub_row_hovered {
+        app.submenu_leave = None;
+    } else if app.submenu.is_some() && c.hover(r) {
+        let since = *app.submenu_leave.get_or_insert_with(std::time::Instant::now);
+        if since.elapsed() >= SUBMENU_PAUSE {
+            app.submenu = None;
+            app.submenu_leave = None;
+        }
+    } else {
+        app.submenu_leave = None;
     }
     let mut sub_rect = None;
     if let Some(sp) = app.submenu {
-        sub_rect = Some(draw_menu(app, c, sp).0);
+        sub_rect = Some(draw_menu(app, c, sp, Some(r)).0);
     }
     // A press anywhere outside the menus closes them and is swallowed.
     let inside = r.contains(c.inp.mx, c.inp.my) || sub_rect.is_some_and(|s| s.contains(c.inp.mx, c.inp.my));
@@ -1804,7 +1821,9 @@ fn popup(app: &mut App, c: &mut Ctx) {
 
 /// Draws one menu box and its items. Returns the box and whether its submenu
 /// row is under the pointer. Hovering a submenu row opens that submenu beside it.
-fn draw_menu(app: &mut App, c: &mut Ctx, p: Popup) -> (Rect, bool) {
+/// A submenu (given its parent's box) opens to the left of the parent when the
+/// right side of the window has no room, so it never covers its parent.
+fn draw_menu(app: &mut App, c: &mut Ctx, p: Popup, parent: Option<Rect>) -> (Rect, bool) {
     let th = c.th;
     let items = menu_items(app, p.kind);
     let mut w = 180;
@@ -1824,7 +1843,14 @@ fn draw_menu(app: &mut App, c: &mut Ctx, p: Popup) -> (Rect, bool) {
         }
     }
     let win = c.cv.bounds();
-    let x = p.x.min(win.w - w - 4).max(0);
+    let mut x = p.x;
+    if let Some(parent) = parent {
+        let left = parent.x - w - 2;
+        if x + w + 4 > win.w && left >= 0 {
+            x = left;
+        }
+    }
+    let x = x.min(win.w - w - 4).max(0);
     let y = if p.y + h > win.h - 4 { (win.h - h - 4).max(0) } else { p.y };
     let r = Rect::new(x, y, w, h);
     c.cv.blend_fill(Rect::new(r.x + 3, r.y + 4, r.w, r.h), 0, 80);

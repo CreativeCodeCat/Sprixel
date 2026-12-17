@@ -5,7 +5,7 @@ use crate::core::{IRect, Rect, Rgba, CLEAR};
 use crate::doc::{Frame, FrameMode, Guide, Image, Layer, Sprite};
 use crate::formats;
 use crate::history::Snapshot;
-use crate::palette::{hex, parse_hex, Picker, DEFAULT_PALETTE};
+use crate::palette::{hex, parse_hex, Picker, DEFAULT_PALETTE, PRESETS};
 use crate::platform::{self, Input, Key, WindowRequest};
 use crate::selection::Floating;
 use crate::tools::{Drag, Tool};
@@ -128,6 +128,8 @@ pub enum Cmd {
     PaletteRemove,
     PaletteEdit,
     PaletteReset,
+    /// Replaces the palette with the built-in preset at this index.
+    PalettePreset(usize),
     PaletteImport,
     PaletteExport,
     Nudge(i32, i32),
@@ -209,6 +211,8 @@ pub enum PopupKind {
     /// The mode menu of a layer: how its frames are continued.
     LayerMode(usize),
     Palette,
+    /// The presets submenu of the palette menu.
+    PalettePresets,
     LayerCtx,
     FrameCtx,
 }
@@ -369,6 +373,9 @@ pub struct App {
     pub frame_anchor: usize,
     /// A submenu open beside the popup menu.
     pub submenu: Option<Popup>,
+    /// When the pointer first moved from the submenu's row onto another row of
+    /// the menu. The submenu closes only after a short pause there.
+    pub submenu_leave: Option<std::time::Instant>,
     pub panels: PanelState,
     pub hover_px: Option<(i32, i32)>,
     pub recent: Vec<PathBuf>,
@@ -469,6 +476,7 @@ impl App {
             modal: None,
             popup: None,
             submenu: None,
+            submenu_leave: None,
             frames_advanced: false,
             frame_anchor: 0,
             panels: PanelState::default(),
@@ -959,6 +967,7 @@ impl App {
                 | PaletteEdit
                 | PaletteRemove
                 | PaletteReset
+                | PalettePreset(_)
                 | BrushSmaller
                 | BrushBigger
                 | ToggleMirrorX
@@ -1413,6 +1422,13 @@ impl App {
                 self.palette = DEFAULT_PALETTE.to_vec();
                 self.palette_sel = 0;
                 self.dirty = true;
+            }
+            PalettePreset(i) => {
+                if let Some(p) = PRESETS.get(i) {
+                    self.palette = p.colours.to_vec();
+                    self.palette_sel = 0;
+                    self.dirty = true;
+                }
             }
             Nudge(dx, dy) => {
                 if self.selection.is_some() || self.tool == Tool::Move {
@@ -2252,6 +2268,17 @@ mod tests {
         app.open_path(&path);
         assert_eq!(app.palette, vec![[200, 10, 10, 255]], "only the colours in the layers, none repeated");
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn palette_presets_replace_the_palette() {
+        let mut app = App::new();
+        app.run(Cmd::PalettePreset(1));
+        assert_eq!(app.palette, PRESETS[1].colours.to_vec());
+        assert_eq!(app.palette_sel, 0);
+        assert!(app.dirty);
+        app.run(Cmd::PalettePreset(999));
+        assert_eq!(app.palette, PRESETS[1].colours.to_vec(), "an unknown preset changes nothing");
     }
 
     #[test]
