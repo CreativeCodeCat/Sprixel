@@ -134,8 +134,8 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [ ] Shading ink
 - [ ] Colour ramp shading
 - [ ] Automatic outlines
-- [ ] Inner outlines
-- [ ] Outer outlines
+- [x] Inner outlines
+- [x] Outer outlines
 - [ ] Contour detection
 - [ ] Pixel art rotation (RotSprite-style)
 - [ ] Wide pixel support
@@ -146,7 +146,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Horizontal symmetry
 - [x] Vertical symmetry
 - [x] Four-way symmetry
-- [ ] Custom symmetry axis
+- [x] Custom symmetry axis
 
 ## 05. Selection tools
 

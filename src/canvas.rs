@@ -385,13 +385,13 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
     // Mirror axes.
     let accent_a = 200;
     if app.mirror_x {
-        let ax = ox + (w as f32 * z / 2.0) as i32;
+        let ax = ox + ((app.mirror_sum_x() + 1) as f32 * z / 2.0) as i32;
         for y in (sprite.y..sprite.bottom()).step_by(6) {
             c.cv.blend_fill_p(Rect::new(ax, y, 1, 3), th.accent, accent_a);
         }
     }
     if app.mirror_y {
-        let ay = oy + (h as f32 * z / 2.0) as i32;
+        let ay = oy + ((app.mirror_sum_y() + 1) as f32 * z / 2.0) as i32;
         for x in (sprite.x..sprite.right()).step_by(6) {
             c.cv.blend_fill_p(Rect::new(x, ay, 3, 1), th.accent, accent_a);
         }

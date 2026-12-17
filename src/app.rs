@@ -129,6 +129,10 @@ pub enum Cmd {
     ImportBrushPresets,
     AdjustDither(i32),
     ToggleFillDiagonal,
+    AdjustMirrorAxisX(i32),
+    AdjustMirrorAxisY(i32),
+    ResetMirrorAxes,
+    ToggleOutlineInner,
     ToggleMirrorX,
     ToggleMirrorY,
     ToggleFilled,
@@ -349,6 +353,11 @@ pub struct App {
     pub pixel_perfect: bool,
     pub mirror_x: bool,
     pub mirror_y: bool,
+    /// Custom mirror lines: the sum of a column and its mirror (None is the centre).
+    pub mirror_axis_x: Option<i32>,
+    pub mirror_axis_y: Option<i32>,
+    /// Outline tool: draw inside the shapes' edges instead of outside.
+    pub outline_inner: bool,
     pub fill_shapes: bool,
     pub contiguous: bool,
     /// Whether a contiguous fill also spreads through pixels that touch only at a corner.
@@ -500,6 +509,9 @@ impl App {
             pixel_perfect: false,
             mirror_x: false,
             mirror_y: false,
+            mirror_axis_x: None,
+            mirror_axis_y: None,
+            outline_inner: false,
             fill_shapes: false,
             contiguous: true,
             fill_diagonal: false,
@@ -1080,6 +1092,10 @@ impl App {
                 | TogglePixelPerfect
                 | ToggleContiguous
                 | ToggleFillDiagonal
+                | AdjustMirrorAxisX(_)
+                | AdjustMirrorAxisY(_)
+                | ResetMirrorAxes
+                | ToggleOutlineInner
                 | AdjustDither(_)
                 | TextSmaller
                 | TextBigger
@@ -1508,6 +1524,19 @@ impl App {
             ImportBrushPresets => self.import_brush_presets(),
             AdjustDither(steps) => self.dither = (self.dither + 10 * steps).clamp(0, 100),
             ToggleFillDiagonal => self.fill_diagonal = !self.fill_diagonal,
+            AdjustMirrorAxisX(steps) => {
+                let max = 2 * self.doc.w as i32 - 2;
+                self.mirror_axis_x = Some((self.mirror_sum_x() + steps).clamp(0, max));
+            }
+            AdjustMirrorAxisY(steps) => {
+                let max = 2 * self.doc.h as i32 - 2;
+                self.mirror_axis_y = Some((self.mirror_sum_y() + steps).clamp(0, max));
+            }
+            ResetMirrorAxes => {
+                self.mirror_axis_x = None;
+                self.mirror_axis_y = None;
+            }
+            ToggleOutlineInner => self.outline_inner = !self.outline_inner,
             ToggleMirrorX => self.mirror_x = !self.mirror_x,
             ToggleMirrorY => self.mirror_y = !self.mirror_y,
             ToggleFilled => self.fill_shapes = !self.fill_shapes,

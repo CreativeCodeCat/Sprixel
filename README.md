@@ -96,6 +96,8 @@ Press `F1` inside Sprixel for the full list.
 | Brush | no key; pick it from the side menu of the Pencil button. Options: Size, Hardness, Opacity, Spacing, Angle and Rotation. The Presets menu on the options bar saves and applies presets, uses a PNG as the tip in place of the flat nib, and imports or exports preset files (`.json`) |
 | Dither | no key; pick it from the side menu of the Fill button. Paints the brush area with a 4 × 4 Bayer pattern of the primary and secondary colours; Density sets the share of the primary colour |
 | Contiguous fill, Diagonal | the Diagonal option (shown with Contiguous) lets the fill spread through pixels that touch only at a corner |
+| Outline's Inner option | draws the outline inside a shape's edge instead of outside it |
+| Mirror axes | with Mirror X or Y on, the Axis steppers move the mirror line (in pixels, half steps); Centre puts it back in the middle |
 | Filled Rectangle, Filled Ellipse | side menu of the shape tools (no key) |
 | Text | `Y`; click and type, arrow keys, Home/End and Delete move and edit, click placed text to edit it again, `Enter` places it, `Esc` cancels (built-in pixel font with lowercase); the options bar sets the font (the built-in pixel font, or an installed TrueType or OpenType font), the size and a background |
 | Tool side menu (buttons marked `▸`) | Click the mark, or right-click the tool |

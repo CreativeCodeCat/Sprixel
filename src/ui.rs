@@ -2270,6 +2270,14 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
                 );
             }
         }
+        Tool::Outline => toggle(
+            c,
+            &mut x,
+            "Inner",
+            app.outline_inner,
+            Cmd::ToggleOutlineInner,
+            "Draw inside the shapes' edges instead of outside",
+        ),
         Tool::Dither => {
             let (d, w) = stepper(c, x, r, "Density", app.dither, "Share of the primary colour in the pattern, percent");
             match d.signum() {
@@ -2356,6 +2364,28 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
     ) {
         toggle(c, &mut x, "Mirror X", app.mirror_x, Cmd::ToggleMirrorX, "Mirror across the vertical centre line");
         toggle(c, &mut x, "Mirror Y", app.mirror_y, Cmd::ToggleMirrorY, "Mirror across the horizontal centre line");
+        if app.mirror_x {
+            let shown = format!("{:.1}", app.mirror_sum_x() as f32 / 2.0);
+            let (d, w) = stepper_text(c, x, r, "Axis X", &shown, "Position of the vertical mirror line, in pixels");
+            if d != 0 {
+                c.cmds.push(Cmd::AdjustMirrorAxisX(d.signum()));
+            }
+            x += w + 22;
+        }
+        if app.mirror_y {
+            let shown = format!("{:.1}", app.mirror_sum_y() as f32 / 2.0);
+            let (d, w) = stepper_text(c, x, r, "Axis Y", &shown, "Position of the horizontal mirror line, in pixels");
+            if d != 0 {
+                c.cmds.push(Cmd::AdjustMirrorAxisY(d.signum()));
+            }
+            x += w + 22;
+        }
+        if app.mirror_axis_x.is_some() || app.mirror_axis_y.is_some() {
+            if text_button(c, Rect::new(x, r.y + 7, 80, r.h - 14), "Centre", false) {
+                c.cmds.push(Cmd::ResetMirrorAxes);
+            }
+            x += 80 + 22;
+        }
     }
     if let Some(h) = hint {
         c.cv.text_mid(x, r, h, FS, th.dim);

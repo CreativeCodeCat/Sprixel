@@ -473,18 +473,29 @@ impl App {
         }
     }
 
+    /// The column sum for the vertical mirror line: a pixel at x mirrors to `sum - x`. The line
+    /// is at half the sum. Without a custom axis it is the sprite's centre.
+    pub fn mirror_sum_x(&self) -> i32 {
+        self.mirror_axis_x.unwrap_or(self.doc.w as i32 - 1)
+    }
+
+    /// The row sum for the horizontal mirror line (see `mirror_sum_x`).
+    pub fn mirror_sum_y(&self) -> i32 {
+        self.mirror_axis_y.unwrap_or(self.doc.h as i32 - 1)
+    }
+
     /// (x, y) plus its reflections across the active mirror axes.
     pub fn mirrored(&self, x: i32, y: i32) -> Vec<(i32, i32)> {
-        let (w, h) = (self.doc.w as i32, self.doc.h as i32);
+        let (sx, sy) = (self.mirror_sum_x(), self.mirror_sum_y());
         let mut v = vec![(x, y)];
         if self.mirror_x {
-            v.push((w - 1 - x, y));
+            v.push((sx - x, y));
         }
         if self.mirror_y {
-            v.push((x, h - 1 - y));
+            v.push((x, sy - y));
         }
         if self.mirror_x && self.mirror_y {
-            v.push((w - 1 - x, h - 1 - y));
+            v.push((sx - x, sy - y));
         }
         v
     }

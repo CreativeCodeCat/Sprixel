@@ -866,7 +866,7 @@ impl App {
                     return;
                 }
                 self.push_undo();
-                self.outline_shapes(color);
+                self.outline_shapes(color, self.outline_inner);
             }
             Tool::Zoom => {
                 self.run(if button == 1 { crate::app::Cmd::ZoomOut } else { crate::app::Cmd::ZoomIn });
@@ -1708,19 +1708,20 @@ impl App {
     /// Paints `c` on the transparent pixels next to the picture's opaque pixels
     /// (including diagonally), so the shapes get a one-pixel outline. The shapes
     /// themselves don't change.
-    fn outline_shapes(&mut self, c: Rgba) {
+    fn outline_shapes(&mut self, c: Rgba, inner: bool) {
         let (w, h) = (self.doc.w as i32, self.doc.h as i32);
         let cel = self.cel().clone();
         let mut edge = Vec::new();
         for y in 0..h {
             for x in 0..w {
-                if cel.get(x, y)[3] != 0 {
+                // Outer: the empty pixels beside a shape. Inner: the shape's own edge pixels.
+                if (cel.get(x, y)[3] != 0) != inner {
                     continue;
                 }
                 let touches = (-1..=1).any(|dy| {
                     (-1..=1).any(|dx| {
                         let (nx, ny) = (x + dx, y + dy);
-                        nx >= 0 && ny >= 0 && nx < w && ny < h && cel.get(nx, ny)[3] != 0
+                        nx >= 0 && ny >= 0 && nx < w && ny < h && (cel.get(nx, ny)[3] != 0) != inner
                     })
                 });
                 if touches {
@@ -2587,6 +2588,45 @@ mod tests {
         assert_eq!(count_primary(50), 8, "half of a 4 × 4 Bayer block");
         assert_eq!(count_primary(100), 16);
         assert_eq!(count_primary(0), 0);
+    }
+
+    #[test]
+    fn a_custom_mirror_axis_moves_the_mirrored_pixel() {
+        let mut app = sketch_app();
+        app.tool = Tool::Pencil;
+        app.mirror_x = true;
+        app.mirror_axis_x = Some(9); // the line sits at column 4.5
+        app.primary = [9, 9, 9, 255];
+        app.canvas_press(0, (2, 0), (0, 0), &input());
+        app.canvas_release();
+        assert_eq!(app.cel().get(7, 0), app.primary, "2 mirrors to 7 across the custom line");
+        assert_eq!(app.cel().get(9, 0), CLEAR, "and not across the centre");
+    }
+
+    #[test]
+    fn outline_is_drawn_outside_or_inside_a_shape() {
+        let shape = [0, 0, 255, 255];
+        let run = |inner: bool| {
+            let mut app = sketch_app();
+            app.tool = Tool::Outline;
+            app.outline_inner = inner;
+            app.primary = [9, 9, 9, 255];
+            for y in 2..6 {
+                for x in 2..6 {
+                    app.cel_mut().set(x, y, shape);
+                }
+            }
+            app.canvas_press(0, (0, 0), (0, 0), &input());
+            app.canvas_release();
+            app
+        };
+        let outer = run(false);
+        assert_eq!(outer.cel().get(1, 1), [9, 9, 9, 255], "outer: the empty corner beside the shape");
+        assert_eq!(outer.cel().get(3, 3), shape, "and the shape itself is left alone");
+        let inner = run(true);
+        assert_eq!(inner.cel().get(2, 2), [9, 9, 9, 255], "inner: the shape's own corner");
+        assert_eq!(inner.cel().get(3, 3), shape, "the middle of the shape keeps its colour");
+        assert_eq!(inner.cel().get(1, 1), CLEAR, "and nothing outside is drawn");
     }
 
     #[test]
