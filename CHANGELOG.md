@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* import Aseprite tilemap layers as their drawn pixels ([38fb710](https://github.com/CreativeCodeCat/Sprixel/commit/38fb710))
 * let the Preview zoom reach 1500% ([d82b899](https://github.com/CreativeCodeCat/Sprixel/commit/d82b899))
 * rotate sprites by any angle with a smoothed method ([5f41c23](https://github.com/CreativeCodeCat/Sprixel/commit/5f41c23))
 
