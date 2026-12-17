@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
+## [v0.3.0 → Unreleased](https://github.com/CreativeCodeCat/Sprixel/tree/main) - In Development
+
+### :books: Documentation:
+
+* tick automatic outlines in the feature list ([d1704c4](https://github.com/CreativeCodeCat/Sprixel/commit/d1704c4))
+
+### :gear: Meta:
+
+* bump to 0.4.0 ([1dec92a](https://github.com/CreativeCodeCat/Sprixel/commit/1dec92a))
+
 ## [Sprixel 0.3.0](https://github.com/CreativeCodeCat/Sprixel/tree/v0.3.0) - (17, December 2026)
 
 ### :sparkles: Enhancements:
