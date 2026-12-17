@@ -1,5 +1,4 @@
 /target
-website/node_modules
 *.profraw
 
 # makepkg output when building packaging/arch in place
