@@ -1206,6 +1206,10 @@ const PREVIEW_H: i32 = 200;
 /// Tallest the docked Preview panel can be made.
 const PREVIEW_MAX: i32 = 720;
 
+/// The Preview zoom range, relative to fitting the frame (1.0 = fit): 25% to 1500%.
+const PREVIEW_ZOOM_MIN: f32 = 0.25;
+const PREVIEW_ZOOM_MAX: f32 = 50.0;
+
 /// The Preview panel: a frame, scaled to fit, with play and collapse buttons. It shows the selected frame,
 /// and its own play button plays from there without moving the Frames.
 fn preview_panel(app: &mut App, c: &mut Ctx, r: Rect) {
@@ -1252,7 +1256,7 @@ fn preview_panel(app: &mut App, c: &mut Ctx, r: Rect) {
         let wheel = c.take_wheel(well);
         if wheel != 0.0 {
             let k = if wheel > 0.0 { 1.25 } else { 0.8 };
-            app.preview_zoom = (app.preview_zoom * k).clamp(0.25, 8.0);
+            app.preview_zoom = (app.preview_zoom * k).clamp(PREVIEW_ZOOM_MIN, PREVIEW_ZOOM_MAX);
         }
         let (dw, dh) = (app.doc.w as f32, app.doc.h as f32);
         let fit = (inner.w as f32 / dw).min(inner.h as f32 / dh);
