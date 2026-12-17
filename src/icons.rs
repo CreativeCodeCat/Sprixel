@@ -29,6 +29,10 @@ pub enum Icon {
     Blur,
     Jumble,
     Curve,
+    Bezier,
+    Smudge,
+    Shading,
+    ColourReplace,
     FilledRectangle,
     FilledEllipse,
     Text,
@@ -287,6 +291,27 @@ fn ops(icon: Icon) -> (Vec<Op>, bool, bool) {
             let pts = [(2.0, 13.0), (5.0, 6.5), (8.0, 5.5), (11.0, 6.5), (14.0, 3.0)];
             (0..pts.len() - 1).map(|i| paint(Seg(pts[i], pts[i + 1], 1.4))).collect()
         }
+        Icon::Bezier => {
+            // A cubic curve from the bottom left to the top right, pulled by two control points.
+            let at = |t: f32| {
+                let u = 1.0 - t;
+                let x = u * u * u * 2.0 + 3.0 * u * u * t * 4.0 + 3.0 * u * t * t * 12.0 + t * t * t * 14.0;
+                let y = u * u * u * 13.0 + 3.0 * u * u * t * 3.0 + 3.0 * u * t * t * 13.0 + t * t * t * 3.0;
+                (x, y)
+            };
+            (0..12).map(|i| paint(Seg(at(i as f32 / 12.0), at((i + 1) as f32 / 12.0), 1.2))).collect()
+        }
+        Icon::Smudge => vec![
+            paint(Seg((2.5, 11.0), (7.0, 6.5), 1.4)),
+            paint(Seg((5.5, 13.5), (10.5, 9.0), 1.4)),
+            paint(Seg((9.0, 14.5), (13.5, 10.0), 1.4)),
+        ],
+        Icon::Shading => vec![
+            paint(Seg((2.0, 8.0), (8.0, 2.0), 1.2)),
+            paint(Seg((2.0, 12.0), (12.0, 2.0), 1.2)),
+            paint(Seg((6.0, 14.0), (14.0, 6.0), 1.2)),
+        ],
+        Icon::ColourReplace => vec![paint(Circle((5.0, 11.0), 2.6)), paint(Seg((7.5, 8.5), (13.0, 3.0), 1.4))],
         Icon::FilledRectangle => vec![paint(rect(2.5, 2.5, 11.0, 11.0))],
         Icon::FilledEllipse => vec![paint(Circle((8.0, 8.0), 5.6))],
         Icon::Text => vec![paint(Seg((2.5, 3.0), (13.5, 3.0), 1.7)), paint(Seg((8.0, 3.0), (8.0, 13.5), 1.7))],

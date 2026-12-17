@@ -91,6 +91,8 @@ Press `F1` inside Sprixel for the full list.
 | Line, Rectangle, Ellipse, Freehand, Polygon, Move, Hand | `L`, `U`, `O`, `F`, `P`, `V`, `H` |
 | Spray, Airbrush, Gradient, Outline | `S`, `A`, `D`, `T` |
 | Zoom, Blur, Jumble, Curve | `Z`, `R`, `J`, `C` |
+| Bezier | `W`; drag the ends, click twice to set the two control points, `Enter` places it, `Esc` cancels |
+| Smudge, Shading, Colour replace | `K`, `Q`, `N`; Smudge drags the colours under the brush along, Shading lightens with the left button and darkens with the right, Colour replace paints the pixels matching the colour under the press |
 | Filled Rectangle, Filled Ellipse | side menu of the shape tools (no key) |
 | Text | `Y`; click and type, arrow keys, Home/End and Delete move and edit, click placed text to edit it again, `Enter` places it, `Esc` cancels (built-in pixel font with lowercase); the options bar sets the font (the built-in pixel font, or an installed TrueType or OpenType font), the size and a background |
 | Tool side menu (buttons marked `▸`) | Click the mark, or right-click the tool |

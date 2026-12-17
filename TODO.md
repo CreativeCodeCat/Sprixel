@@ -101,7 +101,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Filled ellipse
 - [x] Polygon tool
 - [x] Curve tool
-- [ ] Bezier tool
+- [x] Bezier tool
 - [x] Freehand tool
 - [x] Spray tool
 - [x] Airbrush tool
@@ -110,11 +110,11 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Global fill
 - [x] Gradient tool
 - [x] Eyedropper
-- [~] Colour replacement — global fill replaces one colour across the layer
+- [x] Colour replacement — global fill replaces one colour across the layer; a brush replaces the colour under the press
 - [x] Outline tool
-- [ ] Shading tool
+- [x] Shading tool
 - [x] Blur tool
-- [ ] Smudge tool
+- [x] Smudge tool
 - [x] Jumble tool
 - [x] Move tool
 - [x] Hand / pan tool

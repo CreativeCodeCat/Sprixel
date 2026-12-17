@@ -2164,6 +2164,9 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
             | Tool::Airbrush
             | Tool::Blur
             | Tool::Jumble
+            | Tool::Smudge
+            | Tool::Shading
+            | Tool::ColourReplace
     ) {
         let (d, w) = stepper(c, x, r, "Size", app.brush, "Brush size ([ and ])");
         match d.signum() {
@@ -2248,6 +2251,12 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
         Tool::Blur => Some("Drag over pixels to blur them  ·  Size sets the brush"),
         Tool::Jumble => Some("Drag to shuffle the pixels under the brush  ·  Size sets the brush"),
         Tool::Curve => Some("Drag a line, drag again to bend it  ·  Enter places it  ·  Esc cancels"),
+        Tool::Bezier => Some("Drag the ends, click twice for the control points  ·  Enter places it  ·  Esc cancels"),
+        Tool::Smudge => Some("Drag to smear the colours under the brush  ·  Size sets the brush"),
+        Tool::Shading => Some("Drag to lighten with the left button, darken with the right  ·  Size sets the brush"),
+        Tool::ColourReplace => {
+            Some("Press on a colour to paint its matching pixels  ·  right button uses the secondary colour")
+        }
         Tool::Text => Some("Click, then type  ·  Enter places the text  ·  Esc cancels"),
         Tool::Polygon => {
             Some("Click to add points  ·  click the first point, double-click or Enter to close  ·  Esc cancels")
@@ -2995,7 +3004,7 @@ fn status_bar(app: &mut App, c: &mut Ctx, r: Rect) {
 
 // ------------------------------------------------------------------ dialogs
 
-const SHORTCUTS: [(&str, &str); 46] = [
+const SHORTCUTS: [(&str, &str); 48] = [
     ("New sprite", "Ctrl+N"),
     ("Open", "Ctrl+O"),
     ("Save / Save as", "Ctrl+S / Ctrl+Shift+S"),
@@ -3015,6 +3024,8 @@ const SHORTCUTS: [(&str, &str); 46] = [
     ("Tool side menu", "Click the corner mark or right-click a tool"),
     ("Gradient / Outline", "D / T"),
     ("Zoom / Blur / Jumble / Curve", "Z / R / J / C"),
+    ("Smudge / Shading", "K / Q"),
+    ("Bezier / Colour replace", "W / N"),
     ("Text", "Y"),
     ("Finish / cancel polygon", "Enter or double-click / Esc"),
     ("Brush size", "[ / ]"),

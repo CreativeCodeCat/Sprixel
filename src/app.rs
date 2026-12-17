@@ -404,6 +404,7 @@ pub struct App {
     pub tool_set_shown: Vec<Tool>,
     /// The curve being drawn or bent, if any.
     pub curve: Option<crate::tools::CurveDraft>,
+    pub bezier: Option<crate::tools::BezierDraft>,
     /// The text being typed onto the canvas, if any.
     pub text_draft: Option<crate::tools::TextDraft>,
     /// Placed text that a click can reopen for editing.
@@ -518,6 +519,7 @@ impl App {
             polygon: None,
             tool_set_shown: Tool::GROUPS.iter().map(|g| g[0]).collect(),
             curve: None,
+            bezier: None,
             text_draft: None,
             placed_texts: Vec::new(),
             frames_advanced: false,
@@ -595,6 +597,7 @@ impl App {
     fn stash(&mut self) -> Document {
         self.finish_polygon();
         self.finish_curve();
+        self.finish_bezier();
         self.finish_text();
         Document {
             doc: std::mem::replace(&mut self.doc, Sprite::new(1, 1)),
@@ -998,6 +1001,9 @@ impl App {
         }
         if self.curve.is_some() && matches!(cmd, SetTool(_) | Undo | Redo | LayerSelect(_) | FrameSelect(_)) {
             self.finish_curve();
+        }
+        if self.bezier.is_some() && matches!(cmd, SetTool(_) | Undo | Redo | LayerSelect(_) | FrameSelect(_)) {
+            self.finish_bezier();
         }
         if self.text_draft.is_some() && matches!(cmd, SetTool(_) | Undo | Redo | LayerSelect(_) | FrameSelect(_)) {
             self.finish_text();
@@ -1956,12 +1962,20 @@ impl App {
                 Key::Period => Some(Cmd::FrameNext),
                 Key::Home => Some(Cmd::FrameFirst),
                 Key::End => Some(Cmd::FrameLast),
+                Key::Enter | Key::NumPadEnter if self.bezier.is_some() => {
+                    self.finish_bezier();
+                    None
+                }
                 Key::Enter | Key::NumPadEnter if self.curve.is_some() => {
                     self.finish_curve();
                     None
                 }
                 Key::Enter | Key::NumPadEnter if self.polygon.is_some() => {
                     self.finish_polygon();
+                    None
+                }
+                Key::Escape if self.bezier.is_some() => {
+                    self.cancel_bezier();
                     None
                 }
                 Key::Escape if self.curve.is_some() => {
@@ -2014,6 +2028,10 @@ impl App {
                 Key::R => Some(Cmd::SetTool(Tool::Blur)),
                 Key::J => Some(Cmd::SetTool(Tool::Jumble)),
                 Key::C => Some(Cmd::SetTool(Tool::Curve)),
+                Key::W if !c => Some(Cmd::SetTool(Tool::Bezier)),
+                Key::K if !c => Some(Cmd::SetTool(Tool::Smudge)),
+                Key::Q if !c => Some(Cmd::SetTool(Tool::Shading)),
+                Key::N if !c => Some(Cmd::SetTool(Tool::ColourReplace)),
                 Key::Y if !c => Some(Cmd::SetTool(Tool::Text)),
                 Key::X => Some(Cmd::SwapColors),
                 _ => None,

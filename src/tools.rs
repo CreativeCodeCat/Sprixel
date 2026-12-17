@@ -29,9 +29,13 @@ pub enum Tool {
     Blur,
     Jumble,
     Curve,
+    Bezier,
     Text,
     Move,
     Hand,
+    Smudge,
+    Shading,
+    ColourReplace,
 }
 
 impl Tool {
@@ -44,11 +48,11 @@ impl Tool {
         &[Tool::Picker],
         &[Tool::Zoom, Tool::Hand],
         &[Tool::Move],
-        &[Tool::Fill, Tool::Gradient],
-        &[Tool::Line, Tool::Curve],
+        &[Tool::Fill, Tool::Gradient, Tool::ColourReplace],
+        &[Tool::Line, Tool::Curve, Tool::Bezier],
         &[Tool::Rectangle, Tool::FilledRectangle, Tool::Ellipse, Tool::FilledEllipse],
         &[Tool::Polygon, Tool::Freehand],
-        &[Tool::Blur, Tool::Jumble, Tool::Outline],
+        &[Tool::Blur, Tool::Jumble, Tool::Smudge, Tool::Shading, Tool::Outline],
         &[Tool::Text],
     ];
     /// Records `current` as the tool last used from its set, so that set's button shows it.
@@ -62,7 +66,7 @@ impl Tool {
         }
     }
     /// Every tool, in the order of `GROUPS`.
-    pub const ALL: [Tool; 23] = [
+    pub const ALL: [Tool; 27] = [
         Tool::Select,
         Tool::Pencil,
         Tool::Spray,
@@ -74,8 +78,10 @@ impl Tool {
         Tool::Move,
         Tool::Fill,
         Tool::Gradient,
+        Tool::ColourReplace,
         Tool::Line,
         Tool::Curve,
+        Tool::Bezier,
         Tool::Rectangle,
         Tool::FilledRectangle,
         Tool::Ellipse,
@@ -84,6 +90,8 @@ impl Tool {
         Tool::Freehand,
         Tool::Blur,
         Tool::Jumble,
+        Tool::Smudge,
+        Tool::Shading,
         Tool::Outline,
         Tool::Text,
     ];
@@ -109,6 +117,10 @@ impl Tool {
             Tool::Jumble => "J",
             Tool::Curve => "C",
             Tool::Text => "Y",
+            Tool::Bezier => "W",
+            Tool::Smudge => "K",
+            Tool::Shading => "Q",
+            Tool::ColourReplace => "N",
             Tool::FilledRectangle | Tool::FilledEllipse => "",
             Tool::Move => "V",
             Tool::Hand => "H",
@@ -139,6 +151,10 @@ impl Tool {
             Tool::FilledEllipse => Icon::FilledEllipse,
             Tool::Move => Icon::Move,
             Tool::Hand => Icon::Hand,
+            Tool::Bezier => Icon::Bezier,
+            Tool::Smudge => Icon::Smudge,
+            Tool::Shading => Icon::Shading,
+            Tool::ColourReplace => Icon::ColourReplace,
         }
     }
     pub fn label(self) -> &'static str {
@@ -166,6 +182,10 @@ impl Tool {
             Tool::FilledEllipse => "Filled Ellipse",
             Tool::Move => "Move (V)",
             Tool::Hand => "Hand (H)",
+            Tool::Bezier => "Bezier (W)",
+            Tool::Smudge => "Smudge (K)",
+            Tool::Shading => "Shading (Q)",
+            Tool::ColourReplace => "Colour replace (N)",
         }
     }
 }
@@ -249,6 +269,30 @@ pub enum Drag {
         to: Rgba,
         button: usize,
     },
+    /// A Bezier curve being placed: `part` is the point dragged (0 end, 1 and 2 control points, 3 start).
+    Bezier {
+        part: usize,
+        button: usize,
+    },
+    /// A smudge stroke in progress: the colour it carries along as it drags.
+    Smudge {
+        last: (i32, i32),
+        carry: Rgba,
+        button: usize,
+    },
+    /// A shading stroke in progress: lightening, or darkening when `lighten` is false.
+    Shade {
+        last: (i32, i32),
+        lighten: bool,
+        button: usize,
+    },
+    /// A colour replacement stroke: paints `color` over pixels that are `source`.
+    Replace {
+        last: (i32, i32),
+        source: Rgba,
+        color: Rgba,
+        button: usize,
+    },
 }
 
 impl Drag {
@@ -265,7 +309,11 @@ impl Drag {
             | Drag::Airbrush { button, .. }
             | Drag::Effect { button, .. }
             | Drag::Curve { button, .. }
-            | Drag::Gradient { button, .. } => *button,
+            | Drag::Gradient { button, .. }
+            | Drag::Bezier { button, .. }
+            | Drag::Smudge { button, .. }
+            | Drag::Shade { button, .. }
+            | Drag::Replace { button, .. } => *button,
         }
     }
 }
@@ -375,6 +423,46 @@ pub struct CurveDraft {
     pub control: (i32, i32),
     pub base: Image,
     pub color: Rgba,
+}
+
+/// A Bezier curve being placed: from `a` to `b`, with two control points. `stage` is
+/// how many points are placed so far: 1 the end, 2 the first control point, 3 the second.
+/// Its picture from before it started is kept, so it can be redrawn or cancelled.
+pub struct BezierDraft {
+    pub a: (i32, i32),
+    pub b: (i32, i32),
+    pub c1: (i32, i32),
+    pub c2: (i32, i32),
+    pub stage: u8,
+    pub base: Image,
+    pub color: Rgba,
+}
+
+/// Points along a cubic Bezier curve from `a` to `b`, pulled towards `c1` and `c2`.
+pub fn cubic_points(a: (i32, i32), c1: (i32, i32), c2: (i32, i32), b: (i32, i32)) -> Vec<(i32, i32)> {
+    let span = (b.0 - a.0).abs().max((b.1 - a.1).abs()).max(1);
+    let steps = span * 2;
+    (0..=steps)
+        .map(|i| {
+            let t = i as f64 / steps as f64;
+            let u = 1.0 - t;
+            let (w0, w1, w2, w3) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+            let x = w0 * a.0 as f64 + w1 * c1.0 as f64 + w2 * c2.0 as f64 + w3 * b.0 as f64;
+            let y = w0 * a.1 as f64 + w1 * c1.1 as f64 + w2 * c2.1 as f64 + w3 * b.1 as f64;
+            (x.round() as i32, y.round() as i32)
+        })
+        .collect()
+}
+
+/// `a` moved the fraction `t` of the way towards `b`, channel by channel.
+fn blend_colour(a: Rgba, b: Rgba, t: f64) -> Rgba {
+    let mix = |x: u8, y: u8| (x as f64 + (y as f64 - x as f64) * t).round() as u8;
+    [mix(a[0], b[0]), mix(a[1], b[1]), mix(a[2], b[2]), mix(a[3], b[3])]
+}
+
+/// The point a third (`k` = 1) or two thirds (`k` = 2) of the way from `a` to `b`.
+fn third_point(a: (i32, i32), b: (i32, i32), k: i32) -> (i32, i32) {
+    (a.0 + (b.0 - a.0) * k / 3, a.1 + (b.1 - a.1) * k / 3)
 }
 
 /// Points along a quadratic Bezier curve from `a` to `b`, pulled towards `c`.
@@ -773,6 +861,46 @@ impl App {
                 }
                 self.canvas_drag(p, mouse, inp.shift);
             }
+            Tool::Bezier => {
+                if self.bezier.is_some() {
+                    self.bezier_press(p, button);
+                } else {
+                    if self.layer_blocked() {
+                        return;
+                    }
+                    self.push_undo();
+                    let base = self.cel().clone();
+                    self.bezier = Some(BezierDraft { a: p, b: p, c1: p, c2: p, stage: 1, base, color });
+                    self.drag = Some(Drag::Bezier { part: 0, button });
+                }
+                self.canvas_drag(p, mouse, inp.shift);
+            }
+            Tool::Smudge => {
+                if self.layer_blocked() {
+                    return;
+                }
+                self.push_undo();
+                let carry = self.footprint_average(p);
+                self.drag = Some(Drag::Smudge { last: p, carry, button });
+            }
+            Tool::Shading => {
+                if self.layer_blocked() {
+                    return;
+                }
+                self.push_undo();
+                let lighten = button == 0;
+                self.shade_at(p, lighten);
+                self.drag = Some(Drag::Shade { last: p, lighten, button });
+            }
+            Tool::ColourReplace => {
+                if self.layer_blocked() || p.0 < 0 || p.1 < 0 || p.0 >= self.doc.w as i32 || p.1 >= self.doc.h as i32 {
+                    return;
+                }
+                let source = self.cel().get(p.0, p.1);
+                self.push_undo();
+                self.replace_at(p, source, color);
+                self.drag = Some(Drag::Replace { last: p, source, color, button });
+            }
             Tool::Text => {
                 if self.text_click(p) {
                     self.redraw_text();
@@ -898,6 +1026,38 @@ impl App {
                     }
                 }
             }
+            Drag::Bezier { part, .. } => {
+                let part = *part;
+                self.drag_bezier(p, part);
+            }
+            Drag::Smudge { last, carry, .. } => {
+                if *last != p {
+                    let (from, mut c) = (*last, *carry);
+                    for pt in line_points(from, p).into_iter().skip(1) {
+                        self.smudge_at(pt, &mut c);
+                    }
+                    *last = p;
+                    *carry = c;
+                }
+            }
+            Drag::Shade { last, lighten, .. } => {
+                if *last != p {
+                    let (from, lighten) = (*last, *lighten);
+                    for pt in line_points(from, p).into_iter().skip(1) {
+                        self.shade_at(pt, lighten);
+                    }
+                    *last = p;
+                }
+            }
+            Drag::Replace { last, source, color, .. } => {
+                if *last != p {
+                    let (from, s, c) = (*last, *source, *color);
+                    for pt in line_points(from, p).into_iter().skip(1) {
+                        self.replace_at(pt, s, c);
+                    }
+                    *last = p;
+                }
+            }
             Drag::Select { start, .. } => {
                 let r = IRect::from_points(*start, p).intersect(&self.doc.bounds());
                 self.selection = if p == *start || r.is_empty() { None } else { Some(r) };
@@ -919,6 +1079,134 @@ impl App {
             }
         }
         self.drag = Some(drag);
+    }
+
+    /// Moves one point of the pending Bezier curve to `p` (see `BezierDraft::stage`). While
+    /// only the end is placed, the control points stay at the thirds of the way along.
+    fn drag_bezier(&mut self, p: (i32, i32), part: usize) {
+        let Some(draft) = self.bezier.as_mut() else { return };
+        match part {
+            0 => draft.b = p,
+            1 => draft.c1 = p,
+            2 => draft.c2 = p,
+            _ => draft.a = p,
+        }
+        if part == 0 && draft.stage == 1 {
+            draft.c1 = third_point(draft.a, draft.b, 1);
+            draft.c2 = third_point(draft.a, draft.b, 2);
+        }
+        self.redraw_bezier();
+    }
+
+    /// A press while a Bezier curve is pending: the next two presses place its control
+    /// points, and later presses pick up whichever of its points is nearest.
+    fn bezier_press(&mut self, p: (i32, i32), button: usize) {
+        let Some(draft) = self.bezier.as_mut() else { return };
+        let part = match draft.stage {
+            1 => {
+                draft.c1 = p;
+                draft.stage = 2;
+                1
+            }
+            2 => {
+                draft.c2 = p;
+                draft.stage = 3;
+                2
+            }
+            _ => {
+                let dist = |q: (i32, i32)| (q.0 - p.0).pow(2) + (q.1 - p.1).pow(2);
+                [(dist(draft.b), 0), (dist(draft.c1), 1), (dist(draft.c2), 2), (dist(draft.a), 3)]
+                    .into_iter()
+                    .min()
+                    .map_or(0, |m| m.1)
+            }
+        };
+        self.drag = Some(Drag::Bezier { part, button });
+    }
+
+    /// Shows the pending Bezier curve on its picture from before it started.
+    fn redraw_bezier(&mut self) {
+        let Some(draft) = self.bezier.take() else { return };
+        *self.cel_mut() = draft.base.clone();
+        let pts = cubic_points(draft.a, draft.c1, draft.c2, draft.b);
+        self.draw_outline(&pts, false, draft.color);
+        self.bezier = Some(draft);
+    }
+
+    /// The average colour of the footprint at `p`, counting pixels outside the picture as nothing.
+    fn footprint_average(&self, p: (i32, i32)) -> Rgba {
+        let (w, h) = (self.doc.w as i32, self.doc.h as i32);
+        let mut sum = [0u32; 4];
+        let mut n = 0u32;
+        for (dx, dy) in crate::brushes::brush_offsets(self.brush) {
+            let (x, y) = (p.0 + dx, p.1 + dy);
+            if x < 0 || y < 0 || x >= w || y >= h {
+                continue;
+            }
+            for (s, v) in sum.iter_mut().zip(self.cel().get(x, y)) {
+                *s += v as u32;
+            }
+            n += 1;
+        }
+        if n == 0 {
+            return CLEAR;
+        }
+        [(sum[0] / n) as u8, (sum[1] / n) as u8, (sum[2] / n) as u8, (sum[3] / n) as u8]
+    }
+
+    /// One step of smudging at `p`: the footprint takes on part of the carried colour,
+    /// and the carried colour is then pulled towards the average of the footprint.
+    fn smudge_at(&mut self, p: (i32, i32), carry: &mut Rgba) {
+        const DEPOSIT: f64 = 0.5;
+        const PICKUP: f64 = 0.5;
+        let (w, h) = (self.doc.w as i32, self.doc.h as i32);
+        let avg = self.footprint_average(p);
+        for (dx, dy) in crate::brushes::brush_offsets(self.brush) {
+            let (x, y) = (p.0 + dx, p.1 + dy);
+            if x < 0 || y < 0 || x >= w || y >= h {
+                continue;
+            }
+            let out = blend_colour(self.cel().get(x, y), *carry, DEPOSIT);
+            self.plot(x, y, out);
+        }
+        *carry = blend_colour(*carry, avg, PICKUP);
+    }
+
+    /// One step of shading at `p`: each painted pixel of the footprint moves a fixed part of
+    /// the way towards white (lighten) or black (darken). Alpha is kept.
+    fn shade_at(&mut self, p: (i32, i32), lighten: bool) {
+        const STEP: f64 = 0.15;
+        let (w, h) = (self.doc.w as i32, self.doc.h as i32);
+        let shade = |v: u8| {
+            let v = v as f64;
+            let out = if lighten { v + (255.0 - v) * STEP } else { v * (1.0 - STEP) };
+            out.round() as u8
+        };
+        for (dx, dy) in crate::brushes::brush_offsets(self.brush) {
+            let (x, y) = (p.0 + dx, p.1 + dy);
+            if x < 0 || y < 0 || x >= w || y >= h {
+                continue;
+            }
+            let c = self.cel().get(x, y);
+            if c[3] == 0 {
+                continue;
+            }
+            self.plot(x, y, [shade(c[0]), shade(c[1]), shade(c[2]), c[3]]);
+        }
+    }
+
+    /// Paints `color` over each footprint pixel at `p` that currently matches `source`.
+    fn replace_at(&mut self, p: (i32, i32), source: Rgba, color: Rgba) {
+        let (w, h) = (self.doc.w as i32, self.doc.h as i32);
+        for (dx, dy) in crate::brushes::brush_offsets(self.brush) {
+            let (x, y) = (p.0 + dx, p.1 + dy);
+            if x < 0 || y < 0 || x >= w || y >= h {
+                continue;
+            }
+            if self.cel().get(x, y) == source {
+                self.plot(x, y, color);
+            }
+        }
     }
 
     /// Applies one step of blur or jumble at `p`, over the brush's footprint.
@@ -1288,6 +1576,19 @@ impl App {
         }
     }
 
+    /// Places the pending Bezier curve: it stays as drawn.
+    pub(crate) fn finish_bezier(&mut self) {
+        self.bezier = None;
+    }
+
+    /// Drops the pending Bezier curve and its undo step, so the picture is as it was.
+    pub(crate) fn cancel_bezier(&mut self) {
+        if let Some(draft) = self.bezier.take() {
+            *self.cel_mut() = draft.base;
+            self.undo.pop();
+        }
+    }
+
     /// Adds a soft dab of `c` around `p`: strongest at the centre, fading to nothing
     /// at the edge of a disc that grows with the brush size. Each dab is blended over
     /// what is there, so holding still builds the colour up.
@@ -1589,6 +1890,92 @@ mod tests {
         assert_eq!(cel.get(9, 1), app.primary);
         assert_eq!(cel.get(5, 5), app.primary, "the bent curve passes through the middle");
         assert_eq!(cel.get(5, 1), CLEAR, "and not along the old straight line");
+    }
+
+    #[test]
+    fn bezier_is_a_straight_line_until_its_control_points_are_placed() {
+        let mut app = sketch_app();
+        app.tool = Tool::Bezier;
+        app.primary = [4, 4, 4, 255];
+        let inp = input();
+        app.canvas_press(0, (1, 1), (0, 0), &inp);
+        app.canvas_drag((9, 1), (0, 0), false);
+        app.canvas_release();
+        app.finish_bezier();
+        let cel = app.doc.cel(0, 0);
+        assert_eq!(cel.get(5, 1), app.primary, "the default control points lie on the line");
+        assert_eq!(cel.get(5, 5), CLEAR);
+    }
+
+    #[test]
+    fn bezier_bends_towards_the_control_points_it_is_given() {
+        let mut app = sketch_app();
+        app.tool = Tool::Bezier;
+        app.primary = [4, 4, 4, 255];
+        let inp = input();
+        app.canvas_press(0, (1, 1), (0, 0), &inp);
+        app.canvas_drag((9, 1), (0, 0), false);
+        app.canvas_release();
+        app.canvas_press(0, (3, 9), (0, 0), &inp);
+        app.canvas_release();
+        app.canvas_press(0, (7, 9), (0, 0), &inp);
+        app.canvas_release();
+        assert!(app.bezier.is_some(), "still pending until Enter");
+        app.finish_bezier();
+        let cel = app.doc.cel(0, 0);
+        assert_eq!(cel.get(5, 7), app.primary, "the middle of the curve is pulled down");
+        assert_eq!(cel.get(5, 1), CLEAR, "and not along the straight line");
+    }
+
+    #[test]
+    fn smudge_drags_the_colour_under_the_press_into_the_pixels_it_passes() {
+        let mut app = sketch_app();
+        app.tool = Tool::Smudge;
+        app.cel_mut().set(2, 2, [255, 0, 0, 255]);
+        let inp = input();
+        app.canvas_press(0, (2, 2), (0, 0), &inp);
+        app.canvas_drag((4, 2), (0, 0), false);
+        app.canvas_release();
+        let cel = app.doc.cel(0, 0);
+        let moved = cel.get(3, 2);
+        assert!(moved[0] > 0 && moved[3] > 0, "red is carried into the next pixel");
+        assert_eq!(moved[1], 0, "and no other colour appears");
+        assert!(cel.get(4, 2)[0] > 0, "and on along the drag");
+    }
+
+    #[test]
+    fn shading_lightens_with_the_left_button_and_darkens_with_the_right() {
+        let mut app = sketch_app();
+        app.tool = Tool::Shading;
+        app.cel_mut().set(1, 6, [100, 100, 100, 255]);
+        app.cel_mut().set(6, 6, [100, 100, 100, 255]);
+        let inp = input();
+        app.canvas_press(0, (1, 6), (0, 0), &inp);
+        app.canvas_release();
+        app.canvas_press(1, (6, 6), (0, 0), &inp);
+        app.canvas_release();
+        let cel = app.doc.cel(0, 0);
+        assert!(cel.get(1, 6)[0] > 100, "lightened");
+        assert!(cel.get(6, 6)[0] < 100, "darkened");
+        assert_eq!(cel.get(1, 6)[3], 255, "alpha is kept");
+    }
+
+    #[test]
+    fn colour_replace_paints_only_pixels_that_match_the_colour_under_the_press() {
+        let mut app = sketch_app();
+        app.tool = Tool::ColourReplace;
+        app.primary = [0, 0, 255, 255];
+        app.cel_mut().set(2, 6, [255, 0, 0, 255]);
+        app.cel_mut().set(3, 6, [255, 0, 0, 255]);
+        app.cel_mut().set(4, 6, [0, 255, 0, 255]);
+        let inp = input();
+        app.canvas_press(0, (2, 6), (0, 0), &inp);
+        app.canvas_drag((4, 6), (0, 0), false);
+        app.canvas_release();
+        let cel = app.doc.cel(0, 0);
+        assert_eq!(cel.get(2, 6), app.primary);
+        assert_eq!(cel.get(3, 6), app.primary, "the drag reaches the next red pixel");
+        assert_eq!(cel.get(4, 6), [0, 255, 0, 255], "other colours are left alone");
     }
 
     #[test]
