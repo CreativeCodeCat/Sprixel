@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
-## Unreleased
+## [Sprixel 0.3.0](https://github.com/CreativeCodeCat/Sprixel/tree/v0.3.0) - (17, December 2026)
 
 ### :sparkles: Enhancements:
 
