@@ -8,7 +8,7 @@
 //! - `.png` (import only): the image's distinct opaque colours, in reading order.
 
 use crate::core::Rgba;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// HSV with hue in degrees (0..360) and saturation/value in 0..=1.
 pub fn rgb_to_hsv(c: Rgba) -> (f32, f32, f32) {
@@ -148,80 +148,81 @@ pub const DEFAULT_PALETTE: [Rgba; 14] = [
     [0xe5, 0xe7, 0xeb, 255],
 ];
 
-/// A built-in palette offered from the palette menu. The colours are original
-/// choices made for Sprixel.
-pub struct Preset {
-    pub name: &'static str,
-    pub colours: &'static [Rgba],
+/// A named palette, read from a palette file in one of the presets folders.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PalettePreset {
+    pub name: String,
+    pub colours: Vec<Rgba>,
 }
 
-pub const PRESETS: [Preset; 5] = [
-    Preset {
-        name: "Greyscale",
-        colours: &[
-            [0x11, 0x11, 0x11, 255],
-            [0x33, 0x33, 0x33, 255],
-            [0x55, 0x55, 0x55, 255],
-            [0x77, 0x77, 0x77, 255],
-            [0x99, 0x99, 0x99, 255],
-            [0xbb, 0xbb, 0xbb, 255],
-            [0xdd, 0xdd, 0xdd, 255],
-            [0xff, 0xff, 0xff, 255],
-        ],
-    },
-    Preset {
-        name: "Warm",
-        colours: &[
-            [0x3b, 0x1f, 0x2b, 255],
-            [0x7a, 0x2e, 0x3a, 255],
-            [0xb8, 0x47, 0x3a, 255],
-            [0xe0, 0x7a, 0x3f, 255],
-            [0xf2, 0xb8, 0x4b, 255],
-            [0xf7, 0xe7, 0xb4, 255],
-            [0x8c, 0x5e, 0x3c, 255],
-            [0x4d, 0x3a, 0x2e, 255],
-        ],
-    },
-    Preset {
-        name: "Cool",
-        colours: &[
-            [0x13, 0x23, 0x2f, 255],
-            [0x1e, 0x46, 0x58, 255],
-            [0x2a, 0x6f, 0x80, 255],
-            [0x47, 0xa3, 0xa8, 255],
-            [0x8c, 0xcf, 0xc4, 255],
-            [0xd5, 0xf0, 0xec, 255],
-            [0x5a, 0x6b, 0x9c, 255],
-            [0x2b, 0x2f, 0x4a, 255],
-        ],
-    },
-    Preset {
-        name: "Pastel",
-        colours: &[
-            [0xff, 0xd6, 0xe0, 255],
-            [0xff, 0xef, 0xb5, 255],
-            [0xc9, 0xf2, 0xc7, 255],
-            [0xb5, 0xe3, 0xff, 255],
-            [0xd9, 0xc6, 0xff, 255],
-            [0xff, 0xc8, 0xa2, 255],
-            [0xe8, 0xe8, 0xe8, 255],
-            [0x9a, 0xa5, 0xb1, 255],
-        ],
-    },
-    Preset {
-        name: "Earth",
-        colours: &[
-            [0x2b, 0x21, 0x18, 255],
-            [0x5c, 0x43, 0x30, 255],
-            [0x8a, 0x66, 0x42, 255],
-            [0xb5, 0x8f, 0x5c, 255],
-            [0xd4, 0xb4, 0x83, 255],
-            [0x6b, 0x7a, 0x46, 255],
-            [0x3f, 0x52, 0x33, 255],
-            [0xa7, 0xb5, 0x8a, 255],
-        ],
-    },
-];
+/// The folders palette presets are read from, in order. The user's own folder comes first,
+/// so its files win when two share a name; then the system install, then the `data/palettes`
+/// folder of a build from source.
+pub fn preset_folders() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(d) = crate::settings::data_dir() {
+        dirs.push(d.join("palettes"));
+    }
+    dirs.push(PathBuf::from("/usr/local/share/sprixel/palettes"));
+    dirs.push(PathBuf::from("/usr/share/sprixel/palettes"));
+    // A build from source runs from target/release, so its repository is the fourth ancestor.
+    if let Some(repo) = std::env::current_exe().ok().and_then(|exe| exe.ancestors().nth(3).map(Path::to_path_buf)) {
+        dirs.push(repo.join("data/palettes"));
+    }
+    dirs
+}
+
+/// The presets in every palette file in the presets folders.
+pub fn load_presets() -> Vec<PalettePreset> {
+    load_presets_from(&preset_folders())
+}
+
+/// Reads every palette file (`.gpl` or `.hex`) in `dirs`, in order, by file name within each
+/// folder. Files that do not read as a palette are reported and skipped, and a name already
+/// taken is skipped too.
+pub fn load_presets_from(dirs: &[PathBuf]) -> Vec<PalettePreset> {
+    let mut presets: Vec<PalettePreset> = Vec::new();
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(dir) else { continue };
+        let mut paths: Vec<PathBuf> =
+            entries.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| is_preset_file(p)).collect();
+        paths.sort();
+        for path in paths {
+            match read_preset(&path) {
+                Ok(p) => {
+                    if !presets.iter().any(|q| q.name == p.name) {
+                        presets.push(p);
+                    }
+                }
+                Err(e) => eprintln!("sprixel: palette {}: {e}", path.display()),
+            }
+        }
+    }
+    presets
+}
+
+fn is_preset_file(p: &Path) -> bool {
+    p.extension().is_some_and(|e| e.eq_ignore_ascii_case("gpl") || e.eq_ignore_ascii_case("hex"))
+}
+
+/// Reads one palette file as a preset. A `.gpl` file is named by its `Name:` line, and any
+/// file by its file name when it has no name.
+pub fn read_preset(path: &Path) -> Result<PalettePreset, String> {
+    let colours = load_palette(path)?;
+    let from_text = if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("gpl")) {
+        std::fs::read_to_string(path).ok().and_then(|t| gpl_name(&t))
+    } else {
+        None
+    };
+    let from_file = path.file_stem().map(|s| s.to_string_lossy().into_owned());
+    let name = from_text.or(from_file).unwrap_or_else(|| "Palette".to_string());
+    Ok(PalettePreset { name, colours })
+}
+
+/// The `Name:` line of a GIMP palette, if it has one.
+fn gpl_name(text: &str) -> Option<String> {
+    text.lines().find_map(|l| l.trim().strip_prefix("Name:")).map(|n| n.trim().to_string()).filter(|n| !n.is_empty())
+}
 
 pub fn hex(c: Rgba) -> String {
     if c[3] == 255 {
@@ -300,11 +301,13 @@ mod tests {
 
     #[test]
     fn presets_are_named_and_not_empty() {
-        let mut names: Vec<&str> = PRESETS.iter().map(|p| p.name).collect();
+        let dir = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/data/palettes"));
+        let presets = load_presets_from(&[dir]);
+        let mut names: Vec<&str> = presets.iter().map(|p| p.name.as_str()).collect();
         names.sort();
         names.dedup();
-        assert_eq!(names.len(), PRESETS.len(), "preset names are unique");
-        for p in &PRESETS {
+        assert_eq!(names.len(), presets.len(), "preset names are unique");
+        for p in &presets {
             assert!((2..=16).contains(&p.colours.len()), "{} has a sensible size", p.name);
             assert!(p.colours.iter().all(|c| c[3] == 255), "{} is opaque", p.name);
         }
@@ -326,5 +329,45 @@ mod tests {
     fn gpl_skips_metadata() {
         let text = "GIMP Palette\nName: Test\nColumns: 4\n# comment\n255   0   0\tRed\n  0 255   0\n";
         assert_eq!(parse_gpl(text).unwrap(), vec![[255, 0, 0, 255], [0, 255, 0, 255]]);
+    }
+}
+
+#[cfg(test)]
+mod preset_tests {
+    use super::{load_presets_from, PalettePreset};
+    use std::path::PathBuf;
+
+    #[test]
+    fn the_bundled_palettes_are_all_read() {
+        let dir = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/data/palettes"));
+        let presets = load_presets_from(&[dir]);
+        assert_eq!(presets.len(), 25);
+        for p in &presets {
+            assert!(!p.colours.is_empty(), "{} has no colours", p.name);
+        }
+        assert!(presets.iter().any(|p| p.name == "Greyscale"));
+    }
+
+    #[test]
+    fn palette_files_are_read_by_name_and_bad_ones_skipped() {
+        let root = std::env::temp_dir().join(format!("sprixel-presets-test-{}", std::process::id()));
+        let (a, b) = (root.join("a"), root.join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::write(a.join("hexes.hex"), "ff0000\n00ff00\n").unwrap();
+        std::fs::write(a.join("broken.gpl"), "not a palette").unwrap();
+        std::fs::write(a.join("notes.txt"), "ignored").unwrap();
+        std::fs::write(a.join("bee.gpl"), "GIMP Palette\nName: Bee\n#\n1 2 3\n4 5 6\n").unwrap();
+        std::fs::write(b.join("again.gpl"), "GIMP Palette\nName: Bee\n#\n9 9 9\n").unwrap();
+        let presets = load_presets_from(&[a, b]);
+        std::fs::remove_dir_all(&root).ok();
+        assert_eq!(
+            presets,
+            vec![
+                PalettePreset { name: "Bee".into(), colours: vec![[1, 2, 3, 255], [4, 5, 6, 255]] },
+                PalettePreset { name: "hexes".into(), colours: vec![[255, 0, 0, 255], [0, 255, 0, 255]] },
+            ],
+            "the broken file and the ignored file are skipped, and the second Bee is dropped"
+        );
     }
 }

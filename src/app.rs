@@ -5,7 +5,7 @@ use crate::core::{IRect, Rect, Rgba, CLEAR};
 use crate::doc::{Frame, FrameMode, Guide, Image, Layer, Sprite};
 use crate::formats;
 use crate::history::Snapshot;
-use crate::palette::{hex, parse_hex, Picker, DEFAULT_PALETTE, PRESETS};
+use crate::palette::{hex, parse_hex, PalettePreset, Picker, DEFAULT_PALETTE};
 use crate::platform::{self, Input, Key, WindowRequest};
 use crate::selection::Floating;
 use crate::tools::{Drag, Tool};
@@ -368,6 +368,8 @@ pub struct App {
     pub dither: i32,
     /// A custom dithering pattern (from a PNG), or None for the Bayer matrix.
     pub dither_pattern: Option<crate::brushes::DitherPattern>,
+    /// The palette presets, read from the palette files at startup.
+    pub palette_presets: Vec<PalettePreset>,
     pub primary: Rgba,
     pub secondary: Rgba,
     pub palette: Vec<Rgba>,
@@ -521,6 +523,7 @@ impl App {
             fill_diagonal: false,
             dither: 50,
             dither_pattern: None,
+            palette_presets: Vec::new(),
             primary: DEFAULT_PALETTE[2],
             secondary: CLEAR,
             palette: DEFAULT_PALETTE.to_vec(),
@@ -1608,8 +1611,8 @@ impl App {
                 self.dirty = true;
             }
             PalettePreset(i) => {
-                if let Some(p) = PRESETS.get(i) {
-                    self.palette = p.colours.to_vec();
+                if let Some(p) = self.palette_presets.get(i) {
+                    self.palette = p.colours.clone();
                     self.palette_sel = 0;
                     self.dirty = true;
                 }
@@ -2546,12 +2549,16 @@ mod tests {
     #[test]
     fn palette_presets_replace_the_palette() {
         let mut app = App::new();
+        app.palette_presets = vec![
+            PalettePreset { name: "One".into(), colours: vec![[1, 2, 3, 255]] },
+            PalettePreset { name: "Two".into(), colours: vec![[9, 9, 9, 255], [8, 8, 8, 255]] },
+        ];
         app.run(Cmd::PalettePreset(1));
-        assert_eq!(app.palette, PRESETS[1].colours.to_vec());
+        assert_eq!(app.palette, vec![[9, 9, 9, 255], [8, 8, 8, 255]]);
         assert_eq!(app.palette_sel, 0);
         assert!(app.dirty);
         app.run(Cmd::PalettePreset(999));
-        assert_eq!(app.palette, PRESETS[1].colours.to_vec(), "an unknown preset changes nothing");
+        assert_eq!(app.palette, vec![[9, 9, 9, 255], [8, 8, 8, 255]], "an unknown preset changes nothing");
     }
 
     #[test]

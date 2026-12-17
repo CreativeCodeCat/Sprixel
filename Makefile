@@ -25,11 +25,13 @@ install:
 	done
 	install -Dm 644 data/icons/hicolor/scalable/apps/sprixel.svg \
 	    $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/sprixel.svg
+	for f in data/palettes/*.gpl; do install -Dm 644 "$$f" $(DESTDIR)$(PREFIX)/share/sprixel/palettes/$$(basename "$$f"); done
 
 uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/bin/sprixel
 	rm -f $(DESTDIR)$(PREFIX)/share/applications/sprixel.desktop
 	rm -f $(DESTDIR)$(PREFIX)/share/mime/packages/sprixel.xml
+	rm -rf $(DESTDIR)$(PREFIX)/share/sprixel/palettes
 	for s in $(ICON_SIZES); do rm -f $(DESTDIR)$(PREFIX)/share/icons/hicolor/$$s/apps/sprixel.png; done
 	rm -f $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/sprixel.svg
 

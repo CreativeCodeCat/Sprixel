@@ -24,6 +24,7 @@ mod ui;
 /// 1280×820 without opening a window (used for docs and visual checks).
 fn screenshot(out: &std::path::Path, file: Option<&std::path::Path>) {
     let mut app = app::App::new();
+    app.palette_presets = palette::load_presets();
     if let Some(f) = file {
         app.open_path(f);
     }
@@ -94,6 +95,7 @@ impl platform::Program for Editors {
         app.themes = settings::load_themes();
         app.apply_settings(&self.settings);
         app.brush_presets = brushes::load_library();
+        app.palette_presets = palette::load_presets();
         app.autosave = true;
         // Recovery files are named after the window, so windows don't share them.
         app.recovery_tag = format!("{}-{slot}", std::process::id());

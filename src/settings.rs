@@ -25,6 +25,11 @@ fn base_dir(xdg_var: &str, home_fallback: &str) -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("Sprixel"))
 }
 
+/// The folder for data the user adds, such as palette presets: `~/.local/share/sprixel`.
+pub fn data_dir() -> Option<PathBuf> {
+    base_dir("XDG_DATA_HOME", ".local/share")
+}
+
 pub fn config_dir() -> Option<PathBuf> {
     base_dir("XDG_CONFIG_HOME", ".config")
 }

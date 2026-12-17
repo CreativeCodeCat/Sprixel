@@ -6,7 +6,7 @@ use crate::canvas::{canvas_view, zoom_label, ZOOM_LEVELS};
 use crate::core::{rgba_to_u32, Rect, Rgba};
 use crate::doc::{FrameMode, Sprite};
 use crate::icons::Icon;
-use crate::palette::{hex, Picker, PRESETS};
+use crate::palette::{hex, Picker};
 use crate::platform::{CursorStyle, Edge, Input, Key, WindowRequest};
 use crate::renderer::Canvas;
 use crate::tools::Tool;
@@ -1861,14 +1861,12 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Edit Colour…", "", Cmd::PaletteEdit, true),
             act("Remove Colour", "", Cmd::PaletteRemove, app.palette.len() > 1),
             Sep,
-            Item::Submenu { label: "Presets", kind: PopupKind::PalettePresets },
             act("Import Palette…", "", Cmd::PaletteImport, true),
             act("Export Palette…", "", Cmd::PaletteExport, true),
             act("Reset Palette", "", Cmd::PaletteReset, true),
         ],
-        PopupKind::PalettePresets => {
-            PRESETS.iter().enumerate().map(|(i, p)| act(p.name, "", Cmd::PalettePreset(i), true)).collect()
-        }
+        // Drawn as a list of colour strips by `draw_preset_list`, not as text items.
+        PopupKind::PalettePresets => Vec::new(),
         PopupKind::BrushPresets => {
             let mut v = vec![act("Save current as preset", "", Cmd::SaveBrushPreset, true)];
             if !app.brush_presets.is_empty() {
@@ -1923,6 +1921,15 @@ fn popup(app: &mut App, c: &mut Ctx) {
         app.popup_scroll = 0;
         return;
     };
+    if p.kind == PopupKind::PalettePresets {
+        let r = draw_preset_list(app, c, p);
+        if c.inp.any_press() && !c.inp.used && !r.contains(c.inp.mx, c.inp.my) {
+            app.popup = None;
+            app.submenu = None;
+            c.inp.used = true;
+        }
+        return;
+    }
     let (r, sub_row_hovered) = draw_menu(app, c, p, None);
     // The wheel scrolls a menu that is taller than the space below its anchor.
     let wheel = c.take_wheel(r);
@@ -1953,6 +1960,64 @@ fn popup(app: &mut App, c: &mut Ctx) {
         app.submenu = None;
         c.inp.used = true;
     }
+}
+
+/// Width of the palette presets list, and the height of each preset's row in it.
+const PRESET_LIST_W: i32 = 280;
+const PRESET_ROW_H: i32 = 40;
+/// Most preset rows the list shows at once.
+const PRESET_MAX_ROWS: i32 = 15;
+
+/// Width of one colour in a preset's strip: as wide as the strip allows, from 2 to 14 pixels.
+fn preset_swatch_width(colours: usize, strip_w: i32) -> i32 {
+    (strip_w / colours.max(1) as i32).clamp(2, 14)
+}
+
+/// The palette presets list: each preset's name over a strip of its colours. A click
+/// applies that preset. Returns the box.
+fn draw_preset_list(app: &mut App, c: &mut Ctx, p: Popup) -> Rect {
+    let th = c.th;
+    let win = c.cv.bounds();
+    let presets = app.palette_presets.clone();
+    // At most 15 rows at a time, and fewer when the window is short; a longer list scrolls with the wheel.
+    let fits = ((win.h - 8 - 8) / PRESET_ROW_H).clamp(1, PRESET_MAX_ROWS) as usize;
+    let shown = presets.len().max(1).min(fits);
+    let h = 8 + shown as i32 * PRESET_ROW_H;
+    let x = p.x.min(win.w - PRESET_LIST_W - 4).max(0);
+    let y = if p.y + h > win.h - 4 { (win.h - h - 4).max(0) } else { p.y };
+    let r = Rect::new(x, y, PRESET_LIST_W, h);
+    let top = app.popup_scroll.min(presets.len().saturating_sub(shown));
+    let wheel = c.take_wheel(r);
+    if wheel != 0.0 {
+        app.popup_scroll = (top as i32 - wheel.signum() as i32).max(0) as usize;
+    }
+    c.cv.blend_fill(Rect::new(r.x + 3, r.y + 4, r.w, r.h), 0, 80);
+    c.cv.panel(r, 6, th.popup, th.border);
+    if presets.is_empty() {
+        let row = Rect::new(r.x + 4, r.y + 4, r.w - 8, PRESET_ROW_H - 4);
+        c.cv.text_mid(row.x + 10, row, "No palette files found", FS, th.dim);
+    }
+    for (slot, i) in (top..presets.len().min(top + shown)).enumerate() {
+        let preset = &presets[i];
+        let row = Rect::new(r.x + 4, r.y + 4 + slot as i32 * PRESET_ROW_H, r.w - 8, PRESET_ROW_H - 4);
+        let hov = c.hover(row);
+        if hov {
+            c.cv.fill_round(row, 4, th.accent);
+        }
+        let fg = if hov { th.on_accent } else { th.text };
+        c.cv.text_mid(row.x + 10, Rect::new(row.x, row.y, row.w, 20), &preset.name, FS, fg);
+        let strip_w = row.w - 20;
+        let s = preset_swatch_width(preset.colours.len(), strip_w);
+        for (k, col) in preset.colours.iter().enumerate() {
+            c.cv.fill(Rect::new(row.x + 10 + k as i32 * s, row.y + 22, s, 10), rgba_to_u32(*col));
+        }
+        if c.click(row) {
+            app.popup = None;
+            app.submenu = None;
+            c.cmds.push(Cmd::PalettePreset(i));
+        }
+    }
+    r
 }
 
 /// Draws one menu box and its items. Returns the box and whether its submenu
@@ -3014,9 +3079,26 @@ fn fit_label(c: &Ctx, s: &str, w: i32) -> String {
 fn palette_panel(app: &mut App, c: &mut Ctx, r: Rect) {
     let th = c.th;
     let collapsed = app.panels.layout.palette_collapsed;
-    let (h, b, btn) = panel_header(c, r, Icon::Palette, "Palette", Icon::Chevron, "Palette options");
+    let presets_open = matches!(app.popup, Some(Popup { kind: PopupKind::PalettePresets, .. }));
+    let (h, b, e, btn) = panel_header_ext(
+        c,
+        r,
+        Icon::Palette,
+        "Palette",
+        Icon::Chevron,
+        "Palette options",
+        Some((Icon::Presets, presets_open, "Palette presets")),
+    );
     if b {
         app.popup = Some(Popup { kind: PopupKind::Palette, x: btn.right() - 200, y: btn.bottom() + 2 });
+    }
+    if e {
+        // The presets list opens under the header, its right edge level with the button.
+        app.popup = if presets_open {
+            None
+        } else {
+            Some(Popup { kind: PopupKind::PalettePresets, x: btn.right() - PRESET_LIST_W, y: btn.bottom() + 2 })
+        };
     }
     if h {
         begin_panel_drag(app, c, PanelKind::Palette, r);
@@ -3969,8 +4051,21 @@ mod start_page_tests {
 
 #[cfg(test)]
 mod home_layout_tests {
-    use super::{Layout, PanelKind};
-    use crate::app::App;
+    use super::{menu_items, preset_swatch_width, Item, Layout, PanelKind};
+    use crate::app::{App, PopupKind};
+
+    #[test]
+    fn preset_strips_are_as_wide_as_their_row_allows() {
+        assert_eq!(preset_swatch_width(5, 260), 14, "few colours get wide swatches, up to 14 pixels");
+        assert_eq!(preset_swatch_width(64, 240), 3);
+        assert_eq!(preset_swatch_width(200, 240), 2, "many colours never shrink below 2 pixels");
+    }
+
+    #[test]
+    fn the_palette_menu_has_no_presets_submenu() {
+        let app = App::new();
+        assert!(menu_items(&app, PopupKind::Palette).iter().all(|i| !matches!(i, Item::Submenu { .. })));
+    }
 
     #[test]
     fn the_palette_can_be_dragged_taller_than_its_colours_need() {

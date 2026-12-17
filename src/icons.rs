@@ -35,6 +35,7 @@ pub enum Icon {
     Shading,
     ColourReplace,
     Dither,
+    Presets,
     FilledRectangle,
     FilledEllipse,
     Text,
@@ -313,6 +314,14 @@ fn ops(icon: Icon) -> (Vec<Op>, bool, bool) {
             paint(Seg((2.0, 8.0), (8.0, 2.0), 1.2)),
             paint(Seg((2.0, 12.0), (12.0, 2.0), 1.2)),
             paint(Seg((6.0, 14.0), (14.0, 6.0), 1.2)),
+        ],
+        Icon::Presets => vec![
+            paint(Circle((3.0, 4.0), 1.3)),
+            paint(Seg((6.0, 4.0), (13.0, 4.0), 1.2)),
+            paint(Circle((3.0, 8.0), 1.3)),
+            paint(Seg((6.0, 8.0), (13.0, 8.0), 1.2)),
+            paint(Circle((3.0, 12.0), 1.3)),
+            paint(Seg((6.0, 12.0), (13.0, 12.0), 1.2)),
         ],
         Icon::Dither => vec![
             paint(rect(2.0, 2.0, 4.0, 4.0)),

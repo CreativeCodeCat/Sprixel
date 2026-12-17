@@ -1,0 +1,11 @@
+GIMP Palette
+Name: Neon
+Columns: 7
+#
+ 10  10  20	#0a0a14
+255  31 122	#ff1f7a
+255 107  31	#ff6b1f
+245 255  43	#f5ff2b
+ 31 255 143	#1fff8f
+ 43 200 255	#2bc8ff
+177  75 255	#b14bff
