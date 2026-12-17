@@ -2017,7 +2017,14 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
 
     if matches!(
         tool,
-        Tool::Pencil | Tool::Eraser | Tool::Line | Tool::Rectangle | Tool::Ellipse | Tool::Freehand | Tool::Polygon
+        Tool::Pencil
+            | Tool::Eraser
+            | Tool::Line
+            | Tool::Rectangle
+            | Tool::Ellipse
+            | Tool::Freehand
+            | Tool::Polygon
+            | Tool::Spray
     ) {
         let (d, w) = stepper(c, x, r, "Size", app.brush, "Brush size ([ and ])");
         match d.signum() {
@@ -2064,6 +2071,9 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
         Tool::Hand => Some("Drag to pan  ·  Mouse wheel zooms"),
         Tool::Line => Some("Shift snaps to 45°"),
         Tool::Freehand => Some("Drag to draw  ·  releasing closes the shape"),
+        Tool::Spray => Some("Hold and drag to spray  ·  Size sets the spray radius"),
+        Tool::Gradient => Some("Drag from the primary to the secondary colour  ·  fills the selection or layer"),
+        Tool::Outline => Some("Click to outline the shapes in this layer with the primary colour"),
         Tool::Polygon => {
             Some("Click to add points  ·  click the first point, double-click or Enter to close  ·  Esc cancels")
         }
@@ -2791,7 +2801,7 @@ fn status_bar(app: &mut App, c: &mut Ctx, r: Rect) {
 
 // ------------------------------------------------------------------ dialogs
 
-const SHORTCUTS: [(&str, &str); 42] = [
+const SHORTCUTS: [(&str, &str); 43] = [
     ("New sprite", "Ctrl+N"),
     ("Open", "Ctrl+O"),
     ("Save / Save as", "Ctrl+S / Ctrl+Shift+S"),
@@ -2807,7 +2817,8 @@ const SHORTCUTS: [(&str, &str); 42] = [
     ("Select / Pencil / Eraser", "M / B / E"),
     ("Fill / Eyedropper", "G / I"),
     ("Line / Rectangle / Ellipse", "L / U / O"),
-    ("Freehand / Polygon", "F / P"),
+    ("Freehand / Polygon / Spray", "F / P / S"),
+    ("Gradient / Outline", "D / T"),
     ("Finish / cancel polygon", "Enter or double-click / Esc"),
     ("Brush size", "[ / ]"),
     ("Move / Hand", "V / H"),
@@ -3047,7 +3058,7 @@ fn command_list(app: &App) -> Vec<Entry> {
     v
 }
 
-const TOOL_KEYS: [&str; 12] = ["M", "B", "E", "G", "I", "L", "U", "O", "F", "P", "V", "H"];
+const TOOL_KEYS: [&str; 15] = ["M", "B", "E", "G", "I", "L", "U", "O", "F", "P", "S", "D", "T", "V", "H"];
 
 /// Entries matching every word of `query` (case-insensitive), best first:
 /// matches in the command name beat matches in the menu name, and earlier

@@ -21,6 +21,9 @@ pub enum Icon {
     Ellipse,
     Freehand,
     Polygon,
+    Spray,
+    Gradient,
+    Outline,
     Move,
     Hand,
     Layers,
@@ -255,6 +258,29 @@ fn ops(icon: Icon) -> (Vec<Op>, bool, bool) {
             let pts = [(8.0, 2.0), (14.0, 6.4), (11.8, 13.5), (4.2, 13.5), (2.0, 6.4)];
             (0..pts.len()).map(|i| paint(Seg(pts[i], pts[(i + 1) % pts.len()], 1.4))).collect()
         }
+        Icon::Spray => [(8.0, 8.0), (5.0, 6.0), (11.0, 6.5), (6.0, 11.0), (10.5, 11.0), (3.0, 9.0), (13.0, 9.5)]
+            .iter()
+            .map(|&(x, y)| paint(Circle((x, y), 0.9)))
+            .collect(),
+        Icon::Gradient => {
+            let mut v = rect_stroke(2.5, 2.5, 11.0, 11.0, 1.6);
+            v.push(paint(Seg((5.0, 11.0), (11.0, 5.0), 0.9)));
+            v.push(paint(Seg((7.5, 12.0), (12.0, 7.5), 0.9)));
+            v
+        }
+        Icon::Outline => [
+            (2.0, 2.0, 4.0, 1.5),
+            (10.0, 2.0, 4.0, 1.5),
+            (2.0, 12.5, 4.0, 1.5),
+            (10.0, 12.5, 4.0, 1.5),
+            (2.0, 2.0, 1.5, 4.0),
+            (2.0, 10.0, 1.5, 4.0),
+            (12.5, 2.0, 1.5, 4.0),
+            (12.5, 10.0, 1.5, 4.0),
+        ]
+        .iter()
+        .map(|&(x, y, w, h)| paint(rect(x, y, w, h)))
+        .collect(),
         Icon::Move => vec![
             paint(Seg((8.0, 2.5), (8.0, 13.5), 1.5)),
             paint(Seg((2.5, 8.0), (13.5, 8.0), 1.5)),

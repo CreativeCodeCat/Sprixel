@@ -1874,6 +1874,9 @@ impl App {
                 Key::H => Some(Cmd::SetTool(Tool::Hand)),
                 Key::F => Some(Cmd::SetTool(Tool::Freehand)),
                 Key::P => Some(Cmd::SetTool(Tool::Polygon)),
+                Key::S => Some(Cmd::SetTool(Tool::Spray)),
+                Key::D => Some(Cmd::SetTool(Tool::Gradient)),
+                Key::T => Some(Cmd::SetTool(Tool::Outline)),
                 Key::X => Some(Cmd::SwapColors),
                 _ => None,
             };

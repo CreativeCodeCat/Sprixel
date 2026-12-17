@@ -19,12 +19,15 @@ pub enum Tool {
     Ellipse,
     Freehand,
     Polygon,
+    Spray,
+    Gradient,
+    Outline,
     Move,
     Hand,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 12] = [
+    pub const ALL: [Tool; 15] = [
         Tool::Select,
         Tool::Pencil,
         Tool::Eraser,
@@ -35,6 +38,9 @@ impl Tool {
         Tool::Ellipse,
         Tool::Freehand,
         Tool::Polygon,
+        Tool::Spray,
+        Tool::Gradient,
+        Tool::Outline,
         Tool::Move,
         Tool::Hand,
     ];
@@ -50,6 +56,9 @@ impl Tool {
             Tool::Ellipse => Icon::Ellipse,
             Tool::Freehand => Icon::Freehand,
             Tool::Polygon => Icon::Polygon,
+            Tool::Spray => Icon::Spray,
+            Tool::Gradient => Icon::Gradient,
+            Tool::Outline => Icon::Outline,
             Tool::Move => Icon::Move,
             Tool::Hand => Icon::Hand,
         }
@@ -66,6 +75,9 @@ impl Tool {
             Tool::Ellipse => "Ellipse (O)",
             Tool::Freehand => "Freehand (F)",
             Tool::Polygon => "Polygon (P)",
+            Tool::Spray => "Spray (S)",
+            Tool::Gradient => "Gradient (D)",
+            Tool::Outline => "Outline (T)",
             Tool::Move => "Move (V)",
             Tool::Hand => "Hand (H)",
         }
@@ -120,6 +132,20 @@ pub enum Drag {
         color: Rgba,
         button: usize,
     },
+    /// A spray in progress: its colour and the random state that places the dots.
+    Spray {
+        color: Rgba,
+        seed: u32,
+        button: usize,
+    },
+    /// A gradient being dragged out from `start`, over the picture as it was before.
+    Gradient {
+        start: (i32, i32),
+        base: Image,
+        from: Rgba,
+        to: Rgba,
+        button: usize,
+    },
 }
 
 impl Drag {
@@ -131,7 +157,9 @@ impl Drag {
             | Drag::Move { button, .. }
             | Drag::Pan { button, .. }
             | Drag::Pick { button, .. }
-            | Drag::Freehand { button, .. } => *button,
+            | Drag::Freehand { button, .. }
+            | Drag::Spray { button, .. }
+            | Drag::Gradient { button, .. } => *button,
         }
     }
 }
@@ -142,6 +170,14 @@ pub struct PolygonDraft {
     pub pts: Vec<(i32, i32)>,
     pub base: Image,
     pub color: Rgba,
+}
+
+/// One step of a xorshift random generator (the state must not be zero).
+fn next_rand(seed: &mut u32) -> u32 {
+    *seed ^= *seed << 13;
+    *seed ^= *seed >> 17;
+    *seed ^= *seed << 5;
+    *seed
 }
 
 /// Calls `plot` for every pixel inside the polygon (even-odd rule), row by row.
@@ -464,6 +500,31 @@ impl App {
                     self.redraw_polygon();
                 }
             }
+            Tool::Spray => {
+                if self.layer_blocked() {
+                    return;
+                }
+                self.push_undo();
+                let mut seed = ((p.0 as u32).wrapping_mul(2_654_435_761) ^ (p.1 as u32).wrapping_mul(40_503)) | 1;
+                self.spray_at(p, color, &mut seed);
+                self.drag = Some(Drag::Spray { color, seed, button });
+            }
+            Tool::Gradient => {
+                if self.layer_blocked() {
+                    return;
+                }
+                self.push_undo();
+                let base = self.cel().clone();
+                self.drag = Some(Drag::Gradient { start: p, base, from: self.primary, to: self.secondary, button });
+                self.canvas_drag(p, mouse, inp.shift);
+            }
+            Tool::Outline => {
+                if self.layer_blocked() {
+                    return;
+                }
+                self.push_undo();
+                self.outline_shapes(color);
+            }
             Tool::Select => {
                 self.selection = None;
                 self.drag = Some(Drag::Select { start: p, button });
@@ -527,6 +588,31 @@ impl App {
                     }
                 }
             }
+            Drag::Spray { color, seed, .. } => {
+                let c = *color;
+                self.spray_at(p, c, seed);
+            }
+            Drag::Gradient { start, base, from, to, .. } => {
+                let (s, e) = (*start, p);
+                let (dx, dy) = ((e.0 - s.0) as f64, (e.1 - s.1) as f64);
+                let len2 = dx * dx + dy * dy;
+                let (from, to) = (*from, *to);
+                *self.cel_mut() = base.clone();
+                let area = self.selection.unwrap_or(self.doc.bounds());
+                for y in area.y..area.y + area.h {
+                    for x in area.x..area.x + area.w {
+                        // Position along the drag, 0 at the start and 1 at the end.
+                        let t = if len2 == 0.0 {
+                            0.0
+                        } else {
+                            (((x - s.0) as f64 * dx + (y - s.1) as f64 * dy) / len2).clamp(0.0, 1.0)
+                        };
+                        let mix = |a: u8, b: u8| (a as f64 + (b as f64 - a as f64) * t).round() as u8;
+                        let c = [mix(from[0], to[0]), mix(from[1], to[1]), mix(from[2], to[2]), mix(from[3], to[3])];
+                        self.cel_mut().set(x, y, c);
+                    }
+                }
+            }
             Drag::Select { start, .. } => {
                 let r = IRect::from_points(*start, p).intersect(&self.doc.bounds());
                 self.selection = if p == *start || r.is_empty() { None } else { Some(r) };
@@ -548,6 +634,47 @@ impl App {
             }
         }
         self.drag = Some(drag);
+    }
+
+    /// Scatters dots of `c` at random within a disc around `p`. The disc grows with
+    /// the brush size, and so does the number of dots.
+    fn spray_at(&mut self, p: (i32, i32), c: Rgba, seed: &mut u32) {
+        let r = 3 * self.brush;
+        for _ in 0..6 * self.brush * self.brush {
+            let dx = (next_rand(seed) % (2 * r as u32 + 1)) as i32 - r;
+            let dy = (next_rand(seed) % (2 * r as u32 + 1)) as i32 - r;
+            if dx * dx + dy * dy <= r * r {
+                self.put(p.0 + dx, p.1 + dy, c);
+            }
+        }
+    }
+
+    /// Paints `c` on the transparent pixels next to the picture's opaque pixels
+    /// (including diagonally), so the shapes get a one-pixel outline. The shapes
+    /// themselves don't change.
+    fn outline_shapes(&mut self, c: Rgba) {
+        let (w, h) = (self.doc.w as i32, self.doc.h as i32);
+        let cel = self.cel().clone();
+        let mut edge = Vec::new();
+        for y in 0..h {
+            for x in 0..w {
+                if cel.get(x, y)[3] != 0 {
+                    continue;
+                }
+                let touches = (-1..=1).any(|dy| {
+                    (-1..=1).any(|dx| {
+                        let (nx, ny) = (x + dx, y + dy);
+                        nx >= 0 && ny >= 0 && nx < w && ny < h && cel.get(nx, ny)[3] != 0
+                    })
+                });
+                if touches {
+                    edge.push((x, y));
+                }
+            }
+        }
+        for (x, y) in edge {
+            self.plot(x, y, c);
+        }
     }
 
     /// Draws the outline through `pts` with the brush, closed back to the first
@@ -630,6 +757,63 @@ mod tests {
 
     fn input() -> Input {
         Input::default()
+    }
+
+    #[test]
+    fn spray_scatters_dots_within_its_radius() {
+        let mut app = sketch_app();
+        app.tool = Tool::Spray;
+        let inp = input();
+        app.canvas_press(0, (6, 6), (0, 0), &inp);
+        for _ in 0..5 {
+            app.canvas_drag((6, 6), (0, 0), false);
+        }
+        app.canvas_release();
+        let cel = app.doc.cel(0, 0);
+        let mut marks = 0;
+        for y in 0..12 {
+            for x in 0..12 {
+                if cel.get(x, y) != CLEAR {
+                    marks += 1;
+                    assert!((x - 6).pow(2) + (y - 6).pow(2) <= 9, "({x}, {y}) is outside the spray radius");
+                }
+            }
+        }
+        assert!(marks > 0, "the spray leaves dots");
+    }
+
+    #[test]
+    fn gradient_runs_from_primary_to_secondary_along_the_drag() {
+        let mut app = sketch_app();
+        app.tool = Tool::Gradient;
+        app.primary = [255, 0, 0, 255];
+        app.secondary = [0, 0, 255, 255];
+        let inp = input();
+        app.canvas_press(0, (0, 0), (0, 0), &inp);
+        app.canvas_drag((10, 0), (0, 0), false);
+        app.canvas_release();
+        let cel = app.doc.cel(0, 0);
+        assert_eq!(cel.get(0, 3), [255, 0, 0, 255]);
+        assert_eq!(cel.get(10, 3), [0, 0, 255, 255]);
+        assert_eq!(cel.get(5, 3), [128, 0, 128, 255], "halfway is the mix");
+    }
+
+    #[test]
+    fn outline_rings_the_shapes_without_changing_them() {
+        let mut app = sketch_app();
+        app.tool = Tool::Outline;
+        app.primary = [7, 7, 7, 255];
+        for y in 2..4 {
+            for x in 2..4 {
+                app.doc.cel_mut(0, 0).set(x, y, [1, 2, 3, 255]);
+            }
+        }
+        app.canvas_press(0, (0, 0), (0, 0), &input());
+        let cel = app.doc.cel(0, 0);
+        assert_eq!(cel.get(1, 1), [7, 7, 7, 255], "diagonal neighbour is outlined");
+        assert_eq!(cel.get(4, 3), [7, 7, 7, 255], "side neighbour is outlined");
+        assert_eq!(cel.get(2, 2), [1, 2, 3, 255], "the shape is untouched");
+        assert_eq!(cel.get(0, 0), CLEAR, "far pixels stay clear");
     }
 
     fn sketch_app() -> App {
