@@ -1068,7 +1068,7 @@ impl App {
         let (ax, ay) = draft.at;
         for (i, ch) in draft.text.chars().enumerate() {
             let x0 = ax + draft.layout.starts.get(i).copied().unwrap_or(0);
-            for (row, bits) in crate::renderer::bitmap_glyph(ch).iter().enumerate() {
+            for (row, bits) in crate::renderer::text_glyph(ch).iter().enumerate() {
                 for col in 0..5 {
                     if bits & (1 << (4 - col)) != 0 {
                         for dy in 0..s {
@@ -1754,6 +1754,21 @@ mod tests {
         let layout = &app.text_draft.as_ref().expect("still typing").layout;
         assert!(layout.width() > 0 && layout.height > 0, "laid out in the outline font");
         assert!(app.doc.cel(0, 0).px.iter().any(|p| p[3] > 0), "some pixels are drawn");
+    }
+
+    #[test]
+    fn lowercase_letters_have_their_own_pixel_shapes() {
+        for c in 'a'..='z' {
+            assert_ne!(crate::renderer::text_glyph(c), crate::renderer::bitmap_glyph(c), "{c} is drawn as its capital");
+        }
+        // 'l' has a stem two columns in from the left; the capital 'L' sits on the left edge.
+        let mut app = sketch_app();
+        app.tool = Tool::Text;
+        app.primary = [5, 5, 5, 255];
+        app.canvas_press(0, (1, 1), (0, 0), &input());
+        app.text_type('l');
+        assert_eq!(app.doc.cel(0, 0).get(3, 2), app.primary, "the lowercase stem");
+        assert_eq!(app.doc.cel(0, 0).get(1, 2), CLEAR, "not the capital's left edge");
     }
 
     #[test]

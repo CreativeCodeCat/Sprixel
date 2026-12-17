@@ -91,7 +91,7 @@ Press `F1` inside Sprixel for the full list.
 | Spray, Airbrush, Gradient, Outline | `S`, `A`, `D`, `T` |
 | Zoom, Blur, Jumble, Curve | `Z`, `R`, `J`, `C` |
 | Filled Rectangle, Filled Ellipse | side menu of the shape tools (no key) |
-| Text | `Y`; click and type, arrow keys, Home/End and Delete move and edit, click placed text to edit it again, `Enter` places it, `Esc` cancels (uppercase pixel font); the options bar sets the font (the built-in pixel font, or an installed TrueType or OpenType font), the size and a background |
+| Text | `Y`; click and type, arrow keys, Home/End and Delete move and edit, click placed text to edit it again, `Enter` places it, `Esc` cancels (built-in pixel font with lowercase); the options bar sets the font (the built-in pixel font, or an installed TrueType or OpenType font), the size and a background |
 | Tool side menu (buttons marked `▸`) | Click the mark, or right-click the tool |
 | Brush size smaller / bigger | `[` / `]` |
 | Swap primary/secondary colour | `X` |

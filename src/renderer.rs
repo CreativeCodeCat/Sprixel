@@ -293,7 +293,8 @@ impl Canvas {
     }
 }
 
-/// Built-in 5×7 fallback font, used only when no system font can be loaded.
+/// The built-in 5×7 pixel font, capitals only. The interface labels use it.
+/// The text tool draws with `text_glyph`, which also has lowercase letters.
 pub(crate) fn bitmap_glyph(ch: char) -> [u8; 7] {
     match ch.to_ascii_uppercase() {
         'A' => [14, 17, 17, 31, 17, 17, 17],
@@ -374,5 +375,39 @@ pub(crate) fn bitmap_glyph(ch: char) -> [u8; 7] {
         '›' => [0, 8, 4, 2, 4, 8, 0],
         ' ' => [0; 7],
         _ => [31, 17, 5, 4, 4, 0, 4],
+    }
+}
+
+/// The pixel-font glyph for the text tool: lowercase letters have their own shapes, and anything
+/// else is the capital glyph from `bitmap_glyph`.
+pub(crate) fn text_glyph(ch: char) -> [u8; 7] {
+    match ch {
+        'a' => [0, 0, 14, 1, 15, 17, 15],
+        'b' => [16, 16, 22, 25, 17, 17, 30],
+        'c' => [0, 0, 14, 17, 16, 17, 14],
+        'd' => [1, 1, 13, 19, 17, 17, 15],
+        'e' => [0, 0, 14, 17, 31, 16, 14],
+        'f' => [6, 9, 8, 28, 8, 8, 8],
+        'g' => [0, 0, 15, 17, 15, 1, 14],
+        'h' => [16, 16, 22, 25, 17, 17, 17],
+        'i' => [4, 0, 12, 4, 4, 4, 14],
+        'j' => [2, 0, 6, 2, 2, 18, 12],
+        'k' => [16, 16, 18, 20, 24, 20, 18],
+        'l' => [12, 4, 4, 4, 4, 4, 14],
+        'm' => [0, 0, 26, 21, 21, 21, 21],
+        'n' => [0, 0, 22, 25, 17, 17, 17],
+        'o' => [0, 0, 14, 17, 17, 17, 14],
+        'p' => [0, 0, 30, 17, 30, 16, 16],
+        'q' => [0, 0, 15, 17, 15, 1, 1],
+        'r' => [0, 0, 22, 25, 16, 16, 16],
+        's' => [0, 0, 15, 16, 14, 1, 30],
+        't' => [8, 8, 28, 8, 8, 9, 6],
+        'u' => [0, 0, 17, 17, 17, 19, 13],
+        'v' => [0, 0, 17, 17, 17, 10, 4],
+        'w' => [0, 0, 17, 17, 21, 21, 10],
+        'x' => [0, 0, 17, 10, 4, 10, 17],
+        'y' => [0, 0, 17, 17, 15, 1, 14],
+        'z' => [0, 0, 31, 2, 4, 8, 31],
+        _ => bitmap_glyph(ch),
     }
 }

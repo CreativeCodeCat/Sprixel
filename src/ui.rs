@@ -2170,7 +2170,7 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
         Tool::Blur => Some("Drag over pixels to blur them  ·  Size sets the brush"),
         Tool::Jumble => Some("Drag to shuffle the pixels under the brush  ·  Size sets the brush"),
         Tool::Curve => Some("Drag a line, drag again to bend it  ·  Enter places it  ·  Esc cancels"),
-        Tool::Text => Some("Click, then type  ·  Enter places the text  ·  Esc cancels  ·  pixel capitals"),
+        Tool::Text => Some("Click, then type  ·  Enter places the text  ·  Esc cancels"),
         Tool::Polygon => {
             Some("Click to add points  ·  click the first point, double-click or Enter to close  ·  Esc cancels")
         }
