@@ -120,6 +120,13 @@ pub enum Cmd {
     BrushSmaller,
     BrushBigger,
     AdjustBrush(crate::brushes::BrushField, i32),
+    ApplyBrushPreset(usize),
+    SaveBrushPreset,
+    DeleteBrushPreset,
+    ClearBrushTip,
+    ImportBrushTip,
+    ExportBrushPresets,
+    ImportBrushPresets,
     ToggleMirrorX,
     ToggleMirrorY,
     ToggleFilled,
@@ -223,6 +230,7 @@ pub enum PopupKind {
     PalettePresets,
     /// The Font menu of the text tool.
     TextFont,
+    BrushPresets,
     LayerCtx,
     FrameCtx,
 }
@@ -324,6 +332,10 @@ pub struct App {
     pub brush_spacing: i32,
     pub brush_angle: i32,
     pub brush_rotation: i32,
+    /// A custom brush tip (from a PNG), used by the Brush tool in place of the flat nib.
+    pub brush_tip: Option<crate::brushes::BrushTip>,
+    /// The saved brush presets, kept in `brushes.json`.
+    pub brush_presets: Vec<crate::brushes::BrushPreset>,
     /// Text tool options: pixels per font pixel (1 to 3), and whether text gets a background.
     /// Pixel font: pixels per font pixel. Outline font: size in pixels.
     pub text_size: i32,
@@ -473,6 +485,8 @@ impl App {
             brush_spacing: 25,
             brush_angle: 0,
             brush_rotation: 0,
+            brush_tip: None,
+            brush_presets: Vec::new(),
             text_size: 1,
             text_background: false,
             text_font: None,
@@ -1475,6 +1489,13 @@ impl App {
             BrushSmaller => self.brush = (self.brush - 1).max(1),
             BrushBigger => self.brush = (self.brush + 1).min(8),
             AdjustBrush(field, steps) => self.adjust_brush(field, steps),
+            ApplyBrushPreset(i) => self.apply_brush_preset(i),
+            SaveBrushPreset => self.save_brush_preset(),
+            DeleteBrushPreset => self.delete_brush_preset(),
+            ClearBrushTip => self.brush_tip = None,
+            ImportBrushTip => self.import_brush_tip(),
+            ExportBrushPresets => self.export_brush_presets(),
+            ImportBrushPresets => self.import_brush_presets(),
             ToggleMirrorX => self.mirror_x = !self.mirror_x,
             ToggleMirrorY => self.mirror_y = !self.mirror_y,
             ToggleFilled => self.fill_shapes = !self.fill_shapes,

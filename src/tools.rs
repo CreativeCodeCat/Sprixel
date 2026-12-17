@@ -2008,6 +2008,20 @@ mod tests {
     }
 
     #[test]
+    fn a_brush_tip_is_stamped_in_place_of_the_nib() {
+        let mut app = sketch_app();
+        app.tool = Tool::Brush;
+        app.brush_tip = Some(crate::brushes::BrushTip { w: 3, h: 3, alpha: vec![0, 255, 0, 255, 255, 255, 0, 255, 0] });
+        app.primary = [9, 9, 9, 255];
+        app.canvas_press(0, (6, 6), (0, 0), &input());
+        app.canvas_release();
+        let cel = app.doc.cel(0, 0);
+        assert_eq!(cel.get(6, 5), app.primary, "the plus shape reaches up");
+        assert_eq!(cel.get(7, 6), app.primary, "and to the side");
+        assert_eq!(cel.get(5, 5), CLEAR, "but not into the corners");
+    }
+
+    #[test]
     fn bezier_is_a_straight_line_until_its_control_points_are_placed() {
         let mut app = sketch_app();
         app.tool = Tool::Bezier;

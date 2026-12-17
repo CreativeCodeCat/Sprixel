@@ -1865,6 +1865,24 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
         PopupKind::PalettePresets => {
             PRESETS.iter().enumerate().map(|(i, p)| act(p.name, "", Cmd::PalettePreset(i), true)).collect()
         }
+        PopupKind::BrushPresets => {
+            let mut v = vec![act("Save current as preset", "", Cmd::SaveBrushPreset, true)];
+            if !app.brush_presets.is_empty() {
+                v.push(Item::Sep);
+            }
+            for (i, p) in app.brush_presets.iter().enumerate() {
+                let label = if p.tip.is_some() { format!("{}  (custom tip)", p.name) } else { p.name.clone() };
+                v.push(act(&label, "", Cmd::ApplyBrushPreset(i), true));
+            }
+            v.push(Item::Sep);
+            v.push(act("Round nib", "", Cmd::ClearBrushTip, app.brush_tip.is_some()));
+            v.push(act("Use a PNG as the tip…", "", Cmd::ImportBrushTip, true));
+            v.push(act("Delete last preset", "", Cmd::DeleteBrushPreset, !app.brush_presets.is_empty()));
+            v.push(Item::Sep);
+            v.push(act("Import presets…", "", Cmd::ImportBrushPresets, true));
+            v.push(act("Export presets…", "", Cmd::ExportBrushPresets, !app.brush_presets.is_empty()));
+            v
+        }
         PopupKind::TextFont => {
             let mut v = vec![chk("Pixel (built in)", "", Cmd::SetTextFont(0), app.text_font.is_none())];
             for (i, f) in app.fonts.files.iter().enumerate() {
@@ -1961,7 +1979,7 @@ fn draw_menu(app: &mut App, c: &mut Ctx, p: Popup, parent: Option<Rect>) -> (Rec
     // from the scroll position. Taking the rest of the window would cover the menu bar.
     // The Font menu shows at most ten rows at a time; the wheel scrolls to the rest.
     let room = match p.kind {
-        PopupKind::TextFont => (win.h - p.y - 16).clamp(60, 8 + 10 * 28),
+        PopupKind::TextFont | PopupKind::BrushPresets => (win.h - p.y - 16).clamp(60, 8 + 10 * 28),
         _ => (win.h - p.y - 16).max(60),
     };
     let (items, h) = if parent.is_none() && h > room {
@@ -2204,6 +2222,12 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
             }
             x += w + 22;
         }
+        let dd = Rect::new(x, r.y + 7, 120, r.h - 14);
+        if dropdown(c, dd, "Presets", "Brush presets, custom tips and preset files") {
+            app.popup_scroll = 0;
+            app.popup = Some(Popup { kind: PopupKind::BrushPresets, x: dd.x, y: dd.bottom() + 2 });
+        }
+        x = dd.right() + 22;
     }
     let toggle = |c: &mut Ctx, x: &mut i32, label: &str, on: bool, cmd: Cmd, tip: &str| {
         let (hit, w) = checkbox(c, *x, r, label, on);

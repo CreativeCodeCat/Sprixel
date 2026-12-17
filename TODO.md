@@ -83,7 +83,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Pixel perfect pencil
 - [x] Eraser tool
 - [x] Brush tool
-- [ ] Custom brushes
+- [x] Custom brushes
 - [x] Brush size
 - [x] Brush hardness
 - [x] Brush spacing
@@ -91,8 +91,8 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Brush rotation
 - [x] Brush angle
 - [x] Brush preview
-- [ ] Brush presets
-- [ ] Brush import/export
+- [x] Brush presets
+- [x] Brush import/export
 - [x] Pixel placement
 - [x] Line tool
 - [x] Rectangle tool

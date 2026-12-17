@@ -93,6 +93,7 @@ impl platform::Program for Editors {
         let mut app = app::App::new();
         app.themes = settings::load_themes();
         app.apply_settings(&self.settings);
+        app.brush_presets = brushes::load_library();
         app.autosave = true;
         // Recovery files are named after the window, so windows don't share them.
         app.recovery_tag = format!("{}-{slot}", std::process::id());
