@@ -20,6 +20,7 @@ pub enum Tool {
     Freehand,
     Polygon,
     Spray,
+    Airbrush,
     Gradient,
     Outline,
     Move,
@@ -27,7 +28,7 @@ pub enum Tool {
 }
 
 impl Tool {
-    pub const ALL: [Tool; 15] = [
+    pub const ALL: [Tool; 16] = [
         Tool::Select,
         Tool::Pencil,
         Tool::Eraser,
@@ -39,6 +40,7 @@ impl Tool {
         Tool::Freehand,
         Tool::Polygon,
         Tool::Spray,
+        Tool::Airbrush,
         Tool::Gradient,
         Tool::Outline,
         Tool::Move,
@@ -57,6 +59,7 @@ impl Tool {
             Tool::Freehand => Icon::Freehand,
             Tool::Polygon => Icon::Polygon,
             Tool::Spray => Icon::Spray,
+            Tool::Airbrush => Icon::Airbrush,
             Tool::Gradient => Icon::Gradient,
             Tool::Outline => Icon::Outline,
             Tool::Move => Icon::Move,
@@ -76,6 +79,7 @@ impl Tool {
             Tool::Freehand => "Freehand (F)",
             Tool::Polygon => "Polygon (P)",
             Tool::Spray => "Spray (S)",
+            Tool::Airbrush => "Airbrush (A)",
             Tool::Gradient => "Gradient (D)",
             Tool::Outline => "Outline (T)",
             Tool::Move => "Move (V)",
@@ -132,6 +136,11 @@ pub enum Drag {
         color: Rgba,
         button: usize,
     },
+    /// An airbrush stroke in progress: it builds up while held.
+    Airbrush {
+        color: Rgba,
+        button: usize,
+    },
     /// A spray in progress: its colour and the random state that places the dots.
     Spray {
         color: Rgba,
@@ -159,6 +168,7 @@ impl Drag {
             | Drag::Pick { button, .. }
             | Drag::Freehand { button, .. }
             | Drag::Spray { button, .. }
+            | Drag::Airbrush { button, .. }
             | Drag::Gradient { button, .. } => *button,
         }
     }
@@ -500,6 +510,14 @@ impl App {
                     self.redraw_polygon();
                 }
             }
+            Tool::Airbrush => {
+                if self.layer_blocked() {
+                    return;
+                }
+                self.push_undo();
+                self.airbrush_at(p, color);
+                self.drag = Some(Drag::Airbrush { color, button });
+            }
             Tool::Spray => {
                 if self.layer_blocked() {
                     return;
@@ -588,6 +606,10 @@ impl App {
                     }
                 }
             }
+            Drag::Airbrush { color, .. } => {
+                let c = *color;
+                self.airbrush_at(p, c);
+            }
             Drag::Spray { color, seed, .. } => {
                 let c = *color;
                 self.spray_at(p, c, seed);
@@ -634,6 +656,31 @@ impl App {
             }
         }
         self.drag = Some(drag);
+    }
+
+    /// Adds a soft dab of `c` around `p`: strongest at the centre, fading to nothing
+    /// at the edge of a disc that grows with the brush size. Each dab is blended over
+    /// what is there, so holding still builds the colour up.
+    fn airbrush_at(&mut self, p: (i32, i32), c: Rgba) {
+        const FLOW: f64 = 0.08;
+        let r = 2 * self.brush + 2;
+        for dy in -r..=r {
+            for dx in -r..=r {
+                let d = ((dx * dx + dy * dy) as f64).sqrt();
+                if d > r as f64 {
+                    continue;
+                }
+                let alpha = (c[3] as f64 * (1.0 - d / r as f64) * FLOW).round() as u8;
+                if alpha == 0 {
+                    continue;
+                }
+                let src = [c[0], c[1], c[2], alpha];
+                for (x, y) in self.mirrored(p.0 + dx, p.1 + dy) {
+                    let dst = self.cel().get(x, y);
+                    self.plot(x, y, crate::core::over(dst, src));
+                }
+            }
+        }
     }
 
     /// Scatters dots of `c` at random within a disc around `p`. The disc grows with
@@ -814,6 +861,25 @@ mod tests {
         assert_eq!(cel.get(4, 3), [7, 7, 7, 255], "side neighbour is outlined");
         assert_eq!(cel.get(2, 2), [1, 2, 3, 255], "the shape is untouched");
         assert_eq!(cel.get(0, 0), CLEAR, "far pixels stay clear");
+    }
+
+    #[test]
+    fn airbrush_is_strongest_in_the_middle_and_builds_up_while_held() {
+        let mut app = sketch_app();
+        app.tool = Tool::Airbrush;
+        let inp = input();
+        app.canvas_press(0, (6, 6), (0, 0), &inp);
+        let once = app.doc.cel(0, 0).get(6, 6)[3];
+        for _ in 0..9 {
+            app.canvas_drag((6, 6), (0, 0), false);
+        }
+        app.canvas_release();
+        let cel = app.doc.cel(0, 0);
+        let centre = cel.get(6, 6)[3];
+        assert!(once > 0 && once < 255, "one dab is partial");
+        assert!(centre > once, "holding still builds the colour up");
+        assert!(cel.get(9, 6)[3] < centre, "the edge is softer than the centre");
+        assert_eq!(cel.get(0, 0)[3], 0, "far pixels stay clear");
     }
 
     fn sketch_app() -> App {

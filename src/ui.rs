@@ -2025,6 +2025,7 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
             | Tool::Freehand
             | Tool::Polygon
             | Tool::Spray
+            | Tool::Airbrush
     ) {
         let (d, w) = stepper(c, x, r, "Size", app.brush, "Brush size ([ and ])");
         match d.signum() {
@@ -2072,6 +2073,7 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
         Tool::Line => Some("Shift snaps to 45°"),
         Tool::Freehand => Some("Drag to draw  ·  releasing closes the shape"),
         Tool::Spray => Some("Hold and drag to spray  ·  Size sets the spray radius"),
+        Tool::Airbrush => Some("Hold and drag for a soft spray that builds up  ·  Size sets the radius"),
         Tool::Gradient => Some("Drag from the primary to the secondary colour  ·  fills the selection or layer"),
         Tool::Outline => Some("Click to outline the shapes in this layer with the primary colour"),
         Tool::Polygon => {
@@ -2817,7 +2819,7 @@ const SHORTCUTS: [(&str, &str); 43] = [
     ("Select / Pencil / Eraser", "M / B / E"),
     ("Fill / Eyedropper", "G / I"),
     ("Line / Rectangle / Ellipse", "L / U / O"),
-    ("Freehand / Polygon / Spray", "F / P / S"),
+    ("Freehand / Polygon / Spray / Airbrush", "F / P / S / A"),
     ("Gradient / Outline", "D / T"),
     ("Finish / cancel polygon", "Enter or double-click / Esc"),
     ("Brush size", "[ / ]"),
@@ -3058,7 +3060,7 @@ fn command_list(app: &App) -> Vec<Entry> {
     v
 }
 
-const TOOL_KEYS: [&str; 15] = ["M", "B", "E", "G", "I", "L", "U", "O", "F", "P", "S", "D", "T", "V", "H"];
+const TOOL_KEYS: [&str; 16] = ["M", "B", "E", "G", "I", "L", "U", "O", "F", "P", "S", "A", "D", "T", "V", "H"];
 
 /// Entries matching every word of `query` (case-insensitive), best first:
 /// matches in the command name beat matches in the menu name, and earlier

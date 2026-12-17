@@ -22,6 +22,7 @@ pub enum Icon {
     Freehand,
     Polygon,
     Spray,
+    Airbrush,
     Gradient,
     Outline,
     Move,
@@ -262,6 +263,9 @@ fn ops(icon: Icon) -> (Vec<Op>, bool, bool) {
             .iter()
             .map(|&(x, y)| paint(Circle((x, y), 0.9)))
             .collect(),
+        Icon::Airbrush => {
+            vec![paint(Circle((8.0, 8.0), 2.6)), paint(Ring((8.0, 8.0), 4.6, 0.9)), paint(Ring((8.0, 8.0), 6.4, 0.7))]
+        }
         Icon::Gradient => {
             let mut v = rect_stroke(2.5, 2.5, 11.0, 11.0, 1.6);
             v.push(paint(Seg((5.0, 11.0), (11.0, 5.0), 0.9)));

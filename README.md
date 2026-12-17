@@ -88,7 +88,7 @@ Press `F1` inside Sprixel for the full list.
 | Nudge selection, drop floating pixels | Arrow keys, `Enter` |
 | Select, Pencil, Eraser, Fill, Eyedropper | `M`, `B`, `E`, `G`, `I` |
 | Line, Rectangle, Ellipse, Freehand, Polygon, Move, Hand | `L`, `U`, `O`, `F`, `P`, `V`, `H` |
-| Spray, Gradient, Outline | `S`, `D`, `T` |
+| Spray, Airbrush, Gradient, Outline | `S`, `A`, `D`, `T` |
 | Brush size smaller / bigger | `[` / `]` |
 | Swap primary/secondary colour | `X` |
 | Pick a colour while drawing | `Alt`+click |
