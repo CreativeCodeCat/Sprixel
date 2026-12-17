@@ -94,6 +94,8 @@ pub struct Settings {
     /// Spacing of the stronger grid lines, in sprite pixels.
     pub grid_size: u32,
     pub show_transparent: bool,
+    /// Rulers along the top and left edges of the canvas.
+    pub show_rulers: bool,
     pub onion: bool,
     pub looping: bool,
     pub layout: WorkspaceLayout,
@@ -127,6 +129,7 @@ impl Default for Settings {
             show_grid: true,
             grid_size: 8,
             show_transparent: true,
+            show_rulers: false,
             onion: false,
             looping: true,
             layout: WorkspaceLayout::default(),
@@ -164,6 +167,7 @@ impl Settings {
                     }
                 }
                 "show_transparent" => s.show_transparent = flag,
+                "rulers" => s.show_rulers = flag,
                 "onion_skin" => s.onion = flag,
                 "loop" => s.looping = flag,
                 // Before layouts existed, collapsed panels were stored one by one.
@@ -245,6 +249,7 @@ impl Settings {
         kv("show_grid", self.show_grid.to_string());
         kv("grid_size", self.grid_size.to_string());
         kv("show_transparent", self.show_transparent.to_string());
+        kv("rulers", self.show_rulers.to_string());
         kv("onion_skin", self.onion.to_string());
         kv("loop", self.looping.to_string());
         kv("layout", self.layout.to_text());
@@ -295,6 +300,7 @@ impl App {
         self.show_grid = s.show_grid;
         self.grid_size = s.grid_size;
         self.show_transparent = s.show_transparent;
+        self.show_rulers = s.show_rulers;
         self.onion = s.onion;
         self.looping = s.looping;
         self.panels.layout = s.layout;
@@ -320,6 +326,7 @@ impl App {
             show_grid: self.show_grid,
             grid_size: self.grid_size,
             show_transparent: self.show_transparent,
+            show_rulers: self.show_rulers,
             onion: self.onion,
             looping: self.looping,
             layout: self.panels.layout,
@@ -563,6 +570,12 @@ mod tests {
         next.clear_recovery();
         assert!(recovery_files_of(&next.recovery_tag).is_empty());
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn rulers_setting_loads() {
+        assert!(Settings::parse("rulers = true").show_rulers);
+        assert!(!Settings::parse("").show_rulers);
     }
 
     #[test]

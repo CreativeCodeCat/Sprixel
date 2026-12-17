@@ -78,29 +78,38 @@ impl App {
     }
 }
 
+/// Width of the ruler strips along the top and left edges, in logical pixels.
+const RULER: i32 = 16;
+
 pub(crate) fn canvas_view(app: &mut App, c: &mut Ctx, r: Rect) {
     let th = c.th;
     c.cv.panel(r, 6, th.canvas, th.border);
     let view = r.inset(1);
+    // With rulers on, the sprite area starts after the strips.
+    let rulers = app.show_rulers && view.w > RULER * 2 && view.h > RULER * 2;
+    let content = if rulers { Rect::new(view.x + RULER, view.y + RULER, view.w - RULER, view.h - RULER) } else { view };
     // The sprite works in physical pixels so each sprite pixel covers whole
     // screen pixels at any UI scale.
-    let view_p = c.cv.sr(view);
+    let view_p = c.cv.sr(content);
     app.view = view_p;
-    if app.fit_pending && view.w > 0 && view.h > 0 {
+    if app.fit_pending && content.w > 0 && content.h > 0 {
         app.zoom_fit();
         app.fit_pending = false;
     }
 
-    let old = c.cv.push_clip(view.inset(1));
+    let old = c.cv.push_clip(content.inset(1));
     draw_sprite(app, c, view_p);
     c.cv.pop_clip(old);
+    if rulers {
+        draw_rulers(app, c, view, content);
+    }
 
     // Input.
     let (mx, my) = (c.inp.pmx, c.inp.pmy);
     let p = app.screen_to_doc(mx, my);
-    let over = c.hover(view);
+    let over = c.hover(content);
     app.hover_px = (over && app.doc.bounds().contains(p.0, p.1)).then_some(p);
-    let wheel = c.take_wheel(view);
+    let wheel = c.take_wheel(content);
     if wheel != 0.0 && app.drag.is_none() {
         let z = app.next_zoom(if wheel > 0.0 { 1 } else { -1 });
         app.zoom_at(z, mx, my);
@@ -131,7 +140,46 @@ pub(crate) fn canvas_view(app: &mut App, c: &mut Ctx, r: Rect) {
         (_, Tool::Move) => CursorStyle::ResizeAll,
         _ => CursorStyle::Crosshair,
     };
-    c.cursor_in(view, style, app.drag.is_some());
+    c.cursor_in(content, style, app.drag.is_some());
+}
+
+/// Rulers along the top and left edges: a tick and number every few sprite
+/// pixels, with the step chosen so labels stay at least 40 screen pixels apart.
+fn draw_rulers(app: &App, c: &mut Ctx, view: Rect, content: Rect) {
+    let th = c.th;
+    let s = c.cv.scale;
+    let phys = |v: i32| (v as f32 * s).round() as i32;
+    let logical = |v: i32| (v as f32 / s).round() as i32;
+    c.cv.fill(Rect::new(view.x, view.y, view.w, RULER), th.panel);
+    c.cv.fill(Rect::new(view.x, view.y, RULER, view.h), th.panel);
+    c.cv.fill(Rect::new(view.x, content.y - 1, view.w, 1), th.border);
+    c.cv.fill(Rect::new(content.x - 1, view.y, 1, view.h), th.border);
+
+    let z = app.zoom;
+    let (ox, oy) = app.origin();
+    let (w, h) = (app.doc.w as i32, app.doc.h as i32);
+    let vis = app.view;
+    let step: usize = [1, 2, 4, 5, 8, 10, 16, 20, 25, 50, 100, 200, 500, 1000]
+        .into_iter()
+        .find(|&n| n as f32 * z >= 40.0 * s)
+        .unwrap_or(1000);
+    for d in (0..=w).step_by(step) {
+        let x = ox + (d as f32 * z).floor() as i32;
+        if x >= vis.x && x < vis.right() {
+            c.cv.fill_p(Rect::new(x, phys(content.y - 5), 1, phys(5)), th.dim);
+            c.cv.pixel_text(logical(x) + 2, view.y + 3, &d.to_string(), 1, th.dim);
+        }
+    }
+    for d in (0..=h).step_by(step) {
+        let y = oy + (d as f32 * z).floor() as i32;
+        if y >= vis.y && y < vis.bottom() {
+            c.cv.fill_p(Rect::new(phys(content.x - 5), y, phys(5), 1), th.dim);
+            // Stacked digits: the strip is too narrow for a horizontal label.
+            for (i, ch) in d.to_string().chars().enumerate() {
+                c.cv.pixel_text(view.x + 4, logical(y) + 2 + i as i32 * 8, &ch.to_string(), 1, th.dim);
+            }
+        }
+    }
 }
 
 /// Draws the sprite in physical pixels (`view` is physical too).

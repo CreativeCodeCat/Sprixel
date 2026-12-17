@@ -1376,6 +1376,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
                 act("Actual Size", "Ctrl+1", Cmd::ZoomActual, true),
                 Sep,
                 chk("Grid", "Ctrl+G", Cmd::ToggleGrid, app.show_grid),
+                chk("Rulers", "", Cmd::ToggleRulers, app.show_rulers),
                 act("Grid Size…", "", Cmd::GridSize, true),
                 chk("Show Transparent", "", Cmd::ToggleTransparent, app.show_transparent),
                 chk("Onion Skin", "F3", Cmd::ToggleOnion, app.onion),
@@ -1573,6 +1574,7 @@ fn toolbar(app: &mut App, c: &mut Ctx, lay: &Layout) {
     x = dd.right() + 20;
     let toggles = [
         ("Grid", app.show_grid, Cmd::ToggleGrid),
+        ("Rulers", app.show_rulers, Cmd::ToggleRulers),
         ("Show Transparent", app.show_transparent, Cmd::ToggleTransparent),
         ("Onion Skin", app.onion, Cmd::ToggleOnion),
     ];

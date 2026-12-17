@@ -90,6 +90,7 @@ pub enum Cmd {
     TogglePanelFloat(PanelKind),
     NewWindow,
     ToggleGrid,
+    ToggleRulers,
     GridSize,
     SpriteProperties,
     BackgroundColour,
@@ -288,6 +289,8 @@ pub struct App {
     /// Spacing of the stronger grid lines, in sprite pixels.
     pub grid_size: u32,
     pub show_transparent: bool,
+    /// Rulers along the top and left edges of the canvas.
+    pub show_rulers: bool,
     pub onion: bool,
     pub playing: bool,
     pub looping: bool,
@@ -374,6 +377,7 @@ impl App {
             show_grid: true,
             grid_size: 8,
             show_transparent: true,
+            show_rulers: false,
             onion: false,
             playing: false,
             looping: true,
@@ -822,6 +826,7 @@ impl App {
                 | SetZoom(_)
                 | SetUiScale(_)
                 | ToggleGrid
+                | ToggleRulers
                 | ToggleTransparent
                 | ToggleOnion
                 | Undo
@@ -1138,6 +1143,7 @@ impl App {
                 }
             }
             ToggleGrid => self.show_grid = !self.show_grid,
+            ToggleRulers => self.show_rulers = !self.show_rulers,
             SpriteProperties => self.modal = Some(Modal::new(ModalKind::SpriteProperties, vec![])),
             BackgroundColour => {
                 let f = vec![match self.doc.background {
@@ -1579,6 +1585,15 @@ mod tests {
         assert_eq!(lines[3], "Duration: 350 ms");
         app.run(Cmd::SpriteProperties);
         assert_eq!(app.modal.as_ref().map(|m| &m.kind), Some(&ModalKind::SpriteProperties));
+    }
+
+    #[test]
+    fn rulers_toggle_and_persist() {
+        let mut app = App::new();
+        assert!(!app.show_rulers);
+        app.run(Cmd::ToggleRulers);
+        assert!(app.show_rulers);
+        assert!(app.settings((800, 600)).show_rulers);
     }
 
     #[test]
