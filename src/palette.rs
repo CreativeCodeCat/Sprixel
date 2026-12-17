@@ -159,14 +159,24 @@ pub struct PalettePreset {
 /// so its files win when two share a name; then the system install, then the `data/palettes`
 /// folder of a build from source.
 pub fn preset_folders() -> Vec<PathBuf> {
+    preset_folders_beside(std::env::current_exe().ok().as_deref())
+}
+
+/// The folders for `exe`, the running program: a Windows folder keeps `palettes` beside the program,
+/// an AppImage keeps them in `usr/share` next to `usr/bin`, and a build from source runs from
+/// `target/release`, so its repository is the fourth ancestor.
+fn preset_folders_beside(exe: Option<&Path>) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Some(d) = crate::settings::data_dir() {
         dirs.push(d.join("palettes"));
     }
     dirs.push(PathBuf::from("/usr/local/share/sprixel/palettes"));
     dirs.push(PathBuf::from("/usr/share/sprixel/palettes"));
-    // A build from source runs from target/release, so its repository is the fourth ancestor.
-    if let Some(repo) = std::env::current_exe().ok().and_then(|exe| exe.ancestors().nth(3).map(Path::to_path_buf)) {
+    if let Some(bin) = exe.and_then(Path::parent) {
+        dirs.push(bin.join("palettes"));
+        dirs.push(bin.join("../share/sprixel/palettes"));
+    }
+    if let Some(repo) = exe.and_then(|e| e.ancestors().nth(3)) {
         dirs.push(repo.join("data/palettes"));
     }
     dirs
@@ -346,6 +356,13 @@ mod preset_tests {
             assert!(!p.colours.is_empty(), "{} has no colours", p.name);
         }
         assert!(presets.iter().any(|p| p.name == "Greyscale"));
+    }
+
+    #[test]
+    fn a_packaged_program_finds_its_palettes_beside_it() {
+        let dirs = super::preset_folders_beside(Some(std::path::Path::new("/opt/app/bin/sprixel")));
+        assert!(dirs.contains(&PathBuf::from("/opt/app/bin/palettes")), "a Windows folder");
+        assert!(dirs.contains(&PathBuf::from("/opt/app/bin/../share/sprixel/palettes")), "an AppImage");
     }
 
     #[test]
