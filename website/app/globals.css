@@ -130,3 +130,26 @@ body:has(.blog-index) { --max: 64rem; }
 
 /* Buttons used for the blog filter pills. */
 button.pill { border: 0; font: inherit; cursor: pointer; }
+
+/* ---- home page: feature showcase and text grid ---- */
+.showcase { display: grid; gap: 2.5rem; margin: 1rem 0 0; }
+.showcase-row { display: grid; grid-template-columns: 1.3fr 1fr; gap: 1.75rem; align-items: center; }
+.showcase-row.reverse figure { order: 2; }
+.showcase figure { margin: 0; }
+.showcase figure img {
+  width: 100%; height: auto; display: block; border-radius: 8px;
+  border: 1px solid var(--border); image-rendering: auto;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .35);
+}
+.showcase h3 { margin: 0 0 .4rem; font-size: 1.35rem; color: var(--text); }
+.showcase p { color: var(--dim); margin: 0 0 .5rem; }
+.showcase ul { margin: 0; padding-left: 1.1rem; color: var(--dim); font-size: .95rem; }
+.showcase li { margin: .2rem 0; }
+.more-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; margin-top: 1rem; }
+.more-item { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.1rem; }
+.more-item h3 { margin: 0 0 .3rem; font-size: 1.05rem; }
+.more-item p { margin: 0; color: var(--dim); font-size: .95rem; }
+@media (max-width: 720px) {
+  .showcase-row { grid-template-columns: 1fr; }
+  .showcase-row.reverse figure { order: 0; }
+}
