@@ -5,18 +5,21 @@
 //! zlib stream holding: width, height, layer count, each layer (visible u8,
 //! opacity u8 [version 2+], name length u32, UTF-8 name), frame count, each
 //! frame (duration u32 then one raw RGBA cel per layer, bottom first),
-//! background flag u8 and, if set, its RGBA colour [version 3+], palette
-//! length and colours. Version 1 files (no opacity) and version 2 files
-//! (no background) still load.
+//! background flag u8 and, if set, its RGBA colour [version 3+], guide count
+//! u32 and each guide (kind u8: 0 horizontal, 1 vertical; position i32)
+//! [version 4+], palette length and colours. Older files still load: version 1
+//! has no opacity, version 2 no background, version 3 no guides.
 
 use crate::core::Rgba;
-use crate::doc::{Frame, Image, Layer, Sprite};
+use crate::doc::{Frame, Guide, Image, Layer, Sprite};
 use std::io::{Read, Write};
 use std::path::Path;
 
 const MAGIC: &[u8; 4] = b"SPRX";
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 const MAX_SIDE: u32 = 8192;
+/// Guides past this count in a file are ignored.
+const MAX_GUIDES: u32 = 4096;
 
 pub fn save_project(path: &Path, sprite: &Sprite, palette: &[Rgba]) -> Result<(), String> {
     let mut body = Vec::new();
@@ -45,6 +48,15 @@ pub fn save_project(path: &Path, sprite: &Sprite, palette: &[Rgba]) -> Result<()
             body.extend_from_slice(&c);
         }
         None => body.push(0),
+    }
+    put(&mut body, sprite.guides.len() as u32);
+    for g in &sprite.guides {
+        let (kind, pos) = match g {
+            Guide::Horizontal(y) => (0u8, *y),
+            Guide::Vertical(x) => (1u8, *x),
+        };
+        body.push(kind);
+        body.extend_from_slice(&pos.to_le_bytes());
     }
     put(&mut body, palette.len() as u32);
     for c in palette {
@@ -131,6 +143,14 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
     } else {
         None
     };
+    let mut guides = Vec::new();
+    if version >= 4 {
+        for _ in 0..r.u32()?.min(MAX_GUIDES) {
+            let kind = r.u8()?;
+            let pos = i32::from_le_bytes(r.bytes(4)?.try_into().unwrap());
+            guides.push(if kind == 0 { Guide::Horizontal(pos) } else { Guide::Vertical(pos) });
+        }
+    }
     let palette = match r.u32() {
         Ok(n) if n <= 1024 => {
             let mut p = Vec::new();
@@ -142,7 +162,7 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
         }
         _ => None,
     };
-    Ok((Sprite { w, h, layers, frames, background, guides: Vec::new() }, palette))
+    Ok((Sprite { w, h, layers, frames, background, guides }, palette))
 }
 
 pub fn load_png(path: &Path) -> Result<Image, String> {
@@ -209,6 +229,7 @@ mod tests {
     fn project_round_trip() {
         let mut s = Sprite::new(3, 2);
         s.background = Some([5, 6, 7, 255]);
+        s.guides = vec![Guide::Horizontal(-2), Guide::Vertical(3)];
         s.cel_mut(0, 0).set(1, 1, [10, 20, 30, 255]);
         s.insert_layer(1, Layer { name: "Ink ✓".into(), visible: false, opacity: 77 }, None);
         s.frames.push(Frame { duration: 250, cels: vec![Image::new(3, 2), Image::new(3, 2)] });
@@ -219,6 +240,34 @@ mod tests {
         std::fs::remove_file(&path).ok();
         assert_eq!(loaded, s);
         assert_eq!(p, Some(pal));
+    }
+
+    #[test]
+    fn version_3_files_load_without_guides() {
+        // Version 3 is the same as version 4 but with no guide count.
+        // One 1×1 layer "A" with a single opaque pixel, then no background and no palette.
+        let mut body = Vec::new();
+        for v in [1u32, 1, 1] {
+            body.extend_from_slice(&v.to_le_bytes());
+        }
+        body.push(1); // visible
+        body.push(255); // opacity
+        body.extend_from_slice(&1u32.to_le_bytes());
+        body.push(b'A');
+        body.extend_from_slice(&1u32.to_le_bytes()); // one frame
+        body.extend_from_slice(&100u32.to_le_bytes());
+        body.extend_from_slice(&[9, 8, 7, 255]);
+        body.push(0); // no background
+        body.extend_from_slice(&0u32.to_le_bytes()); // no palette
+        let mut raw = b"SPRX".to_vec();
+        raw.extend_from_slice(&3u32.to_le_bytes());
+        let mut z = flate2::write::ZlibEncoder::new(raw, flate2::Compression::default());
+        z.write_all(&body).unwrap();
+        let path = std::env::temp_dir().join(format!("sprixel-v3-{}.sprixel", std::process::id()));
+        std::fs::write(&path, z.finish().unwrap()).unwrap();
+        let (s, _) = load_project(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert!(s.guides.is_empty());
     }
 
     #[test]

@@ -1336,6 +1336,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Resize Sprite…", "", Cmd::ResizeSprite, true),
             act("Crop to Selection", "", Cmd::CropSprite, app.has_selection()),
             act("Trim Transparent Pixels", "", Cmd::TrimSprite, true),
+            act("Clear Canvas", "", Cmd::ClearCanvas, true),
             Sep,
             act("Flip Horizontal", "", Cmd::FlipH, true),
             act("Flip Vertical", "", Cmd::FlipV, true),

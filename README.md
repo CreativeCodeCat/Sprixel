@@ -22,7 +22,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It draws its own in
 - **Editing:** undo and redo. Cut, copy and paste work with a floating selection that you can drag or nudge with the arrow keys.
 - **Sprite:** flip, rotate 90° and change the canvas size. Sprite Properties shows the size, layers, frames, duration and background. A background colour (Sprite › Background Colour) sits behind the artwork in the editor and in exports. Resize the whole sprite (every frame and layer), crop to the selection, or trim transparent pixels from the edges.
 - **View:** zoom from 0.25× to 64× (mouse wheel zooms at the pointer), fit to window, and pan.
-  - Pixel grid with a stronger line every 8 pixels by default. Change the spacing in View › Grid Size (2–64 pixels), and the sprite has a thin outline. View › Split View shows the sprite in two panes with their own zoom and pan; hovering a pane makes it the one you work in. View › Rulers adds sprite-pixel rulers along the top and left edges. Press a ruler and drag to pull out a guide; drag it off the sprite to remove it, and clear them all from View › Clear Guides. View › Snap to Grid (`Ctrl+Shift+G`) snaps guides to grid lines and moves a selection in grid steps. Guides are not saved in the file yet.
+  - Pixel grid with a stronger line every 8 pixels by default. Change the spacing in View › Grid Size (2–64 pixels), and the sprite has a thin outline. View › Split View shows the sprite in two panes with their own zoom and pan; hovering a pane makes it the one you work in. View › Rulers adds sprite-pixel rulers along the top and left edges. Press a ruler and drag to pull out a guide, or press near an existing guide to move it; drag it off the sprite to remove it, and clear them all from View › Clear Guides. View › Snap to Grid (`Ctrl+Shift+G`) snaps guides to grid lines and moves a selection in grid steps. Guides are saved in the file.
   - Transparency checkerboard can be turned off.
   - Interface scale of 100%, 125%, 150% or 200% for high-DPI screens (View menu or Preferences). The sprite itself always maps to whole screen pixels.
 - **Files:** native `.sprixel` projects and PNG import. Exports are PNG (current frame), a horizontal sprite sheet and an animated GIF with a scale factor. File › Open lists your recent files.
@@ -158,9 +158,9 @@ A `.sprixel` file has three parts:
 
 1. The magic `SPRX`.
 2. A little-endian `u32` version (currently 3).
-3. A zlib stream holding the sprite size, the layers (visibility, opacity and name), the frames, the background colour (version 3 and later), and the palette. Each frame has its duration, then one raw RGBA cel per layer, bottom layer first.
+3. A zlib stream holding the sprite size, the layers (visibility, opacity and name), the frames, the background colour (version 3 and later), the guides (version 4 and later), and the palette. Each frame has its duration, then one raw RGBA cel per layer, bottom layer first.
 
-Version 1 files, which have no layer opacity, and version 2 files, which have no background colour, still open. [src/formats.rs](src/formats.rs) has the exact layout.
+Version 1 files, which have no layer opacity, version 2 files, which have no background colour, and version 3 files, which have no guides, still open. [src/formats.rs](src/formats.rs) has the exact layout.
 
 ## Architecture
 

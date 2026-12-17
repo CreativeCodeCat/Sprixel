@@ -36,6 +36,7 @@ pub enum Cmd {
     ResizeSprite,
     CropSprite,
     TrimSprite,
+    ClearCanvas,
     FlipH,
     FlipV,
     RotateCw,
@@ -268,6 +269,8 @@ pub(crate) struct DocRef<'a> {
 
 /// Closed tabs kept for Reopen Closed.
 const MAX_CLOSED: usize = 10;
+/// How close, in sprite pixels, a ruler press must be to grab an existing guide.
+const GUIDE_GRAB: i32 = 2;
 
 pub struct App {
     pub doc: Sprite,
@@ -312,6 +315,8 @@ pub struct App {
     pub selection: Option<IRect>,
     /// Index of the guide being dragged out of a ruler.
     pub guide_drag: Option<usize>,
+    /// Whether the guide drag in progress has been recorded in undo history.
+    pub guide_undo: bool,
     pub(crate) floating: Option<Floating>,
     pub(crate) clipboard: Option<(Image, i32, i32)>,
     pub(crate) undo: Vec<Snapshot>,
@@ -404,6 +409,7 @@ impl App {
             play_acc: 0.0,
             selection: None,
             guide_drag: None,
+            guide_undo: false,
             floating: None,
             clipboard: None,
             undo: Vec::new(),
@@ -968,6 +974,15 @@ impl App {
             Cut => self.copy(true),
             Paste => self.paste(),
             Delete => self.delete_selection(),
+            ClearCanvas => {
+                // Every layer's pixels in the current frame. Undo brings them back.
+                self.push_undo();
+                let all = self.doc.bounds();
+                for cel in &mut self.doc.frames[self.frame].cels {
+                    cel.clear_rect(all);
+                }
+                self.dirty = true;
+            }
             SelectAll => self.selection = Some(self.doc.bounds()),
             Deselect => self.selection = None,
 
@@ -1278,12 +1293,25 @@ impl App {
         (v as f32 / g).round() as i32 * g as i32
     }
 
+    /// A press on a ruler grabs a guide already within `GUIDE_GRAB` sprite pixels
+    /// of the pointer, or pulls out a new one.
     pub fn guide_press(&mut self, horizontal: bool, p: (i32, i32)) {
         let p = (self.snap_coord(p.0), self.snap_coord(p.1));
+        let pos = if horizontal { p.1 } else { p.0 };
+        let near = self.doc.guides.iter().position(|g| match *g {
+            Guide::Horizontal(y) => horizontal && (y - pos).abs() <= GUIDE_GRAB,
+            Guide::Vertical(x) => !horizontal && (x - pos).abs() <= GUIDE_GRAB,
+        });
+        if let Some(i) = near {
+            self.guide_drag = Some(i);
+            self.guide_undo = false;
+            return;
+        }
         self.push_undo();
         let guide = if horizontal { Guide::Horizontal(p.1) } else { Guide::Vertical(p.0) };
         self.doc.guides.push(guide);
         self.guide_drag = Some(self.doc.guides.len() - 1);
+        self.guide_undo = true;
         self.dirty = true;
     }
 
@@ -1291,6 +1319,20 @@ impl App {
     pub fn guide_move(&mut self, p: (i32, i32)) {
         let Some(i) = self.guide_drag else { return };
         let p = (self.snap_coord(p.0), self.snap_coord(p.1));
+        let moved = match self.doc.guides.get(i) {
+            Some(Guide::Horizontal(y)) => *y != p.1,
+            Some(Guide::Vertical(x)) => *x != p.0,
+            None => false,
+        };
+        if !moved {
+            return;
+        }
+        // Record the guide's position before the first real move, so undo returns it.
+        if !self.guide_undo {
+            self.push_undo();
+            self.guide_undo = true;
+            self.dirty = true;
+        }
         if let Some(g) = self.doc.guides.get_mut(i) {
             *g = match *g {
                 Guide::Horizontal(_) => Guide::Horizontal(p.1),
@@ -1302,6 +1344,7 @@ impl App {
     /// Ends a guide drag. A guide released off the sprite is removed.
     pub fn guide_release(&mut self) {
         let Some(i) = self.guide_drag.take() else { return };
+        self.guide_undo = false;
         let off = match self.doc.guides.get(i) {
             Some(Guide::Horizontal(y)) => !(0..=self.doc.h as i32).contains(y),
             Some(Guide::Vertical(x)) => !(0..=self.doc.w as i32).contains(x),
@@ -1751,6 +1794,27 @@ mod tests {
     }
 
     #[test]
+    fn existing_guides_can_be_grabbed_and_moved_with_undo() {
+        let mut app = App::new();
+        app.doc = Sprite::new(8, 8);
+        app.guide_press(true, (0, 3));
+        app.guide_release();
+        assert_eq!(app.doc.guides, vec![Guide::Horizontal(3)]);
+        let undo_before = app.undo.len();
+        // A click near the guide grabs it; releasing without moving records nothing.
+        app.guide_press(true, (0, 4));
+        app.guide_release();
+        assert_eq!(app.undo.len(), undo_before);
+        assert_eq!(app.doc.guides.len(), 1);
+        app.guide_press(true, (0, 4));
+        app.guide_move((0, 6));
+        app.guide_release();
+        assert_eq!(app.doc.guides, vec![Guide::Horizontal(6)]);
+        app.run(Cmd::Undo);
+        assert_eq!(app.doc.guides, vec![Guide::Horizontal(3)]);
+    }
+
+    #[test]
     fn grid_snapping_rounds_guides_and_moves_to_grid_lines() {
         let mut app = App::new();
         app.grid_size = 8;
@@ -1788,6 +1852,21 @@ mod tests {
         assert!(!app.split_view);
         assert_eq!(app.active_pane, 0);
         assert_eq!(app.zoom, 8.0, "the active pane's view stays when split is turned off");
+    }
+
+    #[test]
+    fn clear_canvas_empties_every_layer_of_the_frame_and_undoes() {
+        let mut app = App::new();
+        app.doc = Sprite::new(4, 4);
+        app.doc.insert_layer(1, Layer { name: "Top".into(), visible: true, opacity: 255 }, None);
+        app.doc.cel_mut(0, 0).set(1, 1, [9, 9, 9, 255]);
+        app.doc.cel_mut(0, 1).set(2, 2, [8, 8, 8, 255]);
+        app.run(Cmd::ClearCanvas);
+        assert_eq!(app.doc.cel(0, 0).get(1, 1)[3], 0);
+        assert_eq!(app.doc.cel(0, 1).get(2, 2)[3], 0);
+        app.run(Cmd::Undo);
+        assert_eq!(app.doc.cel(0, 0).get(1, 1), [9, 9, 9, 255]);
+        assert_eq!(app.doc.cel(0, 1).get(2, 2), [8, 8, 8, 255]);
     }
 
     #[test]

@@ -61,7 +61,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Rotate canvas
 - [x] Flip canvas horizontally
 - [x] Flip canvas vertically
-- [~] Clear canvas — Select All then Delete clears the current layer
+- [x] Clear canvas — Sprite › Clear Canvas clears every layer of the current frame; Delete clears just the selection
 - [x] Background colour
 - [x] Transparent background
 - [x] Canvas borders
@@ -69,7 +69,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Pixel grid
 - [x] Custom grid size
 - [x] Grid snapping — View › Snap to Grid (`Ctrl+Shift+G`) snaps guides and moved selections to grid lines
-- [~] Guides — pulled from the rulers and cleared from the View menu; not saved in the file, and existing guides can't be moved yet
+- [x] Guides — pulled from the rulers, moved by pressing near them, saved in the file, and cleared from the View menu
 - [x] Rulers
 - [x] Canvas centering
 - [x] Canvas navigation
