@@ -760,13 +760,12 @@ impl App {
                 self.push_undo();
                 let limit = self.selection;
                 let (f, l) = (self.frame, self.layer);
-                for (x, y) in self.mirrored(p.0, p.1) {
-                    let cel = self.doc.cel_mut(f, l);
-                    if self.contiguous {
-                        flood_fill(cel, x, y, color, limit);
-                    } else {
-                        replace_color(cel, x, y, color, limit);
-                    }
+                // Fill is not mirrored: only the region under the click changes.
+                let cel = self.doc.cel_mut(f, l);
+                if self.contiguous {
+                    flood_fill(cel, p.0, p.1, color, limit);
+                } else {
+                    replace_color(cel, p.0, p.1, color, limit);
                 }
             }
             Tool::Picker => {
@@ -2488,6 +2487,23 @@ mod tests {
         app.canvas_press(0, (1, 1), (0, 0), &input());
         assert_eq!(app.cel().get(2, 2), app.primary);
         assert_eq!(app.cel().get(3, 3), CLEAR);
+    }
+
+    #[test]
+    fn fill_is_not_mirrored() {
+        let mut app = sketch_app();
+        app.mirror_x = true;
+        app.contiguous = true;
+        app.tool = Tool::Fill;
+        app.primary = [9, 9, 9, 255];
+        // A wall down the middle splits the sprite into two regions.
+        for y in 0..12 {
+            app.cel_mut().set(5, y, [0, 0, 0, 255]);
+        }
+        app.canvas_press(0, (0, 0), (0, 0), &input());
+        app.canvas_release();
+        assert_eq!(app.cel().get(0, 0), app.primary, "the left side is filled");
+        assert_eq!(app.cel().get(11, 0), CLEAR, "the mirrored side is left alone");
     }
 
     #[test]

@@ -504,7 +504,19 @@ impl App {
             Tool::Brush => self.brush_shape(self.brush_angle as f32).into_iter().map(|(x, y, _)| (x, y)).collect(),
             _ => vec![(0, 0)],
         };
-        offsets.iter().flat_map(|&(dx, dy)| self.mirrored(p.0 + dx, p.1 + dy)).collect()
+        // Fill works on the region under the click only, so its preview is not mirrored.
+        let mirror = self.tool != Tool::Fill;
+        offsets
+            .iter()
+            .flat_map(|&(dx, dy)| {
+                let q = (p.0 + dx, p.1 + dy);
+                if mirror {
+                    self.mirrored(q.0, q.1)
+                } else {
+                    vec![q]
+                }
+            })
+            .collect()
     }
 
     /// Paints already-interpolated stroke points. With `base` (pixel-perfect

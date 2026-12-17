@@ -2328,7 +2328,6 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
             | Tool::Ellipse
             | Tool::FilledRectangle
             | Tool::FilledEllipse
-            | Tool::Fill
             | Tool::Freehand
             | Tool::Polygon
     ) {
