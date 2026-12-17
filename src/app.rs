@@ -1169,20 +1169,15 @@ impl App {
                 }
             }
 
-            FrameNew | FrameDuplicate => {
+            FrameNew => {
                 self.push_undo();
-                let cur = &self.doc.frames[self.frame];
-                let frame = if cmd == FrameNew {
-                    Frame {
-                        duration: cur.duration,
-                        cels: vec![Image::new(self.doc.w, self.doc.h); self.doc.layers.len()],
-                        hidden: Vec::new(),
-                        links: Vec::new(),
-                    }
-                } else {
-                    // A duplicate starts unlinked: it is a copy, not part of the linked frames.
-                    Frame { links: Vec::new(), ..cur.clone() }
-                };
+                // Copied and linked layers carry their picture over to the new frame.
+                self.frame = self.doc.new_frame_after(self.frame);
+            }
+            FrameDuplicate => {
+                self.push_undo();
+                // A duplicate starts unlinked: it is a copy, not part of the linked frames.
+                let frame = Frame { links: Vec::new(), ..self.doc.frames[self.frame].clone() };
                 self.frame = self.doc.insert_frame_after(self.frame, frame);
             }
             FrameDelete => {
@@ -1218,6 +1213,11 @@ impl App {
                 if li <= last_layer && self.doc.layers[li].mode != mode {
                     self.push_undo();
                     self.doc.layers[li].mode = mode;
+                    // Copied or linked applies straight away to the selected frames.
+                    let range = self.frame_range();
+                    if mode != FrameMode::Independent && range.len() > 1 {
+                        self.doc.continue_layer(li, range);
+                    }
                 }
             }
             ContinueFrames => {
@@ -1413,6 +1413,12 @@ impl App {
             self.frame_anchor = self.frame;
         }
         // Edits to a linked cel are made on the current frame; copy them to the others it is linked with.
+        self.doc.sync_links(self.frame);
+    }
+
+    /// Called once a frame's input, drawing and commands are done: copies edits made to linked cels on the
+    /// current frame to the other frames they are linked with, before the user can move to another frame.
+    pub fn end_frame(&mut self) {
         self.doc.sync_links(self.frame);
     }
 
@@ -2008,6 +2014,66 @@ mod tests {
         assert!(!app.split_view);
         assert_eq!(app.active_pane, 0);
         assert_eq!(app.zoom, 8.0, "the active pane's view stays when split is turned off");
+    }
+
+    #[test]
+    fn a_new_frame_joins_linked_and_copied_layers() {
+        let mut app = App::new();
+        app.run(Cmd::FrameNew);
+        app.run(Cmd::FrameSelect(0));
+        app.run(Cmd::LayerModeSet(0, FrameMode::Linked));
+        app.doc.insert_layer(1, Layer::new("Copy"), None);
+        app.doc.layers[1].mode = FrameMode::Copied;
+        app.doc.cel_mut(0, 0).set(1, 1, [4, 5, 6, 255]);
+        app.doc.cel_mut(0, 1).set(1, 1, [7, 8, 9, 255]);
+        app.run(Cmd::FrameNew);
+        assert_eq!(app.frame, 1);
+        assert_eq!(app.doc.link_of(1, 0), app.doc.link_of(0, 0), "the new frame is linked to the current one");
+        assert!(app.doc.link_of(1, 0).is_some());
+        assert_eq!(app.doc.frames[1].cels[1].get(1, 1), [7, 8, 9, 255], "a copied layer gets a copy");
+        assert_eq!(app.doc.frames[1].cels[0].get(1, 1), [4, 5, 6, 255]);
+        // A paint on the first frame now reaches the new one.
+        app.run(Cmd::FrameSelect(0));
+        app.doc.cel_mut(0, 0).set(2, 2, [1, 1, 1, 255]);
+        app.end_frame();
+        app.run(Cmd::FrameSelect(1));
+        assert_eq!(app.doc.frames[1].cels[0].get(2, 2), [1, 1, 1, 255]);
+    }
+
+    #[test]
+    fn choosing_linked_links_the_selected_frames_at_once() {
+        let mut app = App::new();
+        for _ in 0..2 {
+            app.run(Cmd::FrameNew);
+        }
+        app.run(Cmd::FrameSelect(0));
+        app.run(Cmd::FrameExtend(1));
+        app.run(Cmd::LayerModeSet(0, FrameMode::Linked));
+        assert_eq!(app.doc.link_of(1, 0), app.doc.link_of(0, 0), "frames 1 and 2 are linked by the mode alone");
+        assert!(app.doc.link_of(0, 0).is_some());
+        app.undo();
+        assert_eq!(app.doc.layers[0].mode, FrameMode::Independent);
+        assert_eq!(app.doc.link_of(1, 0), None);
+    }
+
+    #[test]
+    fn a_paint_on_a_linked_frame_reaches_the_others_at_the_end_of_the_frame() {
+        let mut app = App::new();
+        for _ in 0..2 {
+            app.run(Cmd::FrameNew);
+        }
+        app.run(Cmd::FrameSelect(0));
+        app.run(Cmd::FrameExtend(2));
+        app.doc.layers[0].mode = FrameMode::Linked;
+        app.run(Cmd::ContinueFrames);
+        // Paint on frame 1 during the frame's drawing, then end the frame, as the main loop does.
+        app.run(Cmd::FrameSelect(1));
+        app.doc.cel_mut(1, 0).set(2, 2, [5, 6, 7, 255]);
+        app.end_frame();
+        // Moving to frame 3 must show the paint, not a stale copy from before it.
+        app.run(Cmd::FrameSelect(2));
+        assert_eq!(app.doc.frames[2].cels[0].get(2, 2), [5, 6, 7, 255]);
+        assert_eq!(app.doc.frames[0].cels[0].get(2, 2), [5, 6, 7, 255]);
     }
 
     #[test]

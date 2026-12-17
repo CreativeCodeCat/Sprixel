@@ -124,6 +124,8 @@ impl platform::Program for Editors {
         for cmd in std::mem::take(&mut ctx.cmds) {
             app.run(cmd);
         }
+        // Painting happens while drawing, after the start-of-frame sync, so sync the edits made this frame.
+        app.end_frame();
 
         f.present(&ctx.cv.buf);
         f.set_title(&app.title());

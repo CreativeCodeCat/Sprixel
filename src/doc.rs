@@ -367,6 +367,35 @@ impl Sprite {
         }
     }
 
+    /// Adds a frame after `frame` for a new frame in the sprite. Its cels follow each layer's mode: a copied
+    /// layer takes a copy of `frame`'s picture, a linked layer joins `frame`'s link group, and a free layer is blank.
+    /// Returns the index of the new frame.
+    pub fn new_frame_after(&mut self, frame: usize) -> usize {
+        let n = self.layers.len();
+        let duration = self.frames[frame].duration;
+        let mut cels = vec![Image::new(self.w, self.h); n];
+        let mut links: Vec<Option<u32>> = Vec::new();
+        for li in 0..n {
+            match self.layers[li].mode {
+                FrameMode::Independent => {}
+                FrameMode::Copied => cels[li] = self.frames[frame].cels[li].clone(),
+                FrameMode::Linked => {
+                    let id = self.link_of(frame, li).unwrap_or_else(|| {
+                        let id = self.new_link_id();
+                        self.set_link(frame, li, Some(id));
+                        id
+                    });
+                    cels[li] = self.frames[frame].cels[li].clone();
+                    if links.is_empty() {
+                        links = vec![None; n];
+                    }
+                    links[li] = Some(id);
+                }
+            }
+        }
+        self.insert_frame_after(frame, Frame { duration, cels, hidden: Vec::new(), links })
+    }
+
     /// Copies the picture of linked cels in frame `from` to the other frames they are linked with.
     pub fn sync_links(&mut self, from: usize) {
         let links = self.frames[from].links.clone();
