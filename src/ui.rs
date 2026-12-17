@@ -1728,6 +1728,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             Sep,
             act("Rename…", "F2", Cmd::LayerRename, true),
             chk("Visible", "", Cmd::LayerToggle(app.layer), app.doc.layers[app.layer].visible),
+            chk("Onion Skin", "", Cmd::LayerOnionToggle(app.layer), app.doc.layers[app.layer].onion),
             Sep,
             act("Move Up", "Ctrl+]", Cmd::LayerUp, app.layer + 1 < nl),
             act("Move Down", "Ctrl+[", Cmd::LayerDown, app.layer > 0),
@@ -2533,6 +2534,41 @@ fn panel_header(c: &mut Ctx, r: Rect, icon: Icon, title: &str, button: Icon, tip
 
 /// A panel header. `extra` is an optional toggle (icon, selected, tip) left of the main button.
 /// Returns (a drag started on the title, the main button clicked, the extra toggle clicked, the main button's rect).
+/// A panel header: the title, a button at its right end, and extra toggles to its left, 30 px apart.
+/// Returns the header drag, the button's click, each extra toggle's click, and the button's rectangle.
+fn panel_header_extras(
+    c: &mut Ctx,
+    r: Rect,
+    icon: Icon,
+    title: &str,
+    button: Icon,
+    tip: &str,
+    extras: &[(Icon, bool, &str)],
+) -> (bool, bool, Vec<bool>, Rect) {
+    let th = c.th;
+    c.cv.panel(r, 6, th.panel, th.border);
+    let head = Rect::new(r.x, r.y, r.w, HEAD);
+    c.cv.icon(icon, head.x + 12, head.y + (HEAD - 18) / 2, 18, th.text);
+    c.cv.text_mid(head.x + 40, head, title, FS_TITLE, th.text);
+    let btn = Rect::new(head.right() - 34, head.y + 6, 26, HEAD - 12);
+    let b = flat_button(c, btn, button, 16, true, tip);
+    // The extra toggles are drawn before the title is checked, so a click on one is not a drag.
+    let mut clicked = Vec::with_capacity(extras.len());
+    let mut x = btn.x;
+    for &(eicon, selected, etip) in extras {
+        x -= 30;
+        clicked.push(icon_button(c, Rect::new(x, btn.y, 26, btn.h), eicon, selected, true, etip));
+    }
+    let h = !b && !clicked.iter().any(|&e| e) && c.click(head);
+    c.tip(Rect::new(head.x, head.y, x - head.x, head.h), "Click to collapse · drag to move the panel");
+    if r.h > HEAD {
+        c.cv.fill(Rect::new(r.x + 1, head.bottom() - 1, r.w - 2, 1), th.border);
+    }
+    (h, b, clicked, btn)
+}
+
+/// A panel header with at most one extra toggle. Returns the header drag, the button's click, the
+/// extra toggle's click, and the button's rectangle.
 fn panel_header_ext(
     c: &mut Ctx,
     r: Rect,
@@ -2542,25 +2578,9 @@ fn panel_header_ext(
     tip: &str,
     extra: Option<(Icon, bool, &str)>,
 ) -> (bool, bool, bool, Rect) {
-    let th = c.th;
-    c.cv.panel(r, 6, th.panel, th.border);
-    let head = Rect::new(r.x, r.y, r.w, HEAD);
-    c.cv.icon(icon, head.x + 12, head.y + (HEAD - 18) / 2, 18, th.text);
-    c.cv.text_mid(head.x + 40, head, title, FS_TITLE, th.text);
-    let btn = Rect::new(head.right() - 34, head.y + 6, 26, HEAD - 12);
-    let b = flat_button(c, btn, button, 16, true, tip);
-    let mut e = false;
-    // The extra toggle is drawn before the title is checked, so a click on it is not a drag.
-    if let Some((eicon, selected, etip)) = extra {
-        e = icon_button(c, Rect::new(btn.x - 30, btn.y, 26, btn.h), eicon, selected, true, etip);
-    }
-    let h = !b && !e && c.click(head);
-    let tip_end = if extra.is_some() { btn.x - 30 } else { btn.x };
-    c.tip(Rect::new(head.x, head.y, tip_end - head.x, head.h), "Click to collapse · drag to move the panel");
-    if r.h > HEAD {
-        c.cv.fill(Rect::new(r.x + 1, head.bottom() - 1, r.w - 2, 1), th.border);
-    }
-    (h, b, e, btn)
+    let extras: Vec<(Icon, bool, &str)> = extra.into_iter().collect();
+    let (h, b, e, btn) = panel_header_extras(c, r, icon, title, button, tip, &extras);
+    (h, b, e.first().copied().unwrap_or(false), btn)
 }
 
 fn layers_panel(app: &mut App, c: &mut Ctx, r: Rect) {
@@ -2747,6 +2767,74 @@ fn opacity_slider(app: &mut App, c: &mut Ctx, row: Rect) {
     c.cv.text_mid(row.right() - pw, row, &pct, FS_SMALL, th.text);
 }
 
+/// The onion skin dialog: the frames shown before and after the current one, and their opacity.
+fn onion_dialog(app: &mut App, c: &mut Ctx) {
+    let th = c.th;
+    let full = c.cv.bounds();
+    let width = 440;
+    let height = 266;
+    let r = Rect::new((full.w - width) / 2, ((full.h - height) / 2).max(8), width, height);
+    c.cv.blend_fill(Rect::new(r.x + 4, r.y + 6, r.w, r.h), 0, 100);
+    c.cv.panel(r, 8, th.panel, th.border);
+    c.cv.text(r.x + 20, r.y + 34, "Onion Skin", 16, th.text);
+    let left = r.x + 20;
+    let row = |k: i32| Rect::new(left, r.y + 56 + k * 40, r.w - 40, 30);
+    let (d, _) = stepper(c, left, row(0), "Frames before", app.onion_before, "Frames shown before the current one");
+    if d != 0 {
+        c.cmds.push(Cmd::AdjustOnionBefore(d.signum()));
+    }
+    let (d, _) = stepper(c, left, row(1), "Frames after", app.onion_after, "Frames shown after the current one");
+    if d != 0 {
+        c.cmds.push(Cmd::AdjustOnionAfter(d.signum()));
+    }
+    onion_opacity_slider(app, c, row(2));
+    c.cv.text(
+        left,
+        r.y + 56 + 3 * 40 + 14,
+        "Shown while the onion skin is on. Selected frames show instead.",
+        FS_SMALL,
+        th.dim,
+    );
+    let bw = c.cv.measure("Done", FS) + 32;
+    if text_button(c, Rect::new(r.right() - 20 - bw, r.bottom() - 50, bw, 32), "Done", true) {
+        app.modal = None;
+    }
+}
+
+/// "Opacity ——●—— 50%" for the onion skin.
+fn onion_opacity_slider(app: &mut App, c: &mut Ctx, row: Rect) {
+    let th = c.th;
+    c.cv.text_mid(row.x, row, "Opacity", FS, th.dim);
+    // Label and value are sized from the text so they never reach the track.
+    let label_w = c.cv.measure("Opacity", FS) + 12;
+    let value_w = c.cv.measure("100%", FS_SMALL) + 4;
+    let track = Rect::new(row.x + label_w, row.y + row.h / 2 - 2, row.w - label_w - value_w - 8, 4);
+    let hit = Rect::new(track.x - 8, row.y, track.w + 16, row.h);
+    if c.click(hit) {
+        app.onion_drag = true;
+    }
+    if app.onion_drag {
+        if c.inp.down[0] {
+            let v = (((c.inp.mx - track.x) * 100 + track.w / 2) / track.w.max(1)).clamp(0, 100);
+            if v != app.onion_opacity {
+                app.onion_opacity = v;
+                app.settings_dirty = true;
+            }
+        } else {
+            app.onion_drag = false;
+        }
+    }
+    let kx = track.x + app.onion_opacity * track.w / 100;
+    c.cv.fill_round(track, 2, th.button_hover);
+    c.cv.fill_round(Rect::new(track.x, track.y, kx - track.x, track.h), 2, th.accent);
+    let knob = Rect::new(kx - 7, row.y + row.h / 2 - 7, 14, 14);
+    c.cv.fill_round(knob, 7, if c.hover(hit) || app.onion_drag { th.strong } else { th.text });
+    c.tip(hit, "How strong the onion skin frames are");
+    let pct = format!("{}%", app.onion_opacity);
+    let pw = c.cv.measure(&pct, FS_SMALL);
+    c.cv.text_mid(row.right() - pw, row, &pct, FS_SMALL, th.text);
+}
+
 fn frames_panel(app: &mut App, c: &mut Ctx, r: Rect) {
     let th = c.th;
     let collapsed = app.panels.layout.frames_collapsed;
@@ -2756,15 +2844,20 @@ fn frames_panel(app: &mut App, c: &mut Ctx, r: Rect) {
     } else {
         "Basic: one strip. Click for Advanced, with animations as columns"
     };
-    let (h, b, eye, _) = panel_header_ext(
+    let onion_open = app.modal.as_ref().is_some_and(|m| m.kind == ModalKind::OnionSkin);
+    let (h, b, extra, _) = panel_header_extras(
         c,
         r,
         Icon::Play,
         "Frames",
         if collapsed { Icon::Plus } else { Icon::Minus },
         if collapsed { "Expand" } else { "Collapse" },
-        Some((Icon::Eye, advanced, eye_tip)),
+        &[(Icon::Eye, advanced, eye_tip), (Icon::Sliders, onion_open, "Onion skin settings")],
     );
+    let (eye, settings) = (extra[0], extra[1]);
+    if settings {
+        c.cmds.push(Cmd::OnionSkinSettings);
+    }
     if eye {
         app.frames_advanced = !advanced;
         app.settings_dirty = true;
@@ -2802,6 +2895,7 @@ fn frames_panel(app: &mut App, c: &mut Ctx, r: Rect) {
         }
     }
 
+    // With the onion skin on, its frame counts sit to the right of the playback buttons.
     // Thumbnail strip (plus an "add frame" tile), scrolled horizontally.
     let strip = Rect::new(r.x + 8, ctl.bottom() + 10, r.w - 16, r.bottom() - 8 - (ctl.bottom() + 10));
     if app.frames_advanced {
@@ -3599,6 +3693,11 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
     c.active = true;
     let full = c.cv.bounds();
     c.cv.blend_fill(full, 0x000000, 130);
+    if app.modal.as_ref().is_some_and(|m| m.kind == ModalKind::OnionSkin) {
+        onion_dialog(app, c);
+        c.inp.used = true;
+        return;
+    }
     let name = app.name.clone();
     let props = if matches!(app.modal, Some(ref m) if m.kind == ModalKind::SpriteProperties) {
         app.sprite_properties()
@@ -3641,6 +3740,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::CommandSearch => ("Search Commands", vec![], vec!["Close"]),
         ModalKind::Shortcuts => ("Keyboard Shortcuts", vec![], vec!["Close"]),
         ModalKind::About => ("About Sprixel", vec![], vec!["Close"]),
+        ModalKind::OnionSkin => ("Onion Skin", vec![], vec!["Done"]),
     };
     let body_lines: Vec<String> = match &m.kind {
         ModalKind::Confirm(_) => vec![format!("Save changes to “{name}” before continuing?")],
@@ -3790,7 +3890,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         x -= 8;
     }
     let cancel_index = buttons.len() - 1;
-    let closes_only = matches!(m.kind, ModalKind::Shortcuts | ModalKind::About);
+    let closes_only = matches!(m.kind, ModalKind::Shortcuts | ModalKind::About | ModalKind::OnionSkin);
     if let Some(i) = choice {
         let cancels = i == cancel_index && buttons.len() > 1 && m.kind != ModalKind::Recover;
         if closes_only || cancels {

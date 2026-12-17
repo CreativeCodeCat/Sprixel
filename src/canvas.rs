@@ -268,16 +268,21 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
     c.cv.blend_fill_p(Rect::new(ox + 4, oy + 5, sprite.w, sprite.h), 0, 70);
 
     let comp = app.doc.composite(app.frame);
-    // The onion skin shows the previous frame of the same animation.
+    // The onion skin shows the nearby frames of the same animation, fainter the further away they are.
     let range = app.doc.frames_of(app.frame);
-    let onion = (app.onion && range.len() > 1)
-        .then(|| match app.frame {
-            f if f == range.start && app.looping => Some(range.end - 1),
-            f if f == range.start => None,
-            f => Some(f - 1),
-        })
-        .flatten()
-        .map(|f| app.doc.composite(f));
+    // Selected frames are the onion skin when several are selected; otherwise the frames before and after.
+    let selection = app.frame_range();
+    let strength = app.onion_opacity as u32;
+    let shown = if selection.len() > 1 {
+        selected_onion_frames(selection, app.frame, strength)
+    } else {
+        onion_frames(range, app.frame, app.onion_before, app.onion_after, app.looping, strength)
+    };
+    let onions: Vec<(crate::doc::Image, u32)> = if app.onion {
+        shown.into_iter().map(|(f, strength)| (app.doc.onion_composite(f), strength)).collect()
+    } else {
+        Vec::new()
+    };
     // Checker squares stay about 16 screen pixels at every zoom.
     let cell = ((16.0 / z).round() as i32).max(1);
     let pixel = |x: i32, y: i32| {
@@ -292,10 +297,10 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
         if let Some(bg) = app.doc.background {
             col = mix(col, rgba_to_u32(bg), bg[3] as u32);
         }
-        if let Some(o) = &onion {
+        for (o, strength) in &onions {
             let p = o.px[i];
             if p[3] > 0 {
-                col = mix(col, rgba_to_u32(p), p[3] as u32 * 30 / 100);
+                col = mix(col, rgba_to_u32(p), p[3] as u32 * strength / 100);
             }
         }
         let p = comp.px[i];
@@ -469,10 +474,86 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
     }
 }
 
+/// The selected frames, other than `frame`, as the onion skin shows them, each with its strength in
+/// percent. The strength falls with the distance from `frame`, and the furthest come first.
+fn selected_onion_frames(selection: std::ops::Range<usize>, frame: usize, strength: u32) -> Vec<(usize, u32)> {
+    let mut found: Vec<(usize, usize)> = selection.filter(|&f| f != frame).map(|f| (f, f.abs_diff(frame))).collect();
+    found.sort_by_key(|&(_, d)| std::cmp::Reverse(d));
+    found.into_iter().map(|(f, d)| (f, strength / d.max(1) as u32)).collect()
+}
+
+/// The frames the onion skin shows around `frame` within its animation `range`, each with its strength
+/// in percent. The nearest frames are strongest, and come last so they end up on top. A looping
+/// animation wraps round its ends; otherwise the onion stops at them.
+fn onion_frames(
+    range: std::ops::Range<usize>,
+    frame: usize,
+    before: i32,
+    after: i32,
+    looping: bool,
+    strength: u32,
+) -> Vec<(usize, u32)> {
+    let len = range.len() as i64;
+    if len < 2 || !range.contains(&frame) {
+        return Vec::new();
+    }
+    let pos = (frame - range.start) as i64;
+    let mut found: Vec<(usize, i32)> = Vec::new();
+    for d in 1..=before.max(after).max(0) {
+        for (side, reach) in [(-1i64, before), (1, after)] {
+            if d > reach {
+                continue;
+            }
+            let p = pos + side * i64::from(d);
+            let p = if looping {
+                p.rem_euclid(len)
+            } else if (0..len).contains(&p) {
+                p
+            } else {
+                continue;
+            };
+            let f = range.start + p as usize;
+            if f != frame && !found.iter().any(|&(g, _)| g == f) {
+                found.push((f, d));
+            }
+        }
+    }
+    found.sort_by_key(|&(_, d)| std::cmp::Reverse(d));
+    found.into_iter().map(|(f, d)| (f, strength / d as u32)).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::app::Cmd;
+
+    #[test]
+    fn the_onion_skin_reaches_frames_on_both_sides() {
+        // Frames 0 to 4 of one animation, with frame 2 current.
+        assert_eq!(onion_frames(0..5, 2, 1, 1, false, 50), vec![(1, 50), (3, 50)]);
+        assert_eq!(onion_frames(0..5, 2, 2, 0, false, 50), vec![(0, 25), (1, 50)], "only before, further back fainter");
+        assert_eq!(onion_frames(0..5, 2, 0, 0, false, 50), Vec::new(), "no frames shown");
+    }
+
+    #[test]
+    fn the_onion_skin_stops_at_the_ends_unless_the_animation_loops() {
+        assert_eq!(onion_frames(0..5, 0, 1, 0, false, 50), Vec::new(), "nothing before the first frame");
+        assert_eq!(onion_frames(0..5, 0, 1, 0, true, 50), vec![(4, 50)], "a loop wraps to the last frame");
+        assert_eq!(onion_frames(0..1, 0, 3, 3, true, 50), Vec::new(), "a single frame has no onion skin");
+    }
+
+    #[test]
+    fn selected_frames_are_the_onion_skin() {
+        // Frames 0 to 3 selected, with frame 1 current: frame 3 is two away, so it is fainter.
+        assert_eq!(selected_onion_frames(0..4, 1, 50), vec![(3, 25), (0, 50), (2, 50)]);
+        assert_eq!(selected_onion_frames(0..1, 0, 50), Vec::new(), "the current frame alone shows nothing extra");
+    }
+
+    #[test]
+    fn the_onion_skin_never_repeats_a_frame() {
+        // Two frames looping, asking for three before: the frames wrap onto each other.
+        assert_eq!(onion_frames(0..2, 0, 3, 0, true, 50), vec![(1, 50)]);
+    }
 
     #[test]
     fn zoom_steps_below_one() {

@@ -54,6 +54,8 @@ pub enum Cmd {
     FrameLayerToggle(usize, usize),
     /// Locks or unlocks a layer, so it can't be painted on.
     LayerLockToggle(usize),
+    /// Puts a layer in or out of the onion skin.
+    LayerOnionToggle(usize),
     /// Sets how a layer's frames are continued.
     LayerModeSet(usize, FrameMode),
     /// Selects the frames from the anchor to this one (Shift-click).
@@ -82,6 +84,8 @@ pub enum Cmd {
     SetUiScale(f32),
     SetTheme(usize),
     Preferences,
+    /// Opens the onion skin settings dialog.
+    OnionSkinSettings,
     ToggleRestoreSession,
     ResetLayout,
     SaveLayout,
@@ -113,6 +117,8 @@ pub enum Cmd {
     BackgroundColour,
     ToggleTransparent,
     ToggleOnion,
+    AdjustOnionBefore(i32),
+    AdjustOnionAfter(i32),
     Shortcuts,
     About,
     SetTool(Tool),
@@ -187,6 +193,8 @@ pub enum ModalKind {
     /// Offer to restore work found in the recovery files.
     Recover,
     Preferences,
+    /// The onion skin settings, from the Frames header.
+    OnionSkin,
     SaveLayout,
     /// Find and run any menu command by name (the UI runs the choice).
     CommandSearch,
@@ -328,6 +336,9 @@ const MAX_CLOSED: usize = 10;
 /// How close, in sprite pixels, a ruler press must be to grab an existing guide.
 const GUIDE_GRAB: i32 = 2;
 
+/// The most frames the onion skin shows on each side of the current one.
+pub const ONION_MAX: i32 = 5;
+
 pub struct App {
     pub doc: Sprite,
     pub layer: usize,
@@ -399,6 +410,13 @@ pub struct App {
     /// Rulers along the top and left edges of the canvas.
     pub show_rulers: bool,
     pub onion: bool,
+    /// Frames shown before and after the current one in the onion skin (0 to `ONION_MAX`).
+    pub onion_before: i32,
+    pub onion_after: i32,
+    /// How strong the onion skin is for a frame next to the current one, in percent (0 to 100).
+    pub onion_opacity: i32,
+    /// Set while the onion skin opacity slider is being dragged.
+    pub onion_drag: bool,
     pub playing: bool,
     /// The Preview's own playback: its frame and time, separate from the Frames playback.
     pub preview_playing: bool,
@@ -547,6 +565,10 @@ impl App {
             show_transparent: true,
             show_rulers: false,
             onion: false,
+            onion_before: 1,
+            onion_after: 1,
+            onion_opacity: 50,
+            onion_drag: false,
             playing: false,
             preview_playing: false,
             preview_frame: 0,
@@ -1092,6 +1114,8 @@ impl App {
                 | ToggleRulers
                 | ToggleTransparent
                 | ToggleOnion
+                | AdjustOnionBefore(_)
+                | AdjustOnionAfter(_)
                 | Undo
                 | Redo
                 | Copy
@@ -1136,6 +1160,7 @@ impl App {
                 | TogglePanelFloat(_)
                 | NewWindow
                 | Preferences
+                | OnionSkinSettings
                 | ResetLayout
                 | SaveLayout
                 | UseLayout(_)
@@ -1434,6 +1459,12 @@ impl App {
                     self.doc.layers[li].locked = !self.doc.layers[li].locked;
                 }
             }
+            LayerOnionToggle(li) => {
+                if li <= last_layer {
+                    self.push_undo();
+                    self.doc.layers[li].onion = !self.doc.layers[li].onion;
+                }
+            }
             FrameLayerToggle(f, li) => {
                 if li <= last_layer && f <= last_frame {
                     self.push_undo();
@@ -1470,6 +1501,7 @@ impl App {
                 self.restore_session = !self.restore_session;
                 self.settings_dirty = true;
             }
+            OnionSkinSettings => self.modal = Some(Modal::new(ModalKind::OnionSkin, Vec::new())),
             Preferences => {
                 let f = vec![(self.autosave_secs as u32).to_string(), self.undo_limit.to_string()];
                 self.modal = Some(Modal::new(ModalKind::Preferences, f));
@@ -1531,6 +1563,14 @@ impl App {
             }
             ToggleTransparent => self.show_transparent = !self.show_transparent,
             ToggleOnion => self.onion = !self.onion,
+            AdjustOnionBefore(d) => {
+                self.onion_before = (self.onion_before + d).clamp(0, ONION_MAX);
+                self.settings_dirty = true;
+            }
+            AdjustOnionAfter(d) => {
+                self.onion_after = (self.onion_after + d).clamp(0, ONION_MAX);
+                self.settings_dirty = true;
+            }
             Shortcuts => self.modal = Some(Modal::new(ModalKind::Shortcuts, vec![])),
             About => self.modal = Some(Modal::new(ModalKind::About, vec![])),
 
@@ -1923,7 +1963,7 @@ impl App {
                     Ok(())
                 }
             }
-            ModalKind::CommandSearch | ModalKind::Shortcuts | ModalKind::About => Ok(()),
+            ModalKind::CommandSearch | ModalKind::Shortcuts | ModalKind::About | ModalKind::OnionSkin => Ok(()),
         };
         if let Err(e) = result {
             m.error = Some(e);
@@ -2427,6 +2467,15 @@ mod tests {
     }
 
     #[test]
+    fn a_layer_can_be_left_out_of_the_onion_skin_and_undone() {
+        let mut app = App::new();
+        app.run(Cmd::LayerOnionToggle(0));
+        assert!(!app.doc.layers[0].onion);
+        app.undo();
+        assert!(app.doc.layers[0].onion);
+    }
+
+    #[test]
     fn a_locked_layer_refuses_painting_until_unlocked() {
         let mut app = App::new();
         app.run(Cmd::LayerLockToggle(0));
@@ -2491,7 +2540,14 @@ mod tests {
         app.doc = Sprite::new(4, 4);
         app.doc.insert_layer(
             1,
-            Layer { name: "Top".into(), visible: true, opacity: 255, locked: false, mode: FrameMode::Independent },
+            Layer {
+                name: "Top".into(),
+                visible: true,
+                opacity: 255,
+                locked: false,
+                mode: FrameMode::Independent,
+                onion: true,
+            },
             None,
         );
         app.doc.cel_mut(0, 0).set(1, 1, [9, 9, 9, 255]);

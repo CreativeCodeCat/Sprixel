@@ -14,7 +14,8 @@
 //! frame and their indices [version 6+].
 //! Older files still load: version 1 has no opacity, version 2 no background,
 //! version 3 no guides, version 4 has no animations, so every frame is in one,
-//! and version 5 has no hidden layers.
+//! and version 5 has no hidden layers. Version 9 adds each layer's onion skin flag (u8) after its
+//! frame mode; older layers are all in the onion skin.
 
 use crate::core::Rgba;
 use crate::doc::{Animation, Frame, FrameMode, Guide, Image, Layer, Sprite};
@@ -22,7 +23,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 const MAGIC: &[u8; 4] = b"SPRX";
-const VERSION: u32 = 8;
+const VERSION: u32 = 9;
 const MAX_SIDE: u32 = 8192;
 /// Guides past this count in a file are ignored.
 const MAX_GUIDES: u32 = 4096;
@@ -44,6 +45,7 @@ pub fn save_project(path: &Path, sprite: &Sprite, palette: &[Rgba]) -> Result<()
             FrameMode::Copied => 1,
             FrameMode::Linked => 2,
         });
+        body.push(l.onion as u8);
     }
     put(&mut body, sprite.frames.len() as u32);
     for f in &sprite.frames {
@@ -162,7 +164,8 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
         } else {
             FrameMode::Independent
         };
-        layers.push(Layer { name, visible, opacity, locked, mode });
+        let onion = version < 9 || r.u8()? != 0;
+        layers.push(Layer { name, visible, opacity, locked, mode, onion });
     }
     let nf = r.u32()? as usize;
     if nf == 0 || nf > 100_000 {
@@ -508,6 +511,7 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
                 opacity: l.opacity,
                 locked: false,
                 mode: FrameMode::Independent,
+                onion: true,
             });
         }
     }
@@ -826,7 +830,7 @@ mod tests {
         for _ in 0..nl {
             let end = pos + 2 + 4 + u32_at(pos + 2);
             out.extend_from_slice(&body[pos..end + 1]); // visibility, opacity, name, and the locked byte
-            pos = end + 2; // skip the mode byte
+            pos = end + 3; // skip the mode and onion skin bytes
         }
         let nf = u32_at(pos);
         out.extend_from_slice(&body[pos..pos + 4]);
@@ -858,6 +862,49 @@ mod tests {
     }
 
     #[test]
+    fn version_8_files_load_with_every_layer_in_the_onion_skin() {
+        let mut s = Sprite::new(2, 2);
+        s.insert_layer(1, Layer::new("Top"), None);
+        let path = std::env::temp_dir().join(format!("sprixel-v8-{}.sprixel", std::process::id()));
+        save_project(&path, &s, &[]).unwrap();
+        // Rewrite it as version 8: take out each layer's onion skin byte, which follows its frame mode.
+        let raw = std::fs::read(&path).unwrap();
+        let mut body = Vec::new();
+        flate2::read::ZlibDecoder::new(&raw[8..]).read_to_end(&mut body).unwrap();
+        let u32_at = |i: usize| u32::from_le_bytes(body[i..i + 4].try_into().unwrap()) as usize;
+        let nl = u32_at(8);
+        let mut out = body[..12].to_vec();
+        let mut pos = 12;
+        for _ in 0..nl {
+            let end = pos + 2 + 4 + u32_at(pos + 2); // the locked byte is at `end`, the mode byte after it
+            out.extend_from_slice(&body[pos..end + 2]);
+            pos = end + 3;
+        }
+        out.extend_from_slice(&body[pos..]);
+        let mut bytes = MAGIC.to_vec();
+        bytes.extend_from_slice(&8u32.to_le_bytes());
+        let mut z = flate2::write::ZlibEncoder::new(bytes, flate2::Compression::default());
+        z.write_all(&out).unwrap();
+        std::fs::write(&path, z.finish().unwrap()).unwrap();
+        let (loaded, _) = load_project(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_eq!(loaded.layers.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Layer 1", "Top"]);
+        assert!(loaded.layers.iter().all(|l| l.onion), "older layers are all in the onion skin");
+    }
+
+    #[test]
+    fn the_onion_skin_flag_is_saved_per_layer() {
+        let mut s = Sprite::new(2, 2);
+        s.layers[0].onion = false;
+        let path = std::env::temp_dir().join(format!("sprixel-onion-{}.sprixel", std::process::id()));
+        save_project(&path, &s, &[]).unwrap();
+        let loaded = load_project(&path);
+        std::fs::remove_file(&path).ok();
+        let (loaded, _) = loaded.unwrap();
+        assert!(!loaded.layers[0].onion);
+    }
+
+    #[test]
     fn project_round_trip() {
         let mut s = Sprite::new(3, 2);
         s.background = Some([5, 6, 7, 255]);
@@ -865,7 +912,14 @@ mod tests {
         s.cel_mut(0, 0).set(1, 1, [10, 20, 30, 255]);
         s.insert_layer(
             1,
-            Layer { name: "Ink ✓".into(), visible: false, opacity: 77, locked: true, mode: FrameMode::Independent },
+            Layer {
+                name: "Ink ✓".into(),
+                visible: false,
+                opacity: 77,
+                locked: true,
+                mode: FrameMode::Independent,
+                onion: true,
+            },
             None,
         );
         s.frames.push(Frame {
@@ -889,7 +943,14 @@ mod tests {
         let mut s = Sprite::new(2, 2);
         s.insert_layer(
             1,
-            Layer { name: "Ink".into(), visible: true, opacity: 255, locked: false, mode: FrameMode::Linked },
+            Layer {
+                name: "Ink".into(),
+                visible: true,
+                opacity: 255,
+                locked: false,
+                mode: FrameMode::Linked,
+                onion: true,
+            },
             None,
         );
         s.insert_frame_after(
@@ -977,7 +1038,14 @@ mod tests {
         let mut s = Sprite::new(2, 2);
         s.insert_layer(
             1,
-            Layer { name: "Ink".into(), visible: true, opacity: 255, locked: true, mode: FrameMode::Independent },
+            Layer {
+                name: "Ink".into(),
+                visible: true,
+                opacity: 255,
+                locked: true,
+                mode: FrameMode::Independent,
+                onion: true,
+            },
             None,
         );
         let path = std::env::temp_dir().join(format!("sprixel-v6-{}.sprixel", std::process::id()));

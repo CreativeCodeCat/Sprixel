@@ -159,11 +159,20 @@ pub struct Layer {
     pub locked: bool,
     /// How this layer's frames are continued.
     pub mode: FrameMode,
+    /// Whether the onion skin shows this layer's previous frame.
+    pub onion: bool,
 }
 
 impl Layer {
     pub fn new(name: impl Into<String>) -> Self {
-        Self { name: name.into(), visible: true, opacity: 255, locked: false, mode: FrameMode::Independent }
+        Self {
+            name: name.into(),
+            visible: true,
+            opacity: 255,
+            locked: false,
+            mode: FrameMode::Independent,
+            onion: true,
+        }
     }
 }
 
@@ -442,9 +451,18 @@ impl Sprite {
 
     /// Visible layers of `frame` flattened into one image.
     pub fn composite(&self, frame: usize) -> Image {
+        self.composite_where(frame, |_| true)
+    }
+
+    /// The layers the onion skin shows for `frame`: the visible ones that are marked for it.
+    pub fn onion_composite(&self, frame: usize) -> Image {
+        self.composite_where(frame, |li| self.layers[li].onion)
+    }
+
+    fn composite_where(&self, frame: usize, include: impl Fn(usize) -> bool) -> Image {
         let mut out = Image::new(self.w, self.h);
         for (li, layer) in self.layers.iter().enumerate() {
-            if !self.layer_shown(frame, li) {
+            if !include(li) || !self.layer_shown(frame, li) {
                 continue;
             }
             let cel = &self.frames[frame].cels[li];
@@ -673,5 +691,18 @@ mod tests {
         sprite.frames[0].cels[1].set(4, 5, [9, 9, 9, 255]);
         assert_eq!(sprite.content_bounds(), Some(IRect::new(1, 2, 4, 4)));
         assert_eq!(Sprite::new(3, 3).content_bounds(), None);
+    }
+
+    #[test]
+    fn the_onion_skin_shows_only_the_layers_marked_for_it() {
+        let mut s = Sprite::new(2, 2);
+        s.insert_layer(1, Layer::new("Top"), None);
+        s.cel_mut(0, 0).set(0, 0, [255, 0, 0, 255]);
+        s.cel_mut(0, 1).set(1, 1, [0, 255, 0, 255]);
+        assert_eq!(s.onion_composite(0).get(0, 0)[3], 255, "both layers are marked by default");
+        s.layers[0].onion = false;
+        assert_eq!(s.onion_composite(0).get(0, 0)[3], 0, "the bottom layer is left out");
+        assert_eq!(s.onion_composite(0).get(1, 1)[3], 255, "the top layer still shows");
+        assert_eq!(s.composite(0).get(0, 0)[3], 255, "the frame itself still shows every layer");
     }
 }

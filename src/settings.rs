@@ -171,6 +171,11 @@ pub struct Settings {
     /// Rulers along the top and left edges of the canvas.
     pub show_rulers: bool,
     pub onion: bool,
+    /// Onion skin frames before and after the current one (0 to 5).
+    pub onion_before: i32,
+    pub onion_after: i32,
+    /// How strong the onion skin is for a frame next to the current one, in percent.
+    pub onion_opacity: i32,
     pub looping: bool,
     pub layout: WorkspaceLayout,
     /// The Frames panel shows animations as columns (Advanced) rather than one strip (Basic).
@@ -208,6 +213,9 @@ impl Default for Settings {
             show_transparent: true,
             show_rulers: false,
             onion: false,
+            onion_before: 1,
+            onion_after: 1,
+            onion_opacity: 50,
             looping: true,
             layout: WorkspaceLayout::default(),
             frames_advanced: false,
@@ -248,6 +256,9 @@ impl Settings {
                 "show_transparent" => s.show_transparent = flag,
                 "rulers" => s.show_rulers = flag,
                 "onion_skin" => s.onion = flag,
+                "onion_before" => s.onion_before = v.parse::<i32>().unwrap_or(1).clamp(0, crate::app::ONION_MAX),
+                "onion_after" => s.onion_after = v.parse::<i32>().unwrap_or(1).clamp(0, crate::app::ONION_MAX),
+                "onion_opacity" => s.onion_opacity = v.parse::<i32>().unwrap_or(50).clamp(0, 100),
                 "loop" => s.looping = flag,
                 // Before layouts existed, collapsed panels were stored one by one.
                 "layers_collapsed" => s.layout.layers_collapsed = flag,
@@ -326,6 +337,9 @@ impl Settings {
         kv("show_transparent", self.show_transparent.to_string());
         kv("rulers", self.show_rulers.to_string());
         kv("onion_skin", self.onion.to_string());
+        kv("onion_before", self.onion_before.to_string());
+        kv("onion_after", self.onion_after.to_string());
+        kv("onion_opacity", self.onion_opacity.to_string());
         kv("loop", self.looping.to_string());
         kv("layout", self.layout.to_text());
         kv("frames_advanced", self.frames_advanced.to_string());
@@ -398,6 +412,9 @@ impl App {
         self.show_transparent = s.show_transparent;
         self.show_rulers = s.show_rulers;
         self.onion = s.onion;
+        self.onion_before = s.onion_before;
+        self.onion_after = s.onion_after;
+        self.onion_opacity = s.onion_opacity;
         self.looping = s.looping;
         self.panels.layout = s.layout;
         self.frames_advanced = s.frames_advanced;
@@ -424,6 +441,9 @@ impl App {
             show_transparent: self.show_transparent,
             show_rulers: self.show_rulers,
             onion: self.onion,
+            onion_before: self.onion_before,
+            onion_after: self.onion_after,
+            onion_opacity: self.onion_opacity,
             looping: self.looping,
             layout: self.panels.layout,
             frames_advanced: self.frames_advanced,
@@ -831,6 +851,14 @@ mod tests {
         assert_eq!(Settings::parse(&text).default_palette, s.default_palette);
         assert!(Settings::parse("default_palette = #FF0000,nope,#00FF00").default_palette.len() == 2);
         assert!(!Settings::default().to_text().contains("default_palette"), "the built-in palette is not written");
+    }
+
+    #[test]
+    fn the_onion_opacity_is_saved_and_kept_in_range() {
+        assert_eq!(Settings::default().onion_opacity, 50);
+        assert_eq!(Settings::parse("onion_opacity = 250").onion_opacity, 100);
+        let s = Settings { onion_opacity: 35, ..Settings::default() };
+        assert_eq!(Settings::parse(&s.to_text()).onion_opacity, 35);
     }
 
     #[test]
