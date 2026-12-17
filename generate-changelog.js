@@ -154,9 +154,10 @@ function getReleaseTitle(tag) {
 // Main
 async function generateChangelog() {
     // 🔥 Ignore nightly tags here
+    // A repo with no tags yet gives an empty list, not one empty tag name.
     const allTags = run("git tag --sort=-creatordate")
         .split("\n")
-        .filter((tag) => !/nightly/i.test(tag));
+        .filter((tag) => tag && !/nightly/i.test(tag));
 
     const tags = allTags.slice(0, TAGS_TO_INCLUDE);
     log("Tags to include:", tags);
@@ -164,8 +165,10 @@ async function generateChangelog() {
     let changelog = HEADER;
 
     // Unreleased
-    const latestTag = tags[0] || "unreleased";
-    const rawUnreleased = run(`git log ${latestTag}..HEAD --pretty=format:"%h|%s"`).split("\n");
+    // Without a tag, every commit is unreleased.
+    const latestTag = tags[0];
+    const unreleasedRange = latestTag ? `${latestTag}..HEAD` : "HEAD";
+    const rawUnreleased = run(`git log ${unreleasedRange} --pretty=format:"%h|%s"`).split("\n");
 
     const unreleasedCommits = rawUnreleased
         .map((line) => {
@@ -178,7 +181,9 @@ async function generateChangelog() {
         .filter(Boolean);
 
     if (unreleasedCommits.length > 0) {
-        changelog += `## [${latestTag} → Unreleased](${REPO_URL}/tree/main) - In Development\n\n`;
+        changelog += latestTag
+            ? `## [${latestTag} → Unreleased](${REPO_URL}/tree/main) - In Development\n\n`
+            : `## Unreleased\n\n`;
 
         const groups = {};
         for (const c of unreleasedCommits) {
