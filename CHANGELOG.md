@@ -18,6 +18,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :gear: Meta:
 
+* embed the bundled palettes and hide the console on Windows ([f33db05](https://github.com/CreativeCodeCat/Sprixel/commit/f33db05))
 * bump to 0.4.0 ([1dec92a](https://github.com/CreativeCodeCat/Sprixel/commit/1dec92a))
 
 ## [Sprixel 0.3.0](https://github.com/CreativeCodeCat/Sprixel/tree/v0.3.0) - (17, December 2026)
