@@ -550,9 +550,14 @@ impl Sprite {
     }
 
     fn composite_where(&self, frame: usize, include: impl Fn(usize) -> bool) -> Image {
+        self.composite_layers(frame, |li| include(li) && self.layer_shown(frame, li))
+    }
+
+    /// Blends the cels of the layers `keep` accepts, bottom first.
+    fn composite_layers(&self, frame: usize, keep: impl Fn(usize) -> bool) -> Image {
         let mut out = Image::new(self.w, self.h);
         for (li, layer) in self.layers.iter().enumerate() {
-            if !include(li) || !self.layer_shown(frame, li) {
+            if !keep(li) {
                 continue;
             }
             let cel = &self.frames[frame].cels[li];
@@ -567,7 +572,17 @@ impl Sprite {
 
     /// `composite` with the background colour underneath, as exported to PNG, GIF and sprite sheets.
     pub fn exported(&self, frame: usize) -> Image {
-        let mut img = self.composite(frame);
+        self.exported_with_layers(frame, false)
+    }
+
+    /// `exported`, optionally with the layers hidden by their eye toggle included. Layers
+    /// hidden in this frame only stay out either way.
+    pub fn exported_with_layers(&self, frame: usize, include_hidden: bool) -> Image {
+        let mut img = if include_hidden {
+            self.composite_layers(frame, |li| !self.frames[frame].hidden.get(li).copied().unwrap_or(false))
+        } else {
+            self.composite(frame)
+        };
         if let Some(bg) = self.background {
             for p in &mut img.px {
                 *p = over(bg, *p);

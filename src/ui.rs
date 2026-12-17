@@ -4,11 +4,12 @@
 use crate::app::{App, Cmd, ModalKind, Popup, PopupKind, Reorder};
 use crate::canvas::{canvas_view, zoom_label, ZOOM_LEVELS};
 use crate::core::{rgba_to_u32, Rect, Rgba};
-use crate::doc::{FrameMode, Sprite};
+use crate::doc::{FrameMode, Image, Sprite};
 use crate::icons::Icon;
 use crate::palette::{hex, Picker};
 use crate::platform::{CursorStyle, Edge, Input, Key, WindowRequest};
 use crate::renderer::Canvas;
+use crate::sheet::{Layout as SheetLayout, MAX_COLUMNS, MAX_GAP};
 use crate::tools::Tool;
 
 // ------------------------------------------------------------------ theme
@@ -2821,6 +2822,159 @@ fn onion_dialog(app: &mut App, c: &mut Ctx) {
     }
 }
 
+/// The sprite sheet export: the layout and its options on the left, a preview on the right.
+fn sheet_dialog(app: &mut App, c: &mut Ctx) {
+    let th = c.th;
+    let full = c.cv.bounds();
+    let (width, height) = (640, 530);
+    let r = Rect::new((full.w - width) / 2, ((full.h - height) / 2).max(8), width, height);
+    c.cv.blend_fill(Rect::new(r.x + 4, r.y + 6, r.w, r.h), 0, 100);
+    c.cv.panel(r, 8, th.panel, th.border);
+    c.cv.text(r.x + 20, r.y + 34, "Export Sprite Sheet", 16, th.text);
+    let left = r.x + 20;
+    let column_w = 320;
+    let mut y = r.y + 56;
+
+    c.cv.text(left, y + 12, "Layout", FS_SMALL, th.dim);
+    y += 22;
+    let names = ["Row", "Column", "Grid", "Packed"];
+    let tips = [
+        "One row of frames",
+        "One column of frames",
+        "Frames in rows of the chosen width",
+        "Frames of their own sizes, packed tightly",
+    ];
+    for (i, layout) in SheetLayout::ALL.into_iter().enumerate() {
+        let rect = Rect::new(left + i as i32 * 80, y, 74, 30);
+        if text_button(c, rect, names[i], app.sheet.layout == layout) {
+            app.sheet.layout = layout;
+        }
+        c.tip(rect, tips[i]);
+    }
+    y += 46;
+
+    if app.sheet.layout == SheetLayout::Grid {
+        let (d, _) = stepper(
+            c,
+            left,
+            Rect::new(left, y, column_w, 30),
+            "Columns",
+            app.sheet.columns as i32,
+            "Frames in each row",
+        );
+        app.sheet.columns = (app.sheet.columns as i32 + d).clamp(1, MAX_COLUMNS as i32) as usize;
+        y += 36;
+    }
+    let (d, _) = stepper(
+        c,
+        left,
+        Rect::new(left, y, column_w, 30),
+        "Padding",
+        app.sheet.padding as i32,
+        "Empty margin around the whole sheet",
+    );
+    app.sheet.padding = (app.sheet.padding as i32 + d).clamp(0, MAX_GAP as i32) as usize;
+    y += 36;
+    let (d, _) =
+        stepper(c, left, Rect::new(left, y, column_w, 30), "Spacing", app.sheet.spacing as i32, "Gap between frames");
+    app.sheet.spacing = (app.sheet.spacing as i32 + d).clamp(0, MAX_GAP as i32) as usize;
+    y += 42;
+
+    let (on, _) = checkbox(c, left, Rect::new(left, y, column_w, 30), "Trim transparent pixels", app.sheet.trim);
+    if on {
+        app.sheet.trim = !app.sheet.trim;
+    }
+    y += 34;
+    let (on, _) = checkbox(c, left, Rect::new(left, y, column_w, 30), "Extrude frame edges", app.sheet.extrude);
+    if on {
+        app.sheet.extrude = !app.sheet.extrude;
+    }
+    y += 34;
+    let (on, _) =
+        checkbox(c, left, Rect::new(left, y, column_w, 30), "Include hidden layers", app.sheet.include_hidden);
+    if on {
+        app.sheet.include_hidden = !app.sheet.include_hidden;
+    }
+    y += 34;
+    let (on, _) = checkbox(c, left, Rect::new(left, y, column_w, 30), "Reverse frame order", app.sheet.reverse);
+    if on {
+        app.sheet.reverse = !app.sheet.reverse;
+    }
+    y += 40;
+
+    // Frames: every frame, then each animation in turn.
+    let frames_label = match app.sheet.animation.and_then(|a| app.doc.animations.get(a)) {
+        Some(anim) => format!("Frames: {}", anim.name),
+        None => "Frames: all".to_string(),
+    };
+    if text_button(c, Rect::new(left, y, 200, 30), &frames_label, false) {
+        let n = app.doc.animations.len();
+        app.sheet.animation = match app.sheet.animation {
+            None if n > 0 => Some(0),
+            Some(a) if a + 1 < n => Some(a + 1),
+            _ => None,
+        };
+    }
+    c.tip(Rect::new(left, y, 200, 30), "Which frames go in the sheet: all, or one animation");
+    y += 40;
+    let (on, _) = checkbox(c, left, Rect::new(left, y, column_w, 30), "Save JSON metadata", app.sheet.json);
+    if on {
+        app.sheet.json = !app.sheet.json;
+    }
+    y += 34;
+    let (on, _) = checkbox(c, left, Rect::new(left, y, column_w, 30), "Open after export", app.sheet.open);
+    if on {
+        app.sheet.open = !app.sheet.open;
+    }
+
+    // Preview of the sheet as it will be saved.
+    let well = Rect::new(r.x + 20 + column_w + 20, r.y + 56, width - column_w - 60, 260);
+    c.cv.panel(well, 6, th.canvas, th.border);
+    let mut info = String::new();
+    if let Some(sheet) = app.sheet_preview() {
+        draw_sheet_preview(c, well.inset(8), &sheet.image);
+        info = format!(
+            "{} × {} px, {} frame{}",
+            sheet.image.w,
+            sheet.image.h,
+            sheet.frames.len(),
+            if sheet.frames.len() == 1 { "" } else { "s" }
+        );
+    }
+    c.cv.text(well.x, well.bottom() + 14, &info, FS_SMALL, th.dim);
+
+    let by = r.bottom() - 50;
+    let ebw = c.cv.measure("Export…", FS) + 32;
+    if text_button(c, Rect::new(r.right() - 20 - ebw, by, ebw, 32), "Export…", true) {
+        app.modal_accept(0);
+    }
+    let cbw = c.cv.measure("Cancel", FS) + 32;
+    if text_button(c, Rect::new(r.right() - 20 - ebw - 12 - cbw, by, cbw, 32), "Cancel", false) {
+        app.modal = None;
+    }
+}
+
+/// Draws a sheet scaled to fit `r`, on a checkerboard so transparent pixels show.
+fn draw_sheet_preview(c: &mut Ctx, r: Rect, img: &Image) {
+    let s = (r.w as f32 / img.w as f32).min(r.h as f32 / img.h as f32);
+    let fit_w = ((img.w as f32 * s) as i32).max(1);
+    let fit_h = ((img.h as f32 * s) as i32).max(1);
+    let t = Rect::new(r.x + (r.w - fit_w) / 2, r.y + (r.h - fit_h) / 2, fit_w, fit_h);
+    checker(c, t, 4);
+    let pt = c.cv.sr(t);
+    let (sx, sy) = (pt.w as f32 / img.w as f32, pt.h as f32 / img.h as f32);
+    for y in 0..pt.h {
+        for x in 0..pt.w {
+            let dx = ((x as f32 + 0.5) / sx) as i32;
+            let dy = ((y as f32 + 0.5) / sy) as i32;
+            let p = img.get(dx, dy);
+            if p[3] > 0 {
+                c.cv.blend_px(pt.x + x, pt.y + y, rgba_to_u32(p), p[3] as u32);
+            }
+        }
+    }
+}
+
 /// "Opacity ——●—— 50%" for the onion skin.
 fn onion_opacity_slider(app: &mut App, c: &mut Ctx, row: Rect) {
     let th = c.th;
@@ -3718,6 +3872,11 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         c.inp.used = true;
         return;
     }
+    if app.modal.as_ref().is_some_and(|m| m.kind == ModalKind::SheetExport) {
+        sheet_dialog(app, c);
+        c.inp.used = true;
+        return;
+    }
     let name = app.name.clone();
     let props = if matches!(app.modal, Some(ref m) if m.kind == ModalKind::SpriteProperties) {
         app.sprite_properties()
@@ -3762,6 +3921,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::Shortcuts => ("Keyboard Shortcuts", vec![], vec!["Close"]),
         ModalKind::About => ("About Sprixel", vec![], vec!["Close"]),
         ModalKind::OnionSkin => ("Onion Skin", vec![], vec!["Done"]),
+        ModalKind::SheetExport => ("Export Sprite Sheet", vec![], vec![]),
     };
     let body_lines: Vec<String> = match &m.kind {
         ModalKind::Confirm(_) => vec![format!("Save changes to “{name}” before continuing?")],

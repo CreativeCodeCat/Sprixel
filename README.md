@@ -26,7 +26,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It draws its own in
   - Transparency checkerboard can be turned off.
   - Interface scale of 100%, 125%, 150% or 200% for high-DPI screens (View menu or Preferences). The sprite itself always maps to whole screen pixels.
 - **Start page:** with no sprite open, the canvas area shows New, Open and the recent files; click a recent file to open it.
-- **Files:** native `.sprixel` projects, PNG import, and Aseprite `.ase` / `.aseprite` import (layers, frames, cels, palette and frame durations; group layers are flattened, tilemap layers come in as the pixels their tiles draw, and blend modes are not imported). Exports are PNG (current frame), a horizontal sprite sheet and an animated GIF with a scale factor. File › Open lists your recent files.
+- **Files:** native `.sprixel` projects, PNG import, and Aseprite `.ase` / `.aseprite` import (layers, frames, cels, palette and frame durations; group layers are flattened, tilemap layers come in as the pixels their tiles draw, and blend modes are not imported). Exports are PNG (current frame), sprite sheets and an animated GIF with a scale factor. Sprite sheets (File › Export Sprite Sheet…) lay the frames out as a row, a column, a grid of a chosen width, or packed onto shelves, with padding, spacing, trimmed frames, extruded edges, reversed order, one animation or every frame, and hidden layers optionally included. A live preview shows the sheet as it will be saved; it can also write a JSON file of each frame's rectangle, source rectangle and duration, and open the sheet afterwards. File › Open lists your recent files.
 - **Tabs:** open several sprites at once, each with its own undo history, selection, view and palette. Tools, colours and the clipboard are shared, so you can copy from one sprite and paste into another.
   - New and Open use a new tab. An untouched blank sprite is replaced instead, and opening a file that's already open switches to its tab.
   - Close (`Ctrl+W`) asks about unsaved changes. Reopen Closed (`Ctrl+Shift+T`) brings back the last 10 closed tabs as they were, undo history included.
@@ -197,7 +197,8 @@ The code follows the module plan in [LAYOUT.md](LAYOUT.md), which also lists the
 | [tools.rs](src/tools.rs) | What each tool does on the canvas; lines, rectangles, ellipses and fills. |
 | [brushes.rs](src/brushes.rs) | Brush shapes and sizes, mirroring, pixel-perfect strokes. |
 | [palette.rs](src/palette.rs) | Default palette, hex and HSV conversion, the colour picker model, palette files. |
-| [formats.rs](src/formats.rs) | `.sprixel` load/save, PNG import/export, Aseprite import, sprite sheet and GIF export. |
+| [formats.rs](src/formats.rs) | `.sprixel` load/save, PNG import/export, Aseprite import and GIF export. |
+| [sheet.rs](src/sheet.rs) | Sprite sheet layout, trimming, extrusion and JSON metadata. |
 | [settings.rs](src/settings.rs) | Settings file, history file (recent and open files), recovery files, theme files. |
 | [renderer.rs](src/renderer.rs) | Software renderer with UI scaling: clipping, rounded panels, text (`fontdue`), icons. |
 | [canvas.rs](src/canvas.rs) | The sprite viewport: zoom, pan, drawing the sprite and its overlays, canvas input. |

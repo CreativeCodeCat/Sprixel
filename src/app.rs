@@ -8,6 +8,7 @@ use crate::history::Snapshot;
 use crate::palette::{hex, parse_hex, PalettePreset, Picker, DEFAULT_PALETTE};
 use crate::platform::{self, Input, Key, WindowRequest};
 use crate::selection::Floating;
+use crate::sheet::{self, Sheet};
 use crate::tools::{Drag, Tool};
 use crate::ui::{Dock, PanelDrag, PanelKind, SplitDrag, Theme, WorkspaceLayout};
 use std::path::{Path, PathBuf};
@@ -197,6 +198,8 @@ pub enum ModalKind {
     Preferences,
     /// The onion skin settings, from the Frames header.
     OnionSkin,
+    /// The sprite sheet export options, with a preview.
+    SheetExport,
     /// Rotate the whole sprite by an angle in degrees.
     RotateAngle,
     SaveLayout,
@@ -429,6 +432,10 @@ pub struct App {
     pub preview_acc: f64,
     /// Zoom of the Preview panel, relative to fitting the frame in it (1.0 = fit).
     pub preview_zoom: f32,
+    /// The sprite sheet export options, kept between dialogs.
+    pub sheet: sheet::SheetOptions,
+    /// The sheet built for `sheet` options, rebuilt when they change.
+    pub sheet_cache: Option<(sheet::SheetOptions, Sheet)>,
     /// Offset of the Preview panel's frame, in screen pixels, while zoomed in.
     pub preview_pan: (i32, i32),
     /// The pointer's last position while dragging the Preview's frame.
@@ -579,6 +586,8 @@ impl App {
             preview_frame: 0,
             preview_acc: 0.0,
             preview_zoom: 1.0,
+            sheet: sheet::SheetOptions::default(),
+            sheet_cache: None,
             preview_pan: (0, 0),
             preview_drag: None,
             looping: true,
@@ -1013,6 +1022,37 @@ impl App {
         }
     }
 
+    /// The sheet for the current options, rebuilt only when they change.
+    pub(crate) fn sheet_preview(&mut self) -> Option<&Sheet> {
+        let fresh = matches!(&self.sheet_cache, Some((opts, _)) if *opts == self.sheet);
+        if !fresh {
+            let built = sheet::build(&self.doc, &self.name, &self.sheet);
+            self.sheet_cache = Some((self.sheet.clone(), built));
+        }
+        self.sheet_cache.as_ref().map(|(_, s)| s)
+    }
+
+    /// Asks where to save the sheet and writes the PNG, plus the JSON metadata when asked.
+    /// Returns false when the save dialog was cancelled.
+    pub(crate) fn export_sheet(&mut self) -> bool {
+        let opts = self.sheet.clone();
+        let Some(sheet) = self.sheet_preview().cloned() else { return true };
+        let Some(path) = self.export_dialog("Export Sprite Sheet", "-sheet", "png") else { return false };
+        let image_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let mut r = formats::save_png(&path, &sheet.image);
+        if r.is_ok() && opts.json {
+            let json = sheet::metadata(&sheet, &self.doc, &opts, &image_name);
+            r = std::fs::write(path.with_extension("json"), json).map_err(|e| e.to_string());
+        }
+        self.report("Exported sprite sheet", &path, r.clone());
+        if r.is_ok() && opts.open {
+            if let Err(e) = platform::open_with_default_app(&path) {
+                self.set_status(format!("Could not open {}: {e}", path.display()));
+            }
+        }
+        true
+    }
+
     fn export_dialog(&mut self, title: &str, suffix: &str, ext: &str) -> Option<PathBuf> {
         let upper = ext.to_uppercase();
         let filters: &[(&str, &[&str])] = &[(&upper, &[ext])];
@@ -1251,10 +1291,8 @@ impl App {
                 }
             }
             ExportSheet => {
-                if let Some(p) = self.export_dialog("Export Sprite Sheet", "-sheet", "png") {
-                    let r = formats::save_png(&p, &formats::sprite_sheet(&self.doc));
-                    self.report("Exported sprite sheet", &p, r);
-                }
+                self.sheet_cache = None;
+                self.modal = Some(Modal::new(ModalKind::SheetExport, Vec::new()));
             }
             ExportGif => self.modal = Some(Modal::new(ModalKind::GifScale, vec!["4".into()])),
             Quit => self.proceed(Pending::Quit),
@@ -1987,6 +2025,14 @@ impl App {
                     Ok(())
                 }
             }
+            ModalKind::SheetExport => {
+                if !self.export_sheet() {
+                    // The save dialog was cancelled: keep the options open.
+                    self.modal = Some(m);
+                    return;
+                }
+                Ok(())
+            }
             ModalKind::CommandSearch | ModalKind::Shortcuts | ModalKind::About | ModalKind::OnionSkin => Ok(()),
         };
         if let Err(e) = result {
@@ -2343,6 +2389,18 @@ mod tests {
         assert_eq!(app.doc.cel(0, 0).get(0, 0), CLEAR, "the corners were turned away");
         app.run(Cmd::Undo);
         assert_eq!(app.doc.cel(0, 0).get(0, 0), [9, 9, 9, 255]);
+    }
+
+    #[test]
+    fn export_sheet_opens_the_options_and_the_preview_follows_them() {
+        let mut app = App::new();
+        app.run(Cmd::ExportSheet);
+        assert!(matches!(app.modal, Some(ref m) if m.kind == ModalKind::SheetExport));
+        let plain = app.sheet_preview().map(|s| s.image.w);
+        assert_eq!(plain, Some(app.doc.w));
+        app.sheet.padding = 3;
+        let padded = app.sheet_preview().map(|s| s.image.w);
+        assert_eq!(padded, Some(app.doc.w + 6), "the preview is rebuilt when the options change");
     }
 
     #[test]

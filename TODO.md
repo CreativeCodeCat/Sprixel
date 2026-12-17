@@ -442,22 +442,22 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 
 - [x] Generate sprite sheet
 - [x] Horizontal sprite sheet
-- [ ] Vertical sprite sheet
-- [ ] Grid sprite sheet
-- [ ] Packed sprite sheet
-- [ ] Trim transparent pixels
-- [ ] Padding configuration
-- [ ] Spacing configuration
-- [ ] Extrude borders
-- [ ] Frame ordering
-- [ ] Layer selection
-- [ ] Tag selection
+- [x] Vertical sprite sheet — the Column layout
+- [x] Grid sprite sheet — the Grid layout, with a chosen number of columns
+- [x] Packed sprite sheet — frames of their own sizes, packed onto shelves
+- [x] Trim transparent pixels
+- [x] Padding configuration
+- [x] Spacing configuration
+- [x] Extrude borders
+- [x] Frame ordering — forward or reverse
+- [x] Layer selection — visible layers, or hidden ones included
+- [x] Tag selection — every frame, or one animation
 - [ ] Texture atlas generation
 - [ ] Pack several animations into one texture atlas
-- [ ] JSON metadata export
-- [ ] Sprite sheet preview
-- [ ] Sprite sheet export dialog — sheet type, visible layers, frame range, save path
-- [ ] Open generated sprite sheet after export
+- [x] JSON metadata export — frame rectangles, source rectangles and durations
+- [x] Sprite sheet preview
+- [x] Sprite sheet export dialog — sheet type, visible layers, frame range, save path
+- [x] Open generated sprite sheet after export
 
 ## 15. Import and export
 

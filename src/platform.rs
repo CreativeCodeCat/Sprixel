@@ -653,6 +653,29 @@ pub fn open_file_dialog(title: &str, filters: &[(&str, &[&str])]) -> Option<Path
 }
 
 /// Native "save file" dialog, suggesting `file_name`.
+/// Opens a file in the system's default app, without waiting for it.
+pub fn open_with_default_app(path: &std::path::Path) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("cmd");
+        c.args(["/C", "start", ""]).arg(path);
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("open");
+        c.arg(path);
+        c
+    };
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let mut cmd = {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(path);
+        c
+    };
+    cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
 pub fn save_file_dialog(title: &str, filters: &[(&str, &[&str])], file_name: &str) -> Option<PathBuf> {
     let mut d = rfd::FileDialog::new().set_title(title);
     for (name, exts) in filters {

@@ -17,6 +17,7 @@ mod platform;
 mod renderer;
 mod selection;
 mod settings;
+mod sheet;
 mod tools;
 mod ui;
 

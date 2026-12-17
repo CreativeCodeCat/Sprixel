@@ -289,16 +289,6 @@ pub fn save_png(path: &Path, img: &Image) -> Result<(), String> {
     to_rgba_image(img).save_with_format(path, image::ImageFormat::Png).map_err(|e| e.to_string())
 }
 
-/// All frames side by side, left to right.
-pub fn sprite_sheet(sprite: &Sprite) -> Image {
-    let n = sprite.frames.len();
-    let mut sheet = Image::new(sprite.w * n, sprite.h);
-    for f in 0..n {
-        sheet.stamp(&sprite.exported(f), (f * sprite.w) as i32, 0);
-    }
-    sheet
-}
-
 pub fn save_gif(path: &Path, sprite: &Sprite, scale: usize) -> Result<(), String> {
     use image::codecs::gif::{GifEncoder, Repeat};
     use image::{Delay, Frame as GifFrame};
