@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* find bundled palettes beside a packaged program ([1b90ff1](https://github.com/CreativeCodeCat/Sprixel/commit/1b90ff1))
 * keep the Frames panel off the side columns ([c27a323](https://github.com/CreativeCodeCat/Sprixel/commit/c27a323))
 * onion skin per layer, several frames and opacity ([9b30ba3](https://github.com/CreativeCodeCat/Sprixel/commit/9b30ba3))
 * draw all text in the menu bar's pixel font; drop fontdue ([1b6b4a1](https://github.com/CreativeCodeCat/Sprixel/commit/1b6b4a1))
