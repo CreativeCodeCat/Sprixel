@@ -50,7 +50,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is inspired by A
 - [x] Save as
 - [x] Close sprite
 - [x] Duplicate sprite
-- [ ] Sprite properties
+- [x] Sprite properties
 - [x] Sprite width
 - [x] Sprite height
 - [x] Custom canvas dimensions

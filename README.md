@@ -20,7 +20,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It draws its own in
 - **Frames:** add, duplicate, delete and reorder frames by dragging, and set a duration for each one. Thumbnails show every frame.
 - **Playback:** play, pause and loop an animation, with optional onion skinning.
 - **Editing:** undo and redo. Cut, copy and paste work with a floating selection that you can drag or nudge with the arrow keys.
-- **Sprite:** flip, rotate 90° and change the canvas size. Resize the whole sprite (every frame and layer), crop to the selection, or trim transparent pixels from the edges.
+- **Sprite:** flip, rotate 90° and change the canvas size. Sprite Properties shows the size, layers, frames and duration. Resize the whole sprite (every frame and layer), crop to the selection, or trim transparent pixels from the edges.
 - **View:** zoom from 0.25× to 64× (mouse wheel zooms at the pointer), fit to window, and pan.
   - Pixel grid with a stronger line every 8 pixels by default. Change the spacing in View › Grid Size (2–64 pixels), and the sprite has a thin outline.
   - Transparency checkerboard can be turned off.

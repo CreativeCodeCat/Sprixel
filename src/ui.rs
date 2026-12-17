@@ -1330,6 +1330,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
         ],
         PopupKind::Menu(2) => vec![
             act("Duplicate Sprite", "", Cmd::DuplicateSprite, true),
+            act("Sprite Properties…", "", Cmd::SpriteProperties, true),
             act("Canvas Size…", "", Cmd::CanvasSize, true),
             act("Resize Sprite…", "", Cmd::ResizeSprite, true),
             act("Crop to Selection", "", Cmd::CropSprite, app.has_selection()),
@@ -2522,6 +2523,11 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
     let full = c.cv.bounds();
     c.cv.blend_fill(full, 0x000000, 130);
     let name = app.name.clone();
+    let props = if matches!(app.modal, Some(ref m) if m.kind == ModalKind::SpriteProperties) {
+        app.sprite_properties()
+    } else {
+        Vec::new()
+    };
     let recovery_name = if matches!(app.modal, Some(ref m) if m.kind == ModalKind::Recover) {
         app.recovery_name()
     } else {
@@ -2542,6 +2548,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::CanvasSize => ("Canvas Size", vec!["Width (px)", "Height (px)"], vec!["Resize", "Cancel"]),
         ModalKind::ResizeSprite => ("Resize Sprite", vec!["Width (px)", "Height (px)"], vec!["Resize", "Cancel"]),
         ModalKind::GridSize => ("Grid Size", vec!["Spacing (pixels)"], vec!["Apply", "Cancel"]),
+        ModalKind::SpriteProperties => ("Sprite Properties", vec![], vec!["Done"]),
         ModalKind::Rename => ("Rename Layer", vec!["Name"], vec!["Rename", "Cancel"]),
         ModalKind::Duration => ("Frame Duration", vec!["Duration (ms)"], vec!["Apply", "Cancel"]),
         ModalKind::EditColor(_) => ("Edit Colour", vec!["Hex (#RRGGBB or #RRGGBBAA)"], vec!["Apply", "Cancel"]),
@@ -2566,6 +2573,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::CanvasSize => vec!["The artwork stays centred.".into()],
         ModalKind::ResizeSprite => vec!["Every frame and layer is scaled. Pixels stay hard-edged.".into()],
         ModalKind::GridSize => vec!["Stronger lines every this many sprite pixels.".into()],
+        ModalKind::SpriteProperties => props.clone(),
         ModalKind::About => vec![
             format!("Sprixel {}", env!("CARGO_PKG_VERSION")),
             "A pixel-art and animation editor written in Rust.".into(),

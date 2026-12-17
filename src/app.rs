@@ -91,6 +91,7 @@ pub enum Cmd {
     NewWindow,
     ToggleGrid,
     GridSize,
+    SpriteProperties,
     ToggleTransparent,
     ToggleOnion,
     Shortcuts,
@@ -132,6 +133,7 @@ pub enum ModalKind {
     CanvasSize,
     ResizeSprite,
     GridSize,
+    SpriteProperties,
     Rename,
     Duration,
     EditColor(usize),
@@ -1134,6 +1136,7 @@ impl App {
                 }
             }
             ToggleGrid => self.show_grid = !self.show_grid,
+            SpriteProperties => self.modal = Some(Modal::new(ModalKind::SpriteProperties, vec![])),
             GridSize => {
                 let f = vec![self.grid_size.to_string()];
                 self.modal = Some(Modal::new(ModalKind::GridSize, f));
@@ -1195,6 +1198,20 @@ impl App {
         }
     }
 
+    /// Read-only summary shown by the Sprite Properties dialog.
+    pub fn sprite_properties(&self) -> Vec<String> {
+        let total: u32 = self.doc.frames.iter().map(|f| f.duration).sum();
+        let hidden = self.doc.layers.iter().filter(|l| !l.visible).count();
+        let hidden = if hidden > 0 { format!(" ({hidden} hidden)") } else { String::new() };
+        vec![
+            format!("Size: {} × {} px", self.doc.w, self.doc.h),
+            format!("Layers: {}{hidden}", self.doc.layers.len()),
+            format!("Frames: {}", self.doc.frames.len()),
+            format!("Duration: {total} ms"),
+            "Colour: RGBA, 8 bits per channel".into(),
+        ]
+    }
+
     // ------------------------------------------------------------ modal logic
 
     pub fn modal_accept(&mut self, choice: usize) {
@@ -1219,6 +1236,7 @@ impl App {
                 }
                 _ => Err(format!("Width and height must be 1–{MAX_SIDE}")),
             },
+            ModalKind::SpriteProperties => Ok(()),
             ModalKind::GridSize => match num(&m.fields[0]) {
                 Some(n @ 2..=64) => {
                     self.grid_size = n as u32;
@@ -1517,6 +1535,21 @@ mod tests {
         app.run(Cmd::CropSprite);
         assert_eq!((app.doc.w, app.doc.h), (2, 2));
         assert_eq!(app.selection, None);
+    }
+
+    #[test]
+    fn sprite_properties_summarise_the_document() {
+        let mut app = App::new();
+        app.doc = Sprite::new(8, 4);
+        app.doc.layers.push(Layer { visible: false, ..Layer::new("hidden") });
+        app.doc.frames.push(Frame { duration: 250, cels: vec![Image::new(8, 4), Image::new(8, 4)] });
+        let lines = app.sprite_properties();
+        assert_eq!(lines[0], "Size: 8 × 4 px");
+        assert_eq!(lines[1], "Layers: 2 (1 hidden)");
+        assert_eq!(lines[2], "Frames: 2");
+        assert_eq!(lines[3], "Duration: 350 ms");
+        app.run(Cmd::SpriteProperties);
+        assert_eq!(app.modal.as_ref().map(|m| &m.kind), Some(&ModalKind::SpriteProperties));
     }
 
     #[test]
