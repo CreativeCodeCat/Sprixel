@@ -429,6 +429,8 @@ pub struct WorkspaceLayout {
     pub preview_collapsed: bool,
     /// Height of the row of panels docked at the bottom.
     pub bottom_h: i32,
+    /// Panels that are hidden, indexed by `PanelKind`. A hidden panel keeps its dock.
+    pub hidden: [bool; 4],
     /// Height of the Preview panel when docked.
     pub preview_h: i32,
     /// Where each panel is, indexed by `PanelKind`.
@@ -449,6 +451,7 @@ impl Default for WorkspaceLayout {
             palette_collapsed: false,
             preview_collapsed: false,
             bottom_h: BOTTOM_H,
+            hidden: [false; 4],
             preview_h: PREVIEW_H,
             // Preview floats in the canvas's top-left corner by default, clear of the row under the canvas.
             dock: [Dock::Right, Dock::Right, Dock::Right, Dock::Floating(Rect::new(72, 200, 210, 220))],
@@ -481,6 +484,15 @@ impl WorkspaceLayout {
         self.dock[k.index()]
     }
 
+    pub fn is_hidden(&self, k: PanelKind) -> bool {
+        self.hidden[k.index()]
+    }
+
+    pub fn toggle_hidden(&mut self, k: PanelKind) {
+        let h = &mut self.hidden[k.index()];
+        *h = !*h;
+    }
+
     /// Docks `k` on `side`, before the `index`-th panel already there.
     pub fn dock_panel(&mut self, k: PanelKind, side: Dock, index: usize) {
         self.dock[k.index()] = side;
@@ -509,7 +521,7 @@ impl WorkspaceLayout {
             Dock::Floating(r) => format!("F:{}:{}:{}:{}", r.x, r.y, r.w, r.h),
         };
         format!(
-            "{},{},{},{}{}{}{},{},{},{},{},{}",
+            "{},{},{},{}{}{}{},{},{},{},{},{},{}",
             self.right_w,
             self.frames_h,
             self.palette_h,
@@ -521,7 +533,8 @@ impl WorkspaceLayout {
             self.dock.map(dock).join(";"),
             self.order.iter().map(|k| k.letter()).collect::<String>(),
             self.bottom_h,
-            self.preview_h
+            self.preview_h,
+            self.hidden.map(flag).iter().collect::<String>()
         )
     }
 
@@ -529,7 +542,7 @@ impl WorkspaceLayout {
         let parts: Vec<&str> = s.trim().split(',').collect();
         // Four parts, or seven, or eight with the bottom row height (the newest).
         let (w, f, p, flags) = match parts[..] {
-            [w, f, p, flags, ..] if matches!(parts.len(), 4 | 7 | 8 | 9) => (w, f, p, flags),
+            [w, f, p, flags, ..] if matches!(parts.len(), 4 | 7 | 8 | 9 | 10) => (w, f, p, flags),
             _ => return None,
         };
         // Three flags in layouts saved before Preview existed, four after.
@@ -554,6 +567,10 @@ impl WorkspaceLayout {
         }
         if let Some(h) = parts.get(8) {
             l.preview_h = h.parse().ok()?;
+        }
+        if let Some(h) = parts.get(9) {
+            let flags: Vec<bool> = h.chars().map(|c| c == '1').collect();
+            l.hidden = flags.try_into().ok()?;
         }
         if let [_, _, _, _, left, docks, order, ..] = parts[..] {
             l.left_w = left.parse().ok()?;
@@ -706,8 +723,9 @@ impl Layout {
         let bottom = status.y - 8;
         let tools = Rect::new(8, top, 52, bottom - top);
 
-        let column =
-            |side: Dock| -> Vec<PanelKind> { lay.order.iter().copied().filter(|&k| lay.dock_of(k) == side).collect() };
+        let column = |side: Dock| -> Vec<PanelKind> {
+            lay.order.iter().copied().filter(|&k| lay.dock_of(k) == side && !lay.is_hidden(k)).collect()
+        };
         let (left_ps, right_ps) = (column(Dock::Left), column(Dock::Right));
         let (mut x0, mut x1) = (tools.right() + 8, w - 8);
         // Column widths, narrowed if the canvas would get too small.
@@ -738,8 +756,12 @@ impl Layout {
         }
         // The bottom row sits under the canvas, between the columns.
         let bottom_ps = column(Dock::Bottom);
+        // With every bottom panel minimised the row shrinks to their headers, and the canvas takes the rest.
+        let all_collapsed = bottom_ps.iter().all(|&k| lay.collapsed(k));
         let band_h = if bottom_ps.is_empty() {
             0
+        } else if all_collapsed {
+            HEAD
         } else {
             lay.bottom_h.clamp(BOTTOM_MIN, (bottom - top - TAB_H - 4 - CANVAS_H_MIN).max(BOTTOM_MIN))
         };
@@ -751,14 +773,20 @@ impl Layout {
             let n = bottom_ps.len() as i32;
             let pw = ((b.w - 8 * (n - 1)) / n).max(40);
             for (i, &k) in bottom_ps.iter().enumerate() {
-                let h = if lay.collapsed(k) { HEAD } else { b.h };
-                panels.push((k, Rect::new(b.x + i as i32 * (pw + 8), b.y, pw, h)));
+                // A minimised panel sinks to the bottom edge of the row.
+                let (h, y) = if lay.collapsed(k) { (HEAD, b.bottom() - HEAD) } else { (b.h, b.y) };
+                panels.push((k, Rect::new(b.x + i as i32 * (pw + 8), y, pw, h)));
             }
-            splits.push(Split { rect: Rect::new(b.x, b.y - 8, b.w, 8), kind: SplitKind::BottomRow });
+            if !all_collapsed {
+                splits.push(Split { rect: Rect::new(b.x, b.y - 8, b.w, 8), kind: SplitKind::BottomRow });
+            }
         }
 
         // Floating panels stay inside the window.
         for k in lay.order {
+            if lay.is_hidden(k) {
+                continue;
+            }
             if let Dock::Floating(r) = lay.dock_of(k) {
                 let fw = r.w.clamp(RIGHT_MIN, (w - 16).max(RIGHT_MIN));
                 let fh = if lay.collapsed(k) { HEAD } else { r.h.clamp(HEAD + 60, (h - 80).max(HEAD + 60)) };
@@ -778,8 +806,22 @@ impl Layout {
 /// Stacks docked panels in a column. Layers takes the leftover height,
 /// Frames uses its set height, and the palette fits its colours; when space
 /// runs short the palette shrinks first, then the frames.
-fn stack_panels(app: &App, col: Rect, ps: &[PanelKind], panels: &mut Vec<(PanelKind, Rect)>, splits: &mut Vec<Split>) {
+fn stack_panels(
+    app: &App,
+    col: Rect,
+    order: &[PanelKind],
+    panels: &mut Vec<(PanelKind, Rect)>,
+    splits: &mut Vec<Split>,
+) {
     let lay = &app.panels.layout;
+    // Minimised panels sink to the bottom of the column; the open ones keep their order above them.
+    let ps: Vec<PanelKind> = order
+        .iter()
+        .copied()
+        .filter(|&k| !lay.collapsed(k))
+        .chain(order.iter().copied().filter(|&k| lay.collapsed(k)))
+        .collect();
+    let ps = &ps[..];
     let (s, cols) = palette_grid(false, col.w);
     let rows = (app.palette.len() as i32 + 1 + cols - 1) / cols;
     let pal_fit = HEAD + 10 + rows * (s + PAL_GAP) + 6;
@@ -1497,7 +1539,18 @@ fn window_edges(app: &mut App, c: &mut Ctx) {
 
 enum Item {
     Sep,
-    Act { label: String, key: &'static str, cmd: Cmd, enabled: bool, checked: Option<bool> },
+    /// A row that opens another menu to its right.
+    Submenu {
+        label: &'static str,
+        kind: PopupKind,
+    },
+    Act {
+        label: String,
+        key: &'static str,
+        cmd: Cmd,
+        enabled: bool,
+        checked: Option<bool>,
+    },
 }
 
 fn act(label: &str, key: &'static str, cmd: Cmd, enabled: bool) -> Item {
@@ -1615,6 +1668,10 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
                 chk("Show Transparent", "", Cmd::ToggleTransparent, app.show_transparent),
                 chk("Onion Skin", "F3", Cmd::ToggleOnion, app.onion),
                 Sep,
+            ];
+            v.push(Item::Submenu { label: "Panels", kind: PopupKind::Panels });
+            v.push(Sep);
+            v.extend([
                 chk("Fullscreen", "F11", Cmd::ToggleFullscreen, app.fullscreen),
                 Sep,
                 chk("Interface 100%", "", Cmd::SetUiScale(1.0), app.ui_scale == 1.0),
@@ -1622,12 +1679,16 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
                 chk("Interface 150%", "", Cmd::SetUiScale(1.5), app.ui_scale == 1.5),
                 chk("Interface 200%", "", Cmd::SetUiScale(2.0), app.ui_scale == 2.0),
                 Sep,
-            ];
+            ]);
             for (i, (name, _)) in app.themes.iter().enumerate() {
                 v.push(chk(&format!("{name} Theme"), "", Cmd::SetTheme(i), *name == app.theme));
             }
             v
         }
+        PopupKind::Panels => PanelKind::ALL
+            .into_iter()
+            .map(|k| chk(k.name(), "", Cmd::TogglePanelVisible(k), !app.panels.layout.is_hidden(k)))
+            .collect(),
         PopupKind::Menu(6) => {
             let mut v = vec![act("New Window", "", Cmd::NewWindow, true), Sep];
             for (i, (name, dirty, _)) in app.tab_titles().into_iter().enumerate() {
@@ -1697,14 +1758,42 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
 }
 
 fn popup(app: &mut App, c: &mut Ctx) {
+    let Some(p) = app.popup else {
+        app.submenu = None;
+        return;
+    };
+    let (r, sub_row_hovered) = draw_menu(app, c, p);
+    // Moving to another row of the menu closes its submenu.
+    if !sub_row_hovered && c.hover(r) {
+        app.submenu = None;
+    }
+    let mut sub_rect = None;
+    if let Some(sp) = app.submenu {
+        sub_rect = Some(draw_menu(app, c, sp).0);
+    }
+    // A press anywhere outside the menus closes them and is swallowed.
+    let inside = r.contains(c.inp.mx, c.inp.my) || sub_rect.is_some_and(|s| s.contains(c.inp.mx, c.inp.my));
+    if c.inp.any_press() && !c.inp.used && !inside {
+        app.popup = None;
+        app.submenu = None;
+        c.inp.used = true;
+    }
+}
+
+/// Draws one menu box and its items. Returns the box and whether its submenu
+/// row is under the pointer. Hovering a submenu row opens that submenu beside it.
+fn draw_menu(app: &mut App, c: &mut Ctx, p: Popup) -> (Rect, bool) {
     let th = c.th;
-    let Some(p) = app.popup else { return };
     let items = menu_items(app, p.kind);
     let mut w = 180;
     let mut h = 8;
     for it in &items {
         match it {
             Item::Sep => h += 9,
+            Item::Submenu { label, .. } => {
+                w = w.max(c.cv.measure(label, FS) + 52 + 24);
+                h += 28;
+            }
             Item::Act { label, key, .. } => {
                 let kw = if key.is_empty() { 0 } else { c.cv.measure(key, FS_SMALL) + 28 };
                 w = w.max(c.cv.measure(label, FS) + kw + 52);
@@ -1719,12 +1808,29 @@ fn popup(app: &mut App, c: &mut Ctx) {
     c.cv.blend_fill(Rect::new(r.x + 3, r.y + 4, r.w, r.h), 0, 80);
     c.cv.panel(r, 6, th.popup, th.border);
 
+    let mut sub_row_hovered = false;
     let mut yy = r.y + 4;
     for it in items {
         match it {
             Item::Sep => {
                 c.cv.fill(Rect::new(r.x + 10, yy + 4, r.w - 20, 1), th.border);
                 yy += 9;
+            }
+            Item::Submenu { label, kind } => {
+                let row = Rect::new(r.x + 4, yy, r.w - 8, 28);
+                let hov = c.hover(row);
+                let open = app.submenu.is_some_and(|s| s.kind == kind);
+                if hov || open {
+                    c.cv.fill_round(row, 4, th.accent);
+                }
+                let fg = if hov || open { th.on_accent } else { th.text };
+                c.cv.text_mid(row.x + 30, row, label, FS, fg);
+                c.cv.icon(Icon::ArrowRight, row.right() - 22, row.y + 7, 14, fg);
+                if hov {
+                    sub_row_hovered = true;
+                    app.submenu = Some(Popup { kind, x: r.right() + 2, y: row.y - 4 });
+                }
+                yy += 28;
             }
             Item::Act { label, key, cmd, enabled, checked } => {
                 let row = Rect::new(r.x + 4, yy, r.w - 8, 28);
@@ -1749,17 +1855,14 @@ fn popup(app: &mut App, c: &mut Ctx) {
                 }
                 if enabled && c.click(row) {
                     app.popup = None;
+                    app.submenu = None;
                     c.cmds.push(cmd);
                 }
                 yy += 28;
             }
         }
     }
-    // A press anywhere else closes the popup and is swallowed.
-    if app.popup.is_some() && c.inp.any_press() && !c.inp.used && !r.contains(c.inp.mx, c.inp.my) {
-        app.popup = None;
-        c.inp.used = true;
-    }
+    (r, sub_row_hovered)
 }
 
 // ------------------------------------------------------------------ toolbar
@@ -2613,8 +2716,11 @@ fn command_list(app: &App) -> Vec<Entry> {
     let mut v = Vec::new();
     for (i, menu) in MENUS.iter().enumerate() {
         for item in menu_items(app, PopupKind::Menu(i)) {
+            // Panel show/hide checkboxes stay in the View menu, out of command search.
             if let Item::Act { label, key, cmd, enabled, .. } = item {
-                v.push(Entry { label: format!("{menu} › {label}"), key, cmd, enabled });
+                if !matches!(cmd, Cmd::TogglePanelVisible(_)) {
+                    v.push(Entry { label: format!("{menu} › {label}"), key, cmd, enabled });
+                }
             }
         }
     }
@@ -3034,7 +3140,22 @@ mod tests {
         app.panels.layout.frames_collapsed = true;
         let lay = Layout::new(&app, 1280, 820);
         assert_eq!(rect(&lay, PanelKind::Frames).h, HEAD);
-        assert!(between(&lay).is_empty());
+        // It sinks below the open panels, and no divider touches it.
+        assert_eq!(between(&lay), [(PanelKind::Layers, PanelKind::Palette)]);
+        assert!(rect(&lay, PanelKind::Frames).y > rect(&lay, PanelKind::Palette).y);
+    }
+
+    #[test]
+    fn minimised_bottom_row_gives_its_space_back_to_the_canvas() {
+        let mut app = App::new();
+        app.panels.layout.dock_panel(PanelKind::Frames, Dock::Bottom, 0);
+        let open = Layout::new(&app, 1280, 820);
+        app.panels.layout.frames_collapsed = true;
+        let shut = Layout::new(&app, 1280, 820);
+        assert_eq!(rect(&shut, PanelKind::Frames).h, HEAD);
+        assert_eq!(rect(&shut, PanelKind::Frames).bottom(), rect(&open, PanelKind::Frames).bottom());
+        assert!(shut.view.bottom() > open.view.bottom(), "the canvas grows down into the freed space");
+        assert!(!shut.splits.iter().any(|s| s.kind == SplitKind::BottomRow));
     }
 
     #[test]
@@ -3049,6 +3170,21 @@ mod tests {
         assert!(lay.splits.iter().any(|s| s.kind == SplitKind::LeftColumn));
         // The right column keeps the other two, in order.
         assert_eq!(between(&lay), [(PanelKind::Frames, PanelKind::Palette)]);
+    }
+
+    #[test]
+    fn hidden_panels_are_not_laid_out_and_are_saved() {
+        let mut app = App::new();
+        let before = Layout::new(&app, 1280, 820);
+        assert!(before.panels.iter().any(|(k, _)| *k == PanelKind::Frames));
+        app.run(Cmd::TogglePanelVisible(PanelKind::Frames));
+        assert!(app.panels.layout.is_hidden(PanelKind::Frames));
+        let lay = Layout::new(&app, 1280, 820);
+        assert!(lay.panels.iter().all(|(k, _)| *k != PanelKind::Frames), "a hidden panel is not drawn");
+        assert_eq!(between(&lay), [(PanelKind::Layers, PanelKind::Palette)], "the others close up");
+        assert_eq!(WorkspaceLayout::parse(&app.panels.layout.to_text()), Some(app.panels.layout));
+        app.run(Cmd::TogglePanelVisible(PanelKind::Frames));
+        assert!(Layout::new(&app, 1280, 820).rect_of(PanelKind::Frames).is_some(), "showing it again brings it back");
     }
 
     #[test]

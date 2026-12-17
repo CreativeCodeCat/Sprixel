@@ -89,6 +89,7 @@ pub enum Cmd {
     ToggleTitleBar,
     /// Float a docked panel, or dock a floating one in the right column.
     TogglePanelFloat(PanelKind),
+    TogglePanelVisible(PanelKind),
     NewWindow,
     ToggleGrid,
     ToggleSnapGrid,
@@ -190,6 +191,8 @@ impl Modal {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum PopupKind {
     Menu(usize),
+    /// The Panels submenu of the View menu.
+    Panels,
     Zoom,
     Duration,
     Palette,
@@ -336,6 +339,8 @@ pub struct App {
     pub status_age: f64,
     pub modal: Option<Modal>,
     pub popup: Option<Popup>,
+    /// A submenu open beside the popup menu.
+    pub submenu: Option<Popup>,
     pub panels: PanelState,
     pub hover_px: Option<(i32, i32)>,
     pub recent: Vec<PathBuf>,
@@ -432,6 +437,7 @@ impl App {
             status_age: 0.0,
             modal: None,
             popup: None,
+            submenu: None,
             panels: PanelState::default(),
             hover_px: None,
             recent: Vec::new(),
@@ -948,6 +954,10 @@ impl App {
                     let (w, h) = k.float_size();
                     l.dock[k as usize] = Dock::Floating(Rect::new(420, 180, w, h));
                 }
+                self.settings_dirty = true;
+            }
+            TogglePanelVisible(k) => {
+                self.panels.layout.toggle_hidden(k);
                 self.settings_dirty = true;
             }
             ToggleTitleBar => {

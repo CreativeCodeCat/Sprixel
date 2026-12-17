@@ -10,6 +10,7 @@ pub enum Icon {
     Undo,
     Redo,
     Chevron,
+    ArrowRight,
     Check,
     Select,
     Pencil,
@@ -177,6 +178,7 @@ fn ops(icon: Icon) -> (Vec<Op>, bool, bool) {
             v
         }
         Icon::Chevron => polyline(&[(4.5, 6.5), (8.0, 10.0), (11.5, 6.5)], 1.6),
+        Icon::ArrowRight => polyline(&[(6.5, 4.5), (10.0, 8.0), (6.5, 11.5)], 1.6),
         Icon::Check => polyline(&[(3.5, 8.3), (6.6, 11.4), (12.6, 4.6)], 2.0),
         Icon::Select => {
             let mut v = Vec::new();
