@@ -26,7 +26,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It draws its own in
   - Transparency checkerboard can be turned off.
   - Interface scale of 100%, 125%, 150% or 200% for high-DPI screens (View menu or Preferences). The sprite itself always maps to whole screen pixels.
 - **Start page:** with no sprite open, the canvas area shows New, Open and the recent files; click a recent file to open it.
-- **Files:** native `.sprixel` projects, PNG import, and Aseprite `.ase` / `.aseprite` import (layers, frames, cels, palette and frame durations; group layers are flattened, and tilemaps and blend modes are not imported). Exports are PNG (current frame), a horizontal sprite sheet and an animated GIF with a scale factor. File › Open lists your recent files.
+- **Files:** native `.sprixel` projects, PNG import, and Aseprite `.ase` / `.aseprite` import (layers, frames, cels, palette and frame durations; group layers are flattened, tilemap layers come in as the pixels their tiles draw, and blend modes are not imported). Exports are PNG (current frame), a horizontal sprite sheet and an animated GIF with a scale factor. File › Open lists your recent files.
 - **Tabs:** open several sprites at once, each with its own undo history, selection, view and palette. Tools, colours and the clipboard are shared, so you can copy from one sprite and paste into another.
   - New and Open use a new tab. An untouched blank sprite is replaced instead, and opening a file that's already open switches to its tab.
   - Close (`Ctrl+W`) asks about unsaved changes. Reopen Closed (`Ctrl+Shift+T`) brings back the last 10 closed tabs as they were, undo history included.

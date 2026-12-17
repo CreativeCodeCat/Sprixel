@@ -17,7 +17,7 @@
 //! and version 5 has no hidden layers. Version 9 adds each layer's onion skin flag (u8) after its
 //! frame mode; older layers are all in the onion skin.
 
-use crate::core::Rgba;
+use crate::core::{Rgba, CLEAR};
 use crate::doc::{Animation, Frame, FrameMode, Guide, Image, Layer, Sprite};
 use std::io::{Read, Write};
 use std::path::Path;
@@ -330,8 +330,9 @@ fn upscale(img: &Image, s: usize) -> Image {
 
 /// Reads an Aseprite `.ase` or `.aseprite` file. Layers, frames, cels (raw,
 /// compressed and linked), frame durations and the palette are imported.
-/// Group layers are flattened: their child layers are kept. Tilemap layers
-/// are not supported, and blend modes are not imported.
+/// Group layers are flattened: their child layers are kept. Tilemap layers are
+/// imported as their rendered pixels (the tiles, with flips and rotation, drawn
+/// into normal cels). Blend modes are not imported.
 pub fn load_aseprite(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
     let raw = std::fs::read(path).map_err(|e| e.to_string())?;
     parse_aseprite(&raw)
@@ -387,13 +388,45 @@ struct AseLayer {
     opacity: u8,
     group: bool,
     background: bool,
+    /// The tileset a tilemap layer draws its tiles from.
+    tileset: Option<u32>,
 }
 
 /// The pixel data of a cel, or the frame whose cel on the same layer it links to.
 enum AseCelBody {
-    Pixels { w: usize, h: usize, data: Vec<u8> },
+    Pixels {
+        w: usize,
+        h: usize,
+        data: Vec<u8>,
+    },
     Linked(usize),
+    /// A tilemap cel: `w`×`h` cells, each naming a tile and how to turn it.
+    Tiles {
+        w: usize,
+        h: usize,
+        cells: Vec<AseTileCell>,
+    },
 }
+
+/// One cell of a tilemap cel.
+struct AseTileCell {
+    id: usize,
+    flip_x: bool,
+    flip_y: bool,
+    rotate: bool,
+}
+
+/// A tileset chunk: its tiles' raw pixels, tile 0 first.
+struct AseTileset {
+    id: u32,
+    tile_w: usize,
+    tile_h: usize,
+    count: usize,
+    pixels: Vec<u8>,
+}
+
+/// Largest decompressed tile or tilemap data the importer accepts, in bytes.
+const ASE_MAX_DATA: usize = 1 << 28;
 
 struct AseCel {
     layer: usize,
@@ -442,6 +475,7 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
     let mut frames = Vec::new();
     let mut palette_new: Option<Vec<Rgba>> = None;
     let mut palette_old: Option<Vec<Rgba>> = None;
+    let mut tilesets: Vec<AseTileset> = Vec::new();
     for _ in 0..frame_count {
         let start = r.i;
         let frame_bytes = r.u32()? as usize;
@@ -469,18 +503,18 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
                     let opacity = c.u8()?;
                     c.bytes(3)?;
                     let name = c.string()?;
-                    if layer_type == 2 {
-                        return Err("Aseprite tilemap layers are not supported yet".into());
-                    }
+                    let tileset = if layer_type == 2 { Some(c.u32()?) } else { None };
                     layers.push(AseLayer {
                         name,
                         visible: layer_flags & 1 != 0,
                         opacity: if layer_opacity_valid { opacity } else { 255 },
                         group: layer_type == 1,
                         background: layer_flags & 8 != 0,
+                        tileset,
                     });
                 }
                 0x2005 => cels.push(read_ase_cel(&mut c, bpp)?),
+                0x2023 => tilesets.push(read_ase_tileset(&mut c, bpp)?),
                 0x2019 => {
                     let mut pal = palette_new.take().unwrap_or_default();
                     read_ase_palette(&mut c, &mut pal)?;
@@ -539,6 +573,14 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
                         Some(block) => block,
                         None => return Err(format!("Frame {} links to a cel that is not there", fi + 1)),
                     }
+                }
+                AseCelBody::Tiles { w: cols, h: rows, cells } => {
+                    let set = layers[cel.layer].tileset.and_then(|id| tilesets.iter().find(|t| t.id == id));
+                    let Some(set) = set else {
+                        return Err(format!("Frame {} has a tilemap without its tileset", fi + 1));
+                    };
+                    let index_transparent = !layers[cel.layer].background;
+                    draw_tilemap(set, *cols, *rows, cells, depth, palette.as_deref(), transparent, index_transparent)?
                 }
             };
             let target = &mut cels[li];
@@ -605,9 +647,117 @@ fn read_ase_cel(c: &mut AseReader, bpp: usize) -> Result<AseCel, String> {
             AseCelBody::Pixels { w, h, data }
         }
         1 => AseCelBody::Linked(c.u16()? as usize),
-        _ => return Err("Aseprite tilemap cels are not supported yet".into()),
+        3 => {
+            let w = c.u16()? as usize;
+            let h = c.u16()? as usize;
+            let bits = c.u16()?;
+            if bits != 32 {
+                return Err(format!("Aseprite tilemaps with {bits}-bit tiles are not supported"));
+            }
+            let id_mask = c.u32()?;
+            let x_flip = c.u32()?;
+            let y_flip = c.u32()?;
+            let rotate = c.u32()?;
+            c.bytes(10)?;
+            let data = inflate(c.rest(), w * h * 4, "A compressed Aseprite tilemap is corrupt")?;
+            let cells = data
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|&v| {
+                    let v = u32::from_le_bytes(v);
+                    AseTileCell {
+                        id: (v & id_mask) as usize,
+                        flip_x: v & x_flip != 0,
+                        flip_y: v & y_flip != 0,
+                        rotate: v & rotate != 0,
+                    }
+                })
+                .collect();
+            AseCelBody::Tiles { w, h, cells }
+        }
+        _ => return Err("Aseprite cel type is not supported".into()),
     };
     Ok(AseCel { layer, x, y, opacity, body })
+}
+
+/// Zlib-decompresses `data`, which must come out `need` bytes long.
+fn inflate(data: &[u8], need: usize, corrupt: &str) -> Result<Vec<u8>, String> {
+    if need > ASE_MAX_DATA {
+        return Err("The Aseprite data is too large".into());
+    }
+    let mut out = Vec::new();
+    flate2::read::ZlibDecoder::new(data).read_to_end(&mut out).map_err(|_| corrupt.to_string())?;
+    if out.len() != need {
+        return Err(corrupt.to_string());
+    }
+    Ok(out)
+}
+
+/// A tileset chunk. Tiles stored in another file are not supported.
+fn read_ase_tileset(c: &mut AseReader, bpp: usize) -> Result<AseTileset, String> {
+    let id = c.u32()?;
+    let flags = c.u32()?;
+    let count = c.u32()? as usize;
+    let tile_w = c.u16()? as usize;
+    let tile_h = c.u16()? as usize;
+    c.bytes(2 + 14)?; // base index and reserved bytes
+    c.string()?; // name
+    if flags & 1 != 0 {
+        c.bytes(8)?; // link to an external file, which is not used
+    }
+    if flags & 2 == 0 {
+        return Err("Aseprite tilesets stored in another file are not supported".into());
+    }
+    if tile_w == 0 || tile_h == 0 || tile_w > MAX_SIDE as usize || tile_h > MAX_SIDE as usize {
+        return Err("An Aseprite tile size is out of range".into());
+    }
+    let tile_bytes = tile_w * tile_h * bpp;
+    let len = c.u32()? as usize;
+    let pixels = inflate(c.bytes(len)?, count * tile_bytes, "A compressed Aseprite tileset is corrupt")?;
+    Ok(AseTileset { id, tile_w, tile_h, count, pixels })
+}
+
+/// Draws a tilemap cel as one block of pixels: `cols`×`rows` tiles from `set`. Tile 0 and
+/// tiles past the end of the tileset are empty. A cell is flipped and then rotated, as
+/// Aseprite stores them; rotation swaps the tile's rows and columns, so it needs square tiles.
+#[allow(clippy::too_many_arguments)]
+fn draw_tilemap(
+    set: &AseTileset,
+    cols: usize,
+    rows: usize,
+    cells: &[AseTileCell],
+    depth: u16,
+    palette: Option<&[Rgba]>,
+    transparent: u8,
+    index_transparent: bool,
+) -> Result<AseBlock, String> {
+    let (tw, th) = (set.tile_w, set.tile_h);
+    let (bw, bh) = (cols * tw, rows * th);
+    if bw > MAX_SIDE as usize || bh > MAX_SIDE as usize {
+        return Err("An Aseprite tilemap is too large".into());
+    }
+    if tw != th && cells.iter().any(|c| c.rotate) {
+        return Err("Rotated Aseprite tiles must be square".into());
+    }
+    let tiles = to_rgba(&set.pixels, depth, palette, transparent, index_transparent);
+    let mut px = vec![CLEAR; bw * bh];
+    for (i, cell) in cells.iter().enumerate().take(cols * rows) {
+        if cell.id == 0 || cell.id >= set.count {
+            continue;
+        }
+        let (cx, cy) = (i % cols, i / cols);
+        let tile = &tiles[cell.id * tw * th..(cell.id + 1) * tw * th];
+        for dy in 0..th {
+            for dx in 0..tw {
+                let rx = if cell.flip_x { tw - 1 - dx } else { dx };
+                let ry = if cell.flip_y { th - 1 - dy } else { dy };
+                let (sx, sy) = if cell.rotate { (ry, rx) } else { (rx, ry) };
+                px[(cy * th + dy) * bw + cx * tw + dx] = tile[sy * tw + sx];
+            }
+        }
+    }
+    Ok((bw, bh, px))
 }
 
 /// Converts cel pixels to RGBA. Indexed pixels use the palette; on non-background
@@ -781,6 +931,93 @@ mod ase_tests {
         let (s, _) = load_aseprite(&path).unwrap();
         std::fs::remove_file(&path).ok();
         assert_eq!(s.frames[0].cels[0].get(0, 0), [1, 2, 3, 255]);
+    }
+
+    /// A tileset chunk holding `count` tiles of `tw`×`th` RGBA pixels, zlib-compressed.
+    fn tileset(id: u32, count: u32, tw: u16, th: u16, pixels: &[u8]) -> Vec<u8> {
+        use flate2::{write::ZlibEncoder, Compression};
+        let mut z = ZlibEncoder::new(Vec::new(), Compression::default());
+        z.write_all(pixels).unwrap();
+        let packed = z.finish().unwrap();
+        let mut d = id.to_le_bytes().to_vec();
+        d.extend_from_slice(&2u32.to_le_bytes()); // flags: the tiles are in this file
+        d.extend_from_slice(&count.to_le_bytes());
+        d.extend_from_slice(&tw.to_le_bytes());
+        d.extend_from_slice(&th.to_le_bytes());
+        d.extend_from_slice(&[0u8; 16]); // base index and reserved bytes
+        d.extend_from_slice(&0u16.to_le_bytes()); // empty name
+        d.extend_from_slice(&(packed.len() as u32).to_le_bytes());
+        d.extend_from_slice(&packed);
+        chunk(0x2023, &d)
+    }
+
+    /// A tilemap layer (type 2) that draws its tiles from tileset `set`.
+    fn tilemap_layer(name: &str, set: u32) -> Vec<u8> {
+        let mut d = 1u16.to_le_bytes().to_vec();
+        d.extend_from_slice(&2u16.to_le_bytes());
+        d.extend_from_slice(&[0u8; 8]);
+        d.push(255);
+        d.extend_from_slice(&[0u8; 3]);
+        d.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        d.extend_from_slice(name.as_bytes());
+        d.extend_from_slice(&set.to_le_bytes());
+        chunk(0x2004, &d)
+    }
+
+    /// A compressed tilemap cel (type 3) of `cols`×`rows` 32-bit cells at the origin.
+    fn tilemap_cel(layer: u16, cols: u16, rows: u16, cells: &[u32]) -> Vec<u8> {
+        use flate2::{write::ZlibEncoder, Compression};
+        let mut z = ZlibEncoder::new(Vec::new(), Compression::default());
+        for v in cells {
+            z.write_all(&v.to_le_bytes()).unwrap();
+        }
+        let packed = z.finish().unwrap();
+        let mut body = cols.to_le_bytes().to_vec();
+        body.extend_from_slice(&rows.to_le_bytes());
+        body.extend_from_slice(&32u16.to_le_bytes()); // bits per tile
+        body.extend_from_slice(&0x1fff_ffffu32.to_le_bytes()); // tile ID mask
+        body.extend_from_slice(&0x2000_0000u32.to_le_bytes()); // X flip
+        body.extend_from_slice(&0x4000_0000u32.to_le_bytes()); // Y flip
+        body.extend_from_slice(&0x8000_0000u32.to_le_bytes()); // rotation
+        body.extend_from_slice(&[0u8; 10]);
+        body.extend_from_slice(&packed);
+        cel(layer, 0, 0, 3, &body)
+    }
+
+    #[test]
+    fn tilemap_cells_are_drawn_with_their_flips_and_rotation() {
+        const X_FLIP: u32 = 0x2000_0000;
+        const ROT: u32 = 0x8000_0000;
+        let (red, green, blue) = ([255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]);
+        let (white, black) = ([255, 255, 255, 255], [0, 0, 0, 255]);
+        // Tile 0 is empty, tile 1 is solid red, tile 2 is the 2×2 block [green blue / white black].
+        let mut pixels = vec![0u8; 4 * 4];
+        pixels.extend_from_slice(&[255, 0, 0, 255].repeat(4));
+        pixels.extend_from_slice(&[green, blue, white, black].concat());
+        let frame = frame(
+            100,
+            &[
+                tileset(5, 3, 2, 2, &pixels),
+                tilemap_layer("Map", 5),
+                tilemap_cel(0, 5, 1, &[1, 2 | X_FLIP, 2 | ROT, 0, 9]),
+            ],
+        );
+        let (sprite, _) = parse_aseprite(&file(10, 2, 32, 0, &[frame])).unwrap();
+        let cel = &sprite.frames[0].cels[0];
+        // Cell 1 is flipped left to right, cell 2 is rotated (rows and columns swapped).
+        assert_eq!(cel.get(0, 0), red);
+        assert_eq!(cel.get(1, 1), red);
+        assert_eq!([cel.get(2, 0), cel.get(3, 0), cel.get(2, 1), cel.get(3, 1)], [blue, green, black, white]);
+        assert_eq!([cel.get(4, 0), cel.get(5, 0), cel.get(4, 1), cel.get(5, 1)], [green, white, blue, black]);
+        // Tile 0 and a tile past the end of the tileset are empty.
+        assert_eq!(cel.get(6, 0), CLEAR);
+        assert_eq!(cel.get(8, 0), CLEAR);
+    }
+
+    #[test]
+    fn a_tilemap_without_its_tileset_is_refused() {
+        let frame = frame(100, &[tilemap_layer("Map", 9), tilemap_cel(0, 1, 1, &[1])]);
+        assert!(parse_aseprite(&file(2, 2, 32, 0, &[frame])).is_err());
     }
 
     #[test]
