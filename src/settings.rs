@@ -91,6 +91,8 @@ pub fn orphaned_recovery_files() -> Vec<(PathBuf, PathBuf)> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub show_grid: bool,
+    /// Spacing of the stronger grid lines, in sprite pixels.
+    pub grid_size: u32,
     pub show_transparent: bool,
     pub onion: bool,
     pub looping: bool,
@@ -123,6 +125,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             show_grid: true,
+            grid_size: 8,
             show_transparent: true,
             onion: false,
             looping: true,
@@ -155,6 +158,11 @@ impl Settings {
             let flag = v == "true";
             match key {
                 "show_grid" => s.show_grid = flag,
+                "grid_size" => {
+                    if let Ok(n) = v.parse::<u32>() {
+                        s.grid_size = n.clamp(2, 64);
+                    }
+                }
                 "show_transparent" => s.show_transparent = flag,
                 "onion_skin" => s.onion = flag,
                 "loop" => s.looping = flag,
@@ -235,6 +243,7 @@ impl Settings {
         let mut t = String::from("# Sprixel settings (rewritten when Sprixel exits)\n");
         let mut kv = |k: &str, v: String| t.push_str(&format!("{k} = {v}\n"));
         kv("show_grid", self.show_grid.to_string());
+        kv("grid_size", self.grid_size.to_string());
         kv("show_transparent", self.show_transparent.to_string());
         kv("onion_skin", self.onion.to_string());
         kv("loop", self.looping.to_string());
@@ -284,6 +293,7 @@ impl Settings {
 impl App {
     pub fn apply_settings(&mut self, s: &Settings) {
         self.show_grid = s.show_grid;
+        self.grid_size = s.grid_size;
         self.show_transparent = s.show_transparent;
         self.onion = s.onion;
         self.looping = s.looping;
@@ -308,6 +318,7 @@ impl App {
     pub fn settings(&self, window: (usize, usize)) -> Settings {
         Settings {
             show_grid: self.show_grid,
+            grid_size: self.grid_size,
             show_transparent: self.show_transparent,
             onion: self.onion,
             looping: self.looping,
@@ -555,9 +566,17 @@ mod tests {
     }
 
     #[test]
+    fn grid_size_is_clamped_when_loading() {
+        assert_eq!(Settings::parse("grid_size = 999").grid_size, 64);
+        assert_eq!(Settings::parse("grid_size = 1").grid_size, 2);
+        assert_eq!(Settings::parse("").grid_size, 8);
+    }
+
+    #[test]
     fn settings_round_trip() {
         let s = Settings {
             show_grid: false,
+            grid_size: 12,
             onion: true,
             brush: 5,
             ui_scale: 1.5,

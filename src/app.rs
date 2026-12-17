@@ -90,6 +90,7 @@ pub enum Cmd {
     TogglePanelFloat(PanelKind),
     NewWindow,
     ToggleGrid,
+    GridSize,
     ToggleTransparent,
     ToggleOnion,
     Shortcuts,
@@ -130,6 +131,7 @@ pub enum ModalKind {
     NewSprite,
     CanvasSize,
     ResizeSprite,
+    GridSize,
     Rename,
     Duration,
     EditColor(usize),
@@ -168,6 +170,7 @@ impl Modal {
             ModalKind::NewSprite
                 | ModalKind::CanvasSize
                 | ModalKind::ResizeSprite
+                | ModalKind::GridSize
                 | ModalKind::Duration
                 | ModalKind::GifScale
                 | ModalKind::Preferences
@@ -278,6 +281,8 @@ pub struct App {
     pub view: Rect,
     pub fit_pending: bool,
     pub show_grid: bool,
+    /// Spacing of the stronger grid lines, in sprite pixels.
+    pub grid_size: u32,
     pub show_transparent: bool,
     pub onion: bool,
     pub playing: bool,
@@ -363,6 +368,7 @@ impl App {
             view: Rect::default(),
             fit_pending: true,
             show_grid: true,
+            grid_size: 8,
             show_transparent: true,
             onion: false,
             playing: false,
@@ -1128,6 +1134,10 @@ impl App {
                 }
             }
             ToggleGrid => self.show_grid = !self.show_grid,
+            GridSize => {
+                let f = vec![self.grid_size.to_string()];
+                self.modal = Some(Modal::new(ModalKind::GridSize, f));
+            }
             ToggleTransparent => self.show_transparent = !self.show_transparent,
             ToggleOnion => self.onion = !self.onion,
             Shortcuts => self.modal = Some(Modal::new(ModalKind::Shortcuts, vec![])),
@@ -1208,6 +1218,14 @@ impl App {
                     Ok(())
                 }
                 _ => Err(format!("Width and height must be 1–{MAX_SIDE}")),
+            },
+            ModalKind::GridSize => match num(&m.fields[0]) {
+                Some(n @ 2..=64) => {
+                    self.grid_size = n as u32;
+                    self.settings_dirty = true;
+                    Ok(())
+                }
+                _ => Err("Grid size must be 2–64 pixels".into()),
             },
             ModalKind::ResizeSprite => match (num(&m.fields[0]), num(&m.fields[1])) {
                 (Some(w @ 1..=MAX_SIDE), Some(h @ 1..=MAX_SIDE)) => {
@@ -1499,6 +1517,21 @@ mod tests {
         app.run(Cmd::CropSprite);
         assert_eq!((app.doc.w, app.doc.h), (2, 2));
         assert_eq!(app.selection, None);
+    }
+
+    #[test]
+    fn grid_size_dialog_accepts_only_sensible_spacing() {
+        let mut app = App::new();
+        app.run(Cmd::GridSize);
+        app.modal.as_mut().unwrap().fields = vec!["16".into()];
+        app.modal_accept(0);
+        assert_eq!(app.grid_size, 16);
+        assert!(app.settings_dirty);
+
+        app.run(Cmd::GridSize);
+        app.modal.as_mut().unwrap().fields = vec!["1".into()];
+        app.modal_accept(0);
+        assert_eq!(app.grid_size, 16, "values under 2 are refused");
     }
 
     #[test]

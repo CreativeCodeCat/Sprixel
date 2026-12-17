@@ -64,10 +64,10 @@ Sprixel is a pixel-art and animation editor written in Rust. It is inspired by A
 - [~] Clear canvas — Select All then Delete clears the current layer
 - [ ] Background colour
 - [x] Transparent background
-- [ ] Canvas borders
+- [x] Canvas borders
 - [x] Canvas grid
 - [x] Pixel grid
-- [ ] Custom grid size
+- [x] Custom grid size
 - [ ] Grid snapping
 - [ ] Guides
 - [ ] Rulers

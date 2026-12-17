@@ -1374,6 +1374,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
                 act("Actual Size", "Ctrl+1", Cmd::ZoomActual, true),
                 Sep,
                 chk("Grid", "Ctrl+G", Cmd::ToggleGrid, app.show_grid),
+                act("Grid Size…", "", Cmd::GridSize, true),
                 chk("Show Transparent", "", Cmd::ToggleTransparent, app.show_transparent),
                 chk("Onion Skin", "F3", Cmd::ToggleOnion, app.onion),
                 Sep,
@@ -2540,6 +2541,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::NewSprite => ("New Sprite", vec!["Width (px)", "Height (px)"], vec!["Create", "Cancel"]),
         ModalKind::CanvasSize => ("Canvas Size", vec!["Width (px)", "Height (px)"], vec!["Resize", "Cancel"]),
         ModalKind::ResizeSprite => ("Resize Sprite", vec!["Width (px)", "Height (px)"], vec!["Resize", "Cancel"]),
+        ModalKind::GridSize => ("Grid Size", vec!["Spacing (pixels)"], vec!["Apply", "Cancel"]),
         ModalKind::Rename => ("Rename Layer", vec!["Name"], vec!["Rename", "Cancel"]),
         ModalKind::Duration => ("Frame Duration", vec!["Duration (ms)"], vec!["Apply", "Cancel"]),
         ModalKind::EditColor(_) => ("Edit Colour", vec!["Hex (#RRGGBB or #RRGGBBAA)"], vec!["Apply", "Cancel"]),
@@ -2563,6 +2565,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ],
         ModalKind::CanvasSize => vec!["The artwork stays centred.".into()],
         ModalKind::ResizeSprite => vec!["Every frame and layer is scaled. Pixels stay hard-edged.".into()],
+        ModalKind::GridSize => vec!["Stronger lines every this many sprite pixels.".into()],
         ModalKind::About => vec![
             format!("Sprixel {}", env!("CARGO_PKG_VERSION")),
             "A pixel-art and animation editor written in Rust.".into(),

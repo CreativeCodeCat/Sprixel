@@ -22,7 +22,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It draws its own in
 - **Editing:** undo and redo. Cut, copy and paste work with a floating selection that you can drag or nudge with the arrow keys.
 - **Sprite:** flip, rotate 90° and change the canvas size. Resize the whole sprite (every frame and layer), crop to the selection, or trim transparent pixels from the edges.
 - **View:** zoom from 0.25× to 64× (mouse wheel zooms at the pointer), fit to window, and pan.
-  - Pixel grid with a stronger line every 8 pixels.
+  - Pixel grid with a stronger line every 8 pixels by default. Change the spacing in View › Grid Size (2–64 pixels), and the sprite has a thin outline.
   - Transparency checkerboard can be turned off.
   - Interface scale of 100%, 125%, 150% or 200% for high-DPI screens (View menu or Preferences). The sprite itself always maps to whole screen pixels.
 - **Files:** native `.sprixel` projects and PNG import. Exports are PNG (current frame), a horizontal sprite sheet and an animated GIF with a scale factor. File › Open lists your recent files.
@@ -38,7 +38,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It draws its own in
 - **Window:** Sprixel draws its own title bar by default, with minimise, maximise and close in the top bar. Drag the bar to move the window, drag an edge or corner to resize it, and double-click the bar to maximise. Fullscreen is F11 (View menu). Preferences can switch back to the system title bar.
 - **Preferences** (Edit › Preferences, `Ctrl+,`): theme, interface size, reopening your tabs at startup, the autosave interval and how many undo steps to keep.
 - **Safety:** unsaved work in every tab is copied to recovery files every 30 seconds (adjustable in Preferences) and when Sprixel closes. If Sprixel crashes or closes with unsaved changes, it offers to restore them the next time it starts, each in its own tab. Quit asks about each tab with unsaved changes in turn.
-- **Settings:** grid, transparency, onion skin, loop, panel layout and saved layouts, brush and fill options, theme, interface scale, window size, palette, recent files and the open tabs are remembered between sessions.
+- **Settings:** grid and its spacing, transparency, onion skin, loop, panel layout and saved layouts, brush and fill options, theme, interface scale, window size, palette, recent files and the open tabs are remembered between sessions.
 
 ## Requirements
 

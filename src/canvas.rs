@@ -199,12 +199,13 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
             }
         }
 
-        // Grid: faint pixel grid when zoomed in, stronger line every 8 pixels.
+        // Grid: faint pixel grid when zoomed in, stronger line every grid_size pixels.
         if app.show_grid {
+            let gs = app.grid_size.max(2) as i32;
             let (top, height) = (oy + y0 * zi, (y1 - y0) * zi);
             let (left, width) = (ox + x0 * zi, (x1 - x0) * zi);
             for x in x0..=x1 {
-                let a = if x % 8 == 0 {
+                let a = if x % gs == 0 {
                     60
                 } else if zi >= 6 {
                     22
@@ -216,7 +217,7 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
                 }
             }
             for y in y0..=y1 {
-                let a = if y % 8 == 0 {
+                let a = if y % gs == 0 {
                     60
                 } else if zi >= 6 {
                     22
@@ -240,6 +241,12 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
             }
         }
     }
+
+    // Outline around the sprite, drawn over its edge so it reads on any colour.
+    c.cv.fill_p(Rect::new(sprite.x - 1, sprite.y - 1, sprite.w + 2, 1), th.border);
+    c.cv.fill_p(Rect::new(sprite.x - 1, sprite.bottom(), sprite.w + 2, 1), th.border);
+    c.cv.fill_p(Rect::new(sprite.x - 1, sprite.y, 1, sprite.h), th.border);
+    c.cv.fill_p(Rect::new(sprite.right(), sprite.y, 1, sprite.h), th.border);
 
     // Mirror axes.
     let accent_a = 200;
