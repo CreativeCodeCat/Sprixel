@@ -137,7 +137,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Inner outlines
 - [x] Outer outlines
 - [ ] Contour detection
-- [ ] Pixel art rotation (RotSprite-style)
+- [x] Pixel art rotation (RotSprite-style) — Sprite › Rotate by Angle… turns every cel; sprites up to 256×256 pixels in total
 - [ ] Wide pixel support
 - [x] Pixel scaling
 - [x] Nearest-neighbour interpolation — used for zoom, GIF export and Resize Sprite
