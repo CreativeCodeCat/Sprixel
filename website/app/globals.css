@@ -52,7 +52,7 @@ article .meta { margin-bottom: 1.5rem; }
 article p, article li { color: #d3d8e2; }
 .site-footer { margin: 3rem 0 0; padding: 2.5rem 0 1.5rem; background: #14181f; border-top: 1px solid var(--border); max-width: none; }
 .footer-inner { max-width: var(--max); margin: 0 auto; padding: 0 1.25rem; }
-body.wide .footer-inner { max-width: 64rem; }
+body:has(.blog-index) .footer-inner { max-width: 64rem; }
 .footer-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 1.5rem 2rem; }
 .footer-cols h4 { margin: 0 0 .6rem; font-size: 1rem; color: var(--text); }
 .footer-cols a { display: block; color: var(--dim); text-decoration: none; font-size: .95rem; line-height: 1.9; }
@@ -62,7 +62,7 @@ body.wide .footer-inner { max-width: 64rem; }
 [hidden] { display: none !important; }
 
 /* ---- blog index: pill filters, featured post, card grid ---- */
-body.wide { --max: 64rem; }
+body:has(.blog-index) { --max: 64rem; }
 .pills { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1.25rem 0 1.5rem; }
 .pill {
   padding: .3rem .9rem; border-radius: 999px; font-size: .9rem; font-weight: 600;
@@ -107,7 +107,6 @@ body.wide { --max: 64rem; }
 @media (max-width: 720px) { .feature { grid-template-columns: 1fr; } }
 
 /* ---- blog post: hero cover, byline row, body ---- */
-body.post { --max: 46rem; }
 .post-hero {
   position: relative; border-radius: 10px; overflow: hidden; margin-top: 1.5rem; aspect-ratio: 16 / 7;
   border: 1px solid var(--border); background-color: var(--panel);
@@ -128,3 +127,6 @@ body.post { --max: 46rem; }
   display: inline-block; padding: .3rem .9rem; border-radius: 999px; font-size: .9rem; font-weight: 600;
   color: #0e1218; background: var(--c, #9aa4b5);
 }
+
+/* Buttons used for the blog filter pills. */
+button.pill { border: 0; font: inherit; cursor: pointer; }
