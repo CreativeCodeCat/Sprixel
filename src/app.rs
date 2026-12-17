@@ -123,6 +123,9 @@ pub enum Cmd {
     ToggleMirrorY,
     ToggleFilled,
     TogglePixelPerfect,
+    TextSmaller,
+    TextBigger,
+    ToggleTextBackground,
     ToggleContiguous,
     PaletteAdd,
     PaletteRemove,
@@ -211,6 +214,8 @@ pub enum PopupKind {
     /// The mode menu of a layer: how its frames are continued.
     LayerMode(usize),
     Palette,
+    /// The side menu of a tool set in the tool column.
+    ToolSet(usize),
     /// The presets submenu of the palette menu.
     PalettePresets,
     LayerCtx,
@@ -275,6 +280,7 @@ pub struct Document {
     pub(crate) floating: Option<Floating>,
     pub(crate) undo: Vec<Snapshot>,
     pub(crate) redo: Vec<Snapshot>,
+    pub(crate) placed_texts: Vec<crate::tools::PlacedText>,
     pub(crate) last_paint: Option<(i32, i32)>,
     pub(crate) path: Option<PathBuf>,
     pub(crate) name: String,
@@ -306,6 +312,9 @@ pub struct App {
     pub tool: Tool,
     /// Brush diameter in pixels (1–8).
     pub brush: i32,
+    /// Text tool options: pixels per font pixel (1 to 3), and whether text gets a background.
+    pub text_scale: i32,
+    pub text_background: bool,
     pub pixel_perfect: bool,
     pub mirror_x: bool,
     pub mirror_y: bool,
@@ -378,6 +387,14 @@ pub struct App {
     pub submenu_leave: Option<std::time::Instant>,
     /// The polygon being drawn with clicks, if any.
     pub polygon: Option<crate::tools::PolygonDraft>,
+    /// The tool each tool-column button shows: the last one used from its set.
+    pub tool_set_shown: Vec<Tool>,
+    /// The curve being drawn or bent, if any.
+    pub curve: Option<crate::tools::CurveDraft>,
+    /// The text being typed onto the canvas, if any.
+    pub text_draft: Option<crate::tools::TextDraft>,
+    /// Placed text that a click can reopen for editing.
+    pub placed_texts: Vec<crate::tools::PlacedText>,
     pub panels: PanelState,
     pub hover_px: Option<(i32, i32)>,
     pub recent: Vec<PathBuf>,
@@ -429,6 +446,8 @@ impl App {
             frame: 0,
             tool: Tool::Pencil,
             brush: 1,
+            text_scale: 1,
+            text_background: false,
             pixel_perfect: false,
             mirror_x: false,
             mirror_y: false,
@@ -480,6 +499,10 @@ impl App {
             submenu: None,
             submenu_leave: None,
             polygon: None,
+            tool_set_shown: Tool::GROUPS.iter().map(|g| g[0]).collect(),
+            curve: None,
+            text_draft: None,
+            placed_texts: Vec::new(),
             frames_advanced: false,
             frame_anchor: 0,
             panels: PanelState::default(),
@@ -554,6 +577,8 @@ impl App {
     /// document starts with the current colours.
     fn stash(&mut self) -> Document {
         self.finish_polygon();
+        self.finish_curve();
+        self.finish_text();
         Document {
             doc: std::mem::replace(&mut self.doc, Sprite::new(1, 1)),
             layer: std::mem::take(&mut self.layer),
@@ -575,6 +600,7 @@ impl App {
             floating: self.floating.take(),
             undo: std::mem::take(&mut self.undo),
             redo: std::mem::take(&mut self.redo),
+            placed_texts: std::mem::take(&mut self.placed_texts),
             last_paint: self.last_paint.take(),
             path: self.path.take(),
             name: std::mem::take(&mut self.name),
@@ -607,6 +633,7 @@ impl App {
         self.floating = d.floating;
         self.undo = d.undo;
         self.redo = d.redo;
+        self.placed_texts = d.placed_texts;
         self.last_paint = d.last_paint;
         self.path = d.path;
         self.name = d.name;
@@ -736,6 +763,7 @@ impl App {
         self.floating = None;
         self.undo.clear();
         self.redo.clear();
+        self.placed_texts.clear();
         self.drag = None;
         self.last_paint = None;
         self.playing = false;
@@ -948,6 +976,12 @@ impl App {
         if self.polygon.is_some() && matches!(cmd, SetTool(_) | Undo | Redo | LayerSelect(_) | FrameSelect(_)) {
             self.finish_polygon();
         }
+        if self.curve.is_some() && matches!(cmd, SetTool(_) | Undo | Redo | LayerSelect(_) | FrameSelect(_)) {
+            self.finish_curve();
+        }
+        if self.text_draft.is_some() && matches!(cmd, SetTool(_) | Undo | Redo | LayerSelect(_) | FrameSelect(_)) {
+            self.finish_text();
+        }
         let keeps_floating = matches!(
             cmd,
             Nudge(..)
@@ -984,6 +1018,9 @@ impl App {
                 | ToggleFilled
                 | TogglePixelPerfect
                 | ToggleContiguous
+                | TextSmaller
+                | TextBigger
+                | ToggleTextBackground
                 | SetTheme(_)
                 | ToggleRestoreSession
                 | ToggleFullscreen
@@ -1402,6 +1439,9 @@ impl App {
             ToggleFilled => self.fill_shapes = !self.fill_shapes,
             TogglePixelPerfect => self.pixel_perfect = !self.pixel_perfect,
             ToggleContiguous => self.contiguous = !self.contiguous,
+            TextSmaller => self.text_scale = (self.text_scale - 1).max(1),
+            TextBigger => self.text_scale = (self.text_scale + 1).min(3),
+            ToggleTextBackground => self.text_background = !self.text_background,
             PaletteAdd => {
                 if !self.palette.contains(&self.primary) && self.palette.len() < 256 {
                     self.palette.push(self.primary);
@@ -1783,9 +1823,49 @@ impl App {
             }
             return;
         }
+        if self.text_draft.is_some() && !inp.ctrl {
+            for &ch in &inp.chars {
+                if !ch.is_control() {
+                    self.text_type(ch);
+                }
+            }
+        }
         let (c, s, a) = (inp.ctrl, inp.shift, inp.alt);
         for &k in &inp.keys {
             let cmd = match k {
+                Key::Enter | Key::NumPadEnter if self.text_draft.is_some() => {
+                    self.finish_text();
+                    None
+                }
+                Key::Escape if self.text_draft.is_some() => {
+                    self.cancel_text();
+                    None
+                }
+                Key::Backspace if self.text_draft.is_some() => {
+                    self.text_backspace();
+                    None
+                }
+                Key::Delete if self.text_draft.is_some() => {
+                    self.text_delete();
+                    None
+                }
+                Key::Left if self.text_draft.is_some() => {
+                    self.text_step(-1);
+                    None
+                }
+                Key::Right if self.text_draft.is_some() => {
+                    self.text_step(1);
+                    None
+                }
+                Key::Home if self.text_draft.is_some() => {
+                    self.text_jump(false);
+                    None
+                }
+                Key::End if self.text_draft.is_some() => {
+                    self.text_jump(true);
+                    None
+                }
+                _ if self.text_draft.is_some() && !c && !a => None,
                 Key::N if c && s => Some(Cmd::LayerNew),
                 Key::N if c => Some(Cmd::New),
                 Key::N if a => Some(Cmd::FrameNew),
@@ -1832,8 +1912,16 @@ impl App {
                 Key::Period => Some(Cmd::FrameNext),
                 Key::Home => Some(Cmd::FrameFirst),
                 Key::End => Some(Cmd::FrameLast),
+                Key::Enter | Key::NumPadEnter if self.curve.is_some() => {
+                    self.finish_curve();
+                    None
+                }
                 Key::Enter | Key::NumPadEnter if self.polygon.is_some() => {
                     self.finish_polygon();
+                    None
+                }
+                Key::Escape if self.curve.is_some() => {
+                    self.cancel_curve();
                     None
                 }
                 Key::Escape if self.polygon.is_some() => {
@@ -1878,6 +1966,11 @@ impl App {
                 Key::A => Some(Cmd::SetTool(Tool::Airbrush)),
                 Key::D => Some(Cmd::SetTool(Tool::Gradient)),
                 Key::T => Some(Cmd::SetTool(Tool::Outline)),
+                Key::Z => Some(Cmd::SetTool(Tool::Zoom)),
+                Key::R => Some(Cmd::SetTool(Tool::Blur)),
+                Key::J => Some(Cmd::SetTool(Tool::Jumble)),
+                Key::C => Some(Cmd::SetTool(Tool::Curve)),
+                Key::Y if !c => Some(Cmd::SetTool(Tool::Text)),
                 Key::X => Some(Cmd::SwapColors),
                 _ => None,
             };

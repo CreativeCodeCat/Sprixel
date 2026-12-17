@@ -23,29 +23,97 @@ pub enum Tool {
     Airbrush,
     Gradient,
     Outline,
+    FilledRectangle,
+    FilledEllipse,
+    Zoom,
+    Blur,
+    Jumble,
+    Curve,
+    Text,
     Move,
     Hand,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 16] = [
+    /// The tool column: one button per set. A set with more than one tool shows
+    /// the tool last used from it, and a side menu lists the rest.
+    pub const GROUPS: [&'static [Tool]; 12] = [
+        &[Tool::Select],
+        &[Tool::Pencil, Tool::Spray, Tool::Airbrush],
+        &[Tool::Eraser],
+        &[Tool::Picker],
+        &[Tool::Zoom, Tool::Hand],
+        &[Tool::Move],
+        &[Tool::Fill, Tool::Gradient],
+        &[Tool::Line, Tool::Curve],
+        &[Tool::Rectangle, Tool::FilledRectangle, Tool::Ellipse, Tool::FilledEllipse],
+        &[Tool::Polygon, Tool::Freehand],
+        &[Tool::Blur, Tool::Jumble, Tool::Outline],
+        &[Tool::Text],
+    ];
+    /// Records `current` as the tool last used from its set, so that set's button shows it.
+    pub fn remember(shown: &mut [Tool], current: Tool) {
+        for (i, set) in Tool::GROUPS.iter().enumerate() {
+            if set.contains(&current) {
+                if let Some(s) = shown.get_mut(i) {
+                    *s = current;
+                }
+            }
+        }
+    }
+    /// Every tool, in the order of `GROUPS`.
+    pub const ALL: [Tool; 23] = [
         Tool::Select,
         Tool::Pencil,
-        Tool::Eraser,
-        Tool::Fill,
-        Tool::Picker,
-        Tool::Line,
-        Tool::Rectangle,
-        Tool::Ellipse,
-        Tool::Freehand,
-        Tool::Polygon,
         Tool::Spray,
         Tool::Airbrush,
-        Tool::Gradient,
-        Tool::Outline,
-        Tool::Move,
+        Tool::Eraser,
+        Tool::Picker,
+        Tool::Zoom,
         Tool::Hand,
+        Tool::Move,
+        Tool::Fill,
+        Tool::Gradient,
+        Tool::Line,
+        Tool::Curve,
+        Tool::Rectangle,
+        Tool::FilledRectangle,
+        Tool::Ellipse,
+        Tool::FilledEllipse,
+        Tool::Polygon,
+        Tool::Freehand,
+        Tool::Blur,
+        Tool::Jumble,
+        Tool::Outline,
+        Tool::Text,
     ];
+    /// The single-key shortcut that selects this tool.
+    pub fn key(self) -> &'static str {
+        match self {
+            Tool::Select => "M",
+            Tool::Pencil => "B",
+            Tool::Eraser => "E",
+            Tool::Fill => "G",
+            Tool::Picker => "I",
+            Tool::Line => "L",
+            Tool::Rectangle => "U",
+            Tool::Ellipse => "O",
+            Tool::Freehand => "F",
+            Tool::Polygon => "P",
+            Tool::Spray => "S",
+            Tool::Airbrush => "A",
+            Tool::Gradient => "D",
+            Tool::Outline => "T",
+            Tool::Zoom => "Z",
+            Tool::Blur => "R",
+            Tool::Jumble => "J",
+            Tool::Curve => "C",
+            Tool::Text => "Y",
+            Tool::FilledRectangle | Tool::FilledEllipse => "",
+            Tool::Move => "V",
+            Tool::Hand => "H",
+        }
+    }
     pub fn icon(self) -> Icon {
         match self {
             Tool::Select => Icon::Select,
@@ -62,13 +130,20 @@ impl Tool {
             Tool::Airbrush => Icon::Airbrush,
             Tool::Gradient => Icon::Gradient,
             Tool::Outline => Icon::Outline,
+            Tool::Zoom => Icon::Zoom,
+            Tool::Blur => Icon::Blur,
+            Tool::Jumble => Icon::Jumble,
+            Tool::Curve => Icon::Curve,
+            Tool::Text => Icon::Text,
+            Tool::FilledRectangle => Icon::FilledRectangle,
+            Tool::FilledEllipse => Icon::FilledEllipse,
             Tool::Move => Icon::Move,
             Tool::Hand => Icon::Hand,
         }
     }
     pub fn label(self) -> &'static str {
         match self {
-            Tool::Select => "Rectangle Select (M)",
+            Tool::Select => "Rectangular Marquee (M)",
             Tool::Pencil => "Pencil (B)",
             Tool::Eraser => "Eraser (E)",
             Tool::Fill => "Fill (G)",
@@ -82,6 +157,13 @@ impl Tool {
             Tool::Airbrush => "Airbrush (A)",
             Tool::Gradient => "Gradient (D)",
             Tool::Outline => "Outline (T)",
+            Tool::Zoom => "Zoom (Z)",
+            Tool::Blur => "Blur (R)",
+            Tool::Jumble => "Jumble (J)",
+            Tool::Curve => "Curve (C)",
+            Tool::Text => "Text (Y)",
+            Tool::FilledRectangle => "Filled Rectangle",
+            Tool::FilledEllipse => "Filled Ellipse",
             Tool::Move => "Move (V)",
             Tool::Hand => "Hand (H)",
         }
@@ -110,6 +192,7 @@ pub enum Drag {
         start: (i32, i32),
         base: Image,
         color: Rgba,
+        fill: bool,
         button: usize,
     },
     Select {
@@ -141,6 +224,17 @@ pub enum Drag {
         color: Rgba,
         button: usize,
     },
+    /// A blur or jumble stroke in progress.
+    Effect {
+        tool: Tool,
+        seed: u32,
+        button: usize,
+    },
+    /// A curve being drawn (`bend` false) or bent (`bend` true).
+    Curve {
+        bend: bool,
+        button: usize,
+    },
     /// A spray in progress: its colour and the random state that places the dots.
     Spray {
         color: Rgba,
@@ -169,6 +263,8 @@ impl Drag {
             | Drag::Freehand { button, .. }
             | Drag::Spray { button, .. }
             | Drag::Airbrush { button, .. }
+            | Drag::Effect { button, .. }
+            | Drag::Curve { button, .. }
             | Drag::Gradient { button, .. } => *button,
         }
     }
@@ -188,6 +284,74 @@ fn next_rand(seed: &mut u32) -> u32 {
     *seed ^= *seed >> 17;
     *seed ^= *seed << 5;
     *seed
+}
+
+/// Text being typed onto the canvas: where it starts, what has been typed, and
+/// the picture from before it started.
+pub struct TextDraft {
+    pub at: (i32, i32),
+    pub text: String,
+    /// Where typing goes, counted in characters (0 is before the first one).
+    pub caret: usize,
+    pub base: Image,
+    pub color: Rgba,
+    /// Pixels per font pixel (1 to 3).
+    pub scale: i32,
+    /// Fill colour behind the text, when the background option is on.
+    pub back: Option<Rgba>,
+    /// The text as it was placed, when this draft reopens placed text for editing.
+    pub original: Option<PlacedText>,
+}
+
+/// Text that has been placed on the canvas, kept so a click can reopen it for editing.
+#[derive(Clone)]
+pub struct PlacedText {
+    pub frame: usize,
+    pub layer: usize,
+    pub at: (i32, i32),
+    pub text: String,
+    pub color: Rgba,
+    pub scale: i32,
+    pub back: Option<Rgba>,
+    /// Each pixel the text changed: (x, y, colour before, colour drawn).
+    pub pixels: Vec<(i32, i32, Rgba, Rgba)>,
+}
+
+/// Most placed texts kept per document; the oldest is forgotten first.
+pub const MAX_PLACED_TEXT: usize = 64;
+/// Pixels from one character to the next in the text tool (5 wide plus a gap).
+pub const TEXT_ADVANCE: i32 = 6;
+/// Longest text the text tool accepts.
+pub const TEXT_MAX: usize = 40;
+
+/// Whether sprite pixel `p` is inside the box drawn around text of `n` characters placed at `at`.
+pub(crate) fn text_box_hit(at: (i32, i32), n: i32, scale: i32, p: (i32, i32)) -> bool {
+    p.0 >= at.0 - 1 && p.0 <= at.0 + TEXT_ADVANCE * scale * n && p.1 >= at.1 - 1 && p.1 <= at.1 + 7 * scale
+}
+
+/// A curve being drawn: from `a` to `b`, bent towards `control`. Its picture
+/// from before it started is kept, so it can be redrawn or cancelled.
+pub struct CurveDraft {
+    pub a: (i32, i32),
+    pub b: (i32, i32),
+    pub control: (i32, i32),
+    pub base: Image,
+    pub color: Rgba,
+}
+
+/// Points along a quadratic Bezier curve from `a` to `b`, pulled towards `c`.
+pub fn quad_points(a: (i32, i32), c: (i32, i32), b: (i32, i32)) -> Vec<(i32, i32)> {
+    let span = (b.0 - a.0).abs().max((b.1 - a.1).abs()).max(1);
+    let steps = span * 2;
+    (0..=steps)
+        .map(|i| {
+            let t = i as f64 / steps as f64;
+            let u = 1.0 - t;
+            let x = u * u * a.0 as f64 + 2.0 * u * t * c.0 as f64 + t * t * b.0 as f64;
+            let y = u * u * a.1 as f64 + 2.0 * u * t * c.1 as f64 + t * t * b.1 as f64;
+            (x.round() as i32, y.round() as i32)
+        })
+        .collect()
 }
 
 /// Calls `plot` for every pixel inside the polygon (even-odd rule), row by row.
@@ -468,7 +632,7 @@ impl App {
                 self.pick(p, button == 1);
                 self.drag = Some(Drag::Pick { secondary: button == 1, button });
             }
-            Tool::Line | Tool::Rectangle | Tool::Ellipse => {
+            Tool::Line | Tool::Rectangle | Tool::Ellipse | Tool::FilledRectangle | Tool::FilledEllipse => {
                 if self.layer_blocked() {
                     return;
                 }
@@ -476,10 +640,11 @@ impl App {
                 let base = self.cel().clone();
                 let kind = match tool {
                     Tool::Line => ShapeKind::Line,
-                    Tool::Rectangle => ShapeKind::Rect,
+                    Tool::Rectangle | Tool::FilledRectangle => ShapeKind::Rect,
                     _ => ShapeKind::Ellipse,
                 };
-                self.drag = Some(Drag::Shape { kind, start: p, base, color, button });
+                let fill = matches!(tool, Tool::FilledRectangle | Tool::FilledEllipse) || self.fill_shapes;
+                self.drag = Some(Drag::Shape { kind, start: p, base, color, fill, button });
                 self.canvas_drag(p, mouse, inp.shift);
             }
             Tool::Freehand => {
@@ -543,6 +708,55 @@ impl App {
                 self.push_undo();
                 self.outline_shapes(color);
             }
+            Tool::Zoom => {
+                self.run(if button == 1 { crate::app::Cmd::ZoomOut } else { crate::app::Cmd::ZoomIn });
+            }
+            Tool::Blur | Tool::Jumble => {
+                if self.layer_blocked() {
+                    return;
+                }
+                self.push_undo();
+                let mut seed = ((p.0 as u32).wrapping_mul(2_654_435_761) ^ (p.1 as u32).wrapping_mul(40_503)) | 1;
+                self.effect_at(p, tool, &mut seed);
+                self.drag = Some(Drag::Effect { tool, seed, button });
+            }
+            Tool::Curve => {
+                if self.curve.is_some() {
+                    // A curve is already pending: this press bends it.
+                    self.drag = Some(Drag::Curve { bend: true, button });
+                } else {
+                    if self.layer_blocked() {
+                        return;
+                    }
+                    self.push_undo();
+                    let base = self.cel().clone();
+                    self.curve = Some(CurveDraft { a: p, b: p, control: p, base, color });
+                    self.drag = Some(Drag::Curve { bend: false, button });
+                }
+                self.canvas_drag(p, mouse, inp.shift);
+            }
+            Tool::Text => {
+                if self.text_click(p) {
+                    self.redraw_text();
+                    return;
+                }
+                self.finish_text();
+                if self.layer_blocked() || self.reopen_text(p) {
+                    return;
+                }
+                self.push_undo();
+                let base = self.cel().clone();
+                self.text_draft = Some(TextDraft {
+                    at: p,
+                    text: String::new(),
+                    caret: 0,
+                    base,
+                    color,
+                    scale: self.text_scale,
+                    back: self.text_back_colour(),
+                    original: None,
+                });
+            }
             Tool::Select => {
                 self.selection = None;
                 self.drag = Some(Drag::Select { start: p, button });
@@ -568,7 +782,7 @@ impl App {
                     *last = p;
                 }
             }
-            Drag::Shape { kind, start, base, color, .. } => {
+            Drag::Shape { kind, start, base, color, fill, .. } => {
                 *self.cel_mut() = base.clone();
                 let c = *color;
                 if *kind == ShapeKind::Line {
@@ -584,7 +798,7 @@ impl App {
                     } else {
                         rect_outline(r, |x, y| outline.push((x, y)));
                     }
-                    if self.fill_shapes {
+                    if *fill {
                         for (y, x0, x1) in row_spans(&outline) {
                             for x in x0..=x1 {
                                 self.put(x, y, c);
@@ -605,6 +819,14 @@ impl App {
                         points.push(p);
                     }
                 }
+            }
+            Drag::Effect { tool, seed, .. } => {
+                let t = *tool;
+                self.effect_at(p, t, seed);
+            }
+            Drag::Curve { bend, .. } => {
+                let bend = *bend;
+                self.drag_curve(p, bend);
             }
             Drag::Airbrush { color, .. } => {
                 let c = *color;
@@ -656,6 +878,292 @@ impl App {
             }
         }
         self.drag = Some(drag);
+    }
+
+    /// Applies one step of blur or jumble at `p`, over the brush's footprint.
+    fn effect_at(&mut self, p: (i32, i32), tool: Tool, seed: &mut u32) {
+        let offsets = crate::brushes::brush_offsets(self.brush);
+        match tool {
+            Tool::Blur => self.blur_at(p, &offsets),
+            Tool::Jumble => self.jumble_at(p, &offsets, seed),
+            _ => {}
+        }
+    }
+
+    /// Replaces each pixel of the footprint with the average of its 3×3 neighbourhood
+    /// (colour weighted by alpha), reading from the picture as it was before the step.
+    fn blur_at(&mut self, p: (i32, i32), offsets: &[(i32, i32)]) {
+        let (w, h) = (self.doc.w as i32, self.doc.h as i32);
+        let src = self.cel().clone();
+        for &(dx, dy) in offsets {
+            let (x, y) = (p.0 + dx, p.1 + dy);
+            if x < 0 || y < 0 || x >= w || y >= h {
+                continue;
+            }
+            let (mut r, mut g, mut b, mut a, mut n) = (0u32, 0u32, 0u32, 0u32, 0u32);
+            for ny in y - 1..=y + 1 {
+                for nx in x - 1..=x + 1 {
+                    if nx < 0 || ny < 0 || nx >= w || ny >= h {
+                        continue;
+                    }
+                    let c = src.get(nx, ny);
+                    let weight = c[3] as u32;
+                    n += 1;
+                    a += weight;
+                    r += c[0] as u32 * weight;
+                    g += c[1] as u32 * weight;
+                    b += c[2] as u32 * weight;
+                }
+            }
+            let out = match a {
+                0 => [0, 0, 0, 0],
+                _ => [(r / a) as u8, (g / a) as u8, (b / a) as u8, (a / n) as u8],
+            };
+            self.plot(x, y, out);
+        }
+    }
+
+    /// Swaps each pixel of the footprint with a random neighbour, so colours move
+    /// around without being added or lost.
+    fn jumble_at(&mut self, p: (i32, i32), offsets: &[(i32, i32)], seed: &mut u32) {
+        let (w, h) = (self.doc.w as i32, self.doc.h as i32);
+        for &(dx, dy) in offsets {
+            let (x, y) = (p.0 + dx, p.1 + dy);
+            if x < 0 || y < 0 || x >= w || y >= h {
+                continue;
+            }
+            let r = next_rand(seed);
+            let (nx, ny) = (x + (r % 3) as i32 - 1, y + ((r / 3) % 3) as i32 - 1);
+            if (nx, ny) == (x, y) || nx < 0 || ny < 0 || nx >= w || ny >= h {
+                continue;
+            }
+            let (a, b) = (self.cel().get(x, y), self.cel().get(nx, ny));
+            self.plot(x, y, b);
+            self.plot(nx, ny, a);
+        }
+    }
+
+    /// Moves the end of the pending curve (or bends it, when `bend` is set) to `p`, and redraws it.
+    fn drag_curve(&mut self, p: (i32, i32), bend: bool) {
+        let Some(draft) = self.curve.as_mut() else { return };
+        if bend {
+            draft.control = p;
+        } else {
+            draft.b = p;
+            draft.control = ((draft.a.0 + p.0) / 2, (draft.a.1 + p.1) / 2);
+        }
+        self.redraw_curve();
+    }
+
+    /// Shows the pending curve on its picture from before it started.
+    fn redraw_curve(&mut self) {
+        let Some(draft) = self.curve.take() else { return };
+        *self.cel_mut() = draft.base.clone();
+        let pts = quad_points(draft.a, draft.control, draft.b);
+        self.draw_outline(&pts, false, draft.color);
+        self.curve = Some(draft);
+    }
+
+    /// Background colour for new text: the secondary colour when the option is on.
+    fn text_back_colour(&self) -> Option<Rgba> {
+        self.text_background.then_some(self.secondary)
+    }
+
+    /// Draws the typed text on the picture from before it started, with its background if any.
+    fn redraw_text(&mut self) {
+        let Some(draft) = self.text_draft.take() else { return };
+        *self.cel_mut() = draft.base.clone();
+        let (s, n) = (draft.scale, draft.text.chars().count() as i32);
+        let (ax, ay) = draft.at;
+        if let Some(bg) = draft.back {
+            for y in ay - 1..=ay + 7 * s {
+                for x in ax - 1..=ax + TEXT_ADVANCE * s * n {
+                    self.cel_mut().set(x, y, bg);
+                }
+            }
+        }
+        for (i, ch) in draft.text.chars().enumerate() {
+            let x0 = ax + TEXT_ADVANCE * s * i as i32;
+            for (row, bits) in crate::renderer::bitmap_glyph(ch).iter().enumerate() {
+                for col in 0..5 {
+                    if bits & (1 << (4 - col)) != 0 {
+                        for dy in 0..s {
+                            for dx in 0..s {
+                                self.plot(x0 + col * s + dx, ay + row as i32 * s + dy, draft.color);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        self.text_draft = Some(draft);
+    }
+
+    /// Adds a typed character at the caret, which then moves past it.
+    pub(crate) fn text_type(&mut self, ch: char) {
+        let Some(draft) = self.text_draft.as_mut() else { return };
+        if draft.text.chars().count() < TEXT_MAX {
+            let at = draft.caret.min(draft.text.chars().count());
+            let byte = draft.text.char_indices().nth(at).map_or(draft.text.len(), |(i, _)| i);
+            draft.text.insert(byte, ch);
+            draft.caret = at + 1;
+        }
+        self.redraw_text();
+    }
+
+    /// Removes the character before the caret.
+    pub(crate) fn text_backspace(&mut self) {
+        if let Some(draft) = self.text_draft.as_mut() {
+            if draft.caret > 0 {
+                let at = draft.caret - 1;
+                let byte = draft.text.char_indices().nth(at).map_or(0, |(i, _)| i);
+                draft.text.remove(byte);
+                draft.caret = at;
+            }
+        }
+        self.redraw_text();
+    }
+
+    /// Removes the character after the caret.
+    pub(crate) fn text_delete(&mut self) {
+        if let Some(draft) = self.text_draft.as_mut() {
+            if draft.caret < draft.text.chars().count() {
+                let byte = draft.text.char_indices().nth(draft.caret).map_or(0, |(i, _)| i);
+                draft.text.remove(byte);
+            }
+        }
+        self.redraw_text();
+    }
+
+    /// Moves the caret by `dx` characters, staying inside the text.
+    pub(crate) fn text_step(&mut self, dx: isize) {
+        if let Some(draft) = self.text_draft.as_mut() {
+            let n = draft.text.chars().count() as isize;
+            draft.caret = (draft.caret as isize + dx).clamp(0, n) as usize;
+        }
+    }
+
+    /// Moves the caret to the start (`false`) or end (`true`) of the text.
+    pub(crate) fn text_jump(&mut self, end: bool) {
+        if let Some(draft) = self.text_draft.as_mut() {
+            draft.caret = if end { draft.text.chars().count() } else { 0 };
+        }
+    }
+
+    /// Places the caret at the character nearest to sprite pixel `p`, if `p` is in the text box.
+    /// Returns whether `p` was inside the box.
+    pub(crate) fn text_click(&mut self, p: (i32, i32)) -> bool {
+        let Some(draft) = self.text_draft.as_ref() else { return false };
+        let n = draft.text.chars().count() as i32;
+        let inside = text_box_hit(draft.at, n, draft.scale, p);
+        if inside {
+            let step = TEXT_ADVANCE * draft.scale;
+            let nearest = ((p.0 - draft.at.0 + step / 2) / step).clamp(0, n) as usize;
+            if let Some(draft) = self.text_draft.as_mut() {
+                draft.caret = nearest;
+            }
+        }
+        inside
+    }
+
+    /// Places the text being typed. Empty text is dropped, as if nothing was typed.
+    pub(crate) fn finish_text(&mut self) {
+        let Some(draft) = self.text_draft.take() else { return };
+        if draft.text.is_empty() {
+            *self.cel_mut() = draft.base;
+            self.undo.pop();
+            return;
+        }
+        let cel = self.cel();
+        let pixels: Vec<(i32, i32, Rgba, Rgba)> = cel
+            .px
+            .iter()
+            .zip(&draft.base.px)
+            .enumerate()
+            .filter(|(_, (drawn, before))| drawn != before)
+            .map(|(i, (drawn, before))| ((i % cel.w) as i32, (i / cel.w) as i32, *before, *drawn))
+            .collect();
+        let (frame, layer) = (self.frame, self.layer);
+        let placed = PlacedText {
+            frame,
+            layer,
+            at: draft.at,
+            text: draft.text,
+            color: draft.color,
+            scale: draft.scale,
+            back: draft.back,
+            pixels,
+        };
+        self.remember_text(placed);
+    }
+
+    /// Keeps a placed text so it can be reopened, forgetting the oldest if there are too many.
+    fn remember_text(&mut self, placed: PlacedText) {
+        self.placed_texts.push(placed);
+        if self.placed_texts.len() > MAX_PLACED_TEXT {
+            self.placed_texts.remove(0);
+        }
+    }
+
+    /// Drops the text being typed and its undo step. A reopened text goes back to how it was placed.
+    pub(crate) fn cancel_text(&mut self) {
+        let Some(draft) = self.text_draft.take() else { return };
+        *self.cel_mut() = draft.base;
+        self.undo.pop();
+        if let Some(orig) = draft.original {
+            for &(x, y, _, drawn) in &orig.pixels {
+                self.cel_mut().set(x, y, drawn);
+            }
+            self.remember_text(orig);
+        }
+    }
+
+    /// Reopens the placed text under sprite pixel `p` for editing. Returns false when no
+    /// text is there, or when the picture has changed since the text was placed.
+    fn reopen_text(&mut self, p: (i32, i32)) -> bool {
+        let (frame, layer) = (self.frame, self.layer);
+        let Some(idx) = self.placed_texts.iter().rposition(|t| {
+            t.frame == frame && t.layer == layer && text_box_hit(t.at, t.text.chars().count() as i32, t.scale, p)
+        }) else {
+            return false;
+        };
+        let orig = self.placed_texts.remove(idx);
+        let cel = self.cel();
+        if !orig.pixels.iter().all(|&(x, y, _, drawn)| cel.get(x, y) == drawn) {
+            return false;
+        }
+        self.push_undo();
+        for &(x, y, before, _) in &orig.pixels {
+            self.cel_mut().set(x, y, before);
+        }
+        let base = self.cel().clone();
+        let caret = orig.text.chars().count();
+        self.text_draft = Some(TextDraft {
+            at: orig.at,
+            text: orig.text.clone(),
+            caret,
+            base,
+            color: orig.color,
+            scale: orig.scale,
+            back: orig.back,
+            original: Some(orig),
+        });
+        self.text_click(p);
+        self.redraw_text();
+        true
+    }
+
+    /// Places the pending curve: it stays as drawn, and can no longer be bent.
+    pub(crate) fn finish_curve(&mut self) {
+        self.curve = None;
+    }
+
+    /// Drops the pending curve and its undo step, so the picture is as it was.
+    pub(crate) fn cancel_curve(&mut self) {
+        if let Some(draft) = self.curve.take() {
+            *self.cel_mut() = draft.base;
+            self.undo.pop();
+        }
     }
 
     /// Adds a soft dab of `c` around `p`: strongest at the centre, fading to nothing
@@ -807,6 +1315,27 @@ mod tests {
     }
 
     #[test]
+    fn a_set_button_shows_the_tool_last_used_from_it() {
+        let mut shown: Vec<Tool> = Tool::GROUPS.iter().map(|g| g[0]).collect();
+        Tool::remember(&mut shown, Tool::Airbrush);
+        let paint = Tool::GROUPS.iter().position(|g| g.contains(&Tool::Pencil)).unwrap();
+        assert_eq!(shown[paint], Tool::Airbrush);
+        Tool::remember(&mut shown, Tool::Select);
+        assert_eq!(shown[paint], Tool::Airbrush, "other sets are left alone");
+    }
+
+    #[test]
+    fn tool_groups_list_every_tool_once_and_keys_are_unique() {
+        let flat: Vec<Tool> = Tool::GROUPS.iter().flat_map(|g| g.iter().copied()).collect();
+        assert_eq!(flat, Tool::ALL.to_vec(), "ALL follows the groups");
+        let mut keys: Vec<&str> = Tool::ALL.iter().map(|t| t.key()).filter(|k| !k.is_empty()).collect();
+        let with_key = keys.len();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), with_key, "each key is used by one tool");
+    }
+
+    #[test]
     fn spray_scatters_dots_within_its_radius() {
         let mut app = sketch_app();
         app.tool = Tool::Spray;
@@ -880,6 +1409,243 @@ mod tests {
         assert!(centre > once, "holding still builds the colour up");
         assert!(cel.get(9, 6)[3] < centre, "the edge is softer than the centre");
         assert_eq!(cel.get(0, 0)[3], 0, "far pixels stay clear");
+    }
+
+    #[test]
+    fn zoom_tool_zooms_in_on_click_and_out_on_right_click() {
+        let mut app = sketch_app();
+        app.tool = Tool::Zoom;
+        let before = app.zoom;
+        app.canvas_press(0, (0, 0), (0, 0), &input());
+        assert!(app.zoom > before, "left click zooms in");
+        let zoomed = app.zoom;
+        app.canvas_press(1, (0, 0), (0, 0), &input());
+        assert!(app.zoom < zoomed, "right click zooms out");
+    }
+
+    #[test]
+    fn blur_softens_the_pixel_under_the_brush() {
+        let mut app = sketch_app();
+        app.tool = Tool::Blur;
+        app.doc.cel_mut(0, 0).set(6, 6, [9, 9, 9, 255]);
+        app.canvas_press(0, (6, 6), (0, 0), &input());
+        let a = app.doc.cel(0, 0).get(6, 6)[3];
+        assert!(a > 0 && a < 255, "the pixel spreads into its neighbours");
+    }
+
+    #[test]
+    fn jumble_moves_colours_without_adding_or_losing_any() {
+        let mut app = sketch_app();
+        app.tool = Tool::Jumble;
+        app.doc.cel_mut(0, 0).set(5, 5, [255, 0, 0, 255]);
+        app.doc.cel_mut(0, 0).set(6, 5, [0, 0, 255, 255]);
+        let opaque = |app: &App| app.doc.cel(0, 0).px.iter().filter(|c| c[3] != 0).count();
+        assert_eq!(opaque(&app), 2);
+        app.canvas_press(0, (5, 5), (0, 0), &input());
+        assert_eq!(opaque(&app), 2, "no pixels are added or lost");
+        let cel = app.doc.cel(0, 0);
+        assert!(cel.px.contains(&[255, 0, 0, 255]) && cel.px.contains(&[0, 0, 255, 255]));
+    }
+
+    #[test]
+    fn curve_bends_between_its_ends_and_is_placed_with_enter() {
+        let mut app = sketch_app();
+        app.tool = Tool::Curve;
+        app.primary = [4, 4, 4, 255];
+        let inp = input();
+        app.canvas_press(0, (1, 1), (0, 0), &inp);
+        app.canvas_drag((9, 1), (0, 0), false);
+        app.canvas_release();
+        app.canvas_press(0, (5, 9), (0, 0), &inp);
+        app.canvas_drag((5, 9), (0, 0), false);
+        app.canvas_release();
+        assert!(app.curve.is_some(), "still pending until Enter");
+        app.finish_curve();
+        assert!(app.curve.is_none());
+        let cel = app.doc.cel(0, 0);
+        assert_eq!(cel.get(1, 1), app.primary);
+        assert_eq!(cel.get(9, 1), app.primary);
+        assert_eq!(cel.get(5, 5), app.primary, "the bent curve passes through the middle");
+        assert_eq!(cel.get(5, 1), CLEAR, "and not along the old straight line");
+    }
+
+    #[test]
+    fn text_tool_types_pixel_letters_until_enter() {
+        let mut app = sketch_app();
+        app.tool = Tool::Text;
+        app.primary = [5, 5, 5, 255];
+        app.canvas_press(0, (1, 1), (0, 0), &input());
+        let mut typed = input();
+        typed.chars = vec!['H'];
+        app.handle_keys(&typed);
+        assert!(app.text_draft.is_some(), "still typing");
+        assert_eq!(app.doc.cel(0, 0).get(1, 1), app.primary, "the H has a stem");
+        assert_eq!(app.doc.cel(0, 0).get(2, 1), CLEAR, "and a gap beside it");
+        let mut enter = input();
+        enter.keys = vec![crate::platform::Key::Enter];
+        app.handle_keys(&enter);
+        assert!(app.text_draft.is_none());
+        assert_eq!(app.doc.cel(0, 0).get(1, 1), app.primary, "the text is placed");
+    }
+
+    #[test]
+    fn text_caret_inserts_and_deletes_where_it_is() {
+        let mut app = sketch_app();
+        app.tool = Tool::Text;
+        app.primary = [5, 5, 5, 255];
+        app.canvas_press(0, (1, 1), (0, 0), &input());
+        app.text_type('A');
+        app.text_type('C');
+        app.text_step(-1);
+        app.text_type('B');
+        assert_eq!(app.text_draft.as_ref().map(|d| d.text.clone()).as_deref(), Some("ABC"));
+        assert_eq!(app.text_draft.as_ref().map(|d| d.caret), Some(2), "caret after the B");
+        app.text_delete();
+        assert_eq!(app.text_draft.as_ref().map(|d| d.text.clone()).as_deref(), Some("AB"));
+        app.text_jump(false);
+        app.text_backspace();
+        assert_eq!(app.text_draft.as_ref().map(|d| d.text.clone()).as_deref(), Some("AB"), "nothing before 0");
+        app.text_jump(true);
+        assert_eq!(app.text_draft.as_ref().map(|d| d.caret), Some(2));
+    }
+
+    #[test]
+    fn clicking_inside_the_text_box_moves_the_caret() {
+        let mut app = sketch_app();
+        app.tool = Tool::Text;
+        app.canvas_press(0, (1, 1), (0, 0), &input());
+        app.text_type('A');
+        app.text_type('B');
+        app.text_type('C');
+        app.canvas_press(0, (7, 3), (0, 0), &input());
+        assert_eq!(app.text_draft.as_ref().map(|d| d.caret), Some(1), "one step in from the start");
+        assert_eq!(app.text_draft.as_ref().map(|d| d.at), Some((1, 1)), "a click in the box starts nothing new");
+    }
+
+    #[test]
+    fn clicking_placed_text_reopens_it_for_editing() {
+        let mut app = sketch_app();
+        app.tool = Tool::Text;
+        app.primary = [5, 5, 5, 255];
+        app.canvas_press(0, (1, 1), (0, 0), &input());
+        app.text_type('A');
+        app.text_type('B');
+        app.finish_text();
+        assert_eq!(app.placed_texts.len(), 1, "placed text is remembered");
+        let undo_before = app.undo.len();
+        app.canvas_press(0, (3, 3), (0, 0), &input());
+        let draft = app.text_draft.as_ref().expect("reopened for editing");
+        assert_eq!(draft.text, "AB");
+        assert!(app.placed_texts.is_empty(), "it is taken back while editing");
+        assert_eq!(app.undo.len(), undo_before + 1, "reopening is undoable");
+        app.text_type('C');
+        app.finish_text();
+        let placed = app.placed_texts.last().expect("placed again");
+        assert_eq!(placed.text, "CAB", "the click put the caret before the first letter");
+    }
+
+    #[test]
+    fn escape_on_a_reopened_text_puts_it_back() {
+        let mut app = sketch_app();
+        app.tool = Tool::Text;
+        app.primary = [5, 5, 5, 255];
+        app.canvas_press(0, (1, 1), (0, 0), &input());
+        app.text_type('A');
+        app.finish_text();
+        let placed_pixels = app.placed_texts[0].pixels.clone();
+        app.canvas_press(0, (3, 3), (0, 0), &input());
+        app.text_type('Z');
+        let mut esc = input();
+        esc.keys = vec![crate::platform::Key::Escape];
+        app.handle_keys(&esc);
+        assert_eq!(app.placed_texts.len(), 1, "the text is still there");
+        assert_eq!(app.placed_texts[0].text, "A");
+        for (x, y, _, drawn) in placed_pixels {
+            assert_eq!(app.doc.cel(0, 0).get(x, y), drawn);
+        }
+    }
+
+    #[test]
+    fn a_placed_text_changed_since_placing_is_not_reopened() {
+        let mut app = sketch_app();
+        app.tool = Tool::Text;
+        app.primary = [5, 5, 5, 255];
+        app.canvas_press(0, (1, 1), (0, 0), &input());
+        app.text_type('A');
+        app.finish_text();
+        let (x, y, _, _) = app.placed_texts[0].pixels[0];
+        app.doc.cel_mut(0, 0).set(x, y, CLEAR);
+        app.canvas_press(0, (2, 2), (0, 0), &input());
+        assert!(app.placed_texts.is_empty(), "the stale record is dropped");
+        assert_eq!(app.text_draft.as_ref().map(|d| d.text.len()), Some(0), "a new text starts instead");
+    }
+
+    #[test]
+    fn text_scale_draws_blocks_of_pixels() {
+        let mut app = sketch_app();
+        app.tool = Tool::Text;
+        app.primary = [5, 5, 5, 255];
+        app.text_scale = 2;
+        app.canvas_press(0, (1, 1), (0, 0), &input());
+        app.text_type('H');
+        let cel = app.doc.cel(0, 0);
+        assert_eq!(cel.get(2, 2), app.primary, "the top-left font pixel covers a 2x2 block");
+        assert_eq!(cel.get(3, 1), CLEAR, "the next font column is off");
+    }
+
+    #[test]
+    fn text_background_fills_the_box_with_the_secondary_colour() {
+        let mut app = sketch_app();
+        app.tool = Tool::Text;
+        app.primary = [5, 5, 5, 255];
+        app.secondary = [200, 200, 0, 255];
+        app.text_background = true;
+        app.canvas_press(0, (2, 2), (0, 0), &input());
+        app.text_type('A');
+        assert_eq!(app.doc.cel(0, 0).get(1, 1), app.secondary, "the box corner takes the background");
+        app.finish_text();
+        assert_eq!(app.placed_texts[0].back, Some(app.secondary));
+    }
+
+    #[test]
+    fn letters_typed_into_text_are_not_tool_shortcuts() {
+        let mut app = sketch_app();
+        app.tool = Tool::Text;
+        app.canvas_press(0, (1, 1), (0, 0), &input());
+        let mut m = input();
+        m.keys = vec![crate::platform::Key::M];
+        app.handle_keys(&m);
+        assert_eq!(app.tool, Tool::Text, "M is not the Rectangular Marquee shortcut while typing");
+    }
+
+    #[test]
+    fn escape_cancels_typed_text_and_its_undo_step() {
+        let mut app = sketch_app();
+        app.tool = Tool::Text;
+        let before = app.doc.cel(0, 0).px.clone();
+        let undo_steps = app.undo.len();
+        app.canvas_press(0, (1, 1), (0, 0), &input());
+        let mut typed = input();
+        typed.chars = vec!['A'];
+        app.handle_keys(&typed);
+        let mut esc = input();
+        esc.keys = vec![crate::platform::Key::Escape];
+        app.handle_keys(&esc);
+        assert!(app.text_draft.is_none());
+        assert_eq!(app.doc.cel(0, 0).px, before);
+        assert_eq!(app.undo.len(), undo_steps);
+    }
+
+    #[test]
+    fn filled_shape_tools_fill_without_the_filled_option() {
+        let mut app = sketch_app();
+        app.tool = Tool::FilledRectangle;
+        app.fill_shapes = false;
+        let inp = input();
+        app.canvas_press(0, (2, 2), (0, 0), &inp);
+        app.canvas_drag((8, 8), (0, 0), false);
+        app.canvas_release();
+        assert_eq!(app.doc.cel(0, 0).get(5, 5), app.primary, "the inside is filled");
     }
 
     fn sketch_app() -> App {

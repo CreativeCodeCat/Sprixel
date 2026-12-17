@@ -25,6 +25,13 @@ pub enum Icon {
     Airbrush,
     Gradient,
     Outline,
+    Zoom,
+    Blur,
+    Jumble,
+    Curve,
+    FilledRectangle,
+    FilledEllipse,
+    Text,
     Move,
     Hand,
     Layers,
@@ -266,6 +273,23 @@ fn ops(icon: Icon) -> (Vec<Op>, bool, bool) {
         Icon::Airbrush => {
             vec![paint(Circle((8.0, 8.0), 2.6)), paint(Ring((8.0, 8.0), 4.6, 0.9)), paint(Ring((8.0, 8.0), 6.4, 0.7))]
         }
+        Icon::Zoom => vec![paint(Ring((7.0, 7.0), 4.4, 1.5)), paint(Seg((10.6, 10.6), (14.0, 14.0), 1.9))],
+        Icon::Blur => {
+            vec![paint(Circle((8.0, 8.0), 3.0)), paint(Ring((8.0, 8.0), 5.6, 0.8)), paint(Circle((8.0, 8.0), 1.0))]
+        }
+        Icon::Jumble => vec![
+            paint(Seg((2.0, 4.5), (14.0, 11.5), 1.4)),
+            paint(Seg((2.0, 11.5), (14.0, 4.5), 1.4)),
+            paint(rect(1.0, 1.0, 3.0, 3.0)),
+            paint(rect(12.0, 12.0, 3.0, 3.0)),
+        ],
+        Icon::Curve => {
+            let pts = [(2.0, 13.0), (5.0, 6.5), (8.0, 5.5), (11.0, 6.5), (14.0, 3.0)];
+            (0..pts.len() - 1).map(|i| paint(Seg(pts[i], pts[i + 1], 1.4))).collect()
+        }
+        Icon::FilledRectangle => vec![paint(rect(2.5, 2.5, 11.0, 11.0))],
+        Icon::FilledEllipse => vec![paint(Circle((8.0, 8.0), 5.6))],
+        Icon::Text => vec![paint(Seg((2.5, 3.0), (13.5, 3.0), 1.7)), paint(Seg((8.0, 3.0), (8.0, 13.5), 1.7))],
         Icon::Gradient => {
             let mut v = rect_stroke(2.5, 2.5, 11.0, 11.0, 1.6);
             v.push(paint(Seg((5.0, 11.0), (11.0, 5.0), 0.9)));

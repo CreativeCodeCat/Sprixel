@@ -70,6 +70,8 @@ impl App {
             | Tool::Line
             | Tool::Rectangle
             | Tool::Ellipse
+            | Tool::FilledRectangle
+            | Tool::FilledEllipse
             | Tool::Freehand
             | Tool::Polygon => brush_offsets(self.brush),
             _ => vec![(0, 0)],

@@ -89,6 +89,10 @@ Press `F1` inside Sprixel for the full list.
 | Select, Pencil, Eraser, Fill, Eyedropper | `M`, `B`, `E`, `G`, `I` |
 | Line, Rectangle, Ellipse, Freehand, Polygon, Move, Hand | `L`, `U`, `O`, `F`, `P`, `V`, `H` |
 | Spray, Airbrush, Gradient, Outline | `S`, `A`, `D`, `T` |
+| Zoom, Blur, Jumble, Curve | `Z`, `R`, `J`, `C` |
+| Filled Rectangle, Filled Ellipse | side menu of the shape tools (no key) |
+| Text | `Y`; click and type, arrow keys, Home/End and Delete move and edit, click placed text to edit it again, `Enter` places it, `Esc` cancels (uppercase pixel font); the options bar sets the size (1 to 3) and a background |
+| Tool side menu (buttons marked `▸`) | Click the mark, or right-click the tool |
 | Brush size smaller / bigger | `[` / `]` |
 | Swap primary/secondary colour | `X` |
 | Pick a colour while drawing | `Alt`+click |

@@ -1590,6 +1590,13 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
     let nl = app.doc.layers.len();
     let nf = app.doc.frames.len();
     match kind {
+        PopupKind::ToolSet(i) => Tool::GROUPS
+            .get(i)
+            .copied()
+            .unwrap_or(&[])
+            .iter()
+            .map(|&t| chk(t.label().split(" (").next().unwrap_or(""), t.key(), Cmd::SetTool(t), app.tool == t))
+            .collect(),
         PopupKind::Menu(0) => {
             let mut v = vec![act("New Sprite…", "Ctrl+N", Cmd::New, true), act("Open…", "Ctrl+O", Cmd::Open, true)];
             if !app.recent.is_empty() {
@@ -2022,10 +2029,14 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
             | Tool::Line
             | Tool::Rectangle
             | Tool::Ellipse
+            | Tool::FilledRectangle
+            | Tool::FilledEllipse
             | Tool::Freehand
             | Tool::Polygon
             | Tool::Spray
             | Tool::Airbrush
+            | Tool::Blur
+            | Tool::Jumble
     ) {
         let (d, w) = stepper(c, x, r, "Size", app.brush, "Brush size ([ and ])");
         match d.signum() {
@@ -2063,6 +2074,23 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
             Cmd::ToggleContiguous,
             "Off: replace the colour everywhere on the layer",
         ),
+        Tool::Text => {
+            let (d, w) = stepper(c, x, r, "Size", app.text_scale, "Pixels per font pixel (1 to 3)");
+            match d.signum() {
+                -1 => c.cmds.push(Cmd::TextSmaller),
+                1 => c.cmds.push(Cmd::TextBigger),
+                _ => {}
+            }
+            x += w + 22;
+            toggle(
+                c,
+                &mut x,
+                "Background",
+                app.text_background,
+                Cmd::ToggleTextBackground,
+                "Fill the text box with the secondary colour",
+            );
+        }
         _ => {}
     }
     let hint = match tool {
@@ -2076,6 +2104,11 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
         Tool::Airbrush => Some("Hold and drag for a soft spray that builds up  ·  Size sets the radius"),
         Tool::Gradient => Some("Drag from the primary to the secondary colour  ·  fills the selection or layer"),
         Tool::Outline => Some("Click to outline the shapes in this layer with the primary colour"),
+        Tool::Zoom => Some("Click to zoom in  ·  right-click to zoom out"),
+        Tool::Blur => Some("Drag over pixels to blur them  ·  Size sets the brush"),
+        Tool::Jumble => Some("Drag to shuffle the pixels under the brush  ·  Size sets the brush"),
+        Tool::Curve => Some("Drag a line, drag again to bend it  ·  Enter places it  ·  Esc cancels"),
+        Tool::Text => Some("Click, then type  ·  Enter places the text  ·  Esc cancels  ·  pixel capitals"),
         Tool::Polygon => {
             Some("Click to add points  ·  click the first point, double-click or Enter to close  ·  Esc cancels")
         }
@@ -2088,6 +2121,8 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
             | Tool::Line
             | Tool::Rectangle
             | Tool::Ellipse
+            | Tool::FilledRectangle
+            | Tool::FilledEllipse
             | Tool::Fill
             | Tool::Freehand
             | Tool::Polygon
@@ -2106,16 +2141,33 @@ fn tool_column(app: &mut App, c: &mut Ctx, lay: &Layout) {
     let col = lay.tools;
     // Buttons shrink (down to 28 units) when the window is short, leaving
     // room for the colour chips below them.
-    let n = Tool::ALL.len() as i32;
-    let pitch = ((col.h - 56) / n).clamp(32, 46);
-    for (i, &t) in Tool::ALL.iter().enumerate() {
-        let r = Rect::new(col.x, col.y + i as i32 * pitch, col.w, pitch - 4);
-        if icon_button(c, r, t.icon(), app.tool == t, true, t.label()) {
-            c.cmds.push(Cmd::SetTool(t));
+    let sets = Tool::GROUPS.len() as i32;
+    let pitch = ((col.h - 56) / sets).clamp(32, 46);
+    // Each set's button shows the tool last used from that set.
+    Tool::remember(&mut app.tool_set_shown, app.tool);
+    let mut y = col.y;
+    for (i, set) in Tool::GROUPS.iter().enumerate() {
+        let r = Rect::new(col.x, y, col.w, pitch - 4);
+        let shown = app.tool_set_shown[i];
+        // A set with several tools opens its side menu from the corner mark or a right-click.
+        let mut open_menu = false;
+        if set.len() > 1 {
+            open_menu = c.click(Rect::new(r.right() - 14, r.bottom() - 14, 14, 14));
+            open_menu |= c.rclick(r);
         }
+        if icon_button(c, r, shown.icon(), set.contains(&app.tool), true, shown.label()) {
+            c.cmds.push(Cmd::SetTool(shown));
+        }
+        if set.len() > 1 {
+            c.cv.icon(Icon::ArrowRight, r.right() - 13, r.bottom() - 13, 10, th.dim);
+        }
+        if open_menu {
+            app.popup = Some(Popup { kind: PopupKind::ToolSet(i), x: r.right() + 6, y: r.y - 4 });
+        }
+        y += pitch;
     }
     // Primary / secondary colour chips.
-    let y = col.y + n * pitch + 6;
+    let y = y + 6;
     let sec = Rect::new(col.x + 20, y + 16, 28, 28);
     let pri = Rect::new(col.x + 4, y, 28, 28);
     c.cv.fill_round(sec.inset(-2), 4, th.border);
@@ -2803,7 +2855,7 @@ fn status_bar(app: &mut App, c: &mut Ctx, r: Rect) {
 
 // ------------------------------------------------------------------ dialogs
 
-const SHORTCUTS: [(&str, &str); 43] = [
+const SHORTCUTS: [(&str, &str); 46] = [
     ("New sprite", "Ctrl+N"),
     ("Open", "Ctrl+O"),
     ("Save / Save as", "Ctrl+S / Ctrl+Shift+S"),
@@ -2820,7 +2872,10 @@ const SHORTCUTS: [(&str, &str); 43] = [
     ("Fill / Eyedropper", "G / I"),
     ("Line / Rectangle / Ellipse", "L / U / O"),
     ("Freehand / Polygon / Spray / Airbrush", "F / P / S / A"),
+    ("Tool side menu", "Click the corner mark or right-click a tool"),
     ("Gradient / Outline", "D / T"),
+    ("Zoom / Blur / Jumble / Curve", "Z / R / J / C"),
+    ("Text", "Y"),
     ("Finish / cancel polygon", "Enter or double-click / Esc"),
     ("Brush size", "[ / ]"),
     ("Move / Hand", "V / H"),
@@ -3054,13 +3109,11 @@ fn command_list(app: &App) -> Vec<Entry> {
     }
     for t in Tool::ALL {
         let name = t.label().split(" (").next().unwrap_or("");
-        let key = TOOL_KEYS[Tool::ALL.iter().position(|&x| x == t).unwrap_or(0)];
+        let key = t.key();
         v.push(Entry { label: format!("Tool › {name}"), key, cmd: Cmd::SetTool(t), enabled: true });
     }
     v
 }
-
-const TOOL_KEYS: [&str; 16] = ["M", "B", "E", "G", "I", "L", "U", "O", "F", "P", "S", "A", "D", "T", "V", "H"];
 
 /// Entries matching every word of `query` (case-insensitive), best first:
 /// matches in the command name beat matches in the menu name, and earlier

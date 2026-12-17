@@ -294,7 +294,7 @@ impl Canvas {
 }
 
 /// Built-in 5×7 fallback font, used only when no system font can be loaded.
-fn bitmap_glyph(ch: char) -> [u8; 7] {
+pub(crate) fn bitmap_glyph(ch: char) -> [u8; 7] {
     match ch.to_ascii_uppercase() {
         'A' => [14, 17, 17, 31, 17, 17, 17],
         'B' => [30, 17, 17, 30, 17, 17, 30],
