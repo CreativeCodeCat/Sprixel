@@ -430,6 +430,20 @@ impl App {
         }
     }
 
+    /// Paints the brush footprint at `p` with a 4 × 4 ordered (Bayer) pattern: `first` where the
+    /// pattern falls under the density, `second` elsewhere. The pattern is fixed to the picture,
+    /// so strokes over the same place agree.
+    pub(crate) fn dither_at(&mut self, p: (i32, i32), first: Rgba, second: Rgba) {
+        const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+        let density = self.dither as f32;
+        for (dx, dy) in brush_offsets(self.brush) {
+            let (x, y) = (p.0 + dx, p.1 + dy);
+            let level = (BAYER[y.rem_euclid(4) as usize][x.rem_euclid(4) as usize] as f32 + 0.5) / 16.0 * 100.0;
+            let c = if density > level { first } else { second };
+            self.put(x, y, c);
+        }
+    }
+
     /// One dab of the Brush tool centred on `p`: the nib's footprint, with its soft edge and
     /// opacity, blended over what is there (and mirrored like other tools).
     pub(crate) fn brush_dab(&mut self, p: (i32, i32), color: Rgba, seed: &mut u32) {
@@ -500,7 +514,8 @@ impl App {
             | Tool::FilledRectangle
             | Tool::FilledEllipse
             | Tool::Freehand
-            | Tool::Polygon => brush_offsets(self.brush),
+            | Tool::Polygon
+            | Tool::Dither => brush_offsets(self.brush),
             Tool::Brush => self.brush_shape(self.brush_angle as f32).into_iter().map(|(x, y, _)| (x, y)).collect(),
             _ => vec![(0, 0)],
         };

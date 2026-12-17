@@ -127,6 +127,8 @@ pub enum Cmd {
     ImportBrushTip,
     ExportBrushPresets,
     ImportBrushPresets,
+    AdjustDither(i32),
+    ToggleFillDiagonal,
     ToggleMirrorX,
     ToggleMirrorY,
     ToggleFilled,
@@ -349,6 +351,10 @@ pub struct App {
     pub mirror_y: bool,
     pub fill_shapes: bool,
     pub contiguous: bool,
+    /// Whether a contiguous fill also spreads through pixels that touch only at a corner.
+    pub fill_diagonal: bool,
+    /// Dither density: the share of the primary colour in the pattern, in percent.
+    pub dither: i32,
     pub primary: Rgba,
     pub secondary: Rgba,
     pub palette: Vec<Rgba>,
@@ -496,6 +502,8 @@ impl App {
             mirror_y: false,
             fill_shapes: false,
             contiguous: true,
+            fill_diagonal: false,
+            dither: 50,
             primary: DEFAULT_PALETTE[2],
             secondary: CLEAR,
             palette: DEFAULT_PALETTE.to_vec(),
@@ -1071,6 +1079,8 @@ impl App {
                 | ToggleFilled
                 | TogglePixelPerfect
                 | ToggleContiguous
+                | ToggleFillDiagonal
+                | AdjustDither(_)
                 | TextSmaller
                 | TextBigger
                 | ToggleTextBackground
@@ -1496,6 +1506,8 @@ impl App {
             ImportBrushTip => self.import_brush_tip(),
             ExportBrushPresets => self.export_brush_presets(),
             ImportBrushPresets => self.import_brush_presets(),
+            AdjustDither(steps) => self.dither = (self.dither + 10 * steps).clamp(0, 100),
+            ToggleFillDiagonal => self.fill_diagonal = !self.fill_diagonal,
             ToggleMirrorX => self.mirror_x = !self.mirror_x,
             ToggleMirrorY => self.mirror_y = !self.mirror_y,
             ToggleFilled => self.fill_shapes = !self.fill_shapes,

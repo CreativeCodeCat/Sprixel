@@ -110,7 +110,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Global fill
 - [x] Gradient tool
 - [x] Eyedropper
-- [x] Colour replacement — global fill replaces one colour across the layer; a brush replaces the colour under the press
+- [x] Colour replacement
 - [x] Outline tool
 - [x] Shading tool
 - [x] Blur tool
@@ -126,10 +126,10 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [ ] Pixel alignment
 - [ ] Pixel snapping
 - [x] Pixel-level editing
-- [ ] Pixel connectivity detection
+- [~] Pixel connectivity detection — the Diagonal option sets 4- or 8-way fill; no cluster selection yet
 - [ ] Pixel cluster tools
-- [ ] Dithering
-- [ ] Dithering brushes
+- [x] Dithering
+- [x] Dithering brushes
 - [ ] Custom dithering patterns
 - [ ] Shading ink
 - [ ] Colour ramp shading

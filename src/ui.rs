@@ -2186,6 +2186,7 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
             | Tool::Shading
             | Tool::ColourReplace
             | Tool::Brush
+            | Tool::Dither
     ) {
         let (d, w) = stepper(c, x, r, "Size", app.brush, "Brush size ([ and ])");
         match d.signum() {
@@ -2249,14 +2250,35 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
         Tool::Rectangle | Tool::Ellipse | Tool::Freehand | Tool::Polygon => {
             toggle(c, &mut x, "Filled", app.fill_shapes, Cmd::ToggleFilled, "Fill the shape's inside")
         }
-        Tool::Fill => toggle(
-            c,
-            &mut x,
-            "Contiguous",
-            app.contiguous,
-            Cmd::ToggleContiguous,
-            "Off: replace the colour everywhere on the layer",
-        ),
+        Tool::Fill => {
+            toggle(
+                c,
+                &mut x,
+                "Contiguous",
+                app.contiguous,
+                Cmd::ToggleContiguous,
+                "Off: replace the colour everywhere on the layer",
+            );
+            if app.contiguous {
+                toggle(
+                    c,
+                    &mut x,
+                    "Diagonal",
+                    app.fill_diagonal,
+                    Cmd::ToggleFillDiagonal,
+                    "Also spread through pixels that touch only at a corner",
+                );
+            }
+        }
+        Tool::Dither => {
+            let (d, w) = stepper(c, x, r, "Density", app.dither, "Share of the primary colour in the pattern, percent");
+            match d.signum() {
+                -1 => c.cmds.push(Cmd::AdjustDither(-1)),
+                1 => c.cmds.push(Cmd::AdjustDither(1)),
+                _ => {}
+            }
+            x += w + 22;
+        }
         Tool::Text => {
             let name = match &app.text_font {
                 Some(path) => crate::fonts::label(path),
@@ -2308,6 +2330,7 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
         Tool::Brush => {
             Some("Drag to paint with the flat nib  ·  Hardness, Opacity, Spacing, Angle and Rotation shape it")
         }
+        Tool::Dither => Some("Drag to paint the brush area with a dither of the two colours  ·  Density sets the mix"),
         Tool::Smudge => Some("Drag to smear the colours under the brush  ·  Size sets the brush"),
         Tool::Shading => Some("Drag to lighten with the left button, darken with the right  ·  Size sets the brush"),
         Tool::ColourReplace => {

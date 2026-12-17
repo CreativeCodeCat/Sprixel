@@ -37,6 +37,7 @@ pub enum Tool {
     Smudge,
     Shading,
     ColourReplace,
+    Dither,
 }
 
 impl Tool {
@@ -49,7 +50,7 @@ impl Tool {
         &[Tool::Picker],
         &[Tool::Zoom, Tool::Hand],
         &[Tool::Move],
-        &[Tool::Fill, Tool::Gradient, Tool::ColourReplace],
+        &[Tool::Fill, Tool::Gradient, Tool::ColourReplace, Tool::Dither],
         &[Tool::Line, Tool::Curve, Tool::Bezier],
         &[Tool::Rectangle, Tool::FilledRectangle, Tool::Ellipse, Tool::FilledEllipse],
         &[Tool::Polygon, Tool::Freehand],
@@ -67,7 +68,7 @@ impl Tool {
         }
     }
     /// Every tool, in the order of `GROUPS`.
-    pub const ALL: [Tool; 28] = [
+    pub const ALL: [Tool; 29] = [
         Tool::Select,
         Tool::Pencil,
         Tool::Brush,
@@ -81,6 +82,7 @@ impl Tool {
         Tool::Fill,
         Tool::Gradient,
         Tool::ColourReplace,
+        Tool::Dither,
         Tool::Line,
         Tool::Curve,
         Tool::Bezier,
@@ -103,6 +105,7 @@ impl Tool {
             Tool::Select => "M",
             Tool::Pencil => "B",
             Tool::Brush => "",
+            Tool::Dither => "",
             Tool::Eraser => "E",
             Tool::Fill => "G",
             Tool::Picker => "I",
@@ -134,6 +137,7 @@ impl Tool {
             Tool::Select => Icon::Select,
             Tool::Pencil => Icon::Pencil,
             Tool::Brush => Icon::Brush,
+            Tool::Dither => Icon::Dither,
             Tool::Eraser => Icon::Eraser,
             Tool::Fill => Icon::Fill,
             Tool::Picker => Icon::Picker,
@@ -166,6 +170,7 @@ impl Tool {
             Tool::Select => "Rectangular Marquee (M)",
             Tool::Pencil => "Pencil (B)",
             Tool::Brush => "Brush",
+            Tool::Dither => "Dither",
             Tool::Eraser => "Eraser (E)",
             Tool::Fill => "Fill (G)",
             Tool::Picker => "Eyedropper (I)",
@@ -274,6 +279,13 @@ pub enum Drag {
         to: Rgba,
         button: usize,
     },
+    /// A dithering stroke in progress: the two colours of its pattern.
+    Dither {
+        last: (i32, i32),
+        first: Rgba,
+        second: Rgba,
+        button: usize,
+    },
     /// A brush stroke in progress: the distance walked since the last dab, and the random
     /// state that turns each dab.
     Brush {
@@ -326,6 +338,7 @@ impl Drag {
             | Drag::Gradient { button, .. }
             | Drag::Bezier { button, .. }
             | Drag::Brush { button, .. }
+            | Drag::Dither { button, .. }
             | Drag::Smudge { button, .. }
             | Drag::Shade { button, .. }
             | Drag::Replace { button, .. } => *button,
@@ -592,7 +605,13 @@ pub fn ellipse_outline(r: IRect, mut plot: impl FnMut(i32, i32)) {
 
 /// 4-connected flood fill of the region matching the colour at (x, y).
 /// Every fully transparent colour counts as the same colour.
-pub fn flood_fill(img: &mut Image, x: i32, y: i32, color: Rgba, limit: Option<IRect>) {
+/// Pixels next to a pixel, for flood fill: four, or eight when diagonal steps count.
+const NEIGHBOURS_4: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+const NEIGHBOURS_8: [(i32, i32); 8] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 1), (1, -1), (-1, -1)];
+
+/// Fills the region of matching pixels that holds (x, y). With `diagonal`, pixels that touch
+/// only at a corner are part of the same region.
+pub fn flood_fill(img: &mut Image, x: i32, y: i32, color: Rgba, limit: Option<IRect>, diagonal: bool) {
     let bounds = img_bounds(img);
     let inside = move |px: i32, py: i32| bounds.contains(px, py) && limit.is_none_or(|r| r.contains(px, py));
     if !inside(x, y) {
@@ -615,7 +634,8 @@ pub fn flood_fill(img: &mut Image, x: i32, y: i32, color: Rgba, limit: Option<IR
         }
         seen[i] = true;
         img.px[i] = color;
-        stack.extend([(px + 1, py), (px - 1, py), (px, py + 1), (px, py - 1)]);
+        let around: &[(i32, i32)] = if diagonal { &NEIGHBOURS_8 } else { &NEIGHBOURS_4 };
+        stack.extend(around.iter().map(|&(dx, dy)| (px + dx, py + dy)));
     }
 }
 
@@ -763,7 +783,7 @@ impl App {
                 // Fill is not mirrored: only the region under the click changes.
                 let cel = self.doc.cel_mut(f, l);
                 if self.contiguous {
-                    flood_fill(cel, p.0, p.1, color, limit);
+                    flood_fill(cel, p.0, p.1, color, limit, self.fill_diagonal);
                 } else {
                     replace_color(cel, p.0, p.1, color, limit);
                 }
@@ -874,6 +894,16 @@ impl App {
                     self.drag = Some(Drag::Curve { bend: false, button });
                 }
                 self.canvas_drag(p, mouse, inp.shift);
+            }
+            Tool::Dither => {
+                if self.layer_blocked() {
+                    return;
+                }
+                self.push_undo();
+                let (first, second) =
+                    if button == 0 { (self.primary, self.secondary) } else { (self.secondary, self.primary) };
+                self.dither_at(p, first, second);
+                self.drag = Some(Drag::Dither { last: p, first, second, button });
             }
             Tool::Brush => {
                 if self.layer_blocked() {
@@ -1047,6 +1077,15 @@ impl App {
                         let c = [mix(from[0], to[0]), mix(from[1], to[1]), mix(from[2], to[2]), mix(from[3], to[3])];
                         self.cel_mut().set(x, y, c);
                     }
+                }
+            }
+            Drag::Dither { last, first, second, .. } => {
+                if *last != p {
+                    let (from, a, b) = (*last, *first, *second);
+                    for pt in line_points(from, p).into_iter().skip(1) {
+                        self.dither_at(pt, a, b);
+                    }
+                    *last = p;
                 }
             }
             Drag::Brush { last, dist, seed, color, .. } => {
@@ -2507,9 +2546,53 @@ mod tests {
     }
 
     #[test]
+    fn diagonal_fill_crosses_a_corner_only_when_asked() {
+        // A wall of pixels on the diagonal: the two sides only touch at its corners.
+        let fill_from_top_right = |diagonal: bool| {
+            let mut app = sketch_app();
+            app.tool = Tool::Fill;
+            app.contiguous = true;
+            app.fill_diagonal = diagonal;
+            app.primary = [9, 9, 9, 255];
+            for i in 0..12 {
+                app.cel_mut().set(i, i, [0, 0, 0, 255]);
+            }
+            app.canvas_press(0, (1, 0), (0, 0), &input());
+            app.canvas_release();
+            app.cel().get(0, 1)
+        };
+        assert_eq!(fill_from_top_right(false), CLEAR, "four-way fill stops at the corner");
+        assert_eq!(fill_from_top_right(true), [9, 9, 9, 255], "eight-way fill crosses it");
+    }
+
+    #[test]
+    fn dither_density_sets_the_share_of_the_primary_colour() {
+        let count_primary = |density: i32| {
+            let mut app = sketch_app();
+            app.tool = Tool::Dither;
+            app.dither = density;
+            app.primary = [9, 9, 9, 255];
+            app.secondary = [1, 1, 1, 255];
+            for y in 0..4 {
+                for x in 0..4 {
+                    app.canvas_press(0, (x, y), (0, 0), &input());
+                    app.canvas_release();
+                }
+            }
+            (0..4)
+                .flat_map(|y| (0..4).map(move |x| (x, y)))
+                .filter(|&(x, y)| app.cel().get(x, y) == [9, 9, 9, 255])
+                .count()
+        };
+        assert_eq!(count_primary(50), 8, "half of a 4 × 4 Bayer block");
+        assert_eq!(count_primary(100), 16);
+        assert_eq!(count_primary(0), 0);
+    }
+
+    #[test]
     fn fill_respects_limit() {
         let mut img = Image::new(4, 4);
-        flood_fill(&mut img, 0, 0, [9, 9, 9, 255], Some(IRect::new(0, 0, 2, 2)));
+        flood_fill(&mut img, 0, 0, [9, 9, 9, 255], Some(IRect::new(0, 0, 2, 2)), false);
         assert_eq!(img.px.iter().filter(|p| p[3] == 255).count(), 4);
     }
 
