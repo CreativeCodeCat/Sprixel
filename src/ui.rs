@@ -2286,6 +2286,14 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
                 _ => {}
             }
             x += w + 22;
+            if text_button(c, Rect::new(x, r.y + 7, 110, r.h - 14), "Pattern…", false) {
+                c.cmds.push(Cmd::ImportDitherPattern);
+            }
+            x += 110 + 8;
+            if app.dither_pattern.is_some() && text_button(c, Rect::new(x, r.y + 7, 70, r.h - 14), "Bayer", false) {
+                c.cmds.push(Cmd::ResetDitherPattern);
+            }
+            x += 70 + 22;
         }
         Tool::Text => {
             let name = match &app.text_font {

@@ -64,6 +64,35 @@ impl BrushTip {
     }
 }
 
+/// A custom dithering pattern: a tile of grey levels (0 dark, 255 light). Darker cells take the
+/// primary colour first, as the Bayer matrix does.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DitherPattern {
+    pub w: usize,
+    pub h: usize,
+    /// `w * h` grey levels, row by row.
+    pub levels: Vec<u8>,
+}
+
+impl DitherPattern {
+    /// The PNG's grey levels as a pattern. Patterns larger than `TIP_MAX` on a side are refused.
+    pub fn load_png(path: &std::path::Path) -> Result<DitherPattern, String> {
+        let img = image::open(path).map_err(|e| e.to_string())?.to_luma8();
+        let (w, h) = (img.width() as usize, img.height() as usize);
+        if w == 0 || h == 0 || w > TIP_MAX || h > TIP_MAX {
+            return Err(format!("dither patterns are at most {TIP_MAX} × {TIP_MAX} pixels"));
+        }
+        Ok(DitherPattern { w, h, levels: img.pixels().map(|p| p.0[0]).collect() })
+    }
+
+    /// The density (0 to 100) at which the cell at (x, y) switches to the second colour.
+    pub fn threshold(&self, x: i32, y: i32) -> f32 {
+        let px = x.rem_euclid(self.w as i32) as usize;
+        let py = y.rem_euclid(self.h as i32) as usize;
+        (self.levels[py * self.w + px] as f32 + 0.5) / 256.0 * 100.0
+    }
+}
+
 /// A named set of Brush tool settings, with its custom tip if it has one.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BrushPreset {
@@ -182,6 +211,20 @@ impl App {
         self.brush_rotation = p.rotation;
         self.brush_tip = p.tip;
         self.set_status(format!("Brush preset: {}", p.name));
+    }
+
+    /// Chooses a PNG as the dithering pattern, in place of the Bayer matrix.
+    pub(crate) fn import_dither_pattern(&mut self) {
+        let filters: &[(&str, &[&str])] = &[("PNG image", &["png"])];
+        let Some(path) = crate::platform::open_file_dialog("Import dither pattern", filters) else { return };
+        match DitherPattern::load_png(&path) {
+            Ok(p) => {
+                let (w, h) = (p.w, p.h);
+                self.dither_pattern = Some(p);
+                self.set_status(format!("Dither pattern {w} × {h} loaded"));
+            }
+            Err(e) => self.set_status(format!("Could not load dither pattern: {e}")),
+        }
     }
 
     /// Saves the Brush tool's current settings and tip as a new preset.
@@ -313,6 +356,18 @@ mod library_tests {
     }
 
     #[test]
+    fn a_png_gives_its_grey_levels_as_a_dither_pattern() {
+        let path = std::env::temp_dir().join(format!("sprixel-pattern-test-{}.png", std::process::id()));
+        image::GrayImage::from_raw(2, 1, vec![0, 255]).unwrap().save(&path).unwrap();
+        let pattern = DitherPattern::load_png(&path);
+        std::fs::remove_file(&path).ok();
+        let pattern = pattern.unwrap();
+        assert_eq!((pattern.w, pattern.h), (2, 1));
+        assert_eq!(pattern.levels, vec![0, 255]);
+        assert!(pattern.threshold(0, 0) < pattern.threshold(1, 0), "dark cells switch first");
+    }
+
+    #[test]
     fn invalid_presets_are_skipped_and_the_rest_kept() {
         let text = r#"{"format":"sprixel-brushes","version":1,"presets":[
             {"name":"Bad","size":1,"hardness":100,"opacity":100,"spacing":25,"angle":0,"rotation":0,
@@ -438,7 +493,10 @@ impl App {
         let density = self.dither as f32;
         for (dx, dy) in brush_offsets(self.brush) {
             let (x, y) = (p.0 + dx, p.1 + dy);
-            let level = (BAYER[y.rem_euclid(4) as usize][x.rem_euclid(4) as usize] as f32 + 0.5) / 16.0 * 100.0;
+            let level = match &self.dither_pattern {
+                Some(pattern) => pattern.threshold(x, y),
+                None => (BAYER[y.rem_euclid(4) as usize][x.rem_euclid(4) as usize] as f32 + 0.5) / 16.0 * 100.0,
+            };
             let c = if density > level { first } else { second };
             self.put(x, y, c);
         }

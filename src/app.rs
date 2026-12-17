@@ -128,6 +128,8 @@ pub enum Cmd {
     ExportBrushPresets,
     ImportBrushPresets,
     AdjustDither(i32),
+    ImportDitherPattern,
+    ResetDitherPattern,
     ToggleFillDiagonal,
     AdjustMirrorAxisX(i32),
     AdjustMirrorAxisY(i32),
@@ -364,6 +366,8 @@ pub struct App {
     pub fill_diagonal: bool,
     /// Dither density: the share of the primary colour in the pattern, in percent.
     pub dither: i32,
+    /// A custom dithering pattern (from a PNG), or None for the Bayer matrix.
+    pub dither_pattern: Option<crate::brushes::DitherPattern>,
     pub primary: Rgba,
     pub secondary: Rgba,
     pub palette: Vec<Rgba>,
@@ -516,6 +520,7 @@ impl App {
             contiguous: true,
             fill_diagonal: false,
             dither: 50,
+            dither_pattern: None,
             primary: DEFAULT_PALETTE[2],
             secondary: CLEAR,
             palette: DEFAULT_PALETTE.to_vec(),
@@ -1096,6 +1101,8 @@ impl App {
                 | AdjustMirrorAxisY(_)
                 | ResetMirrorAxes
                 | ToggleOutlineInner
+                | ImportDitherPattern
+                | ResetDitherPattern
                 | AdjustDither(_)
                 | TextSmaller
                 | TextBigger
@@ -1537,6 +1544,8 @@ impl App {
                 self.mirror_axis_y = None;
             }
             ToggleOutlineInner => self.outline_inner = !self.outline_inner,
+            ImportDitherPattern => self.import_dither_pattern(),
+            ResetDitherPattern => self.dither_pattern = None,
             ToggleMirrorX => self.mirror_x = !self.mirror_x,
             ToggleMirrorY => self.mirror_y = !self.mirror_y,
             ToggleFilled => self.fill_shapes = !self.fill_shapes,

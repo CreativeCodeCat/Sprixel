@@ -130,7 +130,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [ ] Pixel cluster tools
 - [x] Dithering
 - [x] Dithering brushes
-- [ ] Custom dithering patterns
+- [x] Custom dithering patterns
 - [ ] Shading ink
 - [ ] Colour ramp shading
 - [ ] Automatic outlines
@@ -139,8 +139,8 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [ ] Contour detection
 - [ ] Pixel art rotation (RotSprite-style)
 - [ ] Wide pixel support
-- [ ] Pixel scaling
-- [~] Nearest-neighbour interpolation — used for zoom and GIF export scaling; no scale tool yet
+- [x] Pixel scaling
+- [x] Nearest-neighbour interpolation — used for zoom, GIF export and Resize Sprite
 - [ ] Pixel art transformations
 - [x] Symmetry drawing
 - [x] Horizontal symmetry

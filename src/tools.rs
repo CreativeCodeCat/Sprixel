@@ -2630,6 +2630,22 @@ mod tests {
     }
 
     #[test]
+    fn a_custom_dither_pattern_replaces_the_bayer_matrix() {
+        let mut app = sketch_app();
+        app.tool = Tool::Dither;
+        app.dither = 50;
+        app.dither_pattern = Some(crate::brushes::DitherPattern { w: 2, h: 1, levels: vec![0, 255] });
+        app.primary = [9, 9, 9, 255];
+        app.secondary = [1, 1, 1, 255];
+        app.canvas_press(0, (0, 0), (0, 0), &input());
+        app.canvas_release();
+        app.canvas_press(0, (1, 0), (0, 0), &input());
+        app.canvas_release();
+        assert_eq!(app.cel().get(0, 0), app.primary, "the dark cell takes the primary colour");
+        assert_eq!(app.cel().get(1, 0), app.secondary, "the light cell does not");
+    }
+
+    #[test]
     fn fill_respects_limit() {
         let mut img = Image::new(4, 4);
         flood_fill(&mut img, 0, 0, [9, 9, 9, 255], Some(IRect::new(0, 0, 2, 2)), false);
