@@ -453,7 +453,7 @@ impl Default for WorkspaceLayout {
             hidden: [false; 4],
             preview_h: PREVIEW_H,
             // Preview floats in the canvas's top-left corner by default, clear of the row under the canvas.
-            dock: [Dock::Right, Dock::Right, Dock::Right, Dock::Floating(Rect::new(72, 200, 210, 220))],
+            dock: [Dock::Right, Dock::Bottom, Dock::Right, Dock::Floating(Rect::new(72, 200, 210, 220))],
             order: PanelKind::ALL,
         }
     }
@@ -494,6 +494,7 @@ impl WorkspaceLayout {
 
     /// Docks `k` on `side`, before the `index`-th panel already there.
     pub fn dock_panel(&mut self, k: PanelKind, side: Dock, index: usize) {
+        let side = frames_stay_off_the_sides(k, side);
         self.dock[k.index()] = side;
         let mut order: Vec<PanelKind> = self.order.iter().copied().filter(|&o| o != k).collect();
         let there: Vec<usize> = (0..order.len()).filter(|&i| self.dock[order[i].index()] == side).collect();
@@ -592,6 +593,9 @@ impl WorkspaceLayout {
                 docks.push(Self::default().dock[PanelKind::Preview.index()]);
             }
             l.dock = docks.try_into().ok()?;
+            // A saved layout may have Frames at a side from before this rule.
+            let frames = l.dock[PanelKind::Frames.index()];
+            l.dock[PanelKind::Frames.index()] = frames_stay_off_the_sides(PanelKind::Frames, frames);
             let mut order: Vec<PanelKind> = order.chars().map(PanelKind::from_letter).collect::<Option<_>>()?;
             if !order.contains(&PanelKind::Preview) {
                 order.push(PanelKind::Preview);
@@ -1034,6 +1038,14 @@ fn splitters(app: &mut App, c: &mut Ctx, lay: &Layout) {
 
 /// Where a dragged panel would land: a column and the position in it, or
 /// `None` to float.
+/// Frames docks only under the canvas or floats, so a side column never takes it.
+fn frames_stay_off_the_sides(k: PanelKind, side: Dock) -> Dock {
+    match side {
+        Dock::Left | Dock::Right if k == PanelKind::Frames => Dock::Bottom,
+        _ => side,
+    }
+}
+
 fn drop_target(app: &App, lay: &Layout, k: PanelKind, mx: i32, my: i32) -> Option<(Dock, usize)> {
     // A column that's empty still accepts panels near its window edge.
     let left = lay.left.map(|r| r.inset(-12)).unwrap_or(Rect::new(lay.tools.right(), lay.view.y, 64, lay.view.h));
@@ -1054,6 +1066,9 @@ fn drop_target(app: &App, lay: &Layout, k: PanelKind, mx: i32, my: i32) -> Optio
     } else {
         return None;
     };
+    if frames_stay_off_the_sides(k, side) != side {
+        return None;
+    }
     // Along a column the index counts panels above the pointer; along the bottom row, panels left of it.
     let lay_ws = &app.panels.layout;
     let index = lay_ws
@@ -3942,10 +3957,10 @@ mod tests {
         assert_eq!(WorkspaceLayout::parse(&l.to_text()), Some(l));
         assert_eq!(WorkspaceLayout::parse("1,2"), None);
         assert_eq!(WorkspaceLayout::parse("a,2,3,000"), None);
-        // Settings from before docking still load, with every panel on the right.
+        // Settings from before docking still load, with every panel on the right, except Frames, which goes under the canvas.
         let old = WorkspaceLayout::parse("300,180,0,010").unwrap();
         assert_eq!((old.right_w, old.frames_collapsed), (300, true));
-        assert_eq!(old.dock[..3], [Dock::Right; 3]);
+        assert_eq!(old.dock[..3], [Dock::Right, Dock::Bottom, Dock::Right]);
         assert_eq!(old.dock[3], WorkspaceLayout::default().dock[3], "Preview takes its floating default");
         assert_eq!(old.order.last(), Some(&PanelKind::Preview), "Preview is added to an older order");
     }
@@ -3954,11 +3969,11 @@ mod tests {
     fn layout_uses_custom_sizes() {
         let mut app = editing_app();
         app.panels.layout.right_w = 400;
-        app.panels.layout.frames_h = 220;
+        app.panels.layout.bottom_h = 220;
         let lay = Layout::new(&app, 1600, 1000);
         assert_eq!((rect(&lay, PanelKind::Layers).w, rect(&lay, PanelKind::Frames).h), (400, 220));
         assert_eq!(rect(&lay, PanelKind::Layers).right(), 1600 - 8);
-        assert_eq!(between(&lay), [(PanelKind::Layers, PanelKind::Frames), (PanelKind::Frames, PanelKind::Palette)]);
+        assert_eq!(between(&lay), [(PanelKind::Layers, PanelKind::Palette)], "Frames is under the canvas");
     }
 
     #[test]
@@ -4007,8 +4022,8 @@ mod tests {
         assert_eq!(rect(&lay, PanelKind::Layers).x, left.x);
         assert!(lay.view.x > before.view.x, "the canvas moves right of the new column");
         assert!(lay.splits.iter().any(|s| s.kind == SplitKind::LeftColumn));
-        // The right column keeps the other two, in order.
-        assert_eq!(between(&lay), [(PanelKind::Frames, PanelKind::Palette)]);
+        // Frames stays under the canvas, so the right column keeps only Palette.
+        assert!(between(&lay).is_empty());
     }
 
     #[test]
@@ -4047,6 +4062,7 @@ mod tests {
         assert!(band.x > lay.tools.right(), "the row starts after the tool column");
         assert!(lay.right.is_some_and(|r| r.x >= band.right()), "the right column stays beside the row");
         app.panels.layout.dock_panel(PanelKind::Layers, Dock::Right, 0);
+        app.panels.layout.dock[PanelKind::Frames.index()] = Dock::Floating(Rect::new(300, 200, 360, 180));
         assert!(Layout::new(&app, 1280, 820).bottom.is_none(), "with nothing docked at the bottom there is no row");
     }
 
@@ -4069,7 +4085,11 @@ mod tests {
         l.dock_panel(PanelKind::Palette, Dock::Right, 0);
         assert_eq!(l.order, [PanelKind::Palette, PanelKind::Layers, PanelKind::Frames, PanelKind::Preview]);
         l.dock_panel(PanelKind::Palette, Dock::Right, 99);
-        assert_eq!(l.order, [PanelKind::Layers, PanelKind::Frames, PanelKind::Palette, PanelKind::Preview]);
+        assert_eq!(
+            l.order,
+            [PanelKind::Layers, PanelKind::Palette, PanelKind::Frames, PanelKind::Preview],
+            "Frames is under the canvas, not in the column"
+        );
 
         let mut app = editing_app();
         app.panels.layout.dock[PanelKind::Frames.index()] = Dock::Floating(Rect::new(5000, 300, 360, 180));
@@ -4078,7 +4098,24 @@ mod tests {
         assert!(f.x <= 1280 - 80, "a floating panel is kept inside the window");
         assert_eq!(between(&lay), [(PanelKind::Layers, PanelKind::Palette)], "the docked panels close up");
         app.run(Cmd::TogglePanelFloat(PanelKind::Frames));
-        assert_eq!(app.panels.layout.dock_of(PanelKind::Frames), Dock::Right);
+        assert_eq!(app.panels.layout.dock_of(PanelKind::Frames), Dock::Bottom, "Frames docks under the canvas again");
+    }
+
+    #[test]
+    fn frames_only_docks_under_the_canvas_or_floats() {
+        let mut app = editing_app();
+        app.panels.layout.dock_panel(PanelKind::Frames, Dock::Left, 0);
+        assert_eq!(app.panels.layout.dock_of(PanelKind::Frames), Dock::Bottom);
+        app.panels.layout.dock_panel(PanelKind::Frames, Dock::Right, 0);
+        assert_eq!(app.panels.layout.dock_of(PanelKind::Frames), Dock::Bottom);
+        app.run(Cmd::TogglePanelFloat(PanelKind::Frames));
+        assert!(matches!(app.panels.layout.dock_of(PanelKind::Frames), Dock::Floating(_)));
+        app.panels.layout.dock_panel(PanelKind::Palette, Dock::Left, 0);
+        assert_eq!(
+            app.panels.layout.dock_of(PanelKind::Palette),
+            Dock::Left,
+            "the other panels still dock at the sides"
+        );
     }
 
     #[test]
