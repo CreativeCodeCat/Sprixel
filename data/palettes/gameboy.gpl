@@ -1,0 +1,9 @@
+GIMP Palette
+Name: Gameboy
+Columns: 5
+#
+ 15  56  15	Darkest Green
+ 48  98  48	Dark Green
+110 150  15	Mid Olive
+139 172  15	Light Green
+155 188  15	Lightest Green

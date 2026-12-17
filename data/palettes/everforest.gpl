@@ -1,0 +1,14 @@
+GIMP Palette
+Name: Everforest
+Columns: 5
+#
+ 45  53  59	BG0
+ 52  63  68	BG1
+ 61  72  77	BG2
+211 198 170	Foreground
+230 126 128	Red
+230 152 117	Orange
+219 188 127	Yellow
+167 192 128	Green
+127 187 179	Aqua
+214 153 182	Purple

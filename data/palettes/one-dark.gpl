@@ -1,0 +1,14 @@
+GIMP Palette
+Name: One Dark
+Columns: 5
+#
+ 40  44  52	Background
+ 62  68  81	Gutter
+ 92  99 112	Comment
+171 178 191	Foreground
+224 108 117	Red
+209 154 102	Orange
+229 192 123	Yellow
+152 195 121	Green
+ 86 182 194	Cyan
+ 97 175 239	Blue
