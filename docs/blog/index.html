@@ -1,38 +1,56 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Blog · Sprixel</title>
-  <link rel="icon" href="../img/icon-64.png">
-  <link rel="stylesheet" href="../css/site.css">
-</head>
-<body>
-  <header>
-    <a class="brand" href="../index.html"><img src="../img/icon-64.png" alt="">Sprixel</a>
-    <nav>
-      <a href="index.html">Blog</a>
-      <a href="https://github.com/CreativeCodeCat/Sprixel">GitHub</a>
-    </nav>
-  </header>
+---
+layout: default
+title: Blog
+body_class: wide
+permalink: /blog/
+---
+{% assign featured = site.posts[0] %}
+<div class="pills">
+  <a class="pill tag-all active" href="#" data-filter="all">All</a>
+  <a class="pill tag-devlog" href="#" data-filter="devlog">Devlog</a>
+  <a class="pill tag-tech" href="#" data-filter="tech">Tech</a>
+  <a class="pill tag-release" href="#" data-filter="release">Release</a>
+</div>
 
-  <main>
-    <h1>Blog</h1>
-    <p class="meta">Notes on building Sprixel.</p>
-    <ul class="post-list">
-      <li>
-        <a href="why-its-own-interface.html">Why Sprixel draws its own interface</a>
-        <p class="meta">December 2026</p>
-      </li>
-      <li>
-        <a href="one-app-per-window.html">One editor per window</a>
-        <p class="meta">December 2026</p>
-      </li>
-    </ul>
-  </main>
+{% if featured %}
+<a class="feature" href="{{ featured.url | relative_url }}" data-tag="{{ featured.tag_class }}">
+  <div class="cover">
+    <img src="{{ featured.image | relative_url }}" alt="">
+    <span class="tag tag-{{ featured.tag_class }}">{{ featured.tag }}</span>
+  </div>
+  <div>
+    <p class="meta">{{ featured.date | date: "%B %Y" }}</p>
+    <h2>{{ featured.title }}</h2>
+    <p>{{ featured.summary }}</p>
+  </div>
+</a>
+{% endif %}
 
-  <footer>
-    <p>Sprixel is free software under the GNU GPL v3. <a href="https://github.com/CreativeCodeCat/Sprixel">Source on GitHub</a>.</p>
-  </footer>
-</body>
-</html>
+<div class="card-grid">
+  {% for post in site.posts offset: 1 %}
+  <a class="card" href="{{ post.url | relative_url }}" data-tag="{{ post.tag_class }}">
+    <div class="cover">
+      <img src="{{ post.image | relative_url }}" alt="">
+      <span class="tag tag-{{ post.tag_class }}">{{ post.tag }}</span>
+    </div>
+    <div class="body">
+      <p class="meta">{{ post.date | date: "%B %Y" }}</p>
+      <h3>{{ post.title }}</h3>
+      <p>{{ post.summary }}</p>
+    </div>
+  </a>
+  {% endfor %}
+</div>
+
+<script>
+  document.querySelectorAll('.pill').forEach(function (pill) {
+    pill.addEventListener('click', function (e) {
+      e.preventDefault();
+      var want = pill.dataset.filter;
+      document.querySelectorAll('.pill').forEach(function (p) { p.classList.toggle('active', p === pill); });
+      document.querySelectorAll('[data-tag]').forEach(function (el) {
+        el.hidden = want !== 'all' && el.dataset.tag !== want;
+      });
+    });
+  });
+</script>

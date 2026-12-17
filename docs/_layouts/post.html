@@ -1,0 +1,20 @@
+---
+layout: default
+body_class: post
+---
+<article>
+  <div class="post-hero">
+    <img src="{{ page.image | relative_url }}" alt="">
+    <div class="shade"></div>
+    <h1>{{ page.title }}</h1>
+  </div>
+  <div class="byline">
+    <img src="{{ '/img/icon-64.png' | relative_url }}" alt="">
+    <div><strong>Sprixel</strong><br>{{ page.date | date: "%B %Y" }}</div>
+  </div>
+  <div class="post-actions">
+    <span class="tag-pill tag-{{ page.tag_class }}">{{ page.tag }}</span>
+    <a class="button ghost small" href="{{ '/blog/' | relative_url }}">&larr; Back</a>
+  </div>
+  {{ content }}
+</article>
