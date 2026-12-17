@@ -7,6 +7,7 @@ mod canvas;
 mod core;
 mod cursor;
 mod doc;
+mod fonts;
 mod formats;
 mod history;
 mod icons;

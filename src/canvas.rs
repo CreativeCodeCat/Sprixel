@@ -5,7 +5,7 @@ use crate::app::App;
 use crate::core::{mix, rgba_to_u32, Rect};
 use crate::doc::Guide;
 use crate::platform::CursorStyle;
-use crate::tools::{Tool, TEXT_ADVANCE};
+use crate::tools::Tool;
 use crate::ui::{Ctx, WHITE};
 
 /// Zoom factors (screen pixels per sprite pixel). Levels below 1 halve, so
@@ -444,10 +444,8 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
 
     // Text being typed: a box around the text, and a caret at the insertion point.
     if let Some(d) = &app.text_draft {
-        let n = d.text.chars().count() as i32;
         let (x0, y0) = (d.at.0 - 1, d.at.1 - 1);
-        let sc = d.scale;
-        let (x1, y1) = (d.at.0 + TEXT_ADVANCE * sc * n + 1, d.at.1 + 7 * sc + 1);
+        let (x1, y1) = (d.at.0 + d.layout.width() + 1, d.at.1 + d.layout.height + 1);
         let (left, top) = (sx(x0), sy(y0));
         let (right, bottom) = (sx(x1), sy(y1));
         let (bw, bh) = ((right - left).max(1), (bottom - top).max(1));
@@ -458,8 +456,9 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
         c.cv.fill_p(Rect::new(right - 1, top, 1, bh), edge);
         // Always shown (no blinking): a white bar with a dark edge, as tall as the letters,
         // so it reads on both the light checkerboard and the letters.
-        let cx = sx(d.at.0 + TEXT_ADVANCE * sc * d.caret as i32 - sc);
-        let (top, h) = (sy(d.at.1), (sy(d.at.1 + 7 * sc) - sy(d.at.1)).max(1));
+        let caret_x = d.layout.starts.get(d.caret).copied().unwrap_or(0);
+        let cx = sx(d.at.0 + caret_x - 1);
+        let (top, h) = (sy(d.at.1), (sy(d.at.1 + d.layout.height) - sy(d.at.1)).max(1));
         let cw = ((z * 0.25).round() as i32).max(2);
         c.cv.fill_p(Rect::new(cx - 1, top - 1, cw + 2, h + 2), 0x101318);
         c.cv.fill_p(Rect::new(cx, top, cw, h), WHITE);

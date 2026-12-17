@@ -126,6 +126,8 @@ pub enum Cmd {
     TextSmaller,
     TextBigger,
     ToggleTextBackground,
+    /// Index 0 is the built-in pixel font; index i is `fonts.files[i - 1]`.
+    SetTextFont(usize),
     ToggleContiguous,
     PaletteAdd,
     PaletteRemove,
@@ -218,6 +220,8 @@ pub enum PopupKind {
     ToolSet(usize),
     /// The presets submenu of the palette menu.
     PalettePresets,
+    /// The Font menu of the text tool.
+    TextFont,
     LayerCtx,
     FrameCtx,
 }
@@ -313,8 +317,13 @@ pub struct App {
     /// Brush diameter in pixels (1–8).
     pub brush: i32,
     /// Text tool options: pixels per font pixel (1 to 3), and whether text gets a background.
-    pub text_scale: i32,
+    /// Pixel font: pixels per font pixel. Outline font: size in pixels.
+    pub text_size: i32,
     pub text_background: bool,
+    /// The outline font the text tool draws with, or None for the built-in pixel font.
+    pub text_font: Option<std::path::PathBuf>,
+    /// Outline fonts installed on this machine.
+    pub fonts: crate::fonts::Library,
     pub pixel_perfect: bool,
     pub mirror_x: bool,
     pub mirror_y: bool,
@@ -376,6 +385,8 @@ pub struct App {
     pub status_age: f64,
     pub modal: Option<Modal>,
     pub popup: Option<Popup>,
+    /// First row shown of a top-level menu too tall for the window.
+    pub popup_scroll: usize,
     /// Whether the Frames panel shows every animation as a column (Advanced) rather than one strip (Basic).
     pub frames_advanced: bool,
     /// The frame where the current selection started; Shift-click extends from it.
@@ -446,8 +457,10 @@ impl App {
             frame: 0,
             tool: Tool::Pencil,
             brush: 1,
-            text_scale: 1,
+            text_size: 1,
             text_background: false,
+            text_font: None,
+            fonts: crate::fonts::Library::discover(),
             pixel_perfect: false,
             mirror_x: false,
             mirror_y: false,
@@ -496,6 +509,7 @@ impl App {
             status_age: 0.0,
             modal: None,
             popup: None,
+            popup_scroll: 0,
             submenu: None,
             submenu_leave: None,
             polygon: None,
@@ -1021,6 +1035,7 @@ impl App {
                 | TextSmaller
                 | TextBigger
                 | ToggleTextBackground
+                | SetTextFont(_)
                 | SetTheme(_)
                 | ToggleRestoreSession
                 | ToggleFullscreen
@@ -1439,9 +1454,32 @@ impl App {
             ToggleFilled => self.fill_shapes = !self.fill_shapes,
             TogglePixelPerfect => self.pixel_perfect = !self.pixel_perfect,
             ToggleContiguous => self.contiguous = !self.contiguous,
-            TextSmaller => self.text_scale = (self.text_scale - 1).max(1),
-            TextBigger => self.text_scale = (self.text_scale + 1).min(3),
-            ToggleTextBackground => self.text_background = !self.text_background,
+            TextSmaller => {
+                let outline = self.text_font.is_some();
+                let min = if outline { crate::tools::OUTLINE_SIZE_MIN } else { 1 };
+                self.text_size = (self.text_size - 1).max(min);
+                self.restyle_text();
+            }
+            TextBigger => {
+                let outline = self.text_font.is_some();
+                let max = if outline { crate::tools::OUTLINE_SIZE_MAX } else { crate::tools::PIXEL_SIZE_MAX };
+                self.text_size = (self.text_size + 1).min(max);
+                self.restyle_text();
+            }
+            ToggleTextBackground => {
+                self.text_background = !self.text_background;
+                self.restyle_text();
+            }
+            SetTextFont(index) => {
+                self.text_font = if index == 0 { None } else { self.fonts.files.get(index - 1).cloned() };
+                // Keep the size meaningful for the new kind of font.
+                if self.text_font.is_some() && self.text_size < crate::tools::OUTLINE_SIZE_MIN {
+                    self.text_size = crate::tools::OUTLINE_SIZE_DEFAULT;
+                } else if self.text_font.is_none() && self.text_size > crate::tools::PIXEL_SIZE_MAX {
+                    self.text_size = 1;
+                }
+                self.restyle_text();
+            }
             PaletteAdd => {
                 if !self.palette.contains(&self.primary) && self.palette.len() < 256 {
                     self.palette.push(self.primary);

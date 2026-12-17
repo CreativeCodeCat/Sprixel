@@ -295,12 +295,40 @@ pub struct TextDraft {
     pub caret: usize,
     pub base: Image,
     pub color: Rgba,
-    /// Pixels per font pixel (1 to 3).
-    pub scale: i32,
+    /// Pixel font: pixels per font pixel (1 to 3). Outline font: size in pixels.
+    pub size: i32,
+    /// The outline font to draw with, or None for the built-in pixel font.
+    pub font: Option<std::path::PathBuf>,
+    /// Where each character starts and the box the text fills. Set by each redraw.
+    pub layout: TextBox,
     /// Fill colour behind the text, when the background option is on.
     pub back: Option<Rgba>,
     /// The text as it was placed, when this draft reopens placed text for editing.
     pub original: Option<PlacedText>,
+}
+
+/// Where each character of a text starts, and the box the text fills, relative to its top-left.
+#[derive(Clone, Default)]
+pub struct TextBox {
+    /// Start of each character, then the end of the last one: one more entry than there are characters.
+    pub starts: Vec<i32>,
+    /// Height of the box (the line height for an outline font).
+    pub height: i32,
+    /// Distance from the top of the box down to the baseline (outline fonts only).
+    pub ascent: i32,
+}
+
+impl TextBox {
+    /// Width of the whole text.
+    pub fn width(&self) -> i32 {
+        self.starts.last().copied().unwrap_or(0)
+    }
+
+    /// The layout of the built-in pixel font at `size` times normal.
+    fn pixel(text: &str, size: i32) -> TextBox {
+        let n = text.chars().count() as i32;
+        TextBox { starts: (0..=n).map(|i| TEXT_ADVANCE * size * i).collect(), height: 7 * size, ascent: 0 }
+    }
 }
 
 /// Text that has been placed on the canvas, kept so a click can reopen it for editing.
@@ -311,7 +339,9 @@ pub struct PlacedText {
     pub at: (i32, i32),
     pub text: String,
     pub color: Rgba,
-    pub scale: i32,
+    pub size: i32,
+    pub font: Option<std::path::PathBuf>,
+    pub layout: TextBox,
     pub back: Option<Rgba>,
     /// Each pixel the text changed: (x, y, colour before, colour drawn).
     pub pixels: Vec<(i32, i32, Rgba, Rgba)>,
@@ -324,9 +354,17 @@ pub const TEXT_ADVANCE: i32 = 6;
 /// Longest text the text tool accepts.
 pub const TEXT_MAX: usize = 40;
 
-/// Whether sprite pixel `p` is inside the box drawn around text of `n` characters placed at `at`.
-pub(crate) fn text_box_hit(at: (i32, i32), n: i32, scale: i32, p: (i32, i32)) -> bool {
-    p.0 >= at.0 - 1 && p.0 <= at.0 + TEXT_ADVANCE * scale * n && p.1 >= at.1 - 1 && p.1 <= at.1 + 7 * scale
+/// Pixel-font sizes are whole multiples of the built-in font: 1 is normal, 5 is five times.
+pub const PIXEL_SIZE_MIN: i32 = 1;
+pub const PIXEL_SIZE_MAX: i32 = 5;
+/// Outline-font sizes are in pixels.
+pub const OUTLINE_SIZE_MIN: i32 = 6;
+pub const OUTLINE_SIZE_MAX: i32 = 96;
+pub const OUTLINE_SIZE_DEFAULT: i32 = 16;
+
+/// Whether sprite pixel `p` is inside the box of `layout` placed at `at`.
+pub(crate) fn text_box_hit(at: (i32, i32), layout: &TextBox, p: (i32, i32)) -> bool {
+    p.0 >= at.0 - 1 && p.0 <= at.0 + layout.width() && p.1 >= at.1 - 1 && p.1 <= at.1 + layout.height
 }
 
 /// A curve being drawn: from `a` to `b`, bent towards `control`. Its picture
@@ -752,10 +790,13 @@ impl App {
                     caret: 0,
                     base,
                     color,
-                    scale: self.text_scale,
+                    size: self.text_size,
+                    font: self.text_font.clone(),
+                    layout: TextBox::default(),
                     back: self.text_back_colour(),
                     original: None,
                 });
+                self.redraw_text();
             }
             Tool::Select => {
                 self.selection = None;
@@ -969,21 +1010,64 @@ impl App {
         self.text_background.then_some(self.secondary)
     }
 
-    /// Draws the typed text on the picture from before it started, with its background if any.
+    /// The layout of `text` in `font` at `size`, and the outline font to draw it with (None means the
+    /// built-in pixel font). An outline font that cannot be read falls back to the pixel font.
+    fn text_layout(
+        &mut self,
+        font: &Option<std::path::PathBuf>,
+        size: i32,
+        text: &str,
+    ) -> (Option<std::rc::Rc<fontdue::Font>>, TextBox) {
+        if let Some(path) = font {
+            if let Some(f) = self.fonts.get(path) {
+                let px = size.clamp(OUTLINE_SIZE_MIN, OUTLINE_SIZE_MAX) as f32;
+                if let Some(line) = f.horizontal_line_metrics(px) {
+                    let mut starts = vec![0];
+                    let mut pen = 0.0f32;
+                    for ch in text.chars() {
+                        pen += f.metrics(ch, px).advance_width;
+                        starts.push(pen.round() as i32);
+                    }
+                    let layout = TextBox {
+                        starts,
+                        height: (line.ascent - line.descent).ceil() as i32,
+                        ascent: line.ascent.ceil() as i32,
+                    };
+                    return (Some(f), layout);
+                }
+            }
+        }
+        (None, TextBox::pixel(text, size.clamp(PIXEL_SIZE_MIN, PIXEL_SIZE_MAX)))
+    }
+
+    /// Draws the text being typed on the picture from before it started, with its background if any.
     fn redraw_text(&mut self) {
-        let Some(draft) = self.text_draft.take() else { return };
+        let Some(mut draft) = self.text_draft.take() else { return };
+        let (font, layout) = self.text_layout(&draft.font, draft.size, &draft.text);
+        draft.layout = layout;
         *self.cel_mut() = draft.base.clone();
-        let (s, n) = (draft.scale, draft.text.chars().count() as i32);
         let (ax, ay) = draft.at;
+        let (w, h) = (draft.layout.width(), draft.layout.height);
         if let Some(bg) = draft.back {
-            for y in ay - 1..=ay + 7 * s {
-                for x in ax - 1..=ax + TEXT_ADVANCE * s * n {
+            for y in ay - 1..=ay + h {
+                for x in ax - 1..=ax + w {
                     self.cel_mut().set(x, y, bg);
                 }
             }
         }
+        match font {
+            Some(f) => self.draw_outline_text(&f, &draft),
+            None => self.draw_pixel_text(&draft),
+        }
+        self.text_draft = Some(draft);
+    }
+
+    /// Draws `draft` in the built-in pixel font, each font pixel as a block of `size` by `size` pixels.
+    fn draw_pixel_text(&mut self, draft: &TextDraft) {
+        let s = draft.size.clamp(PIXEL_SIZE_MIN, PIXEL_SIZE_MAX);
+        let (ax, ay) = draft.at;
         for (i, ch) in draft.text.chars().enumerate() {
-            let x0 = ax + TEXT_ADVANCE * s * i as i32;
+            let x0 = ax + draft.layout.starts.get(i).copied().unwrap_or(0);
             for (row, bits) in crate::renderer::bitmap_glyph(ch).iter().enumerate() {
                 for col in 0..5 {
                     if bits & (1 << (4 - col)) != 0 {
@@ -996,7 +1080,42 @@ impl App {
                 }
             }
         }
-        self.text_draft = Some(draft);
+    }
+
+    /// Draws `draft` in an outline font, blending each glyph's anti-aliased edge into the picture.
+    fn draw_outline_text(&mut self, font: &fontdue::Font, draft: &TextDraft) {
+        let px = draft.size.clamp(OUTLINE_SIZE_MIN, OUTLINE_SIZE_MAX) as f32;
+        let (ax, ay) = draft.at;
+        let baseline = ay + draft.layout.ascent;
+        for (i, ch) in draft.text.chars().enumerate() {
+            let (m, coverage) = font.rasterize(ch, px);
+            let gx = ax + draft.layout.starts.get(i).copied().unwrap_or(0) + m.xmin;
+            let gy = baseline - (m.ymin + m.height as i32);
+            for row in 0..m.height {
+                for col in 0..m.width {
+                    let a = coverage[row * m.width + col];
+                    if a == 0 {
+                        continue;
+                    }
+                    let (x, y) = (gx + col as i32, gy + row as i32);
+                    let alpha = (draft.color[3] as u32 * a as u32 / 255) as u8;
+                    let src = [draft.color[0], draft.color[1], draft.color[2], alpha];
+                    let dst = self.cel().get(x, y);
+                    self.plot(x, y, crate::core::over(dst, src));
+                }
+            }
+        }
+    }
+
+    /// Applies the current font, size and background to the text being typed, and redraws it.
+    pub(crate) fn restyle_text(&mut self) {
+        let back = self.text_back_colour();
+        if let Some(draft) = self.text_draft.as_mut() {
+            draft.size = self.text_size;
+            draft.font = self.text_font.clone();
+            draft.back = back;
+        }
+        self.redraw_text();
     }
 
     /// Adds a typed character at the caret, which then moves past it.
@@ -1053,17 +1172,14 @@ impl App {
     /// Places the caret at the character nearest to sprite pixel `p`, if `p` is in the text box.
     /// Returns whether `p` was inside the box.
     pub(crate) fn text_click(&mut self, p: (i32, i32)) -> bool {
-        let Some(draft) = self.text_draft.as_ref() else { return false };
-        let n = draft.text.chars().count() as i32;
-        let inside = text_box_hit(draft.at, n, draft.scale, p);
-        if inside {
-            let step = TEXT_ADVANCE * draft.scale;
-            let nearest = ((p.0 - draft.at.0 + step / 2) / step).clamp(0, n) as usize;
-            if let Some(draft) = self.text_draft.as_mut() {
-                draft.caret = nearest;
-            }
+        let Some(draft) = self.text_draft.as_mut() else { return false };
+        if !text_box_hit(draft.at, &draft.layout, p) {
+            return false;
         }
-        inside
+        let dx = p.0 - draft.at.0;
+        let nearest = (0..draft.layout.starts.len()).min_by_key(|&i| (draft.layout.starts[i] - dx).abs()).unwrap_or(0);
+        draft.caret = nearest;
+        true
     }
 
     /// Places the text being typed. Empty text is dropped, as if nothing was typed.
@@ -1090,7 +1206,9 @@ impl App {
             at: draft.at,
             text: draft.text,
             color: draft.color,
-            scale: draft.scale,
+            size: draft.size,
+            font: draft.font,
+            layout: draft.layout,
             back: draft.back,
             pixels,
         };
@@ -1122,9 +1240,11 @@ impl App {
     /// text is there, or when the picture has changed since the text was placed.
     fn reopen_text(&mut self, p: (i32, i32)) -> bool {
         let (frame, layer) = (self.frame, self.layer);
-        let Some(idx) = self.placed_texts.iter().rposition(|t| {
-            t.frame == frame && t.layer == layer && text_box_hit(t.at, t.text.chars().count() as i32, t.scale, p)
-        }) else {
+        let Some(idx) = self
+            .placed_texts
+            .iter()
+            .rposition(|t| t.frame == frame && t.layer == layer && text_box_hit(t.at, &t.layout, p))
+        else {
             return false;
         };
         let orig = self.placed_texts.remove(idx);
@@ -1144,12 +1264,14 @@ impl App {
             caret,
             base,
             color: orig.color,
-            scale: orig.scale,
+            size: orig.size,
+            font: orig.font.clone(),
+            layout: TextBox::default(),
             back: orig.back,
             original: Some(orig),
         });
-        self.text_click(p);
         self.redraw_text();
+        self.text_click(p);
         true
     }
 
@@ -1585,7 +1707,7 @@ mod tests {
         let mut app = sketch_app();
         app.tool = Tool::Text;
         app.primary = [5, 5, 5, 255];
-        app.text_scale = 2;
+        app.text_size = 2;
         app.canvas_press(0, (1, 1), (0, 0), &input());
         app.text_type('H');
         let cel = app.doc.cel(0, 0);
@@ -1605,6 +1727,33 @@ mod tests {
         assert_eq!(app.doc.cel(0, 0).get(1, 1), app.secondary, "the box corner takes the background");
         app.finish_text();
         assert_eq!(app.placed_texts[0].back, Some(app.secondary));
+    }
+
+    #[test]
+    fn text_in_a_missing_outline_font_falls_back_to_the_pixel_font() {
+        let mut app = sketch_app();
+        app.tool = Tool::Text;
+        app.primary = [5, 5, 5, 255];
+        app.text_font = Some(std::path::PathBuf::from("/nonexistent/no-such-font.ttf"));
+        app.canvas_press(0, (1, 1), (0, 0), &input());
+        app.text_type('A');
+        assert_eq!(app.doc.cel(0, 0).get(2, 1), app.primary, "the pixel font draws the A");
+    }
+
+    #[test]
+    fn outline_text_is_drawn_with_an_installed_font() {
+        let mut app = sketch_app();
+        // Nothing to check on a machine with no fonts installed.
+        let Some(path) = app.fonts.files.first().cloned() else { return };
+        app.tool = Tool::Text;
+        app.primary = [5, 5, 5, 255];
+        app.text_font = Some(path);
+        app.text_size = 10;
+        app.canvas_press(0, (1, 1), (0, 0), &input());
+        app.text_type('H');
+        let layout = &app.text_draft.as_ref().expect("still typing").layout;
+        assert!(layout.width() > 0 && layout.height > 0, "laid out in the outline font");
+        assert!(app.doc.cel(0, 0).px.iter().any(|p| p[3] > 0), "some pixels are drawn");
     }
 
     #[test]

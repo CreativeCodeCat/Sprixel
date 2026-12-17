@@ -1787,7 +1787,30 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
         PopupKind::PalettePresets => {
             PRESETS.iter().enumerate().map(|(i, p)| act(p.name, "", Cmd::PalettePreset(i), true)).collect()
         }
+        PopupKind::TextFont => {
+            let mut v = vec![chk("Pixel (built in)", "", Cmd::SetTextFont(0), app.text_font.is_none())];
+            for (i, f) in app.fonts.files.iter().enumerate() {
+                let label = crate::fonts::label(f);
+                v.push(chk(&label, "", Cmd::SetTextFont(i + 1), app.text_font.as_ref() == Some(f)));
+            }
+            v
+        }
     }
+}
+
+/// For a menu whose rows are `heights` pixels tall, how many rows fit in `room` pixels
+/// (an 8 pixel margin included) when the first row shown is `start`. Returns (rows shown, height used).
+fn menu_window(heights: &[i32], start: usize, room: i32) -> (usize, i32) {
+    let mut used = 8;
+    let mut shown = 0;
+    for &h in heights.iter().skip(start) {
+        if used + h > room {
+            break;
+        }
+        used += h;
+        shown += 1;
+    }
+    (shown, used)
 }
 
 /// How long the pointer may rest on another row before an open submenu closes.
@@ -1797,9 +1820,15 @@ fn popup(app: &mut App, c: &mut Ctx) {
     let Some(p) = app.popup else {
         app.submenu = None;
         app.submenu_leave = None;
+        app.popup_scroll = 0;
         return;
     };
     let (r, sub_row_hovered) = draw_menu(app, c, p, None);
+    // The wheel scrolls a menu that is taller than the space below its anchor.
+    let wheel = c.take_wheel(r);
+    if wheel != 0.0 {
+        app.popup_scroll = (app.popup_scroll as i32 - wheel.signum() as i32).max(0) as usize;
+    }
     // Moving to another row of the menu closes its submenu, but only after a
     // short pause: the pointer often crosses other rows on its way to the submenu.
     if sub_row_hovered {
@@ -1850,6 +1879,21 @@ fn draw_menu(app: &mut App, c: &mut Ctx, p: Popup, parent: Option<Rect>) -> (Rec
         }
     }
     let win = c.cv.bounds();
+    // A top-level menu taller than the space below its anchor shows the rows that fit,
+    // from the scroll position. Taking the rest of the window would cover the menu bar.
+    // The Font menu shows at most ten rows at a time; the wheel scrolls to the rest.
+    let room = match p.kind {
+        PopupKind::TextFont => (win.h - p.y - 16).clamp(60, 8 + 10 * 28),
+        _ => (win.h - p.y - 16).max(60),
+    };
+    let (items, h) = if parent.is_none() && h > room {
+        let heights: Vec<i32> = items.iter().map(|it| if matches!(it, Item::Sep) { 9 } else { 28 }).collect();
+        let start = app.popup_scroll.min(items.len().saturating_sub(1));
+        let (count, used) = menu_window(&heights, start, room);
+        (items.into_iter().skip(start).take(count).collect(), used)
+    } else {
+        (items, h)
+    };
     let mut x = p.x;
     if let Some(parent) = parent {
         let left = parent.x - w - 2;
@@ -1982,6 +2026,11 @@ fn toolbar(app: &mut App, c: &mut Ctx, lay: &Layout) {
 
 /// "Size  [−] 3 [+]"; returns (change, width).
 fn stepper(c: &mut Ctx, x: i32, row: Rect, label: &str, value: i32, tip: &str) -> (i32, i32) {
+    stepper_text(c, x, row, label, &value.to_string(), tip)
+}
+
+/// A stepper whose value box shows `shown`, which may be a fraction such as "0.5".
+fn stepper_text(c: &mut Ctx, x: i32, row: Rect, label: &str, shown: &str, tip: &str) -> (i32, i32) {
     let th = c.th;
     let mut cx = x;
     cx += c.cv.text_mid(cx, row, label, FS, th.dim) + 10;
@@ -1995,7 +2044,7 @@ fn stepper(c: &mut Ctx, x: i32, row: Rect, label: &str, value: i32, tip: &str) -
         delta = -1;
     }
     c.cv.panel(value_r, 4, th.field, th.border);
-    c.cv.text_center(value_r, &value.to_string(), FS, th.text);
+    c.cv.text_center(value_r, shown, FS, th.text);
     if icon_button(c, plus, Icon::Plus, false, true, "") {
         delta = 1;
     }
@@ -2075,7 +2124,20 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
             "Off: replace the colour everywhere on the layer",
         ),
         Tool::Text => {
-            let (d, w) = stepper(c, x, r, "Size", app.text_scale, "Pixels per font pixel (1 to 3)");
+            let name = match &app.text_font {
+                Some(path) => crate::fonts::label(path),
+                None => "Pixel".to_string(),
+            };
+            let shown: String = name.chars().take(16).collect();
+            let dd = Rect::new(x, r.y + 7, 150, r.h - 14);
+            if dropdown(c, dd, &shown, "Font") {
+                app.popup_scroll = 0;
+                app.popup = Some(Popup { kind: PopupKind::TextFont, x: dd.x, y: dd.bottom() + 2 });
+            }
+            x = dd.right() + 22;
+            let outline = app.text_font.is_some();
+            let tip = if outline { "Font size in pixels" } else { "Pixel font size: 1 to 5 times normal" };
+            let (d, w) = stepper(c, x, r, "Size", app.text_size, tip);
             match d.signum() {
                 -1 => c.cmds.push(Cmd::TextSmaller),
                 1 => c.cmds.push(Cmd::TextBigger),
@@ -3651,5 +3713,29 @@ mod tests {
         assert_eq!((app.panels.layout.right_w, app.layout_name.as_deref()), (333, Some("Wide")));
         app.run(Cmd::DeleteLayout);
         assert!(app.saved_layouts.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod menu_scroll_tests {
+    use super::menu_window;
+
+    #[test]
+    fn a_tall_menu_shows_only_the_rows_that_fit() {
+        let rows = vec![28; 100];
+        // 8 margin + 10 rows of 28 = 288 fits; 11 would be 316.
+        assert_eq!(menu_window(&rows, 0, 300), (10, 288));
+        assert_eq!(menu_window(&rows, 90, 300), (10, 288), "the last rows show from the scroll position");
+    }
+
+    #[test]
+    fn separators_take_less_room_than_rows() {
+        let rows = [28, 9, 9, 28];
+        assert_eq!(menu_window(&rows, 0, 100), (4, 82));
+    }
+
+    #[test]
+    fn a_scroll_past_the_end_shows_nothing_without_panicking() {
+        assert_eq!(menu_window(&[28, 28], 5, 300), (0, 8));
     }
 }

@@ -20,6 +20,7 @@ src/
 ├── palette.rs     palettes, colour conversion, palette files
 ├── effects.rs     filters and adjustments: outline, replace colour, hue shift
 ├── tilemap.rs     tilesets, tilemap layers, tiled mode
+├── fonts.rs       outline fonts for the text tool: found on the system, drawn with fontdue
 ├── formats.rs     file formats: .sprixel, PNG, GIF, sprite sheets
 ├── settings.rs    preferences, recent files, recovery files
 ├── scripting.rs   script engine and the API it exposes
@@ -51,6 +52,7 @@ src/
 | `effects.rs` | planned | |
 | `tilemap.rs` | planned | |
 | `formats.rs` | exists | |
+| `fonts.rs` | exists | installed outline fonts for the text tool; none are bundled |
 | `settings.rs` | exists | |
 | `scripting.rs` | planned | |
 | `plugins.rs` | planned | |
