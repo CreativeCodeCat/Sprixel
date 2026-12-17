@@ -4,8 +4,13 @@ All notable changes to this project will be documented in this file. See [conven
 
 ## [v0.3.0 → Unreleased](https://github.com/CreativeCodeCat/Sprixel/tree/main) - In Development
 
+### :sparkles: Enhancements:
+
+* rotate sprites by any angle with a smoothed method ([5f41c23](https://github.com/CreativeCodeCat/Sprixel/commit/5f41c23))
+
 ### :books: Documentation:
 
+* document rotation by angle and tick RotSprite in the TODO ([d0fe6d7](https://github.com/CreativeCodeCat/Sprixel/commit/d0fe6d7))
 * tick automatic outlines in the feature list ([d1704c4](https://github.com/CreativeCodeCat/Sprixel/commit/d1704c4))
 
 ### :gear: Meta:
