@@ -10,6 +10,10 @@ All notable changes to this project will be documented in this file. See [conven
 * Match the downloads and changelog width to the home page ([e8b0fd7](https://github.com/CreativeCodeCat/Sprixel/commit/e8b0fd7))
 * transformations for selections, perspective, smooth scaling and flip scope ([e6bd845](https://github.com/CreativeCodeCat/Sprixel/commit/e6bd845))
 
+### :bug: Bug Fixes:
+
+* Keep the footer at the bottom of the window on short pages ([2dc9ce0](https://github.com/CreativeCodeCat/Sprixel/commit/2dc9ce0))
+
 ### :books: Documentation:
 
 * Add changelog and download pages to the website ([d54ce70](https://github.com/CreativeCodeCat/Sprixel/commit/d54ce70))
