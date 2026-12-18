@@ -124,7 +124,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 
 - [x] Pixel perfect drawing
 - [ ] Pixel alignment
-- [ ] Pixel snapping
+- [x] Pixel snapping — View › Snap to Grid snaps guides and moves to grid steps
 - [x] Pixel-level editing
 - [x] Pixel connectivity detection — the Diagonal option sets 4- or 8-way fill and cluster selection
 - [x] Pixel cluster tools — a click with the Select tool selects the cluster of same-coloured pixels under it
