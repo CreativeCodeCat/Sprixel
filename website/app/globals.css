@@ -145,7 +145,7 @@ button.pill { border: 0; font: inherit; cursor: pointer; }
 .showcase li { margin: .2rem 0; }
 .more-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; margin-top: 1rem; }
 /* Home, blog and posts share one width, so the four cards fit in one row. */
-body:has(.hero), body:has(.blog-index), body:has(.post-page), body:has(.docs-page) { --max: 72rem; }
+body:has(.hero), body:has(.blog-index), body:has(.post-page), body:has(.docs-page), body:has(.release-page) { --max: 72rem; }
 .more-item { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.1rem; }
 .more-item h3 { margin: 0 0 .3rem; font-size: 1.05rem; }
 .more-item p { margin: 0; color: var(--dim); font-size: .95rem; }
