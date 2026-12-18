@@ -184,12 +184,17 @@ fn preset_folders_beside(exe: Option<&Path>) -> Vec<PathBuf> {
 
 /// The presets in every palette file in the presets folders.
 pub fn load_presets() -> Vec<PalettePreset> {
-    let found = load_presets_from(&preset_folders());
-    if found.is_empty() {
-        embedded_presets()
-    } else {
-        found
+    let mut presets = load_presets_from(&preset_folders());
+    if presets.is_empty() {
+        presets = embedded_presets();
     }
+    sort_by_name(&mut presets);
+    presets
+}
+
+/// Orders palettes alphabetically by name, ignoring case, so the palette menu reads A to Z.
+pub fn sort_by_name(presets: &mut [PalettePreset]) {
+    presets.sort_by_key(|p| (p.name.to_lowercase(), p.name.clone()));
 }
 
 include!(concat!(env!("OUT_DIR"), "/embedded_palettes.rs"));
@@ -331,6 +336,15 @@ mod tests {
     }
 
     #[test]
+    fn palettes_sort_alphabetically_ignoring_case() {
+        let preset = |name: &str| PalettePreset { name: name.to_string(), colours: vec![[0, 0, 0, 255]] };
+        let mut presets = vec![preset("pico-8"), preset("Arctic"), preset("candy"), preset("Blue")];
+        sort_by_name(&mut presets);
+        let names: Vec<&str> = presets.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["Arctic", "Blue", "candy", "pico-8"]);
+    }
+
+    #[test]
     fn presets_are_named_and_not_empty() {
         let dir = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/data/palettes"));
         let presets = load_presets_from(&[dir]);
@@ -339,7 +353,7 @@ mod tests {
         names.dedup();
         assert_eq!(names.len(), presets.len(), "preset names are unique");
         for p in &presets {
-            assert!((2..=16).contains(&p.colours.len()), "{} has a sensible size", p.name);
+            assert!((2..=MAX_COLORS).contains(&p.colours.len()), "{} has a sensible size", p.name);
             assert!(p.colours.iter().all(|c| c[3] == 255), "{} is opaque", p.name);
         }
     }
