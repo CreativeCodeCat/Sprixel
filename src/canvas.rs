@@ -436,6 +436,34 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
         }
     }
 
+    // Marching-ants edge around the picked pixels of a contour selection.
+    if let (Some(sel), Some(m)) = (app.selection, &app.selection_mask) {
+        if m.rect == sel {
+            let phase = (c.time * 16.0) as i32;
+            let ant = |i: i32| if ((i + phase) / 4) % 2 == 0 { 0x000000 } else { WHITE };
+            for y in m.rect.y..m.rect.y + m.rect.h {
+                for x in m.rect.x..m.rect.x + m.rect.w {
+                    if !m.get(x, y) {
+                        continue;
+                    }
+                    let pr = Rect::new(sx(x), sy(y), (sx(x + 1) - sx(x)).max(1), (sy(y + 1) - sy(y)).max(1));
+                    if !m.get(x, y - 1) {
+                        c.cv.fill_p(Rect::new(pr.x, pr.y, pr.w, 1), ant(x));
+                    }
+                    if !m.get(x, y + 1) {
+                        c.cv.fill_p(Rect::new(pr.x, pr.bottom() - 1, pr.w, 1), ant(x));
+                    }
+                    if !m.get(x - 1, y) {
+                        c.cv.fill_p(Rect::new(pr.x, pr.y, 1, pr.h), ant(y));
+                    }
+                    if !m.get(x + 1, y) {
+                        c.cv.fill_p(Rect::new(pr.right() - 1, pr.y, 1, pr.h), ant(y));
+                    }
+                }
+            }
+        }
+    }
+
     // Marching-ants selection.
     if let Some(s) = app.selection {
         let r = Rect::new(sx(s.x), sy(s.y), (sx(s.x + s.w) - sx(s.x)).max(1), (sy(s.y + s.h) - sy(s.y)).max(1));

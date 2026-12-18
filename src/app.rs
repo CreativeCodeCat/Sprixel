@@ -32,6 +32,7 @@ pub enum Cmd {
     Paste,
     Delete,
     SelectAll,
+    SelectContour,
     Deselect,
     CanvasSize,
     ResizeSprite,
@@ -443,6 +444,8 @@ pub struct App {
     pub looping: bool,
     pub(crate) play_acc: f64,
     pub selection: Option<IRect>,
+    /// The picked pixels of a non-rectangular selection; ignored once the rectangle changes.
+    pub selection_mask: Option<crate::selection::SelectionMask>,
     /// Index of the guide being dragged out of a ruler.
     pub guide_drag: Option<usize>,
     /// Whether the guide drag in progress has been recorded in undo history.
@@ -593,6 +596,7 @@ impl App {
             looping: true,
             play_acc: 0.0,
             selection: None,
+            selection_mask: None,
             guide_drag: None,
             guide_undo: false,
             floating: None,
@@ -1312,8 +1316,15 @@ impl App {
                 }
                 self.dirty = true;
             }
-            SelectAll => self.selection = Some(self.doc.bounds()),
-            Deselect => self.selection = None,
+            SelectAll => {
+                self.selection = Some(self.doc.bounds());
+                self.selection_mask = None;
+            }
+            SelectContour => self.select_contour(),
+            Deselect => {
+                self.selection = None;
+                self.selection_mask = None;
+            }
 
             CanvasSize => {
                 let f = vec![self.doc.w.to_string(), self.doc.h.to_string()];

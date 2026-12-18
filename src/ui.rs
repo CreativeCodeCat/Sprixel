@@ -1723,6 +1723,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             Sep,
             act("Select All", "Ctrl+A", Cmd::SelectAll, true),
             act("Deselect", "Ctrl+D", Cmd::Deselect, app.has_selection()),
+            act("Select Contour", "", Cmd::SelectContour, true),
             Sep,
             act("Preferences…", "Ctrl+,", Cmd::Preferences, true),
         ],

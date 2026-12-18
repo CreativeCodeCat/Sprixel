@@ -526,7 +526,7 @@ impl App {
     }
 
     pub(crate) fn plot(&mut self, x: i32, y: i32, c: Rgba) {
-        if self.selection.is_none_or(|s| s.contains(x, y)) {
+        if self.selection_allows(x, y) {
             self.cel_mut().set(x, y, c);
         }
     }

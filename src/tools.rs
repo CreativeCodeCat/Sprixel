@@ -1139,6 +1139,7 @@ impl App {
             Drag::Select { start, .. } => {
                 let r = IRect::from_points(*start, p).intersect(&self.doc.bounds());
                 self.selection = if p == *start || r.is_empty() { None } else { Some(r) };
+                self.selection_mask = None;
             }
             Drag::Move { start, orig, .. } => {
                 let (dx, dy) = (self.snap_coord(p.0 - start.0), self.snap_coord(p.1 - start.1));

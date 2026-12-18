@@ -136,7 +136,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Automatic outlines — the Outline tool outlines every shape on the layer in one click
 - [x] Inner outlines
 - [x] Outer outlines
-- [ ] Contour detection
+- [x] Contour detection — Edit › Select Contour picks the outer edge pixels of the current cel
 - [x] Pixel art rotation (RotSprite-style) — Sprite › Rotate by Angle… turns every cel; sprites up to 256×256 pixels in total
 - [ ] Wide pixel support
 - [x] Pixel scaling

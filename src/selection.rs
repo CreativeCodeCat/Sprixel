@@ -5,6 +5,20 @@ use crate::core::IRect;
 use crate::doc::Image;
 use crate::tools::Tool;
 
+/// The pixels picked out inside a selection's rectangle, for selections that are not a
+/// plain rectangle (such as a contour). `bits` is row by row over `rect`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SelectionMask {
+    pub rect: IRect,
+    pub bits: Vec<bool>,
+}
+
+impl SelectionMask {
+    pub fn get(&self, x: i32, y: i32) -> bool {
+        self.rect.contains(x, y) && self.bits[((y - self.rect.y) * self.rect.w + (x - self.rect.x)) as usize]
+    }
+}
+
 /// A pixel block lifted off the current cel by the Move tool or a paste.
 /// `base` is the cel without the block; the cel always shows base + block.
 pub struct Floating {
@@ -15,6 +29,63 @@ pub struct Floating {
 }
 
 impl App {
+    /// Whether drawing may touch (x, y): inside the selection, and inside its mask if it has one.
+    pub(crate) fn selection_allows(&self, x: i32, y: i32) -> bool {
+        match self.selection {
+            None => true,
+            Some(sel) => {
+                sel.contains(x, y)
+                    && match &self.selection_mask {
+                        Some(m) if m.rect == sel => m.get(x, y),
+                        _ => true,
+                    }
+            }
+        }
+    }
+
+    /// Selects the outer edge of the artwork in the current cel: the opaque pixels that touch
+    /// a transparent pixel (or the edge of the sprite) on one of their four sides. The search
+    /// stays inside the current selection, if there is one.
+    pub(crate) fn select_contour(&mut self) {
+        let area = self.selection.unwrap_or(self.doc.bounds()).intersect(&self.doc.bounds());
+        let cel = self.cel();
+        let opaque = |x: i32, y: i32| self.doc.bounds().contains(x, y) && cel.get(x, y)[3] != 0;
+        let mut edge = Vec::new();
+        for y in area.y..area.y + area.h {
+            for x in area.x..area.x + area.w {
+                if !opaque(x, y) {
+                    continue;
+                }
+                let touches_clear = [(-1, 0), (1, 0), (0, -1), (0, 1)].iter().any(|&(dx, dy)| !opaque(x + dx, y + dy));
+                if touches_clear {
+                    edge.push((x, y));
+                }
+            }
+        }
+        let Some(first) = edge.first().copied() else {
+            self.set_status("No outline to select");
+            return;
+        };
+        let (mut x0, mut y0, mut x1, mut y1) = (first.0, first.1, first.0 + 1, first.1 + 1);
+        for &(x, y) in &edge {
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x + 1);
+            y1 = y1.max(y + 1);
+        }
+        let rect = IRect::new(x0, y0, x1 - x0, y1 - y0);
+        let mut bits = vec![false; (rect.w * rect.h) as usize];
+        for (x, y) in edge {
+            bits[((y - y0) * rect.w + (x - x0)) as usize] = true;
+        }
+        self.selection = Some(rect);
+        self.selection_mask = Some(SelectionMask { rect, bits });
+        self.set_status(format!(
+            "Selected the outline: {} pixels",
+            self.selection_mask.as_ref().map_or(0, |m| m.bits.iter().filter(|b| **b).count())
+        ));
+    }
+
     pub fn has_clipboard(&self) -> bool {
         self.clipboard.is_some()
     }
@@ -146,5 +217,62 @@ mod tests {
         app.run(Cmd::Nudge(2, 0));
         assert_eq!(app.cel().get(2, 0), [1, 2, 3, 255]);
         assert_eq!(app.cel().get(0, 0), CLEAR);
+    }
+}
+
+#[cfg(test)]
+mod contour_tests {
+    use super::*;
+    use crate::app::Cmd;
+    use crate::doc::Sprite;
+
+    const RED: [u8; 4] = [255, 0, 0, 255];
+    const BLUE: [u8; 4] = [0, 0, 255, 255];
+
+    /// A 5×5 sprite with a solid 3×3 square in the middle.
+    fn square_app() -> App {
+        let mut app = App::new();
+        app.doc = Sprite::new(5, 5);
+        for y in 1..4 {
+            for x in 1..4 {
+                app.doc.cel_mut(0, 0).set(x, y, RED);
+            }
+        }
+        app
+    }
+
+    #[test]
+    fn contour_selects_the_edge_of_the_artwork() {
+        let mut app = square_app();
+        app.select_contour();
+        assert_eq!(app.selection, Some(IRect::new(1, 1, 3, 3)));
+        assert!(app.selection_allows(1, 1), "a corner is on the edge");
+        assert!(app.selection_allows(2, 1), "an edge pixel is on the edge");
+        assert!(!app.selection_allows(2, 2), "the centre is inside the shape");
+        let picked = app.selection_mask.as_ref().map(|m| m.bits.iter().filter(|b| **b).count());
+        assert_eq!(picked, Some(8));
+    }
+
+    #[test]
+    fn drawing_is_clipped_to_the_contour_until_deselect() {
+        let mut app = square_app();
+        app.select_contour();
+        app.plot(2, 2, BLUE);
+        assert_eq!(app.cel().get(2, 2), RED, "the centre is outside the contour");
+        app.plot(1, 1, BLUE);
+        assert_eq!(app.cel().get(1, 1), BLUE);
+        app.run(Cmd::Deselect);
+        assert!(app.selection_mask.is_none());
+        app.plot(2, 2, BLUE);
+        assert_eq!(app.cel().get(2, 2), BLUE);
+    }
+
+    #[test]
+    fn an_empty_cel_has_no_contour_to_select() {
+        let mut app = App::new();
+        app.doc = Sprite::new(4, 4);
+        app.select_contour();
+        assert_eq!(app.selection, None);
+        assert!(app.selection_mask.is_none());
     }
 }
