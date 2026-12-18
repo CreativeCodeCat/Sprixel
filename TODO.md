@@ -126,8 +126,8 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [ ] Pixel alignment
 - [ ] Pixel snapping
 - [x] Pixel-level editing
-- [~] Pixel connectivity detection — the Diagonal option sets 4- or 8-way fill; no cluster selection yet
-- [ ] Pixel cluster tools
+- [x] Pixel connectivity detection — the Diagonal option sets 4- or 8-way fill and cluster selection
+- [x] Pixel cluster tools — a click with the Select tool selects the cluster of same-coloured pixels under it
 - [x] Dithering
 - [x] Dithering brushes
 - [x] Custom dithering patterns

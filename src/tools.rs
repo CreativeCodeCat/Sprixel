@@ -606,8 +606,8 @@ pub fn ellipse_outline(r: IRect, mut plot: impl FnMut(i32, i32)) {
 /// 4-connected flood fill of the region matching the colour at (x, y).
 /// Every fully transparent colour counts as the same colour.
 /// Pixels next to a pixel, for flood fill: four, or eight when diagonal steps count.
-const NEIGHBOURS_4: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
-const NEIGHBOURS_8: [(i32, i32); 8] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 1), (1, -1), (-1, -1)];
+pub(crate) const NEIGHBOURS_4: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+pub(crate) const NEIGHBOURS_8: [(i32, i32); 8] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 1), (1, -1), (-1, -1)];
 
 /// Fills the region of matching pixels that holds (x, y). With `diagonal`, pixels that touch
 /// only at a corner are part of the same region.
@@ -1137,9 +1137,14 @@ impl App {
                 }
             }
             Drag::Select { start, .. } => {
-                let r = IRect::from_points(*start, p).intersect(&self.doc.bounds());
-                self.selection = if p == *start || r.is_empty() { None } else { Some(r) };
-                self.selection_mask = None;
+                if p == *start {
+                    // A click selects the cluster of same-coloured pixels under it.
+                    self.select_cluster(p);
+                } else {
+                    let r = IRect::from_points(*start, p).intersect(&self.doc.bounds());
+                    self.selection = if r.is_empty() { None } else { Some(r) };
+                    self.selection_mask = None;
+                }
             }
             Drag::Move { start, orig, .. } => {
                 let (dx, dy) = (self.snap_coord(p.0 - start.0), self.snap_coord(p.1 - start.1));

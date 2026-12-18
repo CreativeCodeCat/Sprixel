@@ -86,6 +86,7 @@ Press `F1` inside Sprixel for the full list.
 | Undo / Redo | `Ctrl+Z` / `Ctrl+Y` (or `Ctrl+Shift+Z`) |
 | Cut / Copy / Paste / Delete | `Ctrl+X` / `Ctrl+C` / `Ctrl+V` / `Del` |
 | Select all / Deselect | `Ctrl+A` / `Ctrl+D` (or `Esc`) |
+| Select tool click | selects the cluster of same-coloured pixels under the cursor (4- or 8-way, from the Diagonal option); clicking empty space deselects |
 | Select Contour (Edit menu) | selects the outer edge of the artwork in the current layer, and drawing stays inside it until you deselect |
 | Nudge selection, drop floating pixels | Arrow keys, `Enter` |
 | Select, Pencil, Eraser, Fill, Eyedropper | `M`, `B`, `E`, `G`, `I` |

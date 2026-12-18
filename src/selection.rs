@@ -43,6 +43,56 @@ impl App {
         }
     }
 
+    /// Selects the cluster of connected pixels that have the colour at `p`, found 4- or 8-way
+    /// as the Diagonal option says. A transparent pixel selects nothing.
+    pub(crate) fn select_cluster(&mut self, p: (i32, i32)) {
+        let bounds = self.doc.bounds();
+        if !bounds.contains(p.0, p.1) {
+            self.selection = None;
+            self.selection_mask = None;
+            return;
+        }
+        let cel = self.cel();
+        let target = cel.get(p.0, p.1);
+        if target[3] == 0 {
+            self.selection = None;
+            self.selection_mask = None;
+            return;
+        }
+        let around: &[(i32, i32)] =
+            if self.fill_diagonal { &crate::tools::NEIGHBOURS_8 } else { &crate::tools::NEIGHBOURS_4 };
+        let mut seen = vec![false; bounds.w as usize * bounds.h as usize];
+        let mut stack = vec![p];
+        let mut cluster = Vec::new();
+        while let Some((x, y)) = stack.pop() {
+            if !bounds.contains(x, y) {
+                continue;
+            }
+            let i = y as usize * bounds.w as usize + x as usize;
+            if seen[i] || cel.get(x, y) != target {
+                continue;
+            }
+            seen[i] = true;
+            cluster.push((x, y));
+            stack.extend(around.iter().map(|&(dx, dy)| (x + dx, y + dy)));
+        }
+        let (mut x0, mut y0, mut x1, mut y1) = (p.0, p.1, p.0 + 1, p.1 + 1);
+        for &(x, y) in &cluster {
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x + 1);
+            y1 = y1.max(y + 1);
+        }
+        let rect = IRect::new(x0, y0, x1 - x0, y1 - y0);
+        let mut bits = vec![false; (rect.w * rect.h) as usize];
+        for &(x, y) in &cluster {
+            bits[((y - y0) * rect.w + (x - x0)) as usize] = true;
+        }
+        self.set_status(format!("Selected a cluster of {} pixels", cluster.len()));
+        self.selection = Some(rect);
+        self.selection_mask = Some(SelectionMask { rect, bits });
+    }
+
     /// Selects the outer edge of the artwork in the current cel: the opaque pixels that touch
     /// a transparent pixel (or the edge of the sprite) on one of their four sides. The search
     /// stays inside the current selection, if there is one.
@@ -272,6 +322,33 @@ mod contour_tests {
         let mut app = App::new();
         app.doc = Sprite::new(4, 4);
         app.select_contour();
+        assert_eq!(app.selection, None);
+        assert!(app.selection_mask.is_none());
+    }
+
+    #[test]
+    fn a_click_selects_the_cluster_of_its_colour() {
+        let mut app = App::new();
+        app.doc = Sprite::new(5, 5);
+        // Two red pixels that touch only at a corner, and a blue one far away.
+        app.doc.cel_mut(0, 0).set(0, 0, RED);
+        app.doc.cel_mut(0, 0).set(1, 1, RED);
+        app.doc.cel_mut(0, 0).set(4, 4, BLUE);
+        app.fill_diagonal = false;
+        app.select_cluster((0, 0));
+        assert_eq!(app.selection, Some(IRect::new(0, 0, 1, 1)), "corners do not join in 4-way mode");
+        app.fill_diagonal = true;
+        app.select_cluster((0, 0));
+        assert_eq!(app.selection, Some(IRect::new(0, 0, 2, 2)), "corners join in 8-way mode");
+        let picked = app.selection_mask.as_ref().map(|m| m.bits.iter().filter(|b| **b).count());
+        assert_eq!(picked, Some(2));
+    }
+
+    #[test]
+    fn a_click_on_empty_space_clears_the_selection() {
+        let mut app = square_app();
+        app.select_contour();
+        app.select_cluster((0, 0));
         assert_eq!(app.selection, None);
         assert!(app.selection_mask.is_none());
     }
