@@ -1738,6 +1738,8 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Rotate Selection 180°", "", Cmd::RotateSelectionHalf, app.has_selection()),
             act("Rotate Selection 90° Anticlockwise", "", Cmd::RotateSelectionCcw, app.has_selection()),
             act("Selection to New Layer", "", Cmd::SelectionToNewLayer, app.has_selection()),
+            act("Feather Selection…", "", Cmd::FeatherSelection, app.has_selection()),
+            act("Scale Selection…", "", Cmd::ScaleSelection, app.has_selection()),
             Sep,
             act("Preferences…", "Ctrl+,", Cmd::Preferences, true),
         ],
@@ -3975,6 +3977,8 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::ResizeSprite => ("Resize Sprite", vec!["Width (px)", "Height (px)"], vec!["Resize", "Cancel"]),
         ModalKind::GridSize => ("Grid Size", vec!["Spacing (pixels)"], vec!["Apply", "Cancel"]),
         ModalKind::RotateAngle => ("Rotate by Angle", vec!["Angle (0–359°, clockwise)"], vec!["Rotate", "Cancel"]),
+        ModalKind::FeatherSelection => ("Feather Selection", vec!["Pixels"], vec!["Apply", "Cancel"]),
+        ModalKind::ScaleSelection => ("Scale Selection", vec!["Width (px)", "Height (px)"], vec!["Scale", "Cancel"]),
         ModalKind::GrowSelection { contract } => {
             (if *contract { "Contract Selection" } else { "Expand Selection" }, vec!["Pixels"], vec!["Apply", "Cancel"])
         }
@@ -4022,6 +4026,12 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::GridSize => vec!["Stronger lines every this many sprite pixels.".into()],
         ModalKind::RotateAngle => {
             vec!["Turns every frame and layer. Edges are smoothed; colours stay the same.".into()]
+        }
+        ModalKind::FeatherSelection => {
+            vec!["Fades the edge of the selection over this many pixels: brush strokes near the edge are painted more weakly.".into()]
+        }
+        ModalKind::ScaleSelection => {
+            vec!["Scales the selected pixels to this size, nearest neighbour, keeping the top-left corner. Edges stay hard.".into()]
         }
         ModalKind::GrowSelection { .. } => {
             vec!["Grows the selection by this many pixels in every direction, or shrinks it. Pixels near the canvas edge count as unselected when shrinking.".into()]

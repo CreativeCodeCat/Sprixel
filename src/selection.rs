@@ -44,16 +44,57 @@ impl SelOp {
 }
 
 /// The pixels picked out inside a selection's rectangle, for selections that are not a
-/// plain rectangle (such as a contour). `bits` is row by row over `rect`.
+/// plain rectangle (such as a contour). `bits` is row by row over `rect`. `weights` gives how
+/// strongly each picked pixel is painted: 255 is fully, less is a feathered edge.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SelectionMask {
     pub rect: IRect,
     pub bits: Vec<bool>,
+    pub weights: Vec<u8>,
 }
 
 impl SelectionMask {
+    /// A hard-edged mask: every picked pixel is painted fully.
+    pub fn new(rect: IRect, bits: Vec<bool>) -> Self {
+        let weights = bits.iter().map(|&on| if on { 255 } else { 0 }).collect();
+        SelectionMask { rect, bits, weights }
+    }
+
+    fn index(&self, x: i32, y: i32) -> usize {
+        ((y - self.rect.y) * self.rect.w + (x - self.rect.x)) as usize
+    }
+
     pub fn get(&self, x: i32, y: i32) -> bool {
-        self.rect.contains(x, y) && self.bits[((y - self.rect.y) * self.rect.w + (x - self.rect.x)) as usize]
+        self.rect.contains(x, y) && self.bits[self.index(x, y)]
+    }
+
+    /// How strongly a pixel is painted, 0 to 255 (0 outside the mask).
+    pub fn weight(&self, x: i32, y: i32) -> u8 {
+        if self.rect.contains(x, y) {
+            self.weights[self.index(x, y)]
+        } else {
+            0
+        }
+    }
+
+    /// The mask as an image: each pixel's alpha is its weight. Used to turn, scale and feather
+    /// a mask along with the pixels it selects.
+    fn to_image(&self) -> Image {
+        let mut img = Image::new(self.rect.w as usize, self.rect.h as usize);
+        for (px, &w) in img.px.iter_mut().zip(&self.weights) {
+            *px = [255, 255, 255, w];
+        }
+        img
+    }
+
+    /// The mask an image of weights describes, placed at `rect`. None when that is a plain rectangle.
+    fn from_image(rect: IRect, img: &Image) -> Option<SelectionMask> {
+        let weights: Vec<u8> = img.px.iter().map(|p| p[3]).collect();
+        if weights.iter().all(|&w| w == 255) {
+            return None;
+        }
+        let bits = weights.iter().map(|&w| w > 0).collect();
+        Some(SelectionMask { rect, bits, weights })
     }
 }
 
@@ -128,7 +169,7 @@ impl App {
         }
         self.set_status(format!("Selected a cluster of {} pixels", cluster.len()));
         self.selection = Some(rect);
-        self.selection_mask = Some(SelectionMask { rect, bits });
+        self.selection_mask = Some(SelectionMask::new(rect, bits));
     }
 
     /// Selects the outer edge of the artwork in the current cel: the opaque pixels that touch
@@ -167,7 +208,7 @@ impl App {
             bits[((y - y0) * rect.w + (x - x0)) as usize] = true;
         }
         self.selection = Some(rect);
-        self.selection_mask = Some(SelectionMask { rect, bits });
+        self.selection_mask = Some(SelectionMask::new(rect, bits));
         self.set_status(format!(
             "Selected the outline: {} pixels",
             self.selection_mask.as_ref().map_or(0, |m| m.bits.iter().filter(|b| **b).count())
@@ -227,7 +268,7 @@ impl App {
             bits[((y - y0) * rect.w + (x - x0)) as usize] = true;
         }
         self.selection = Some(rect);
-        self.selection_mask = if bits.iter().all(|b| *b) { None } else { Some(SelectionMask { rect, bits }) };
+        self.selection_mask = if bits.iter().all(|b| *b) { None } else { Some(SelectionMask::new(rect, bits)) };
     }
 
     /// Selects the ellipse inscribed in `rect` (already on the canvas).
@@ -402,6 +443,26 @@ impl App {
     /// Flips or turns the selected pixels in place. A turned block keeps its top-left corner, so
     /// it can be moved afterwards; a turn that would leave the canvas is refused.
     pub(crate) fn transform_selection(&mut self, op: SelOp) -> Result<(), String> {
+        let (r, content, mask) = self.selection_parts()?;
+        let turned = op.apply(&content);
+        let mask = op.apply(&mask);
+        self.replace_selection(r, turned, mask)
+    }
+
+    /// Scales the selected pixels to `w` by `h` (nearest neighbour, so edges stay hard), keeping
+    /// the top-left corner. A result that would leave the canvas is refused.
+    pub(crate) fn scale_selection(&mut self, w: usize, h: usize) -> Result<(), String> {
+        if w == 0 || h == 0 || w > crate::app::MAX_SIDE || h > crate::app::MAX_SIDE {
+            return Err(format!("Width and height must be 1 to {}", crate::app::MAX_SIDE));
+        }
+        let (r, content, mask) = self.selection_parts()?;
+        let (scaled, mask) = (content.scaled(w, h), mask.scaled(w, h));
+        self.replace_selection(r, scaled, mask)
+    }
+
+    /// Softens the selection's edge over `n` pixels: each picked pixel is painted more weakly the
+    /// closer it is to the edge, so brush strokes fade out. The shape itself does not change.
+    pub(crate) fn feather_selection(&mut self, n: u32) -> Result<(), String> {
         self.commit_floating();
         let Some(sel) = self.selection else {
             return Err("Select something first".into());
@@ -410,27 +471,89 @@ impl App {
         if r.is_empty() {
             return Err("Select something first".into());
         }
-        let turned = op.apply(&self.selected_image(r));
-        let (nw, nh) = (turned.w as i32, turned.h as i32);
-        if r.x + nw > self.doc.w as i32 || r.y + nh > self.doc.h as i32 {
-            return Err("The turned selection would run off the canvas; move it first".into());
-        }
-        // The mask turns with the pixels.
-        let mask = self.selection_mask.as_ref().filter(|m| m.rect == r).map(|m| {
-            let mut img = Image::new(r.w as usize, r.h as usize);
-            for (px, &on) in img.px.iter_mut().zip(&m.bits) {
-                if on {
-                    *px = [255, 255, 255, 255];
+        let (w, h) = (r.w as usize, r.h as usize);
+        let bits = self.mask_over(r).bits;
+        let inside = |x: i32, y: i32| {
+            x >= 0 && y >= 0 && (x as usize) < w && (y as usize) < h && bits[y as usize * w + x as usize]
+        };
+        // Steps from the edge through picked pixels (1 is the edge itself), found breadth-first.
+        let mut dist = vec![0u32; w * h];
+        let mut queue = std::collections::VecDeque::new();
+        for y in 0..h as i32 {
+            for x in 0..w as i32 {
+                let edge =
+                    inside(x, y) && [(-1, 0), (1, 0), (0, -1), (0, 1)].iter().any(|&(dx, dy)| !inside(x + dx, y + dy));
+                if edge {
+                    dist[y as usize * w + x as usize] = 1;
+                    queue.push_back((x, y));
                 }
             }
-            op.apply(&img).px.iter().map(|p| p[3] > 0).collect::<Vec<bool>>()
-        });
+        }
+        while let Some((x, y)) = queue.pop_front() {
+            let d = dist[y as usize * w + x as usize];
+            for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                let (nx, ny) = (x + dx, y + dy);
+                if inside(nx, ny) && dist[ny as usize * w + nx as usize] == 0 {
+                    dist[ny as usize * w + nx as usize] = d + 1;
+                    queue.push_back((nx, ny));
+                }
+            }
+        }
+        let weights: Vec<u8> = dist
+            .iter()
+            .zip(&bits)
+            .map(|(&d, &on)| if on { (255 * d.max(1) / (n + 1)).clamp(1, 255) as u8 } else { 0 })
+            .collect();
+        self.selection = Some(r);
+        self.selection_mask = Some(SelectionMask { rect: r, bits, weights });
+        self.set_status(format!("Feathered by {n} pixels"));
+        Ok(())
+    }
+
+    /// How strongly the selection paints (x, y): 255 unless the selection is feathered there.
+    pub(crate) fn selection_weight(&self, x: i32, y: i32) -> u8 {
+        match &self.selection_mask {
+            Some(m) if Some(m.rect) == self.selection => m.weight(x, y),
+            _ => 255,
+        }
+    }
+
+    /// The selection's rectangle on the canvas, the pixels it selects, and its mask. Commits any
+    /// floating pixels first.
+    fn selection_parts(&mut self) -> Result<(IRect, Image, Image), String> {
+        self.commit_floating();
+        let Some(sel) = self.selection else {
+            return Err("Select something first".into());
+        };
+        let r = sel.intersect(&self.doc.bounds());
+        if r.is_empty() {
+            return Err("Select something first".into());
+        }
+        let mask = self.mask_over(r).to_image();
+        Ok((r, self.selected_image(r), mask))
+    }
+
+    /// The selection's mask over `r`: the real one when it has the same rectangle, otherwise
+    /// every pixel of `r` picked fully.
+    fn mask_over(&self, r: IRect) -> SelectionMask {
+        match self.selection_mask.as_ref().filter(|m| m.rect == r) {
+            Some(m) => m.clone(),
+            None => SelectionMask::new(r, vec![true; (r.w * r.h) as usize]),
+        }
+    }
+
+    /// Puts `turned` (and its mask) in place of the selection at `r`, keeping the top-left corner.
+    fn replace_selection(&mut self, r: IRect, turned: Image, mask: Image) -> Result<(), String> {
+        let (nw, nh) = (turned.w as i32, turned.h as i32);
+        if r.x + nw > self.doc.w as i32 || r.y + nh > self.doc.h as i32 {
+            return Err("The changed selection would run off the canvas; move it first".into());
+        }
         self.push_undo();
         self.clear_selected_in(r);
         self.cel_mut().stamp(&turned, r.x, r.y);
         let after = IRect::new(r.x, r.y, nw, nh);
         self.selection = Some(after);
-        self.selection_mask = mask.map(|bits| SelectionMask { rect: after, bits });
+        self.selection_mask = SelectionMask::from_image(after, &mask);
         Ok(())
     }
 
@@ -907,5 +1030,88 @@ mod shape_tests {
         app.modal.as_mut().unwrap().fields = vec!["1".into()];
         app.modal_accept(0);
         assert_eq!(picked(&app), 9);
+    }
+}
+
+#[cfg(test)]
+mod feather_tests {
+    use super::*;
+    use crate::app::{Cmd, ModalKind};
+    use crate::doc::Sprite;
+
+    const BLUE: Rgba = [0, 0, 255, 255];
+
+    fn app_with(w: usize, h: usize) -> App {
+        let mut app = App::new();
+        app.doc = Sprite::new(w, h);
+        app
+    }
+
+    #[test]
+    fn feathering_fades_towards_the_edge_and_keeps_the_shape() {
+        let mut app = app_with(5, 5);
+        app.selection = Some(IRect::new(0, 0, 5, 5));
+        app.feather_selection(2).unwrap();
+        assert_eq!(app.selection, Some(IRect::new(0, 0, 5, 5)), "the shape is unchanged");
+        assert_eq!(app.selection_weight(0, 0), 85, "the edge is a third strong");
+        assert_eq!(app.selection_weight(1, 1), 170, "one step in, two thirds");
+        assert_eq!(app.selection_weight(2, 2), 255, "the middle is fully painted");
+    }
+
+    #[test]
+    fn a_brush_stroke_blends_into_a_feathered_edge() {
+        let mut app = app_with(5, 5);
+        app.selection = Some(IRect::new(0, 0, 5, 5));
+        app.feather_selection(2).unwrap();
+        app.plot(0, 0, BLUE);
+        let edge = app.cel().get(0, 0);
+        assert_eq!(edge[3], 85, "the edge takes a third of the colour's alpha");
+        assert!((edge[2] as i32 - 85).abs() <= 1, "and a third of its blue");
+        app.plot(2, 2, BLUE);
+        assert_eq!(app.cel().get(2, 2), BLUE, "the middle takes the full colour");
+    }
+
+    #[test]
+    fn scaling_the_selection_stretches_its_pixels_and_keeps_edges_hard() {
+        let mut app = app_with(6, 4);
+        app.doc.cel_mut(0, 0).set(0, 0, [255, 0, 0, 255]);
+        app.doc.cel_mut(0, 0).set(1, 0, BLUE);
+        app.selection = Some(IRect::new(0, 0, 2, 1));
+        app.scale_selection(4, 2).unwrap();
+        assert_eq!(app.selection, Some(IRect::new(0, 0, 4, 2)));
+        assert_eq!(app.cel().get(0, 0), [255, 0, 0, 255]);
+        assert_eq!(app.cel().get(1, 1), [255, 0, 0, 255]);
+        assert_eq!(app.cel().get(2, 0), BLUE);
+        assert_eq!(app.cel().get(3, 1), BLUE);
+        let colours: std::collections::HashSet<[u8; 4]> = app.cel().px.iter().copied().collect();
+        assert!(colours.iter().all(|c| *c == CLEAR || *c == [255, 0, 0, 255] || *c == BLUE), "no blended colours");
+    }
+
+    #[test]
+    fn a_scale_that_leaves_the_canvas_is_refused_and_changes_nothing() {
+        let mut app = app_with(4, 4);
+        app.doc.cel_mut(0, 0).set(0, 0, BLUE);
+        app.selection = Some(IRect::new(0, 0, 2, 2));
+        assert!(app.scale_selection(5, 2).is_err());
+        assert_eq!(app.selection, Some(IRect::new(0, 0, 2, 2)));
+        assert_eq!(app.cel().get(0, 0), BLUE);
+    }
+
+    #[test]
+    fn scale_from_the_menu_starts_at_the_selection_size() {
+        let mut app = app_with(6, 6);
+        app.selection = Some(IRect::new(1, 1, 2, 3));
+        app.run(Cmd::ScaleSelection);
+        assert!(matches!(app.modal.as_ref().map(|m| &m.kind), Some(ModalKind::ScaleSelection)));
+        assert_eq!(app.modal.as_ref().unwrap().fields, vec!["2".to_string(), "3".to_string()]);
+        app.modal.as_mut().unwrap().fields = vec!["4".into(), "3".into()];
+        app.modal_accept(0);
+        assert_eq!(app.selection, Some(IRect::new(1, 1, 4, 3)));
+    }
+
+    #[test]
+    fn feathering_needs_a_selection() {
+        let mut app = app_with(4, 4);
+        assert!(app.feather_selection(2).is_err());
     }
 }

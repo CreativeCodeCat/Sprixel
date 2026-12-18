@@ -58,6 +58,10 @@ pub enum Cmd {
     /// Changes the magic wand's tolerance by this many steps.
     AdjustWandTolerance(i32),
     ToggleWandGlobal,
+    /// Opens the dialog that softens the selection's edge by some pixels.
+    FeatherSelection,
+    /// Opens the dialog that scales the selected pixels to a typed size.
+    ScaleSelection,
     CanvasSize,
     ResizeSprite,
     CropSprite,
@@ -244,6 +248,10 @@ pub enum ModalKind {
     GrowSelection {
         contract: bool,
     },
+    /// Softens the selection's edge by some pixels.
+    FeatherSelection,
+    /// Scales the selected pixels to a width and height.
+    ScaleSelection,
     /// Rotate the whole sprite by an angle in degrees.
     RotateAngle,
     /// Skew (`centred` false) or shear (`centred` true) the whole sprite by whole pixels.
@@ -283,6 +291,8 @@ impl Modal {
                 | ModalKind::ResizeSprite
                 | ModalKind::GridSize
                 | ModalKind::GrowSelection { .. }
+                | ModalKind::FeatherSelection
+                | ModalKind::ScaleSelection
                 | ModalKind::RotateAngle
                 | ModalKind::Duration
                 | ModalKind::GifScale
@@ -1517,6 +1527,12 @@ impl App {
                 self.wand_tolerance = (self.wand_tolerance as i32 + 4 * steps).clamp(0, 255) as u8;
             }
             ToggleWandGlobal => self.wand_global = !self.wand_global,
+            FeatherSelection => self.modal = Some(Modal::new(ModalKind::FeatherSelection, vec!["2".to_string()])),
+            ScaleSelection => {
+                let r = self.selection.unwrap_or(self.doc.bounds()).intersect(&self.doc.bounds());
+                let fields = vec![r.w.to_string(), r.h.to_string()];
+                self.modal = Some(Modal::new(ModalKind::ScaleSelection, fields));
+            }
             Deselect => {
                 self.selection = None;
                 self.selection_mask = None;
@@ -2252,6 +2268,14 @@ impl App {
                     Ok(())
                 }
             }
+            ModalKind::FeatherSelection => match num(&m.fields[0]) {
+                Some(n @ 1..=16) => self.feather_selection(n as u32),
+                _ => Err("Use 1 to 16 pixels".into()),
+            },
+            ModalKind::ScaleSelection => match (num(&m.fields[0]), num(&m.fields[1])) {
+                (Some(w), Some(h)) => self.scale_selection(w, h),
+                _ => Err("Width and height must be whole numbers".into()),
+            },
             ModalKind::GrowSelection { contract } => match num(&m.fields[0]) {
                 Some(n @ 1..=16) => {
                     self.grow_selection(n as i32, contract);

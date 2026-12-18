@@ -526,8 +526,20 @@ impl App {
     }
 
     pub(crate) fn plot(&mut self, x: i32, y: i32, c: Rgba) {
-        if self.selection_allows(x, y) {
+        if !self.selection_allows(x, y) {
+            return;
+        }
+        let w = self.selection_weight(x, y) as u32;
+        if w == 255 {
             self.cel_mut().set(x, y, c);
+        } else {
+            // A feathered edge: mix the colour with what is there, by the weight.
+            let old = self.cel().get(x, y);
+            let mut mixed = [0u8; 4];
+            for (i, m) in mixed.iter_mut().enumerate() {
+                *m = ((old[i] as u32 * (255 - w) + c[i] as u32 * w + 127) / 255) as u8;
+            }
+            self.cel_mut().set(x, y, mixed);
         }
     }
 

@@ -163,14 +163,14 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Invert selection
 - [x] Expand selection — Edit › Expand Selection… (1 to 16 pixels)
 - [x] Contract selection — Edit › Contract Selection… (1 to 16 pixels)
-- [ ] Feather selection
+- [x] Feather selection — Edit › Feather Selection… fades brush strokes over the edge of the selection
 - [x] Selection masking — drawing is clipped to the selection
 - [x] Selection outline
 - [x] Move selection
 - [x] Copy selection
 - [x] Cut selection
 - [x] Paste selection
-- [ ] Transform selection
+- [x] Transform selection — Edit › Scale Selection… resizes the selected pixels, with the flip and rotate commands
 - [x] Rotate selection — 90°, 180° and 270°, turning the selected pixels in place
 - [x] Flip selection — horizontal and vertical
 - [x] Fill selection — with the primary colour
