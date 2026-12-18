@@ -8,11 +8,15 @@ All notable changes to this project will be documented in this file. See [conven
 
 * transformations for selections, perspective, smooth scaling and flip scope ([e6bd845](https://github.com/CreativeCodeCat/Sprixel/commit/e6bd845))
 
+### :books: Documentation:
+
+* Refresh home page screenshots with the ghost sample ([46dc9a9](https://github.com/CreativeCodeCat/Sprixel/commit/46dc9a9))
+
 ### :gear: Meta:
 
 * bump to 0.4.1 ([43ed5db](https://github.com/CreativeCodeCat/Sprixel/commit/43ed5db))
 
-## [Sprixel 0.4.0](https://github.com/CreativeCodeCat/Sprixel/tree/v0.4.0) - (18, December 2026)
+## [v0.4.0](https://github.com/CreativeCodeCat/Sprixel/tree/v0.4.0) - (18, December 2026)
 
 ### :sparkles: Enhancements:
 
