@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* feather and scale selections ([e02810c](https://github.com/CreativeCodeCat/Sprixel/commit/e02810c))
 * elliptical, lasso and magic wand selections, and selection editing ([9ff4cfa](https://github.com/CreativeCodeCat/Sprixel/commit/9ff4cfa))
 * pixel alignment, ramp shading, pixel aspect and skew/shear ([b5e8cfe](https://github.com/CreativeCodeCat/Sprixel/commit/b5e8cfe))
 * select a pixel cluster with a click on the Select tool ([bc59f19](https://github.com/CreativeCodeCat/Sprixel/commit/bc59f19))
