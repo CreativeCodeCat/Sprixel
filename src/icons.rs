@@ -4,6 +4,10 @@
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
 pub enum Icon {
+    EllipseSelect,
+    Lasso,
+    PolygonLasso,
+    MagicWand,
     New,
     Open,
     Save,
@@ -207,6 +211,40 @@ fn ops(icon: Icon) -> (Vec<Op>, bool, bool) {
         Icon::Chevron => polyline(&[(4.5, 6.5), (8.0, 10.0), (11.5, 6.5)], 1.6),
         Icon::ArrowRight => polyline(&[(6.5, 4.5), (10.0, 8.0), (6.5, 11.5)], 1.6),
         Icon::Check => polyline(&[(3.5, 8.3), (6.6, 11.4), (12.6, 4.6)], 2.0),
+        Icon::EllipseSelect => {
+            // A dashed ring: every other arc segment.
+            let ring = |k: f32| {
+                let t = k / 12.0 * std::f32::consts::TAU;
+                (8.0 + 6.0 * t.cos(), 8.0 + 6.0 * t.sin())
+            };
+            (0..12).step_by(2).map(|k| paint(Shape::Seg(ring(k as f32), ring(k as f32 + 1.0), 1.4))).collect()
+        }
+        Icon::Lasso => polyline(
+            &[
+                (3.0, 6.0),
+                (4.5, 3.2),
+                (8.0, 2.4),
+                (11.5, 3.2),
+                (13.0, 6.2),
+                (11.4, 9.2),
+                (8.0, 9.8),
+                (5.4, 8.8),
+                (4.2, 11.2),
+                (2.8, 13.6),
+            ],
+            1.4,
+        ),
+        Icon::PolygonLasso => {
+            polyline(&[(2.5, 4.0), (13.5, 2.5), (12.5, 8.5), (7.5, 13.5), (2.5, 9.0), (2.5, 4.0)], 1.4)
+        }
+        Icon::MagicWand => {
+            let mut v = vec![paint(Shape::Seg((2.8, 13.2), (10.2, 5.8), 1.8))];
+            v.push(paint(Shape::Seg((11.0, 1.8), (11.0, 5.2), 1.1)));
+            v.push(paint(Shape::Seg((9.3, 3.5), (12.7, 3.5), 1.1)));
+            v.push(paint(Shape::Seg((13.2, 7.0), (13.2, 9.4), 1.1)));
+            v.push(paint(Shape::Seg((12.0, 8.2), (14.4, 8.2), 1.1)));
+            v
+        }
         Icon::Select => {
             let mut v = Vec::new();
             for (a, b) in [(2.0, 4.5), (6.8, 9.2), (11.5, 14.0)] {

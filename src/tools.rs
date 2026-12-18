@@ -6,10 +6,15 @@ use crate::core::{IRect, Rgba, CLEAR};
 use crate::doc::Image;
 use crate::icons::Icon;
 use crate::platform::Input;
+use crate::selection::SelectKind;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tool {
     Select,
+    EllipseSelect,
+    Lasso,
+    PolygonLasso,
+    MagicWand,
     Pencil,
     Brush,
     Eraser,
@@ -44,7 +49,7 @@ impl Tool {
     /// The tool column: one button per set. A set with more than one tool shows
     /// the tool last used from it, and a side menu lists the rest.
     pub const GROUPS: [&'static [Tool]; 12] = [
-        &[Tool::Select],
+        &[Tool::Select, Tool::EllipseSelect, Tool::Lasso, Tool::PolygonLasso, Tool::MagicWand],
         &[Tool::Pencil, Tool::Brush, Tool::Spray, Tool::Airbrush],
         &[Tool::Eraser],
         &[Tool::Picker],
@@ -68,8 +73,12 @@ impl Tool {
         }
     }
     /// Every tool, in the order of `GROUPS`.
-    pub const ALL: [Tool; 29] = [
+    pub const ALL: [Tool; 33] = [
         Tool::Select,
+        Tool::EllipseSelect,
+        Tool::Lasso,
+        Tool::PolygonLasso,
+        Tool::MagicWand,
         Tool::Pencil,
         Tool::Brush,
         Tool::Spray,
@@ -128,6 +137,7 @@ impl Tool {
             Tool::Shading => "Q",
             Tool::ColourReplace => "N",
             Tool::FilledRectangle | Tool::FilledEllipse => "",
+            Tool::EllipseSelect | Tool::Lasso | Tool::PolygonLasso | Tool::MagicWand => "",
             Tool::Move => "V",
             Tool::Hand => "H",
         }
@@ -135,6 +145,10 @@ impl Tool {
     pub fn icon(self) -> Icon {
         match self {
             Tool::Select => Icon::Select,
+            Tool::EllipseSelect => Icon::EllipseSelect,
+            Tool::Lasso => Icon::Lasso,
+            Tool::PolygonLasso => Icon::PolygonLasso,
+            Tool::MagicWand => Icon::MagicWand,
             Tool::Pencil => Icon::Pencil,
             Tool::Brush => Icon::Brush,
             Tool::Dither => Icon::Dither,
@@ -168,6 +182,10 @@ impl Tool {
     pub fn label(self) -> &'static str {
         match self {
             Tool::Select => "Rectangular Marquee (M)",
+            Tool::EllipseSelect => "Elliptical Marquee",
+            Tool::Lasso => "Freehand Lasso",
+            Tool::PolygonLasso => "Polygonal Lasso",
+            Tool::MagicWand => "Magic Wand",
             Tool::Pencil => "Pencil (B)",
             Tool::Brush => "Brush",
             Tool::Dither => "Dither",
@@ -228,6 +246,9 @@ pub enum Drag {
     Select {
         start: (i32, i32),
         button: usize,
+        kind: SelectKind,
+        /// The points the drag has passed through (used by the freehand lasso).
+        path: Vec<(i32, i32)>,
     },
     Move {
         start: (i32, i32),
@@ -979,9 +1000,24 @@ impl App {
                 });
                 self.redraw_text();
             }
-            Tool::Select => {
+            Tool::Select | Tool::EllipseSelect | Tool::Lasso | Tool::MagicWand => {
                 self.selection = None;
-                self.drag = Some(Drag::Select { start: p, button });
+                self.selection_mask = None;
+                let kind = match tool {
+                    Tool::EllipseSelect => SelectKind::Ellipse,
+                    Tool::Lasso => SelectKind::Lasso,
+                    Tool::MagicWand => SelectKind::Wand,
+                    _ => SelectKind::Rect,
+                };
+                self.drag = Some(Drag::Select { start: p, button, kind, path: vec![p] });
+            }
+            Tool::PolygonLasso => {
+                let n = {
+                    let pts = self.lasso.get_or_insert_with(Vec::new);
+                    pts.push(p);
+                    pts.len()
+                };
+                self.set_status(format!("Lasso: {n} points  ·  Enter closes it, Esc cancels"));
             }
             Tool::Move => {
                 if self.floating.is_none() && !self.lift() {
@@ -1136,14 +1172,40 @@ impl App {
                     *last = p;
                 }
             }
-            Drag::Select { start, .. } => {
-                if p == *start {
-                    // A click selects the cluster of same-coloured pixels under it.
-                    self.select_cluster(p);
-                } else {
-                    let r = IRect::from_points(*start, p).intersect(&self.doc.bounds());
-                    self.selection = if r.is_empty() { None } else { Some(r) };
-                    self.selection_mask = None;
+            Drag::Select { start, kind, path, .. } => {
+                let start = *start;
+                match *kind {
+                    SelectKind::Rect => {
+                        if p == start {
+                            // A click selects the cluster of same-coloured pixels under it.
+                            self.select_cluster(p);
+                        } else {
+                            let r = IRect::from_points(start, p).intersect(&self.doc.bounds());
+                            self.selection = if r.is_empty() { None } else { Some(r) };
+                            self.selection_mask = None;
+                        }
+                    }
+                    SelectKind::Ellipse => {
+                        let r = IRect::from_points(start, p).intersect(&self.doc.bounds());
+                        if p == start || r.is_empty() {
+                            self.selection = None;
+                            self.selection_mask = None;
+                        } else {
+                            self.select_ellipse(r);
+                        }
+                    }
+                    SelectKind::Lasso => {
+                        if path.last() != Some(&p) {
+                            path.push(p);
+                        }
+                        self.select_lasso(path.as_slice());
+                    }
+                    SelectKind::Wand => {
+                        if p == start {
+                            let (tolerance, global) = (self.wand_tolerance, self.wand_global);
+                            self.select_by_colour(p, tolerance, global);
+                        }
+                    }
                 }
             }
             Drag::Move { start, orig, .. } => {
@@ -1777,6 +1839,17 @@ impl App {
         *self.cel_mut() = draft.base.clone();
         self.draw_outline(&draft.pts, false, draft.color);
         self.polygon = Some(draft);
+    }
+
+    /// Completes the polygonal lasso in progress: the pixels inside its points are selected.
+    pub(crate) fn finish_lasso(&mut self) {
+        let Some(pts) = self.lasso.take() else { return };
+        if pts.len() < 3 {
+            self.set_status("A lasso needs at least three points");
+            return;
+        }
+        self.select_lasso(&pts);
+        self.set_status(format!("Lasso selected: {} points", pts.len()));
     }
 
     /// Completes the polygon in progress: closed, and filled when Filled is on.

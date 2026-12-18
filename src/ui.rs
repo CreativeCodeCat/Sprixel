@@ -1727,6 +1727,18 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Select Contour", "", Cmd::SelectContour, true),
             act("Align Selection to Grid", "", Cmd::AlignSelectionToGrid, app.has_selection()),
             Sep,
+            act("Invert Selection", "", Cmd::InvertSelection, app.has_selection()),
+            act("Expand Selection…", "", Cmd::ExpandSelection, app.has_selection()),
+            act("Contract Selection…", "", Cmd::ContractSelection, app.has_selection()),
+            act("Fill Selection", "", Cmd::FillSelection, app.has_selection()),
+            act("Stroke Selection", "", Cmd::StrokeSelection, app.has_selection()),
+            act("Flip Selection Horizontally", "", Cmd::FlipSelectionH, app.has_selection()),
+            act("Flip Selection Vertically", "", Cmd::FlipSelectionV, app.has_selection()),
+            act("Rotate Selection 90° Clockwise", "", Cmd::RotateSelectionCw, app.has_selection()),
+            act("Rotate Selection 180°", "", Cmd::RotateSelectionHalf, app.has_selection()),
+            act("Rotate Selection 90° Anticlockwise", "", Cmd::RotateSelectionCcw, app.has_selection()),
+            act("Selection to New Layer", "", Cmd::SelectionToNewLayer, app.has_selection()),
+            Sep,
             act("Preferences…", "Ctrl+,", Cmd::Preferences, true),
         ],
         PopupKind::Menu(2) => vec![
@@ -2391,6 +2403,30 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
             Cmd::ToggleOutlineInner,
             "Draw inside the shapes' edges instead of outside",
         ),
+        Tool::MagicWand => {
+            let (d, w) = stepper(
+                c,
+                x,
+                r,
+                "Tolerance",
+                app.wand_tolerance as i32,
+                "How close a colour must be to match, 0 for exact",
+            );
+            match d.signum() {
+                -1 => c.cmds.push(Cmd::AdjustWandTolerance(-1)),
+                1 => c.cmds.push(Cmd::AdjustWandTolerance(1)),
+                _ => {}
+            }
+            x += w + 22;
+            toggle(
+                c,
+                &mut x,
+                "Global",
+                app.wand_global,
+                Cmd::ToggleWandGlobal,
+                "Select every matching pixel in the layer, not only the connected ones",
+            );
+        }
         Tool::Dither => {
             let (d, w) = stepper(c, x, r, "Density", app.dither, "Share of the primary colour in the pattern, percent");
             match d.signum() {
@@ -2454,6 +2490,10 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
     }
     let hint = match tool {
         Tool::Select => Some("Drag to select  ·  Ctrl+A select all  ·  Esc deselect"),
+        Tool::EllipseSelect => Some("Drag to select an ellipse  ·  Esc deselect"),
+        Tool::Lasso => Some("Drag around the pixels to select  ·  Esc deselect"),
+        Tool::PolygonLasso => Some("Click to add points  ·  Enter closes the lasso  ·  Esc cancels"),
+        Tool::MagicWand => Some("Click a colour to select its pixels  ·  Tolerance widens the match  ·  Global takes every match"),
         Tool::Picker => Some("Left click: primary colour  ·  Right click: secondary"),
         Tool::Move => Some("Drag or use the arrow keys  ·  Enter drops the pixels"),
         Tool::Hand => Some("Drag to pan  ·  Mouse wheel zooms"),
@@ -3935,6 +3975,9 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::ResizeSprite => ("Resize Sprite", vec!["Width (px)", "Height (px)"], vec!["Resize", "Cancel"]),
         ModalKind::GridSize => ("Grid Size", vec!["Spacing (pixels)"], vec!["Apply", "Cancel"]),
         ModalKind::RotateAngle => ("Rotate by Angle", vec!["Angle (0–359°, clockwise)"], vec!["Rotate", "Cancel"]),
+        ModalKind::GrowSelection { contract } => {
+            (if *contract { "Contract Selection" } else { "Expand Selection" }, vec!["Pixels"], vec!["Apply", "Cancel"])
+        }
         ModalKind::Slant { vertical, centred } => (
             match (*vertical, *centred) {
                 (false, false) => "Skew Horizontally",
@@ -3979,6 +4022,9 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::GridSize => vec!["Stronger lines every this many sprite pixels.".into()],
         ModalKind::RotateAngle => {
             vec!["Turns every frame and layer. Edges are smoothed; colours stay the same.".into()]
+        }
+        ModalKind::GrowSelection { .. } => {
+            vec!["Grows the selection by this many pixels in every direction, or shrinks it. Pixels near the canvas edge count as unselected when shrinking.".into()]
         }
         ModalKind::Slant { .. } => {
             vec!["Whole pixels only, nothing blended. Skew holds the top or left edge; shear holds the middle. The canvas grows to fit.".into()]

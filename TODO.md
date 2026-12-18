@@ -151,18 +151,18 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 ## 05. Selection tools
 
 - [x] Rectangular marquee
-- [ ] Elliptical marquee
-- [ ] Freehand lasso
-- [ ] Polygonal lasso
-- [ ] Magic wand
-- [ ] Colour-based selection
-- [ ] Contiguous selection
-- [ ] Non-contiguous selection
+- [x] Elliptical marquee — the Select group's Elliptical Marquee
+- [x] Freehand lasso — the Select group's Freehand Lasso
+- [x] Polygonal lasso — click points, Enter closes, Esc cancels
+- [x] Magic wand — click a colour; Tolerance sets how close a match must be
+- [x] Colour-based selection — the wand's Global option selects every pixel of the colour in the layer
+- [x] Contiguous selection — the wand selects the connected pixels of the colour
+- [x] Non-contiguous selection — the wand's Global option also takes matches that are not connected
 - [x] Select all
 - [x] Deselect
-- [ ] Invert selection
-- [ ] Expand selection
-- [ ] Contract selection
+- [x] Invert selection
+- [x] Expand selection — Edit › Expand Selection… (1 to 16 pixels)
+- [x] Contract selection — Edit › Contract Selection… (1 to 16 pixels)
 - [ ] Feather selection
 - [x] Selection masking — drawing is clipped to the selection
 - [x] Selection outline
@@ -171,11 +171,11 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Cut selection
 - [x] Paste selection
 - [ ] Transform selection
-- [ ] Rotate selection
-- [ ] Flip selection
-- [ ] Fill selection
-- [ ] Stroke selection
-- [ ] Selection to new layer
+- [x] Rotate selection — 90°, 180° and 270°, turning the selected pixels in place
+- [x] Flip selection — horizontal and vertical
+- [x] Fill selection — with the primary colour
+- [x] Stroke selection — a ring along the selection's edge, in the primary colour
+- [x] Selection to new layer — this frame's selected pixels move to a new layer
 
 ## 06. Transformations
 

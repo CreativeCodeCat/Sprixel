@@ -1,9 +1,47 @@
 //! Selections, floating pixels (lifted or pasted blocks) and the clipboard.
 
 use crate::app::App;
-use crate::core::IRect;
-use crate::doc::Image;
-use crate::tools::Tool;
+use crate::core::{IRect, Rgba, CLEAR};
+use crate::doc::{Image, Layer};
+use crate::tools::{polygon_fill, Tool};
+
+/// What a drag with a selection tool makes of its path.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SelectKind {
+    /// Rectangular marquee: the drag's box.
+    Rect,
+    /// Elliptical marquee: the ellipse inscribed in the drag's box.
+    Ellipse,
+    /// Freehand lasso: the area inside the path the drag draws.
+    Lasso,
+    /// Magic wand: the pixels that match the colour under the click.
+    Wand,
+}
+
+/// A change to the shape of the selected pixels, made in place.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SelOp {
+    FlipH,
+    FlipV,
+    /// A quarter turn clockwise.
+    Clockwise,
+    /// A half turn.
+    Half,
+    /// A quarter turn anticlockwise.
+    Anticlockwise,
+}
+
+impl SelOp {
+    fn apply(self, img: &Image) -> Image {
+        match self {
+            SelOp::FlipH => img.flipped_h(),
+            SelOp::FlipV => img.flipped_v(),
+            SelOp::Clockwise => img.rotated_cw(),
+            SelOp::Half => img.flipped_h().flipped_v(),
+            SelOp::Anticlockwise => img.rotated_ccw(),
+        }
+    }
+}
 
 /// The pixels picked out inside a selection's rectangle, for selections that are not a
 /// plain rectangle (such as a contour). `bits` is row by row over `rect`.
@@ -136,6 +174,297 @@ impl App {
         ));
     }
 
+    /// Whether (x, y) is on the canvas and selected. With no selection, every pixel of the canvas is.
+    pub(crate) fn is_selected(&self, x: i32, y: i32) -> bool {
+        self.doc.bounds().contains(x, y) && self.selection_allows(x, y)
+    }
+
+    /// The selected pixels inside `r`, in order.
+    fn selected_in(&self, r: IRect) -> Vec<(i32, i32)> {
+        (r.y..r.y + r.h)
+            .flat_map(|y| (r.x..r.x + r.w).map(move |x| (x, y)))
+            .filter(|&(x, y)| self.selection_allows(x, y))
+            .collect()
+    }
+
+    /// The pixels of the current cel that are selected inside `r`, as an image the size of `r`.
+    fn selected_image(&self, r: IRect) -> Image {
+        let cel = self.cel();
+        let mut img = Image::new(r.w as usize, r.h as usize);
+        for (x, y) in self.selected_in(r) {
+            img.set(x - r.x, y - r.y, cel.get(x, y));
+        }
+        img
+    }
+
+    /// Clears the selected pixels inside `r` from the current cel.
+    fn clear_selected_in(&mut self, r: IRect) {
+        let pts = self.selected_in(r);
+        let cel = self.cel_mut();
+        for (x, y) in pts {
+            cel.set(x, y, CLEAR);
+        }
+    }
+
+    /// Makes the selection exactly these pixels. A selection that fills its box is a plain
+    /// rectangle, and no pixels at all clears the selection.
+    pub(crate) fn set_selected_pixels(&mut self, pts: &[(i32, i32)]) {
+        let Some(&(fx, fy)) = pts.first() else {
+            self.selection = None;
+            self.selection_mask = None;
+            return;
+        };
+        let (mut x0, mut y0, mut x1, mut y1) = (fx, fy, fx + 1, fy + 1);
+        for &(x, y) in pts {
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x + 1);
+            y1 = y1.max(y + 1);
+        }
+        let rect = IRect::new(x0, y0, x1 - x0, y1 - y0);
+        let mut bits = vec![false; (rect.w * rect.h) as usize];
+        for &(x, y) in pts {
+            bits[((y - y0) * rect.w + (x - x0)) as usize] = true;
+        }
+        self.selection = Some(rect);
+        self.selection_mask = if bits.iter().all(|b| *b) { None } else { Some(SelectionMask { rect, bits }) };
+    }
+
+    /// Selects the ellipse inscribed in `rect` (already on the canvas).
+    pub(crate) fn select_ellipse(&mut self, rect: IRect) {
+        let pts: Vec<(i32, i32)> = (rect.y..rect.y + rect.h)
+            .flat_map(|y| (rect.x..rect.x + rect.w).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                let nx = ((x - rect.x) as f64 + 0.5) / rect.w as f64 * 2.0 - 1.0;
+                let ny = ((y - rect.y) as f64 + 0.5) / rect.h as f64 * 2.0 - 1.0;
+                nx * nx + ny * ny <= 1.0
+            })
+            .collect();
+        self.set_selected_pixels(&pts);
+    }
+
+    /// Selects the pixels inside the closed path `points`, with the even-odd rule.
+    pub(crate) fn select_lasso(&mut self, points: &[(i32, i32)]) {
+        let bounds = self.doc.bounds();
+        let mut pts = Vec::new();
+        polygon_fill(points, |x, y| {
+            if bounds.contains(x, y) {
+                pts.push((x, y));
+            }
+        });
+        self.set_selected_pixels(&pts);
+    }
+
+    /// Selects the pixels of the current cel that match the colour at `p`, within `tolerance` on
+    /// each channel. Contiguous mode spreads from `p` (4- or 8-way, as Diagonal says); global mode
+    /// takes every match in the cel. A transparent pixel matches other transparent pixels.
+    pub(crate) fn select_by_colour(&mut self, p: (i32, i32), tolerance: u8, global: bool) {
+        let bounds = self.doc.bounds();
+        if !bounds.contains(p.0, p.1) {
+            self.selection = None;
+            self.selection_mask = None;
+            return;
+        }
+        let cel = self.cel();
+        let target = cel.get(p.0, p.1);
+        let tol = tolerance as i32;
+        let same = |c: Rgba| {
+            if target[3] == 0 {
+                c[3] == 0
+            } else {
+                (0..4).all(|i| (c[i] as i32 - target[i] as i32).abs() <= tol)
+            }
+        };
+        let pts: Vec<(i32, i32)> = if global {
+            (bounds.y..bounds.y + bounds.h)
+                .flat_map(|y| (bounds.x..bounds.x + bounds.w).map(move |x| (x, y)))
+                .filter(|&(x, y)| same(cel.get(x, y)))
+                .collect()
+        } else {
+            let around: &[(i32, i32)] =
+                if self.fill_diagonal { &crate::tools::NEIGHBOURS_8 } else { &crate::tools::NEIGHBOURS_4 };
+            let mut seen = vec![false; (bounds.w * bounds.h) as usize];
+            let mut stack = vec![p];
+            let mut found = Vec::new();
+            while let Some((x, y)) = stack.pop() {
+                if !bounds.contains(x, y) {
+                    continue;
+                }
+                let i = ((y - bounds.y) * bounds.w + (x - bounds.x)) as usize;
+                if seen[i] || !same(cel.get(x, y)) {
+                    continue;
+                }
+                seen[i] = true;
+                found.push((x, y));
+                stack.extend(around.iter().map(|&(dx, dy)| (x + dx, y + dy)));
+            }
+            found
+        };
+        self.set_selected_pixels(&pts);
+        self.set_status(format!("Selected {} matching pixels", pts.len()));
+    }
+
+    /// Selects every pixel of the canvas that is not selected now. Nothing is left, the selection stays.
+    pub(crate) fn invert_selection(&mut self) {
+        let b = self.doc.bounds();
+        let pts: Vec<(i32, i32)> = (b.y..b.y + b.h)
+            .flat_map(|y| (b.x..b.x + b.w).map(move |x| (x, y)))
+            .filter(|&(x, y)| !self.is_selected(x, y))
+            .collect();
+        if pts.is_empty() {
+            self.set_status("Nothing is left to select");
+            return;
+        }
+        self.set_selected_pixels(&pts);
+        self.set_status("Selection inverted");
+    }
+
+    /// Grows the selection by `n` pixels in every direction, or with `contract` shrinks it by `n`.
+    /// The canvas edge counts as unselected, so contracting also takes the pixels within reach of it.
+    pub(crate) fn grow_selection(&mut self, n: i32, contract: bool) {
+        let b = self.doc.bounds();
+        let base = self.selection.unwrap_or(b).intersect(&b);
+        if base.is_empty() {
+            return;
+        }
+        let u = IRect::new(base.x - n, base.y - n, base.w + 2 * n, base.h + 2 * n).intersect(&b);
+        let (uw, uh) = (u.w as usize, u.h as usize);
+        // Summed-area table of the selected pixels in `u`, so each window is one lookup.
+        let stride = uw + 1;
+        let mut sums = vec![0i32; stride * (uh + 1)];
+        for y in 0..uh {
+            for x in 0..uw {
+                let on = self.selection_allows(u.x + x as i32, u.y + y as i32) as i32;
+                sums[(y + 1) * stride + x + 1] =
+                    on + sums[y * stride + x + 1] + sums[(y + 1) * stride + x] - sums[y * stride + x];
+            }
+        }
+        let sum = |x0: i32, y0: i32, x1: i32, y1: i32| {
+            let (x0, y0, x1, y1) = (x0 as usize, y0 as usize, x1 as usize, y1 as usize);
+            sums[y1 * stride + x1] - sums[y0 * stride + x1] - sums[y1 * stride + x0] + sums[y0 * stride + x0]
+        };
+        let full = (2 * n + 1) * (2 * n + 1);
+        let mut pts = Vec::new();
+        for y in 0..uh as i32 {
+            for x in 0..uw as i32 {
+                let (px, py) = (u.x + x, u.y + y);
+                if contract && !base.contains(px, py) {
+                    continue;
+                }
+                let keep = if contract {
+                    x - n >= 0
+                        && y - n >= 0
+                        && x + n < uw as i32
+                        && y + n < uh as i32
+                        && sum(x - n, y - n, x + n + 1, y + n + 1) == full
+                } else {
+                    sum((x - n).max(0), (y - n).max(0), (x + n + 1).min(uw as i32), (y + n + 1).min(uh as i32)) > 0
+                };
+                if keep {
+                    pts.push((px, py));
+                }
+            }
+        }
+        if pts.is_empty() {
+            self.set_status("Nothing would be left of the selection");
+            return;
+        }
+        self.set_selected_pixels(&pts);
+        self.set_status(if contract { "Selection contracted" } else { "Selection expanded" });
+    }
+
+    /// Paints the selected pixels with `colour`; with `stroke`, only the ring along the edge.
+    pub(crate) fn paint_selection(&mut self, colour: Rgba, stroke: bool) -> Result<usize, String> {
+        self.commit_floating();
+        if self.selection.is_none() {
+            return Err("Select something first".into());
+        }
+        let b = self.doc.bounds();
+        let area = self.selection.unwrap_or(b).intersect(&b);
+        let pts: Vec<(i32, i32)> = self
+            .selected_in(area)
+            .into_iter()
+            .filter(|&(x, y)| {
+                !stroke || [(-1, 0), (1, 0), (0, -1), (0, 1)].iter().any(|&(dx, dy)| !self.is_selected(x + dx, y + dy))
+            })
+            .collect();
+        if pts.is_empty() {
+            return Err("Nothing is selected on the canvas".into());
+        }
+        self.push_undo();
+        let cel = self.cel_mut();
+        for &(x, y) in &pts {
+            cel.set(x, y, colour);
+        }
+        Ok(pts.len())
+    }
+
+    /// Flips or turns the selected pixels in place. A turned block keeps its top-left corner, so
+    /// it can be moved afterwards; a turn that would leave the canvas is refused.
+    pub(crate) fn transform_selection(&mut self, op: SelOp) -> Result<(), String> {
+        self.commit_floating();
+        let Some(sel) = self.selection else {
+            return Err("Select something first".into());
+        };
+        let r = sel.intersect(&self.doc.bounds());
+        if r.is_empty() {
+            return Err("Select something first".into());
+        }
+        let turned = op.apply(&self.selected_image(r));
+        let (nw, nh) = (turned.w as i32, turned.h as i32);
+        if r.x + nw > self.doc.w as i32 || r.y + nh > self.doc.h as i32 {
+            return Err("The turned selection would run off the canvas; move it first".into());
+        }
+        // The mask turns with the pixels.
+        let mask = self.selection_mask.as_ref().filter(|m| m.rect == r).map(|m| {
+            let mut img = Image::new(r.w as usize, r.h as usize);
+            for (px, &on) in img.px.iter_mut().zip(&m.bits) {
+                if on {
+                    *px = [255, 255, 255, 255];
+                }
+            }
+            op.apply(&img).px.iter().map(|p| p[3] > 0).collect::<Vec<bool>>()
+        });
+        self.push_undo();
+        self.clear_selected_in(r);
+        self.cel_mut().stamp(&turned, r.x, r.y);
+        let after = IRect::new(r.x, r.y, nw, nh);
+        self.selection = Some(after);
+        self.selection_mask = mask.map(|bits| SelectionMask { rect: after, bits });
+        Ok(())
+    }
+
+    /// Moves the selected pixels of this frame onto a new layer above the current one. Other frames
+    /// of the new layer stay empty. One undo step reverts the whole move.
+    pub(crate) fn selection_to_new_layer(&mut self) -> Result<(), String> {
+        self.commit_floating();
+        let b = self.doc.bounds();
+        let Some(sel) = self.selection else {
+            return Err("Select something first".into());
+        };
+        let r = sel.intersect(&b);
+        let pts = self.selected_in(r);
+        if pts.is_empty() {
+            return Err("Nothing is selected on the canvas".into());
+        }
+        self.push_undo();
+        let (w, h) = (self.doc.w, self.doc.h);
+        let mut moved = Image::new(w, h);
+        let old = self.layer;
+        let frame = self.frame;
+        for &(x, y) in &pts {
+            moved.set(x, y, self.doc.cel(frame, old).get(x, y));
+        }
+        self.doc.insert_layer(old + 1, Layer::new(self.doc.unique_layer_name()), None);
+        self.layer = old + 1;
+        *self.doc.cel_mut(frame, old + 1) = moved;
+        let cel = self.doc.cel_mut(frame, old);
+        for (x, y) in pts {
+            cel.set(x, y, CLEAR);
+        }
+        Ok(())
+    }
+
     pub fn has_clipboard(&self) -> bool {
         self.clipboard.is_some()
     }
@@ -155,6 +484,10 @@ impl App {
             let sel = IRect::new(f.x, f.y, f.pixels.w as i32, f.pixels.h as i32);
             *self.cel_mut() = cel;
             self.selection = Some(sel);
+            // A mask moves with its block; one of another size no longer fits and is dropped.
+            let fits = self.selection_mask.as_ref().is_some_and(|m| m.bits.len() == (sel.w * sel.h) as usize);
+            self.selection_mask =
+                if fits { self.selection_mask.take().map(|m| SelectionMask { rect: sel, ..m }) } else { None };
         }
     }
 
@@ -165,9 +498,11 @@ impl App {
             return false;
         }
         self.push_undo();
-        let pixels = self.cel().crop(r);
+        let pixels = self.selected_image(r);
         let mut base = self.cel().clone();
-        base.clear_rect(r);
+        for (x, y) in self.selected_in(r) {
+            base.set(x, y, CLEAR);
+        }
         self.floating = Some(Floating { base, pixels, x: r.x, y: r.y });
         self.apply_floating();
         true
@@ -191,7 +526,7 @@ impl App {
             Some(f) => Some((f.pixels.clone(), f.x, f.y)),
             None => {
                 let r = self.selection.unwrap_or(self.doc.bounds()).intersect(&self.doc.bounds());
-                (!r.is_empty()).then(|| (self.cel().crop(r), r.x, r.y))
+                (!r.is_empty()).then(|| (self.selected_image(r), r.x, r.y))
             }
         };
         if clip.is_some() {
@@ -217,6 +552,7 @@ impl App {
             let x = cx.clamp(0, (self.doc.w as i32 - img.w as i32).max(0));
             let y = cy.clamp(0, (self.doc.h as i32 - img.h as i32).max(0));
             let base = self.cel().clone();
+            self.selection_mask = None;
             self.floating = Some(Floating { base, pixels: img, x, y });
             self.apply_floating();
             self.tool = Tool::Move;
@@ -230,7 +566,7 @@ impl App {
             self.selection = None;
         } else if let Some(r) = self.selection {
             self.push_undo();
-            self.cel_mut().clear_rect(r);
+            self.clear_selected_in(r);
         }
     }
 }
@@ -351,5 +687,225 @@ mod contour_tests {
         app.select_cluster((0, 0));
         assert_eq!(app.selection, None);
         assert!(app.selection_mask.is_none());
+    }
+}
+
+#[cfg(test)]
+mod shape_tests {
+    use super::*;
+    use crate::app::{Cmd, ModalKind};
+    use crate::doc::Sprite;
+    use crate::platform::Input;
+
+    const RED: Rgba = [255, 0, 0, 255];
+    const BLUE: Rgba = [0, 0, 255, 255];
+
+    fn app_with(w: usize, h: usize) -> App {
+        let mut app = App::new();
+        app.doc = Sprite::new(w, h);
+        app
+    }
+
+    /// How many canvas pixels the selection covers.
+    fn picked(app: &App) -> usize {
+        let b = app.doc.bounds();
+        (b.y..b.y + b.h)
+            .flat_map(|y| (b.x..b.x + b.w).map(move |x| (x, y)))
+            .filter(|&(x, y)| app.is_selected(x, y))
+            .count()
+    }
+
+    #[test]
+    fn an_elliptical_marquee_leaves_the_corners_out() {
+        let mut app = app_with(5, 5);
+        app.select_ellipse(IRect::new(0, 0, 5, 5));
+        assert!(!app.is_selected(0, 0), "the corner is outside the ellipse");
+        assert!(app.is_selected(2, 0), "the middle of an edge is inside");
+        assert!(app.is_selected(2, 2), "the centre is inside");
+        assert_eq!(picked(&app), 21);
+    }
+
+    #[test]
+    fn a_lasso_selects_the_pixels_inside_its_path() {
+        let mut app = app_with(8, 8);
+        app.select_lasso(&[(0, 0), (7, 0), (0, 7)]);
+        assert!(app.is_selected(1, 1));
+        assert!(!app.is_selected(6, 6), "outside the triangle");
+    }
+
+    #[test]
+    fn the_wand_takes_the_connected_colour_or_every_match() {
+        let mut app = app_with(4, 4);
+        app.doc.cel_mut(0, 0).set(0, 0, RED);
+        app.doc.cel_mut(0, 0).set(1, 0, RED);
+        app.doc.cel_mut(0, 0).set(2, 0, BLUE);
+        app.doc.cel_mut(0, 0).set(3, 3, RED);
+        app.fill_diagonal = false;
+        app.select_by_colour((0, 0), 0, false);
+        assert_eq!(picked(&app), 2, "only the connected red pair");
+        app.select_by_colour((0, 0), 0, true);
+        assert_eq!(picked(&app), 3, "every red pixel in the layer");
+    }
+
+    #[test]
+    fn the_wand_tolerance_widens_the_match() {
+        let mut app = app_with(3, 1);
+        app.doc.cel_mut(0, 0).set(0, 0, [200, 0, 0, 255]);
+        app.doc.cel_mut(0, 0).set(1, 0, [206, 0, 0, 255]);
+        app.select_by_colour((0, 0), 0, false);
+        assert_eq!(picked(&app), 1, "exact match only");
+        app.select_by_colour((0, 0), 8, false);
+        assert_eq!(picked(&app), 2, "a near red is close enough");
+    }
+
+    #[test]
+    fn invert_takes_the_rest_of_the_canvas() {
+        let mut app = app_with(4, 4);
+        app.selection = Some(IRect::new(0, 0, 2, 2));
+        app.selection_mask = None;
+        app.invert_selection();
+        assert_eq!(picked(&app), 12);
+        assert!(!app.is_selected(0, 0));
+        assert!(app.is_selected(3, 3));
+    }
+
+    #[test]
+    fn expanding_and_contracting_by_a_pixel() {
+        let mut app = app_with(5, 5);
+        app.selection = Some(IRect::new(1, 1, 2, 2));
+        app.selection_mask = None;
+        app.grow_selection(1, false);
+        assert_eq!(picked(&app), 16, "a 4 by 4 square around the 2 by 2");
+        app.selection = Some(IRect::new(1, 1, 3, 3));
+        app.selection_mask = None;
+        app.grow_selection(1, true);
+        assert_eq!(picked(&app), 1, "only the centre survives");
+        assert!(app.is_selected(2, 2));
+    }
+
+    #[test]
+    fn contracting_takes_pixels_next_to_the_canvas_edge() {
+        let mut app = app_with(3, 3);
+        app.grow_selection(1, true);
+        assert_eq!(picked(&app), 1, "no selection means the whole canvas, which shrinks to the centre");
+    }
+
+    #[test]
+    fn fill_and_stroke_paint_the_selection() {
+        let mut app = app_with(3, 3);
+        app.selection = Some(IRect::new(0, 0, 3, 3));
+        assert_eq!(app.paint_selection(BLUE, false), Ok(9));
+        assert_eq!(app.cel().get(1, 1), BLUE);
+        app.run(Cmd::Undo);
+        assert_eq!(app.cel().get(1, 1), CLEAR);
+        assert_eq!(app.paint_selection(BLUE, true), Ok(8), "the centre is inside, not on the edge");
+        assert_eq!(app.cel().get(1, 1), CLEAR);
+        assert_eq!(app.cel().get(0, 0), BLUE);
+        app.selection = None;
+        assert!(app.paint_selection(BLUE, false).is_err(), "nothing is painted without a selection");
+    }
+
+    #[test]
+    fn flipping_moves_the_selected_pixels_within_their_box() {
+        let mut app = app_with(3, 1);
+        app.doc.cel_mut(0, 0).set(0, 0, RED);
+        app.doc.cel_mut(0, 0).set(1, 0, BLUE);
+        app.selection = Some(IRect::new(0, 0, 2, 1));
+        app.transform_selection(SelOp::FlipH).unwrap();
+        assert_eq!(app.cel().get(0, 0), BLUE);
+        assert_eq!(app.cel().get(1, 0), RED);
+    }
+
+    #[test]
+    fn a_turned_selection_keeps_its_corner_and_refuses_to_leave_the_canvas() {
+        let mut app = app_with(4, 4);
+        app.doc.cel_mut(0, 0).set(0, 0, RED);
+        app.doc.cel_mut(0, 0).set(1, 0, BLUE);
+        app.selection = Some(IRect::new(0, 0, 2, 1));
+        app.transform_selection(SelOp::Clockwise).unwrap();
+        assert_eq!(app.selection, Some(IRect::new(0, 0, 1, 2)));
+        let opaque = app.cel().px.iter().filter(|p| p[3] > 0).count();
+        assert_eq!(opaque, 2);
+
+        let mut tight = app_with(4, 1);
+        tight.selection = Some(IRect::new(0, 0, 2, 1));
+        assert!(
+            tight.transform_selection(SelOp::Clockwise).is_err(),
+            "a turn that would be two pixels tall does not fit"
+        );
+    }
+
+    #[test]
+    fn moving_a_contour_leaves_its_interior_behind() {
+        let mut app = app_with(5, 5);
+        for y in 1..4 {
+            for x in 1..4 {
+                app.doc.cel_mut(0, 0).set(x, y, RED);
+            }
+        }
+        app.select_contour();
+        assert!(app.lift());
+        let base = &app.floating.as_ref().unwrap().base;
+        assert_eq!(base.get(1, 1), CLEAR, "the outline moved");
+        assert_eq!(base.get(2, 2), RED, "the centre was not selected, so it stays");
+    }
+
+    #[test]
+    fn a_selection_moves_to_a_new_layer_in_one_undo_step() {
+        let mut app = app_with(5, 5);
+        for y in 1..4 {
+            for x in 1..4 {
+                app.doc.cel_mut(0, 0).set(x, y, RED);
+            }
+        }
+        app.selection = Some(IRect::new(1, 1, 3, 3));
+        app.selection_to_new_layer().unwrap();
+        assert_eq!(app.doc.layers.len(), 2);
+        assert_eq!(app.layer, 1);
+        assert_eq!(app.doc.cel(0, 1).get(2, 2), RED);
+        assert_eq!(app.doc.cel(0, 0).get(2, 2), CLEAR);
+        app.run(Cmd::Undo);
+        assert_eq!(app.doc.layers.len(), 1);
+        assert_eq!(app.doc.cel(0, 0).get(2, 2), RED);
+    }
+
+    #[test]
+    fn a_polygonal_lasso_closes_with_enter_and_the_wand_works_by_click() {
+        let mut app = app_with(6, 6);
+        app.tool = Tool::PolygonLasso;
+        let inp = Input::default();
+        app.canvas_press(0, (0, 0), (0, 0), &inp);
+        app.canvas_press(0, (5, 0), (0, 0), &inp);
+        app.finish_lasso();
+        assert!(app.selection.is_none(), "two points are not enough for a lasso");
+        app.canvas_press(0, (0, 0), (0, 0), &inp);
+        app.canvas_press(0, (5, 0), (0, 0), &inp);
+        app.canvas_press(0, (0, 5), (0, 0), &inp);
+        app.finish_lasso();
+        assert!(app.selection.is_some(), "three points make a lasso");
+        assert!(app.is_selected(1, 1));
+        assert!(!app.is_selected(5, 5));
+
+        app.doc.cel_mut(0, 0).set(0, 0, RED);
+        app.tool = Tool::MagicWand;
+        app.canvas_press(0, (0, 0), (0, 0), &inp);
+        app.canvas_drag((0, 0), (0, 0), false);
+        app.canvas_release();
+        assert_eq!(picked(&app), 1, "the click picked the red pixel's colour");
+    }
+
+    #[test]
+    fn expand_from_the_menu_takes_a_size_and_refuses_a_nonsense_one() {
+        let mut app = app_with(5, 5);
+        app.selection = Some(IRect::new(2, 2, 1, 1));
+        app.selection_mask = None;
+        app.run(Cmd::ExpandSelection);
+        assert!(matches!(app.modal.as_ref().map(|m| &m.kind), Some(ModalKind::GrowSelection { contract: false })));
+        app.modal.as_mut().unwrap().fields = vec!["40".into()];
+        app.modal_accept(0);
+        assert!(app.modal.is_some(), "more than 16 pixels is refused");
+        app.modal.as_mut().unwrap().fields = vec!["1".into()];
+        app.modal_accept(0);
+        assert_eq!(picked(&app), 9);
     }
 }

@@ -7,7 +7,7 @@ use crate::formats;
 use crate::history::Snapshot;
 use crate::palette::{hex, parse_hex, PalettePreset, Picker, DEFAULT_PALETTE};
 use crate::platform::{self, Input, Key, WindowRequest};
-use crate::selection::Floating;
+use crate::selection::{Floating, SelOp};
 use crate::sheet::{self, Sheet};
 use crate::tools::{Drag, Tool};
 use crate::ui::{Dock, PanelDrag, PanelKind, SplitDrag, Theme, WorkspaceLayout};
@@ -38,6 +38,26 @@ pub enum Cmd {
     AlignSelectionToGrid,
     /// Moves the current layer's contents to line an edge up with the layer below.
     AlignCel(crate::align::Edge),
+    /// Selects everything not selected now.
+    InvertSelection,
+    /// Opens the dialog that grows the selection by some pixels.
+    ExpandSelection,
+    /// Opens the dialog that shrinks the selection by some pixels.
+    ContractSelection,
+    /// Paints the selected pixels with the primary colour.
+    FillSelection,
+    /// Paints a ring along the edge of the selection with the primary colour.
+    StrokeSelection,
+    FlipSelectionH,
+    FlipSelectionV,
+    RotateSelectionCw,
+    RotateSelectionHalf,
+    RotateSelectionCcw,
+    /// Moves the selected pixels of this frame onto a new layer.
+    SelectionToNewLayer,
+    /// Changes the magic wand's tolerance by this many steps.
+    AdjustWandTolerance(i32),
+    ToggleWandGlobal,
     CanvasSize,
     ResizeSprite,
     CropSprite,
@@ -220,6 +240,10 @@ pub enum ModalKind {
     SheetExport,
     /// The manual shading ramp: colours in order, lightest last.
     ShadeRamp,
+    /// Grows the selection by some pixels, or shrinks it when `contract` is set.
+    GrowSelection {
+        contract: bool,
+    },
     /// Rotate the whole sprite by an angle in degrees.
     RotateAngle,
     /// Skew (`centred` false) or shear (`centred` true) the whole sprite by whole pixels.
@@ -258,6 +282,7 @@ impl Modal {
                 | ModalKind::CanvasSize
                 | ModalKind::ResizeSprite
                 | ModalKind::GridSize
+                | ModalKind::GrowSelection { .. }
                 | ModalKind::RotateAngle
                 | ModalKind::Duration
                 | ModalKind::GifScale
@@ -509,6 +534,11 @@ pub struct App {
     pub submenu_leave: Option<std::time::Instant>,
     /// The polygon being drawn with clicks, if any.
     pub polygon: Option<crate::tools::PolygonDraft>,
+    /// The polygonal lasso's points so far, if one is being drawn.
+    pub lasso: Option<Vec<(i32, i32)>>,
+    /// The magic wand's tolerance, 0 (exact colour) to 255, and whether it selects every match.
+    pub wand_tolerance: u8,
+    pub wand_global: bool,
     /// The tool each tool-column button shows: the last one used from its set.
     pub tool_set_shown: Vec<Tool>,
     /// The curve being drawn or bent, if any.
@@ -651,6 +681,9 @@ impl App {
             submenu: None,
             submenu_leave: None,
             polygon: None,
+            lasso: None,
+            wand_tolerance: 0,
+            wand_global: false,
             tool_set_shown: Tool::GROUPS.iter().map(|g| g[0]).collect(),
             curve: None,
             bezier: None,
@@ -696,6 +729,14 @@ impl App {
     pub fn set_status(&mut self, s: impl Into<String>) {
         self.status = s.into();
         self.status_age = 0.0;
+    }
+
+    /// Runs a flip or turn of the selected pixels, and reports what happened.
+    fn selection_op(&mut self, op: SelOp) {
+        match self.transform_selection(op) {
+            Ok(()) => self.set_status("Selection changed"),
+            Err(e) => self.set_status(e),
+        }
     }
 
     /// Rotates every cel of every frame by `degrees` clockwise (RotSprite method), keeping
@@ -1274,6 +1315,9 @@ impl App {
         if self.polygon.is_some() && matches!(cmd, SetTool(_) | Undo | Redo | LayerSelect(_) | FrameSelect(_)) {
             self.finish_polygon();
         }
+        if self.lasso.is_some() && matches!(cmd, SetTool(_) | Undo | Redo | LayerSelect(_) | FrameSelect(_)) {
+            self.finish_lasso();
+        }
         if self.curve.is_some() && matches!(cmd, SetTool(_) | Undo | Redo | LayerSelect(_) | FrameSelect(_)) {
             self.finish_curve();
         }
@@ -1446,6 +1490,33 @@ impl App {
             SelectContour => self.select_contour(),
             AlignSelectionToGrid => self.align_selection_to_grid(),
             AlignCel(edge) => self.align_cel(edge),
+            InvertSelection => self.invert_selection(),
+            ExpandSelection => {
+                self.modal = Some(Modal::new(ModalKind::GrowSelection { contract: false }, vec!["1".to_string()]))
+            }
+            ContractSelection => {
+                self.modal = Some(Modal::new(ModalKind::GrowSelection { contract: true }, vec!["1".to_string()]))
+            }
+            FillSelection | StrokeSelection => {
+                let colour = self.primary;
+                match self.paint_selection(colour, cmd == StrokeSelection) {
+                    Ok(n) => self.set_status(format!("Painted {n} pixels")),
+                    Err(e) => self.set_status(e),
+                }
+            }
+            FlipSelectionH => self.selection_op(SelOp::FlipH),
+            FlipSelectionV => self.selection_op(SelOp::FlipV),
+            RotateSelectionCw => self.selection_op(SelOp::Clockwise),
+            RotateSelectionHalf => self.selection_op(SelOp::Half),
+            RotateSelectionCcw => self.selection_op(SelOp::Anticlockwise),
+            SelectionToNewLayer => match self.selection_to_new_layer() {
+                Ok(()) => self.set_status("Selection moved to a new layer"),
+                Err(e) => self.set_status(e),
+            },
+            AdjustWandTolerance(steps) => {
+                self.wand_tolerance = (self.wand_tolerance as i32 + 4 * steps).clamp(0, 255) as u8;
+            }
+            ToggleWandGlobal => self.wand_global = !self.wand_global,
             Deselect => {
                 self.selection = None;
                 self.selection_mask = None;
@@ -2181,6 +2252,13 @@ impl App {
                     Ok(())
                 }
             }
+            ModalKind::GrowSelection { contract } => match num(&m.fields[0]) {
+                Some(n @ 1..=16) => {
+                    self.grow_selection(n as i32, contract);
+                    Ok(())
+                }
+                _ => Err("Use 1 to 16 pixels".into()),
+            },
             ModalKind::ShadeRamp => {
                 let text = m.fields[0].clone();
                 let colours: Vec<Rgba> = text
@@ -2387,6 +2465,15 @@ impl App {
                 }
                 Key::Escape if self.polygon.is_some() => {
                     self.cancel_polygon();
+                    None
+                }
+                Key::Enter | Key::NumPadEnter if self.lasso.is_some() => {
+                    self.finish_lasso();
+                    None
+                }
+                Key::Escape if self.lasso.is_some() => {
+                    self.lasso = None;
+                    self.set_status("Lasso cancelled");
                     None
                 }
                 Key::Enter | Key::NumPadEnter => {
