@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* Drag handles for Free Transform and Perspective ([2243089](https://github.com/CreativeCodeCat/Sprixel/commit/2243089))
 * Reserve scrollbar space so the header does not shift between pages ([e5c7ae9](https://github.com/CreativeCodeCat/Sprixel/commit/e5c7ae9))
 * Match the downloads and changelog width to the home page ([e8b0fd7](https://github.com/CreativeCodeCat/Sprixel/commit/e8b0fd7))
 * transformations for selections, perspective, smooth scaling and flip scope ([e6bd845](https://github.com/CreativeCodeCat/Sprixel/commit/e6bd845))
@@ -24,7 +25,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 * bump to 0.4.1 ([43ed5db](https://github.com/CreativeCodeCat/Sprixel/commit/43ed5db))
 
-## [Sprixel 0.4.0](https://github.com/CreativeCodeCat/Sprixel/tree/v0.4.0) - (18, December 2026)
+## [v0.4.0](https://github.com/CreativeCodeCat/Sprixel/tree/v0.4.0) - (18, December 2026)
 
 ### :sparkles: Enhancements:
 
