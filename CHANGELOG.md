@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :bug: Bug Fixes:
 
+* Serve the website from the root of its custom domain ([f581785](https://github.com/CreativeCodeCat/Sprixel/commit/f581785))
 * Keep the footer at the bottom of the window on short pages ([2dc9ce0](https://github.com/CreativeCodeCat/Sprixel/commit/2dc9ce0))
 
 ### :books: Documentation:
@@ -25,7 +26,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 * bump to 0.4.1 ([43ed5db](https://github.com/CreativeCodeCat/Sprixel/commit/43ed5db))
 
-## [v0.4.0](https://github.com/CreativeCodeCat/Sprixel/tree/v0.4.0) - (18, December 2026)
+## [Sprixel 0.4.0](https://github.com/CreativeCodeCat/Sprixel/tree/v0.4.0) - (18, December 2026)
 
 ### :sparkles: Enhancements:
 
