@@ -7,6 +7,7 @@
   --border: #323a48;
   --max: 46rem;
 }
+html { scrollbar-gutter: stable; }
 * { box-sizing: border-box; }
 body {
   margin: 0;
