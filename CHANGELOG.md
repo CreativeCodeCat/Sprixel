@@ -15,6 +15,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :books: Documentation:
 
+* tick pixel snapping in section 04 of the TODO ([fb6789c](https://github.com/CreativeCodeCat/Sprixel/commit/fb6789c))
 * document rotation by angle and tick RotSprite in the TODO ([d0fe6d7](https://github.com/CreativeCodeCat/Sprixel/commit/d0fe6d7))
 * tick automatic outlines in the feature list ([d1704c4](https://github.com/CreativeCodeCat/Sprixel/commit/d1704c4))
 
@@ -23,7 +24,7 @@ All notable changes to this project will be documented in this file. See [conven
 * embed the bundled palettes and hide the console on Windows ([f33db05](https://github.com/CreativeCodeCat/Sprixel/commit/f33db05))
 * bump to 0.4.0 ([1dec92a](https://github.com/CreativeCodeCat/Sprixel/commit/1dec92a))
 
-## [Sprixel 0.3.0](https://github.com/CreativeCodeCat/Sprixel/tree/v0.3.0) - (17, December 2026)
+## [v0.3.0](https://github.com/CreativeCodeCat/Sprixel/tree/v0.3.0) - (17, December 2026)
 
 ### :sparkles: Enhancements:
 
