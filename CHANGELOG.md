@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* Add complementary, analogous and triadic colours to the palette ([521e46d](https://github.com/CreativeCodeCat/Sprixel/commit/521e46d))
 * Colour adjustments for the selection: invert, desaturate, brightness, contrast, hue, saturation, gamma ([85e5040](https://github.com/CreativeCodeCat/Sprixel/commit/85e5040))
 * Tidy the site footer into one row ([71663a1](https://github.com/CreativeCodeCat/Sprixel/commit/71663a1))
 * Drag handles for Free Transform and Perspective ([2243089](https://github.com/CreativeCodeCat/Sprixel/commit/2243089))
