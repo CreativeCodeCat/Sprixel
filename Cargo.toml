@@ -1,6 +1,6 @@
 [package]
 name = "sprixel"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2021"
 description = "A pixel-art and animation editor with a custom software-rendered UI"
 license = "GPL-3.0-only"
