@@ -440,6 +440,48 @@ impl App {
         Ok(pts.len())
     }
 
+    /// Applies `f` to the colours of the selected pixels (or the whole cel with no selection), blended
+    /// by each pixel's feather weight. Returns how many pixels changed.
+    pub(crate) fn adjust_colours(
+        &mut self,
+        f: impl Fn(crate::core::Rgba) -> crate::core::Rgba,
+    ) -> Result<usize, String> {
+        self.commit_floating();
+        let b = self.doc.bounds();
+        let area = self.selection.unwrap_or(b).intersect(&b);
+        let mut changes = Vec::new();
+        for y in area.y..area.y + area.h {
+            for x in area.x..area.x + area.w {
+                if !self.is_selected(x, y) {
+                    continue;
+                }
+                let old = self.cel().get(x, y);
+                let new = crate::adjust::blend(old, f(old), self.selection_weight(x, y));
+                if new != old {
+                    changes.push((x, y, new));
+                }
+            }
+        }
+        if changes.is_empty() {
+            return Ok(0);
+        }
+        self.push_undo();
+        let cel = self.cel_mut();
+        for &(x, y, c) in &changes {
+            cel.set(x, y, c);
+        }
+        Ok(changes.len())
+    }
+
+    /// Runs a colour command on the selection and reports how many pixels it changed.
+    pub(crate) fn colours_command(&mut self, f: fn(crate::core::Rgba) -> crate::core::Rgba) {
+        match self.adjust_colours(f) {
+            Ok(0) => self.set_status("No pixels to change"),
+            Ok(n) => self.set_status(format!("Changed {n} pixels")),
+            Err(e) => self.set_status(e),
+        }
+    }
+
     /// Flips or turns the selected pixels in place. A turned block keeps its top-left corner, so
     /// it can be moved afterwards; a turn that would leave the canvas is refused.
     pub(crate) fn transform_selection(&mut self, op: SelOp) -> Result<(), String> {
@@ -1484,5 +1526,77 @@ mod handle_tests {
         app.transform = None;
         assert_eq!(app.selection, Some(IRect::new(0, 0, 3, 2)));
         assert_eq!(app.cel().get(0, 0), RED);
+    }
+}
+
+#[cfg(test)]
+mod colour_tests {
+    use super::*;
+    use crate::adjust::Kind;
+    use crate::app::{Cmd, ModalKind};
+    use crate::doc::Sprite;
+
+    const RED: Rgba = [255, 0, 0, 255];
+    const BLUE: Rgba = [0, 0, 255, 255];
+
+    fn app_with(w: usize, h: usize) -> App {
+        let mut app = App::new();
+        app.doc = Sprite::new(w, h);
+        app
+    }
+
+    #[test]
+    fn invert_changes_only_the_selected_pixels_and_undoes_in_one_step() {
+        let mut app = app_with(4, 1);
+        app.doc.cel_mut(0, 0).set(0, 0, RED);
+        app.doc.cel_mut(0, 0).set(1, 0, RED);
+        app.selection = Some(IRect::new(0, 0, 1, 1));
+        app.run(Cmd::InvertColours);
+        assert_eq!(app.cel().get(0, 0), [0, 255, 255, 255]);
+        assert_eq!(app.cel().get(1, 0), RED, "outside the selection is untouched");
+        app.run(Cmd::Undo);
+        assert_eq!(app.cel().get(0, 0), RED);
+    }
+
+    #[test]
+    fn with_no_selection_the_whole_cel_changes() {
+        let mut app = app_with(2, 1);
+        app.doc.cel_mut(0, 0).set(0, 0, BLUE);
+        app.run(Cmd::Desaturate);
+        let c = app.cel().get(0, 0);
+        assert_eq!(c[0], c[1]);
+        assert_eq!(c[1], c[2]);
+    }
+
+    #[test]
+    fn an_amount_dialog_applies_its_value() {
+        let mut app = app_with(2, 1);
+        app.doc.cel_mut(0, 0).set(0, 0, [100, 100, 100, 255]);
+        app.run(Cmd::AdjustColours(Kind::Brightness));
+        assert!(matches!(app.modal.as_ref().map(|m| &m.kind), Some(ModalKind::AdjustColours(Kind::Brightness))));
+        app.modal.as_mut().unwrap().fields = vec!["10".into()];
+        app.modal_accept(0);
+        assert_eq!(app.cel().get(0, 0), [126, 126, 126, 255]);
+    }
+
+    #[test]
+    fn an_out_of_range_amount_keeps_the_dialog_open_with_a_message() {
+        let mut app = app_with(2, 1);
+        app.run(Cmd::AdjustColours(Kind::Hue));
+        app.modal.as_mut().unwrap().fields = vec!["400".into()];
+        app.modal_accept(0);
+        assert!(app.modal.is_some());
+        assert_eq!(app.modal.as_ref().unwrap().error.as_deref(), Some("Use a whole number from -180 to 180"));
+    }
+
+    #[test]
+    fn colours_outside_a_feathered_edge_are_blended_back() {
+        let mut app = app_with(3, 1);
+        app.doc.cel_mut(0, 0).set(0, 0, RED);
+        app.selection = Some(IRect::new(0, 0, 1, 1));
+        app.selection_mask = Some(SelectionMask { rect: IRect::new(0, 0, 1, 1), bits: vec![true], weights: vec![128] });
+        app.adjust_colours(crate::adjust::invert).unwrap();
+        let c = app.cel().get(0, 0);
+        assert!(c[1] > 0 && c[1] < 255, "half way between red and inverted red, got {c:?}");
     }
 }

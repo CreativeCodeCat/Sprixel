@@ -3,6 +3,7 @@
 // Release builds for Windows are GUI programs: no console window opens with them.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod adjust;
 mod align;
 mod animation;
 mod app;

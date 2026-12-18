@@ -1732,6 +1732,14 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Contract Selection…", "", Cmd::ContractSelection, app.has_selection()),
             act("Fill Selection", "", Cmd::FillSelection, app.has_selection()),
             act("Stroke Selection", "", Cmd::StrokeSelection, app.has_selection()),
+            Sep,
+            act("Invert Colours", "", Cmd::InvertColours, true),
+            act("Desaturate", "", Cmd::Desaturate, true),
+            act("Brightness…", "", Cmd::AdjustColours(crate::adjust::Kind::Brightness), true),
+            act("Contrast…", "", Cmd::AdjustColours(crate::adjust::Kind::Contrast), true),
+            act("Hue…", "", Cmd::AdjustColours(crate::adjust::Kind::Hue), true),
+            act("Saturation…", "", Cmd::AdjustColours(crate::adjust::Kind::Saturation), true),
+            act("Gamma…", "", Cmd::AdjustColours(crate::adjust::Kind::Gamma), true),
             act("Flip Selection Horizontally", "", Cmd::FlipSelectionH, app.has_selection()),
             act("Flip Selection Vertically", "", Cmd::FlipSelectionV, app.has_selection()),
             act("Rotate Selection 90° Clockwise", "", Cmd::RotateSelectionCw, app.has_selection()),
@@ -3887,6 +3895,18 @@ fn match_score(name: &str, menu: &str, word: &str) -> Option<usize> {
 
 const SEARCH_ROWS: usize = 12;
 
+/// The title, amount label and description of a colour adjustment's dialog.
+fn adjust_text(kind: crate::adjust::Kind) -> (&'static str, &'static str, &'static str) {
+    use crate::adjust::Kind;
+    match kind {
+        Kind::Brightness => ("Brightness", "Amount, -100 to 100", "Adds lightness to each colour. Negative darkens."),
+        Kind::Contrast => ("Contrast", "Amount, -100 to 100", "Pushes colours from mid grey, or back towards it."),
+        Kind::Hue => ("Hue", "Degrees, -180 to 180", "Turns each colour around the colour wheel."),
+        Kind::Saturation => ("Saturation", "Amount, -100 to 100", "Makes colours vivid, or greyer when negative."),
+        Kind::Gamma => ("Gamma", "Percent, 10 to 300", "Lifts midtones above 100, darkens them below."),
+    }
+}
+
 /// The command search box (Ctrl+K): type to filter, arrows to move, Enter
 /// or click to run.
 fn command_search(app: &mut App, c: &mut Ctx) {
@@ -4032,6 +4052,10 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
             vec!["Corners: x,y for top-left, top-right, bottom-right, bottom-left"],
             vec!["Apply", "Cancel"],
         ),
+        ModalKind::AdjustColours(kind) => {
+            let (title, label, _) = adjust_text(*kind);
+            (title, vec![label], vec!["Apply", "Cancel"])
+        }
         ModalKind::GrowSelection { contract } => {
             (if *contract { "Contract Selection" } else { "Expand Selection" }, vec!["Pixels"], vec!["Apply", "Cancel"])
         }
@@ -4096,6 +4120,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::Perspective => {
             vec!["Warps the selected pixels so their corners land on the points you give, in canvas pixels. Edges stay hard.".into()]
         }
+        ModalKind::AdjustColours(kind) => vec![adjust_text(*kind).2.into()],
         ModalKind::GrowSelection { .. } => {
             vec!["Grows the selection by this many pixels in every direction, or shrinks it. Pixels near the canvas edge count as unselected when shrinking.".into()]
         }

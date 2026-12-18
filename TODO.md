@@ -222,14 +222,14 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [ ] Complementary colours
 - [ ] Analogous colours
 - [ ] Triadic colours
-- [ ] Colour adjustment
-- [ ] Brightness adjustment
-- [ ] Contrast adjustment
-- [ ] Hue adjustment
-- [ ] Saturation adjustment
-- [ ] Gamma adjustment
-- [ ] Invert colours
-- [ ] Desaturate
+- [x] Colour adjustment — Edit › Brightness…, Contrast…, Hue…, Saturation… and Gamma…, on the selected pixels
+- [x] Brightness adjustment — Edit › Brightness…
+- [x] Contrast adjustment — Edit › Contrast…
+- [x] Hue adjustment — Edit › Hue…
+- [x] Saturation adjustment — Edit › Saturation…
+- [x] Gamma adjustment — Edit › Gamma…
+- [x] Invert colours — Edit › Invert Colours
+- [x] Desaturate — Edit › Desaturate
 - [~] Replace colour — global fill
 - [ ] Colour profile support
 - [ ] Colour profile conversion

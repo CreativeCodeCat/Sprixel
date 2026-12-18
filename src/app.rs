@@ -48,6 +48,12 @@ pub enum Cmd {
     FillSelection,
     /// Paints a ring along the edge of the selection with the primary colour.
     StrokeSelection,
+    /// Inverts the colours of the selected pixels, or of the whole cel with no selection.
+    InvertColours,
+    /// Turns the colours of the selected pixels to grey by their brightness.
+    Desaturate,
+    /// Opens the dialog that adjusts the colours of the selected pixels by an amount.
+    AdjustColours(crate::adjust::Kind),
     FlipSelectionH,
     FlipSelectionV,
     RotateSelectionCw,
@@ -262,6 +268,8 @@ impl TransformScope {
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum ModalKind {
+    /// The amount dialog for a colour adjustment.
+    AdjustColours(crate::adjust::Kind),
     NewSprite,
     CanvasSize,
     ResizeSprite,
@@ -343,6 +351,7 @@ impl Modal {
                 | ModalKind::Duration
                 | ModalKind::GifScale
                 | ModalKind::Preferences
+                | ModalKind::AdjustColours(_)
         )
     }
 }
@@ -1566,6 +1575,11 @@ impl App {
             ContractSelection => {
                 self.modal = Some(Modal::new(ModalKind::GrowSelection { contract: true }, vec!["1".to_string()]))
             }
+            InvertColours => self.colours_command(crate::adjust::invert),
+            Desaturate => self.colours_command(crate::adjust::desaturate),
+            AdjustColours(kind) => {
+                self.modal = Some(Modal::new(ModalKind::AdjustColours(kind), vec![kind.neutral().to_string()]))
+            }
             FillSelection | StrokeSelection => {
                 let colour = self.primary;
                 match self.paint_selection(colour, cmd == StrokeSelection) {
@@ -2262,6 +2276,13 @@ impl App {
                 Some(d @ 0..=359) => self.rotate_sprite(d as f64),
                 _ => Err("Angle must be 0–359 degrees".into()),
             },
+            ModalKind::AdjustColours(kind) => {
+                let (lo, hi) = kind.range();
+                match m.fields[0].trim().parse::<i32>() {
+                    Ok(n) if (lo..=hi).contains(&n) => self.adjust_colours(move |c| kind.apply(n, c)).map(|_| ()),
+                    _ => Err(format!("Use a whole number from {lo} to {hi}")),
+                }
+            }
             ModalKind::Slant { vertical, centred } => {
                 match (m.fields[0].trim().parse::<i32>(), m.fields[1].trim().parse::<u32>()) {
                     (Ok(amount @ -64..=64), Ok(period @ 1..=64)) => {
@@ -2453,7 +2474,10 @@ impl App {
                 if m.fields.is_empty() || ch.is_control() {
                     continue;
                 }
-                if !m.numeric() || ch.is_ascii_digit() {
+                // A minus sign may start the amount of an adjustment that goes below zero.
+                let signed = matches!(m.kind, ModalKind::AdjustColours(k) if k.range().0 < 0);
+                let minus = signed && ch == '-' && m.fields[m.focus].is_empty();
+                if !m.numeric() || ch.is_ascii_digit() || minus {
                     if std::mem::take(&mut m.fresh) {
                         m.fields[m.focus].clear();
                     }
