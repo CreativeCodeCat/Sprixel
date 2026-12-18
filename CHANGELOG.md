@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* pixel alignment, ramp shading, pixel aspect and skew/shear ([b5e8cfe](https://github.com/CreativeCodeCat/Sprixel/commit/b5e8cfe))
 * select a pixel cluster with a click on the Select tool ([bc59f19](https://github.com/CreativeCodeCat/Sprixel/commit/bc59f19))
 * select the contour of the artwork and clip drawing to it ([bfa0840](https://github.com/CreativeCodeCat/Sprixel/commit/bfa0840))
 * sprite sheet export with layouts, trimming, borders and JSON metadata ([83235c3](https://github.com/CreativeCodeCat/Sprixel/commit/83235c3))
@@ -24,7 +25,7 @@ All notable changes to this project will be documented in this file. See [conven
 * embed the bundled palettes and hide the console on Windows ([f33db05](https://github.com/CreativeCodeCat/Sprixel/commit/f33db05))
 * bump to 0.4.0 ([1dec92a](https://github.com/CreativeCodeCat/Sprixel/commit/1dec92a))
 
-## [v0.3.0](https://github.com/CreativeCodeCat/Sprixel/tree/v0.3.0) - (17, December 2026)
+## [Sprixel 0.3.0](https://github.com/CreativeCodeCat/Sprixel/tree/v0.3.0) - (17, December 2026)
 
 ### :sparkles: Enhancements:
 
