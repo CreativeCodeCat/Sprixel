@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file. See [conven
 
 ## [v0.4.0 → Unreleased](https://github.com/CreativeCodeCat/Sprixel/tree/main) - In Development
 
+### :sparkles: Enhancements:
+
+* transformations for selections, perspective, smooth scaling and flip scope ([e6bd845](https://github.com/CreativeCodeCat/Sprixel/commit/e6bd845))
+
 ### :gear: Meta:
 
 * bump to 0.4.1 ([43ed5db](https://github.com/CreativeCodeCat/Sprixel/commit/43ed5db))
