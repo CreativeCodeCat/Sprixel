@@ -63,19 +63,26 @@ impl App {
         self.pan = (0.0, 0.0);
     }
 
+    /// Screen pixels per sprite pixel across: the zoom times the display aspect ratio.
+    pub fn pixel_scale_x(&self) -> f32 {
+        self.zoom * self.pixel_aspect as f32
+    }
+
     /// Screen position of the sprite's top-left corner.
     pub fn origin(&self) -> (i32, i32) {
-        let half = |n: usize| (n as f32 * self.zoom / 2.0).floor() as i32;
+        let half_x = |n: usize| (n as f32 * self.pixel_scale_x() / 2.0).floor() as i32;
+        let half_y = |n: usize| (n as f32 * self.zoom / 2.0).floor() as i32;
         (
-            self.view.x + self.view.w / 2 - half(self.doc.w) + self.pan.0.round() as i32,
-            self.view.y + self.view.h / 2 - half(self.doc.h) + self.pan.1.round() as i32,
+            self.view.x + self.view.w / 2 - half_x(self.doc.w) + self.pan.0.round() as i32,
+            self.view.y + self.view.h / 2 - half_y(self.doc.h) + self.pan.1.round() as i32,
         )
     }
 
     pub fn screen_to_doc(&self, mx: i32, my: i32) -> (i32, i32) {
         let (ox, oy) = self.origin();
-        let to_doc = |d: i32| (d as f32 / self.zoom).floor() as i32;
-        (to_doc(mx - ox), to_doc(my - oy))
+        let to_x = |d: i32| (d as f32 / self.pixel_scale_x()).floor() as i32;
+        let to_y = |d: i32| (d as f32 / self.zoom).floor() as i32;
+        (to_x(mx - ox), to_y(my - oy))
     }
 }
 
@@ -231,7 +238,7 @@ fn draw_rulers(app: &App, c: &mut Ctx, view: Rect, content: Rect) {
         .find(|&n| n as f32 * z >= 40.0 * s)
         .unwrap_or(1000);
     for d in (0..=w).step_by(step) {
-        let x = ox + (d as f32 * z).floor() as i32;
+        let x = ox + (d as f32 * app.pixel_scale_x()).floor() as i32;
         if x >= vis.x && x < vis.right() {
             c.cv.fill_p(Rect::new(x, phys(content.y - 5), 1, phys(5)), th.dim);
             c.cv.pixel_text(logical(x) + 2, view.y + 3, &d.to_string(), 1, th.dim);
@@ -256,7 +263,7 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
     let (ox, oy) = app.origin();
     let (w, h) = (app.doc.w as i32, app.doc.h as i32);
     // Screen position of a sprite-pixel edge (exact for every zoom level).
-    let sx = |d: i32| ox + (d as f32 * z).floor() as i32;
+    let sx = |d: i32| ox + (d as f32 * app.pixel_scale_x()).floor() as i32;
     let sy = |d: i32| oy + (d as f32 * z).floor() as i32;
     let sprite = Rect::new(ox, oy, sx(w) - ox, sy(h) - oy);
     let vis = sprite.intersect(&view);
@@ -311,15 +318,17 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
     };
 
     if z >= 1.0 {
-        // One block of zi×zi screen pixels per visible sprite pixel.
+        // One block per visible sprite pixel: zi screen pixels tall and zx wide, where zx is
+        // stretched by the display pixel aspect ratio (1 keeps square pixels).
         let zi = z as i32;
-        let x0 = (vis.x - ox) / zi;
-        let x1 = ((vis.right() - ox + zi - 1) / zi).min(w);
+        let zx = zi * app.pixel_aspect as i32;
+        let x0 = (vis.x - ox) / zx;
+        let x1 = ((vis.right() - ox + zx - 1) / zx).min(w);
         let y0 = (vis.y - oy) / zi;
         let y1 = ((vis.bottom() - oy + zi - 1) / zi).min(h);
         for y in y0..y1 {
             for x in x0..x1 {
-                c.cv.fill_p(Rect::new(ox + x * zi, oy + y * zi, zi, zi), pixel(x, y));
+                c.cv.fill_p(Rect::new(ox + x * zx, oy + y * zi, zx, zi), pixel(x, y));
             }
         }
 
@@ -327,7 +336,7 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
         if app.show_grid {
             let gs = app.grid_size.max(2) as i32;
             let (top, height) = (oy + y0 * zi, (y1 - y0) * zi);
-            let (left, width) = (ox + x0 * zi, (x1 - x0) * zi);
+            let (left, width) = (ox + x0 * zx, (x1 - x0) * zx);
             for x in x0..=x1 {
                 let a = if x % gs == 0 {
                     60
@@ -337,7 +346,7 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
                     0
                 };
                 if a > 0 {
-                    c.cv.blend_fill_p(Rect::new(ox + x * zi, top, 1, height), 0x202838, a);
+                    c.cv.blend_fill_p(Rect::new(ox + x * zx, top, 1, height), 0x202838, a);
                 }
             }
             for y in y0..=y1 {
@@ -360,7 +369,7 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
         for py in vis.y..vis.bottom() {
             let dy = ((py - oy) * step).min(h - 1);
             for px in vis.x..vis.right() {
-                let dx = ((px - ox) * step).min(w - 1);
+                let dx = (((px - ox) as f32 / app.pixel_scale_x()).floor() as i32).min(w - 1);
                 c.cv.fill_p(Rect::new(px, py, 1, 1), pixel(dx, dy));
             }
         }
@@ -374,7 +383,7 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
                 c.cv.fill_p(Rect::new(sprite.x, gy, sprite.w, 1), th.accent);
             }
             Guide::Vertical(x) if (0..=w).contains(&x) => {
-                let gx = ox + (x as f32 * z).floor() as i32;
+                let gx = ox + (x as f32 * app.pixel_scale_x()).floor() as i32;
                 c.cv.fill_p(Rect::new(gx, sprite.y, 1, sprite.h), th.accent);
             }
             _ => {}
@@ -390,7 +399,7 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
     // Mirror axes.
     let accent_a = 200;
     if app.mirror_x {
-        let ax = ox + ((app.mirror_sum_x() + 1) as f32 * z / 2.0) as i32;
+        let ax = ox + ((app.mirror_sum_x() + 1) as f32 * app.pixel_scale_x() / 2.0) as i32;
         for y in (sprite.y..sprite.bottom()).step_by(6) {
             c.cv.blend_fill_p(Rect::new(ax, y, 1, 3), th.accent, accent_a);
         }

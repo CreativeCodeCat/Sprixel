@@ -324,9 +324,10 @@ fn swatch(c: &mut Ctx, r: Rect, col: Rgba) {
 }
 
 /// Scaled-down preview of a cel (`layer`) or the whole frame (`None`).
-fn thumbnail(c: &mut Ctx, r: Rect, doc: &Sprite, frame: usize, layer: Option<usize>) {
-    let s = (r.w as f32 / doc.w as f32).min(r.h as f32 / doc.h as f32);
-    let fit_w = ((doc.w as f32 * s) as i32).max(1);
+fn thumbnail(c: &mut Ctx, r: Rect, doc: &Sprite, aspect: u32, frame: usize, layer: Option<usize>) {
+    let dw = (doc.w as u32 * aspect) as f32;
+    let s = (r.w as f32 / dw).min(r.h as f32 / doc.h as f32);
+    let fit_w = ((dw * s) as i32).max(1);
     let fit_h = ((doc.h as f32 * s) as i32).max(1);
     let t = Rect::new(r.x + (r.w - fit_w) / 2, r.y + (r.h - fit_h) / 2, fit_w, fit_h);
     checker(c, t, 4);
@@ -1259,7 +1260,7 @@ fn preview_panel(app: &mut App, c: &mut Ctx, r: Rect) {
             let k = if wheel > 0.0 { 1.25 } else { 0.8 };
             app.preview_zoom = (app.preview_zoom * k).clamp(PREVIEW_ZOOM_MIN, PREVIEW_ZOOM_MAX);
         }
-        let (dw, dh) = (app.doc.w as f32, app.doc.h as f32);
+        let (dw, dh) = ((app.doc.w as u32 * app.pixel_aspect) as f32, app.doc.h as f32);
         let fit = (inner.w as f32 / dw).min(inner.h as f32 / dh);
         let scale = fit * app.preview_zoom;
         let (w, h) = (((dw * scale) as i32).max(1), ((dh * scale) as i32).max(1));
@@ -1299,7 +1300,7 @@ fn preview_panel(app: &mut App, c: &mut Ctx, r: Rect) {
         let dest = Rect::new(inner.x + (inner.w - w) / 2 + ox, inner.y + (inner.h - h) / 2 + oy, w, h);
         let old = c.cv.push_clip(inner);
         let shown = if app.preview_playing { app.preview_frame.min(app.doc.frames.len() - 1) } else { app.frame };
-        thumbnail(c, dest, &app.doc, shown, None);
+        thumbnail(c, dest, &app.doc, app.pixel_aspect, shown, None);
         c.cv.pop_clip(old);
         c.cv.fill(tag, th.panel);
         c.cv.pixel_text(tag.x + 4, tag.y + 2, &tip_text, 1, th.dim);
@@ -1724,6 +1725,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Select All", "Ctrl+A", Cmd::SelectAll, true),
             act("Deselect", "Ctrl+D", Cmd::Deselect, app.has_selection()),
             act("Select Contour", "", Cmd::SelectContour, true),
+            act("Align Selection to Grid", "", Cmd::AlignSelectionToGrid, app.has_selection()),
             Sep,
             act("Preferences…", "Ctrl+,", Cmd::Preferences, true),
         ],
@@ -1742,6 +1744,12 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Rotate 90° Clockwise", "", Cmd::RotateCw, true),
             act("Rotate 90° Anticlockwise", "", Cmd::RotateCcw, true),
             act("Rotate by Angle…", "", Cmd::RotateAngle, true),
+            act("Rotate 180°", "", Cmd::Rotate180, true),
+            Sep,
+            act("Skew Horizontally…", "", Cmd::SlantDialog { vertical: false, centred: false }, true),
+            act("Skew Vertically…", "", Cmd::SlantDialog { vertical: true, centred: false }, true),
+            act("Shear Horizontally…", "", Cmd::SlantDialog { vertical: false, centred: true }, true),
+            act("Shear Vertically…", "", Cmd::SlantDialog { vertical: true, centred: true }, true),
         ],
         PopupKind::Menu(3) | PopupKind::LayerCtx => vec![
             act("New Layer", "Ctrl+Shift+N", Cmd::LayerNew, true),
@@ -1755,6 +1763,13 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Move Up", "Ctrl+]", Cmd::LayerUp, app.layer + 1 < nl),
             act("Move Down", "Ctrl+[", Cmd::LayerDown, app.layer > 0),
             act("Merge Down", "Ctrl+E", Cmd::LayerMergeDown, app.layer > 0),
+            Sep,
+            act("Align Layer Left", "", Cmd::AlignCel(crate::align::Edge::Left), true),
+            act("Align Layer Horizontal Centres", "", Cmd::AlignCel(crate::align::Edge::CentreX), true),
+            act("Align Layer Right", "", Cmd::AlignCel(crate::align::Edge::Right), true),
+            act("Align Layer Top", "", Cmd::AlignCel(crate::align::Edge::Top), true),
+            act("Align Layer Vertical Centres", "", Cmd::AlignCel(crate::align::Edge::CentreY), true),
+            act("Align Layer Bottom", "", Cmd::AlignCel(crate::align::Edge::Bottom), true),
         ],
         PopupKind::LayerMode(li) => {
             let m = app.doc.layers[li].mode;
@@ -1807,6 +1822,9 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
                 chk("Split View", "", Cmd::ToggleSplitView, app.split_view),
                 act("Clear Guides", "", Cmd::ClearGuides, !app.doc.guides.is_empty()),
                 act("Grid Size…", "", Cmd::GridSize, true),
+                chk("Pixel Aspect 1:1", "", Cmd::SetPixelAspect(1), app.pixel_aspect == 1),
+                chk("Pixel Aspect 2:1 (wide)", "", Cmd::SetPixelAspect(2), app.pixel_aspect == 2),
+                chk("Pixel Aspect 3:1 (wide)", "", Cmd::SetPixelAspect(3), app.pixel_aspect == 3),
                 chk("Show Transparent", "", Cmd::ToggleTransparent, app.show_transparent),
                 chk("Onion Skin", "F3", Cmd::ToggleOnion, app.onion),
                 Sep,
@@ -2390,6 +2408,18 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
             }
             x += 70 + 22;
         }
+        Tool::Shading => {
+            let (on, w) = checkbox(c, x, r, "Ramp", app.shade_ink);
+            if on {
+                c.cmds.push(Cmd::ToggleShadeInk);
+            }
+            x += w + 22;
+            let label = if app.shade_ramp.is_empty() { "Palette ramp…" } else { "Ramp…" };
+            if text_button(c, Rect::new(x, r.y + 7, 130, r.h - 14), label, false) {
+                c.cmds.push(Cmd::EditShadeRamp);
+            }
+            x += 130 + 22;
+        }
         Tool::Text => {
             let name = match &app.text_font {
                 Some(path) => crate::fonts::label(path),
@@ -2443,7 +2473,7 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
         }
         Tool::Dither => Some("Drag to paint the brush area with a dither of the two colours  ·  Density sets the mix"),
         Tool::Smudge => Some("Drag to smear the colours under the brush  ·  Size sets the brush"),
-        Tool::Shading => Some("Drag to lighten with the left button, darken with the right  ·  Size sets the brush"),
+        Tool::Shading => Some("Drag to lighten with the left button, darken with the right  ·  Size sets the brush  ·  Ramp steps along a colour ramp"),
         Tool::ColourReplace => {
             Some("Press on a colour to paint its matching pixels  ·  right button uses the secondary colour")
         }
@@ -2679,7 +2709,7 @@ fn layers_panel(app: &mut App, c: &mut Ctx, r: Rect) {
         c.cv.icon_center(if layer.visible { Icon::Eye } else { Icon::EyeOff }, eye, 18, eye_col);
         let thumb = Rect::new(rr.x + 38, rr.y + 3, 26, 26);
         c.cv.fill(thumb.inset(-1), th.border);
-        thumbnail(c, thumb, &app.doc, app.frame, Some(li));
+        thumbnail(c, thumb, &app.doc, app.pixel_aspect, app.frame, Some(li));
         // The padlock sits at the right of the row.
         let lock = Rect::new(rr.right() - 24, rr.y + (rr.h - 16) / 2, 18, 16).intersect(&list);
         let lock_col = if layer.locked { th.text } else { th.faint };
@@ -3126,7 +3156,7 @@ fn frames_panel(app: &mut App, c: &mut Ctx, r: Rect) {
             let in_range = range_sel.contains(&f);
             c.cv.fill_round(tile, 5, if hov || in_range { th.button_hover } else { th.button });
         }
-        thumbnail(c, tile.inset(5), &app.doc, f, None);
+        thumbnail(c, tile.inset(5), &app.doc, app.pixel_aspect, f, None);
         if let Some(ro) = reorder.filter(|ro| ro.active && ro.target == f && ro.from != f) {
             let x = if ro.target > ro.from { tile.right() + 2 } else { tile.x - 4 };
             c.cv.fill(Rect::new(x, tile.y, 3, tile_size), th.accent_hover);
@@ -3905,6 +3935,19 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::ResizeSprite => ("Resize Sprite", vec!["Width (px)", "Height (px)"], vec!["Resize", "Cancel"]),
         ModalKind::GridSize => ("Grid Size", vec!["Spacing (pixels)"], vec!["Apply", "Cancel"]),
         ModalKind::RotateAngle => ("Rotate by Angle", vec!["Angle (0–359°, clockwise)"], vec!["Rotate", "Cancel"]),
+        ModalKind::Slant { vertical, centred } => (
+            match (*vertical, *centred) {
+                (false, false) => "Skew Horizontally",
+                (true, false) => "Skew Vertically",
+                (false, true) => "Shear Horizontally",
+                (true, true) => "Shear Vertically",
+            },
+            vec![
+                "Pixels shifted (negative goes the other way)",
+                if *vertical { "Every this many columns" } else { "Every this many rows" },
+            ],
+            vec!["Apply", "Cancel"],
+        ),
         ModalKind::SpriteProperties => ("Sprite Properties", vec![], vec!["Done"]),
         ModalKind::Background => ("Background Colour", vec!["Colour (#RRGGBB, or none)"], vec!["Apply", "Cancel"]),
         ModalKind::Rename => ("Rename Layer", vec!["Name"], vec!["Rename", "Cancel"]),
@@ -3923,6 +3966,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::About => ("About Sprixel", vec![], vec!["Close"]),
         ModalKind::OnionSkin => ("Onion Skin", vec![], vec!["Done"]),
         ModalKind::SheetExport => ("Export Sprite Sheet", vec![], vec![]),
+        ModalKind::ShadeRamp => ("Shading Ramp", vec!["Colours, lightest last (#RRGGBB, …)"], vec!["Apply", "Cancel"]),
     };
     let body_lines: Vec<String> = match &m.kind {
         ModalKind::Confirm(_) => vec![format!("Save changes to “{name}” before continuing?")],
@@ -3935,6 +3979,9 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::GridSize => vec!["Stronger lines every this many sprite pixels.".into()],
         ModalKind::RotateAngle => {
             vec!["Turns every frame and layer. Edges are smoothed; colours stay the same.".into()]
+        }
+        ModalKind::Slant { .. } => {
+            vec!["Whole pixels only, nothing blended. Skew holds the top or left edge; shear holds the middle. The canvas grows to fit.".into()]
         }
         ModalKind::SpriteProperties => props.clone(),
         ModalKind::Background => vec!["Shown behind the artwork in the editor and in exports.".into()],

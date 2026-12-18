@@ -123,7 +123,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 ## 04. Pixel art special tools
 
 - [x] Pixel perfect drawing
-- [ ] Pixel alignment
+- [x] Pixel alignment — Edit › Align Selection to Grid snaps a selection to the grid; Layer › Align Layer lines a layer up with the one below
 - [x] Pixel snapping — View › Snap to Grid snaps guides and moves to grid steps
 - [x] Pixel-level editing
 - [x] Pixel connectivity detection — the Diagonal option sets 4- or 8-way fill and cluster selection
@@ -131,17 +131,17 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Dithering
 - [x] Dithering brushes
 - [x] Custom dithering patterns
-- [ ] Shading ink
-- [ ] Colour ramp shading
+- [x] Shading ink — the Shading tool's Ramp option steps pixels one colour along a ramp, and off-ramp pixels keep the fixed step
+- [x] Colour ramp shading — the palette order is the default ramp; Ramp… sets your own colours, which take priority
 - [x] Automatic outlines — the Outline tool outlines every shape on the layer in one click
 - [x] Inner outlines
 - [x] Outer outlines
 - [x] Contour detection — Edit › Select Contour picks the outer edge pixels of the current cel
 - [x] Pixel art rotation (RotSprite-style) — Sprite › Rotate by Angle… turns every cel; sprites up to 256×256 pixels in total
-- [ ] Wide pixel support
+- [x] Wide pixel support — View › Pixel Aspect shows pixels 1:1, 2:1 or 3:1 for display only; saved pixels are untouched
 - [x] Pixel scaling
 - [x] Nearest-neighbour interpolation — used for zoom, GIF export and Resize Sprite
-- [ ] Pixel art transformations
+- [x] Pixel art transformations — flips, 90° and 180° turns, angle rotation, and whole-pixel skew and shear
 - [x] Symmetry drawing
 - [x] Horizontal symmetry
 - [x] Vertical symmetry
@@ -186,8 +186,8 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [ ] Rotate pixels
 - [x] Flip horizontal
 - [x] Flip vertical
-- [ ] Skew
-- [ ] Shear
+- [x] Skew — Edit › Skew Horizontally… and Skew Vertically… shift whole rows or columns, with no blended edges
+- [x] Shear — Shear Horizontally… and Shear Vertically… do the same around the middle line
 - [ ] Perspective transform
 - [x] Resize canvas
 - [x] Resize sprite

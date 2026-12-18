@@ -34,6 +34,10 @@ pub enum Cmd {
     SelectAll,
     SelectContour,
     Deselect,
+    /// Moves the selection (or its floating pixels) so its corner sits on the grid.
+    AlignSelectionToGrid,
+    /// Moves the current layer's contents to line an edge up with the layer below.
+    AlignCel(crate::align::Edge),
     CanvasSize,
     ResizeSprite,
     CropSprite,
@@ -43,6 +47,13 @@ pub enum Cmd {
     FlipV,
     RotateCw,
     RotateCcw,
+    /// Turns every cel upside down (two flips, with no blending).
+    Rotate180,
+    /// Opens the skew or shear dialog. `vertical` slants columns, `centred` keeps the middle still.
+    SlantDialog {
+        vertical: bool,
+        centred: bool,
+    },
     /// Opens the dialog that asks for an angle and rotates every cel by it.
     RotateAngle,
     LayerNew,
@@ -85,6 +96,8 @@ pub enum Cmd {
     ZoomFit,
     ZoomActual,
     SetZoom(f32),
+    /// Sets the display pixel aspect ratio (1, 2 or 3 times as wide as tall).
+    SetPixelAspect(u32),
     SetUiScale(f32),
     SetTheme(usize),
     Preferences,
@@ -141,6 +154,10 @@ pub enum Cmd {
     ImportDitherPattern,
     ResetDitherPattern,
     ToggleFillDiagonal,
+    /// Turns ramp shading on or off for the Shading tool.
+    ToggleShadeInk,
+    /// Opens the dialog that sets the manual shading ramp.
+    EditShadeRamp,
     AdjustMirrorAxisX(i32),
     AdjustMirrorAxisY(i32),
     ResetMirrorAxes,
@@ -201,8 +218,15 @@ pub enum ModalKind {
     OnionSkin,
     /// The sprite sheet export options, with a preview.
     SheetExport,
+    /// The manual shading ramp: colours in order, lightest last.
+    ShadeRamp,
     /// Rotate the whole sprite by an angle in degrees.
     RotateAngle,
+    /// Skew (`centred` false) or shear (`centred` true) the whole sprite by whole pixels.
+    Slant {
+        vertical: bool,
+        centred: bool,
+    },
     SaveLayout,
     /// Find and run any menu command by name (the UI runs the choice).
     CommandSearch,
@@ -399,6 +423,9 @@ pub struct App {
     pub palette: Vec<Rgba>,
     pub palette_sel: usize,
     pub zoom: f32,
+    /// Display only: how many screen pixels wide each pixel is, relative to its height (1, 2 or 3).
+    /// Never changes the saved pixels.
+    pub pixel_aspect: u32,
     /// Size of the interface (not the sprite): 1.0 = 100%.
     pub ui_scale: f32,
     pub pan: (f32, f32),
@@ -444,6 +471,10 @@ pub struct App {
     pub looping: bool,
     pub(crate) play_acc: f64,
     pub selection: Option<IRect>,
+    /// Ramp shading: the Shading tool steps pixels along a colour ramp rather than by a fixed amount.
+    pub shade_ink: bool,
+    /// The manual ramp, lightest last. Empty means the palette's order is the ramp.
+    pub shade_ramp: Vec<Rgba>,
     /// The picked pixels of a non-rectangular selection; ignored once the rectangle changes.
     pub selection_mask: Option<crate::selection::SelectionMask>,
     /// Index of the guide being dragged out of a ruler.
@@ -567,6 +598,7 @@ impl App {
             palette: DEFAULT_PALETTE.to_vec(),
             palette_sel: 2,
             zoom: 8.0,
+            pixel_aspect: 1,
             ui_scale: 1.0,
             pan: (0.0, 0.0),
             split_view: false,
@@ -596,6 +628,8 @@ impl App {
             looping: true,
             play_acc: 0.0,
             selection: None,
+            shade_ink: false,
+            shade_ramp: Vec::new(),
             selection_mask: None,
             guide_drag: None,
             guide_undo: false,
@@ -675,6 +709,38 @@ impl App {
         self.doc.map_cels(w, h, |img| img.rotated_by(degrees).unwrap_or_else(|| img.clone()));
         self.selection = None;
         self.set_status(format!("Rotated {degrees}°"));
+        Ok(())
+    }
+
+    /// Skews or shears every cel of every frame by whole pixels. The canvas grows to hold the
+    /// slanted pixels, and every cel moves by the same amount so layers stay aligned.
+    fn slant_sprite(&mut self, vertical: bool, centred: bool, amount: i32, period: u32) -> Result<(), String> {
+        if amount == 0 {
+            self.set_status("A shift of 0 pixels changes nothing");
+            return Ok(());
+        }
+        let lines = if vertical { self.doc.w } else { self.doc.h };
+        let anchor = if centred { lines / 2 } else { 0 };
+        let (_, extra) = crate::doc::slant_offsets(lines, amount, period, anchor);
+        let (w, h) = if vertical {
+            (self.doc.w, self.doc.h + extra as usize)
+        } else {
+            (self.doc.w + extra as usize, self.doc.h)
+        };
+        if w > MAX_SIDE || h > MAX_SIDE {
+            return Err(format!("That would make the sprite more than {MAX_SIDE} pixels on one side"));
+        }
+        self.push_undo();
+        self.doc.map_cels(w, h, |img| img.slant(amount, period, vertical, centred));
+        self.selection = None;
+        self.fit_pending = true;
+        let what = match (vertical, centred) {
+            (false, false) => "Skewed horizontally",
+            (true, false) => "Skewed vertically",
+            (false, true) => "Sheared horizontally",
+            (true, true) => "Sheared vertically",
+        };
+        self.set_status(what);
         Ok(())
     }
 
@@ -1026,6 +1092,61 @@ impl App {
         }
     }
 
+    /// Moves the selection so its top-left corner lies on the nearest grid line.
+    pub(crate) fn align_selection_to_grid(&mut self) {
+        let origin = match (&self.floating, self.selection) {
+            (Some(f), _) => (f.x, f.y),
+            (None, Some(s)) => (s.x, s.y),
+            (None, None) => {
+                self.set_status("Select something to align to the grid");
+                return;
+            }
+        };
+        let (dx, dy) = crate::align::to_grid(origin, self.grid_size as i32);
+        if (dx, dy) == (0, 0) {
+            self.set_status("Already on the grid");
+        } else {
+            self.move_floating(dx, dy);
+            self.set_status(format!("Aligned to the {} px grid", self.grid_size));
+        }
+    }
+
+    /// Moves the current layer's contents so `edge` lines up with the layer below (or the
+    /// canvas, on the bottom layer). Refused if pixels would leave the canvas.
+    pub(crate) fn align_cel(&mut self, edge: crate::align::Edge) {
+        if self.layer_blocked() {
+            return;
+        }
+        let Some(content) = self.cel().content_bounds() else {
+            self.set_status("This layer is empty");
+            return;
+        };
+        let reference = if self.layer == 0 {
+            IRect::new(0, 0, self.doc.w as i32, self.doc.h as i32)
+        } else {
+            match self.doc.cel(self.frame, self.layer - 1).content_bounds() {
+                Some(r) => r,
+                None => {
+                    self.set_status("The layer below is empty");
+                    return;
+                }
+            }
+        };
+        let (dx, dy) = crate::align::offset_for(content, reference, edge);
+        if (dx, dy) == (0, 0) {
+            self.set_status(format!("Already aligned: {}", edge.label()));
+            return;
+        }
+        match crate::align::shifted(self.cel(), dx, dy) {
+            Some(moved) => {
+                self.push_undo();
+                *self.cel_mut() = moved;
+                self.set_status(format!("Aligned layer: {}", edge.label()));
+            }
+            None => self.set_status("Moving the layer would push pixels off the canvas"),
+        }
+    }
+
     /// The sheet for the current options, rebuilt only when they change.
     pub(crate) fn sheet_preview(&mut self) -> Option<&Sheet> {
         let fresh = matches!(&self.sheet_cache, Some((opts, _)) if *opts == self.sheet);
@@ -1203,6 +1324,8 @@ impl App {
                 | TogglePixelPerfect
                 | ToggleContiguous
                 | ToggleFillDiagonal
+                | ToggleShadeInk
+                | EditShadeRamp
                 | AdjustMirrorAxisX(_)
                 | AdjustMirrorAxisY(_)
                 | ResetMirrorAxes
@@ -1321,6 +1444,8 @@ impl App {
                 self.selection_mask = None;
             }
             SelectContour => self.select_contour(),
+            AlignSelectionToGrid => self.align_selection_to_grid(),
+            AlignCel(edge) => self.align_cel(edge),
             Deselect => {
                 self.selection = None;
                 self.selection_mask = None;
@@ -1355,12 +1480,13 @@ impl App {
                 Some(_) => self.set_status("Nothing to trim"),
                 None => self.set_status("The sprite is empty"),
             },
-            FlipH | FlipV | RotateCw | RotateCcw => {
+            FlipH | FlipV | RotateCw | RotateCcw | Rotate180 => {
                 self.push_undo();
                 let (w, h) = (self.doc.w, self.doc.h);
                 match cmd {
                     FlipH => self.doc.map_cels(w, h, Image::flipped_h),
                     FlipV => self.doc.map_cels(w, h, Image::flipped_v),
+                    Rotate180 => self.doc.map_cels(w, h, |c| c.flipped_h().flipped_v()),
                     RotateCw => self.doc.map_cels(h, w, Image::rotated_cw),
                     _ => self.doc.map_cels(h, w, Image::rotated_ccw),
                 }
@@ -1555,6 +1681,7 @@ impl App {
             ZoomFit => self.zoom_fit(),
             ZoomActual => self.set_zoom(1.0),
             SetZoom(z) => self.set_zoom(z),
+            SetPixelAspect(n) => self.pixel_aspect = n.clamp(1, 3),
             SetUiScale(s) => {
                 self.ui_scale = s.clamp(1.0, 3.0);
                 self.settings_dirty = true;
@@ -1630,6 +1757,10 @@ impl App {
                 self.modal = Some(Modal::new(ModalKind::GridSize, f));
             }
             RotateAngle => self.modal = Some(Modal::new(ModalKind::RotateAngle, vec!["15".to_string()])),
+            SlantDialog { vertical, centred } => {
+                self.modal =
+                    Some(Modal::new(ModalKind::Slant { vertical, centred }, vec!["1".to_string(), "4".to_string()]))
+            }
             ToggleTransparent => self.show_transparent = !self.show_transparent,
             ToggleOnion => self.onion = !self.onion,
             AdjustOnionBefore(d) => {
@@ -1659,6 +1790,12 @@ impl App {
             ImportBrushPresets => self.import_brush_presets(),
             AdjustDither(steps) => self.dither = (self.dither + 10 * steps).clamp(0, 100),
             ToggleFillDiagonal => self.fill_diagonal = !self.fill_diagonal,
+            ToggleShadeInk => self.shade_ink = !self.shade_ink,
+            EditShadeRamp => {
+                let fields =
+                    vec![self.shade_ramp.iter().map(|c| crate::palette::hex(*c)).collect::<Vec<_>>().join(", ")];
+                self.modal = Some(Modal::new(ModalKind::ShadeRamp, fields));
+            }
             AdjustMirrorAxisX(steps) => {
                 let max = 2 * self.doc.w as i32 - 2;
                 self.mirror_axis_x = Some((self.mirror_sum_x() + steps).clamp(0, max));
@@ -1929,6 +2066,14 @@ impl App {
                 Some(d @ 0..=359) => self.rotate_sprite(d as f64),
                 _ => Err("Angle must be 0–359 degrees".into()),
             },
+            ModalKind::Slant { vertical, centred } => {
+                match (m.fields[0].trim().parse::<i32>(), m.fields[1].trim().parse::<u32>()) {
+                    (Ok(amount @ -64..=64), Ok(period @ 1..=64)) => {
+                        self.slant_sprite(vertical, centred, amount, period)
+                    }
+                    _ => Err("Shift must be −64 to 64 pixels, and the step 1 to 64".into()),
+                }
+            }
             ModalKind::GridSize => match num(&m.fields[0]) {
                 Some(n @ 2..=64) => {
                     self.grid_size = n as u32;
@@ -2033,6 +2178,29 @@ impl App {
                     self.set_status(format!("Saved layout “{name}”"));
                     self.layout_name = Some(name);
                     self.settings_dirty = true;
+                    Ok(())
+                }
+            }
+            ModalKind::ShadeRamp => {
+                let text = m.fields[0].clone();
+                let colours: Vec<Rgba> = text
+                    .split(|c: char| c == ',' || c.is_whitespace() || c == ';')
+                    .filter(|s| !s.is_empty())
+                    .filter_map(crate::palette::parse_hex)
+                    .collect();
+                let entries =
+                    text.split(|c: char| c == ',' || c.is_whitespace() || c == ';').filter(|s| !s.is_empty()).count();
+                if entries != colours.len() {
+                    Err("Each colour must look like #RRGGBB".into())
+                } else if colours.len() == 1 {
+                    Err("A ramp needs at least two colours, or none for the palette order".into())
+                } else {
+                    self.shade_ramp = colours;
+                    self.set_status(if self.shade_ramp.is_empty() {
+                        "Shading follows the palette order".to_string()
+                    } else {
+                        format!("Shading ramp: {} colours", self.shade_ramp.len())
+                    });
                     Ok(())
                 }
             }
@@ -2400,6 +2568,105 @@ mod tests {
         assert_eq!(app.doc.cel(0, 0).get(0, 0), CLEAR, "the corners were turned away");
         app.run(Cmd::Undo);
         assert_eq!(app.doc.cel(0, 0).get(0, 0), [9, 9, 9, 255]);
+    }
+
+    /// A 8×8 sprite with two layers: the bottom one and the one above it.
+    #[test]
+    fn skew_and_shear_grow_the_canvas_and_can_be_undone() {
+        let mut app = App::new();
+        app.doc = Sprite::new(4, 4);
+        app.doc.cel_mut(0, 0).px.iter_mut().for_each(|p| *p = [9, 9, 9, 255]);
+        app.run(Cmd::SlantDialog { vertical: false, centred: false });
+        assert!(app.modal.is_some());
+        app.modal.as_mut().unwrap().fields = vec!["1".into(), "2".into()];
+        app.modal_accept(0);
+        assert_eq!(app.doc.w, 5, "the lower rows lean one pixel further, so the canvas gains a column");
+        assert_eq!(app.doc.h, 4);
+        assert_eq!(app.doc.cel(0, 0).w, 5, "every cel grows with the canvas");
+        app.run(Cmd::Undo);
+        assert_eq!((app.doc.w, app.doc.h), (4, 4));
+        assert_eq!(app.doc.cel(0, 0).get(0, 0), [9, 9, 9, 255]);
+    }
+
+    #[test]
+    fn a_slant_that_is_too_large_or_out_of_range_is_refused() {
+        let mut app = App::new();
+        // Four columns each shifting up to 64 pixels per row would add 192 rows to a 2048-row sprite.
+        app.doc = Sprite::new(4, 2048);
+        app.run(Cmd::SlantDialog { vertical: true, centred: true });
+        app.modal.as_mut().unwrap().fields = vec!["100".into(), "4".into()];
+        app.modal_accept(0);
+        assert!(app.modal.is_some(), "shifts past 64 pixels are refused");
+        app.modal.as_mut().unwrap().fields = vec!["64".into(), "1".into()];
+        app.modal_accept(0);
+        assert!(app.modal.is_some(), "a shear this steep would need more than the canvas limit");
+        assert_eq!((app.doc.w, app.doc.h), (4, 2048));
+    }
+
+    #[test]
+    fn rotate_180_turns_every_cel_round_and_back_again() {
+        let mut app = App::new();
+        app.doc = Sprite::new(3, 2);
+        app.doc.cel_mut(0, 0).set(0, 0, [4, 4, 4, 255]);
+        app.run(Cmd::Rotate180);
+        assert_eq!(app.doc.cel(0, 0).get(2, 1), [4, 4, 4, 255]);
+        app.run(Cmd::Rotate180);
+        assert_eq!(app.doc.cel(0, 0).get(0, 0), [4, 4, 4, 255]);
+    }
+
+    #[test]
+    fn pixel_aspect_widens_columns_without_touching_the_pixels() {
+        let mut app = App::new();
+        app.doc = Sprite::new(4, 4);
+        app.zoom = 4.0;
+        app.pixel_aspect = 2;
+        let (ox, oy) = app.origin();
+        // Each column is 8 screen pixels wide, but each row is still 4 tall.
+        for x in 0..4 {
+            assert_eq!(app.screen_to_doc(ox + x * 8 + 1, oy + 1).0, x, "column {x}");
+        }
+        for y in 0..4 {
+            assert_eq!(app.screen_to_doc(ox + 1, oy + y * 4 + 1).1, y, "row {y}");
+        }
+        assert_eq!((app.doc.w, app.doc.h), (4, 4), "the sprite size is unchanged");
+        app.pixel_aspect = 1;
+        let (ox, _) = app.origin();
+        assert_eq!(app.screen_to_doc(ox + 5, 0).0, 1, "back to square pixels");
+    }
+
+    fn two_layer_app() -> App {
+        let mut app = App::new();
+        app.doc = Sprite::new(8, 8);
+        app.doc.layers.push(Layer::new("Top"));
+        for f in &mut app.doc.frames {
+            f.cels.push(Image::new(8, 8));
+        }
+        app
+    }
+
+    #[test]
+    fn align_cel_lines_the_layer_up_with_the_layer_below() {
+        let mut app = two_layer_app();
+        app.doc.cel_mut(0, 0).set(0, 0, [9, 9, 9, 255]);
+        app.doc.cel_mut(0, 1).set(2, 2, [1, 2, 3, 255]);
+        app.layer = 1;
+        app.run(Cmd::AlignCel(crate::align::Edge::Left));
+        assert_eq!(app.doc.cel(0, 1).get(0, 2), [1, 2, 3, 255]);
+        assert_eq!(app.doc.cel(0, 1).get(2, 2), CLEAR);
+        app.run(Cmd::Undo);
+        assert_eq!(app.doc.cel(0, 1).get(2, 2), [1, 2, 3, 255], "the move can be undone");
+    }
+
+    #[test]
+    fn align_cel_refuses_a_move_that_would_crop_pixels() {
+        let mut app = two_layer_app();
+        app.doc.cel_mut(0, 0).set(0, 0, [9, 9, 9, 255]);
+        app.doc.cel_mut(0, 1).set(0, 0, [1, 2, 3, 255]);
+        app.doc.cel_mut(0, 1).set(7, 0, [1, 2, 3, 255]);
+        app.layer = 1;
+        app.run(Cmd::AlignCel(crate::align::Edge::CentreX));
+        assert_eq!(app.doc.cel(0, 1).get(0, 0), [1, 2, 3, 255], "nothing moved");
+        assert_eq!(app.doc.cel(0, 1).get(7, 0), [1, 2, 3, 255]);
     }
 
     #[test]

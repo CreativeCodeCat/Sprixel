@@ -1261,6 +1261,8 @@ impl App {
     fn shade_at(&mut self, p: (i32, i32), lighten: bool) {
         const STEP: f64 = 0.15;
         let (w, h) = (self.doc.w as i32, self.doc.h as i32);
+        // The ramp: the manual one if set, otherwise the palette in its order.
+        let ramp: Vec<Rgba> = if self.shade_ramp.is_empty() { self.palette.clone() } else { self.shade_ramp.clone() };
         let shade = |v: u8| {
             let v = v as f64;
             let out = if lighten { v + (255.0 - v) * STEP } else { v * (1.0 - STEP) };
@@ -1274,6 +1276,16 @@ impl App {
             let c = self.cel().get(x, y);
             if c[3] == 0 {
                 continue;
+            }
+            if self.shade_ink {
+                if let Some(i) = ramp.iter().position(|&k| k == c) {
+                    // One step along the ramp; the ends of the ramp stay as they are.
+                    let j = if lighten { i + 1 } else { i.wrapping_sub(1) };
+                    if let Some(&next) = ramp.get(j) {
+                        self.plot(x, y, next);
+                    }
+                    continue;
+                }
             }
             self.plot(x, y, [shade(c[0]), shade(c[1]), shade(c[2]), c[3]]);
         }
@@ -2681,5 +2693,67 @@ mod tests {
         for &(x, y) in &pts {
             assert!(pts.contains(&(8 - x, y)) && pts.contains(&(x, 5 - y)));
         }
+    }
+
+    #[test]
+    fn ramp_shading_steps_along_the_manual_ramp() {
+        let (a, b, c) = ([10, 0, 0, 255], [20, 0, 0, 255], [30, 0, 0, 255]);
+        let mut app = App::new();
+        app.doc = crate::doc::Sprite::new(4, 4);
+        app.brush = 1;
+        app.shade_ink = true;
+        app.shade_ramp = vec![a, b, c];
+        app.doc.cel_mut(0, 0).set(1, 1, b);
+        app.shade_at((1, 1), true);
+        assert_eq!(app.cel().get(1, 1), c);
+        app.shade_at((1, 1), true);
+        assert_eq!(app.cel().get(1, 1), c, "the end of the ramp stays put");
+        app.shade_at((1, 1), false);
+        app.shade_at((1, 1), false);
+        assert_eq!(app.cel().get(1, 1), a);
+    }
+
+    #[test]
+    fn without_a_manual_ramp_shading_follows_the_palette_order() {
+        let (a, b) = ([10, 0, 0, 255], [20, 0, 0, 255]);
+        let mut app = App::new();
+        app.doc = crate::doc::Sprite::new(4, 4);
+        app.brush = 1;
+        app.shade_ink = true;
+        app.palette = vec![a, b];
+        app.doc.cel_mut(0, 0).set(2, 2, a);
+        app.shade_at((2, 2), true);
+        assert_eq!(app.cel().get(2, 2), b);
+    }
+
+    #[test]
+    fn colours_off_the_ramp_still_shade_by_the_fixed_step() {
+        let grey = [200, 200, 200, 255];
+        let mut app = App::new();
+        app.doc = crate::doc::Sprite::new(4, 4);
+        app.brush = 1;
+        app.shade_ink = true;
+        app.shade_ramp = vec![[10, 0, 0, 255], [20, 0, 0, 255]];
+        app.doc.cel_mut(0, 0).set(0, 0, grey);
+        app.shade_at((0, 0), true);
+        let lit = app.cel().get(0, 0);
+        assert!(lit[0] > 200 && lit[0] < 255, "lightened a little, got {lit:?}");
+    }
+
+    #[test]
+    fn the_ramp_dialog_takes_hex_colours_and_refuses_a_single_colour() {
+        let mut app = App::new();
+        app.run(crate::app::Cmd::EditShadeRamp);
+        app.modal.as_mut().unwrap().fields = vec!["#FF0000, #00FF00 #0000FF".into()];
+        app.modal_accept(0);
+        assert_eq!(app.shade_ramp.len(), 3);
+        app.run(crate::app::Cmd::EditShadeRamp);
+        app.modal.as_mut().unwrap().fields = vec!["#FF0000".into()];
+        app.modal_accept(0);
+        assert!(app.modal.is_some(), "one colour is refused and the dialog stays open");
+        assert_eq!(app.shade_ramp.len(), 3);
+        app.modal.as_mut().unwrap().fields = vec!["#GGGGGG, #000000".into()];
+        app.modal_accept(0);
+        assert!(app.modal.is_some(), "a bad colour is refused");
     }
 }

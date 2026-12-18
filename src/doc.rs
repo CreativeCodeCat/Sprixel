@@ -625,6 +625,40 @@ impl Sprite {
     }
 }
 
+/// Whole-pixel shifts for the lines of a slanted image, and how much wider or taller the result
+/// needs to be. Line `i` moves by `(i - anchor) * amount / period`, rounded down, so no pixel is
+/// ever blended. The shifts are returned relative to the smallest one, so nothing lands off the canvas.
+pub fn slant_offsets(lines: usize, amount: i32, period: u32, anchor: usize) -> (Vec<i32>, i32) {
+    let raw: Vec<i32> = (0..lines)
+        .map(|i| ((i as i64 - anchor as i64) * amount as i64).div_euclid(period.max(1) as i64) as i32)
+        .collect();
+    let min = raw.iter().copied().min().unwrap_or(0);
+    let max = raw.iter().copied().max().unwrap_or(0);
+    (raw.into_iter().map(|v| v - min).collect(), max - min)
+}
+
+impl Image {
+    /// Skews (`centred` false: the top or left edge stays put) or shears (`centred` true: the
+    /// middle line stays put) the image one whole pixel at a time. Horizontal slants move each row
+    /// sideways; vertical slants move each column up or down. Pixels are copied, never blended.
+    pub fn slant(&self, amount: i32, period: u32, vertical: bool, centred: bool) -> Image {
+        let (lines, len) = if vertical { (self.w, self.h) } else { (self.h, self.w) };
+        let anchor = if centred { lines / 2 } else { 0 };
+        let (offsets, extra) = slant_offsets(lines, amount, period, anchor);
+        let extra = extra as usize;
+        let (w, h) = if vertical { (self.w, self.h + extra) } else { (self.w + extra, self.h) };
+        let mut out = Image::new(w, h);
+        for (i, &off) in offsets.iter().enumerate() {
+            for j in 0..len as i32 {
+                let (sx, sy, dx, dy) =
+                    if vertical { (i as i32, j, i as i32, j + off) } else { (j, i as i32, j + off, i as i32) };
+                out.set(dx, dy, self.get(sx, sy));
+            }
+        }
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -793,6 +827,58 @@ mod tests {
     #[test]
     fn rotation_refuses_sprites_too_large_to_enlarge() {
         assert!(Image::new(300, 300).rotated_by(10.0).is_none());
+    }
+
+    #[test]
+    fn a_skew_moves_each_row_by_whole_pixels_and_grows_the_canvas() {
+        // Every row moves one more pixel than the row above, so the canvas gains one column.
+        let (offsets, extra) = slant_offsets(4, 1, 1, 0);
+        assert_eq!(offsets, vec![0, 1, 2, 3]);
+        assert_eq!(extra, 3);
+        let mut img = Image::new(2, 2);
+        img.set(0, 0, [1, 1, 1, 255]);
+        img.set(1, 0, [1, 1, 1, 255]);
+        img.set(0, 1, [2, 2, 2, 255]);
+        img.set(1, 1, [2, 2, 2, 255]);
+        let out = img.slant(1, 1, false, false);
+        assert_eq!((out.w, out.h), (3, 2));
+        assert_eq!(out.get(0, 0), [1, 1, 1, 255]);
+        assert_eq!(out.get(1, 0), [1, 1, 1, 255]);
+        assert_eq!(out.get(0, 1), CLEAR, "the row that moved right leaves a gap at the left");
+        assert_eq!(out.get(1, 1), [2, 2, 2, 255]);
+        assert_eq!(out.get(2, 1), [2, 2, 2, 255]);
+    }
+
+    #[test]
+    fn a_shear_keeps_the_middle_line_still() {
+        // Four lines, shifted by (i - 2) * 1 / 2 rounded down: -1, -1, 0, 0. The middle two stay put.
+        let (offsets, extra) = slant_offsets(4, 1, 2, 2);
+        assert_eq!(offsets, vec![0, 0, 1, 1]);
+        assert_eq!(extra, 1);
+        let mut img = Image::new(1, 4);
+        for y in 0..4 {
+            img.set(0, y, [y as u8 + 1, 0, 0, 255]);
+        }
+        let out = img.slant(1, 2, false, true);
+        assert_eq!((out.w, out.h), (2, 4));
+        // Rows 0 and 1 stay in the left column, rows 2 and 3 lean into the right one.
+        assert_eq!(out.get(0, 0), [1, 0, 0, 255]);
+        assert_eq!(out.get(0, 1), [2, 0, 0, 255]);
+        assert_eq!(out.get(1, 2), [3, 0, 0, 255]);
+        assert_eq!(out.get(1, 3), [4, 0, 0, 255]);
+        assert_eq!(out.get(0, 2), CLEAR);
+    }
+
+    #[test]
+    fn a_vertical_skew_only_copies_pixels_it_already_had() {
+        let mut img = Image::new(3, 2);
+        img.set(0, 0, [5, 5, 5, 255]);
+        img.set(2, 1, [7, 7, 7, 255]);
+        let out = img.slant(-1, 1, true, false);
+        assert_eq!((out.w, out.h), (3, 4));
+        let colours: Vec<_> = out.px.iter().copied().filter(|p| p[3] != 0).collect();
+        assert_eq!(colours.len(), 2, "no pixel is added or blended");
+        assert!(colours.iter().all(|p| *p == [5, 5, 5, 255] || *p == [7, 7, 7, 255]));
     }
 
     #[test]
