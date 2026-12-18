@@ -465,7 +465,23 @@ impl App {
     /// when one is given. The block turns about its centre, so it can move off the original
     /// corner; the selection follows it.
     pub(crate) fn free_transform(&mut self, size: Option<(usize, usize)>, degrees: f64) -> Result<(), String> {
+        self.free_transform_placed(size, degrees, None)
+    }
+
+    /// Like `free_transform`, but when `centre` is given the turned pixels are centred on it, rather
+    /// than kept where they were. Free Transform's handles use this so the result lands where they show it.
+    pub(crate) fn free_transform_placed(
+        &mut self,
+        size: Option<(usize, usize)>,
+        degrees: f64,
+        centre: Option<(f64, f64)>,
+    ) -> Result<(), String> {
         let (r, content, mask) = self.selection_parts()?;
+        // Where a picture of this size goes so that its centre is `centre`, or where it was.
+        let place = |w: usize, h: usize, at: (i32, i32)| match centre {
+            Some((cx, cy)) => ((cx - w as f64 / 2.0).round() as i32, (cy - h as f64 / 2.0).round() as i32),
+            None => at,
+        };
         let (content, mask) = match size {
             Some((w, h)) => (content.scaled(w, h), mask.scaled(w, h)),
             None => (content, mask),
@@ -484,7 +500,8 @@ impl App {
                 Some(op) => (op.apply(&content), op.apply(&mask)),
                 None => (content, mask),
             };
-            return self.replace_selection(r, content, mask, (r.x, r.y));
+            let at = place(content.w, content.h, (r.x, r.y));
+            return self.replace_selection(r, content, mask, at);
         }
         // Pad evenly on every side by enough for any angle, so no corner is cut off as it turns and
         // the picture's centre is the centre the turn happens about.
@@ -502,7 +519,26 @@ impl App {
             .content_bounds()
             .ok_or_else(|| "Nothing is left after turning; RotSprite keeps only colours that fill most of a block, so try a larger selection".to_string())?;
         let at = (r.x + bounds.x - ox, r.y + bounds.y - oy);
-        self.replace_selection(r, turned.crop(bounds), turned_mask.crop(bounds), at)
+        let cropped = turned.crop(bounds);
+        let at = place(cropped.w, cropped.h, at);
+        self.replace_selection(r, cropped, turned_mask.crop(bounds), at)
+    }
+
+    /// Applies the handles shown by Free Transform or Perspective. If the change cannot be made, the
+    /// handles stay, so they can be moved and tried again.
+    pub(crate) fn apply_transform(&mut self) {
+        let Some(draft) = self.transform.clone() else { return };
+        let result = match draft.kind {
+            crate::handles::Kind::Free => {
+                let (size, degrees, centre) = draft.free_parameters();
+                self.free_transform_placed(Some(size), degrees, Some(centre))
+            }
+            crate::handles::Kind::Perspective => self.perspective_selection(draft.quad),
+        };
+        match result {
+            Ok(()) => self.transform = None,
+            Err(e) => self.set_status(e),
+        }
     }
 
     /// Warps the selected pixels so that the picture's corners (top-left, top-right, bottom-right,
@@ -1325,7 +1361,7 @@ mod turn_tests {
     fn the_new_dialogs_take_their_fields() {
         let mut app = app_with(6, 6);
         app.selection = Some(IRect::new(0, 0, 2, 1));
-        app.run(Cmd::FreeTransform);
+        app.run(Cmd::FreeTransformValues);
         app.modal.as_mut().unwrap().fields = vec!["4".into(), "2".into(), "0".into()];
         app.modal_accept(0);
         assert_eq!(app.selection, Some(IRect::new(0, 0, 4, 2)));
@@ -1346,5 +1382,107 @@ mod turn_tests {
         assert_eq!(parse_corners("0,0 3,0 3,2"), None, "three corners are not enough");
         assert_eq!(parse_corners("0,0 3,0 3,2 x,2"), None, "a corner must be numbers");
         assert_eq!(parse_corners("-1,-2 3,0 3,2 0,2"), Some([(-1.0, -2.0), (3.0, 0.0), (3.0, 2.0), (0.0, 2.0)]));
+    }
+}
+
+#[cfg(test)]
+mod handle_tests {
+    use super::*;
+    use crate::app::App;
+    use crate::doc::Sprite;
+    use crate::handles::{Draft, Grab};
+
+    const RED: Rgba = [255, 0, 0, 255];
+
+    fn app_with(w: usize, h: usize) -> App {
+        let mut app = App::new();
+        app.doc = Sprite::new(w, h);
+        app
+    }
+
+    #[test]
+    fn a_free_transform_from_handles_is_centred_on_the_handles() {
+        let mut app = app_with(12, 12);
+        app.doc.cel_mut(0, 0).set(4, 4, RED);
+        app.selection = Some(IRect::new(4, 4, 2, 1));
+        app.transform = Some(Draft::free(IRect::new(4, 4, 2, 1)));
+        // Drag the bottom-right corner so the box is 6 by 3, still centred on (5, 4.5).
+        let d = app.transform.as_mut().unwrap();
+        d.grab = Some(Grab::Corner(2));
+        d.drag((8.0, 6.0));
+        app.apply_transform();
+        assert!(app.transform.is_none());
+        assert_eq!(app.selection, Some(IRect::new(2, 3, 6, 3)));
+        assert_eq!(app.cel().get(2, 3), RED);
+    }
+
+    #[test]
+    fn a_handle_change_that_runs_off_the_canvas_keeps_the_handles() {
+        let mut app = app_with(4, 4);
+        app.selection = Some(IRect::new(0, 0, 2, 2));
+        app.transform = Some(Draft::free(IRect::new(0, 0, 2, 2)));
+        let d = app.transform.as_mut().unwrap();
+        d.grab = Some(Grab::Corner(2));
+        d.drag((10.0, 10.0));
+        app.apply_transform();
+        assert!(app.transform.is_some(), "the handles stay so the change can be adjusted");
+        assert_eq!(app.selection, Some(IRect::new(0, 0, 2, 2)));
+    }
+
+    #[test]
+    fn a_perspective_from_handles_moves_its_corners() {
+        let mut app = app_with(6, 3);
+        app.doc.cel_mut(0, 0).set(0, 0, RED);
+        app.selection = Some(IRect::new(0, 0, 3, 2));
+        app.transform = Some(Draft::perspective(IRect::new(0, 0, 3, 2)));
+        let d = app.transform.as_mut().unwrap();
+        d.grab = Some(Grab::Corner(0));
+        d.drag((1.0, 0.0));
+        // The top-left corner moves right by one, so the outline spans x 0 to 3 and y 0 to 2.
+        app.apply_transform();
+        assert!(app.transform.is_none());
+        assert_eq!(app.selection, Some(IRect::new(0, 0, 3, 2)));
+    }
+
+    #[test]
+    fn dragging_a_corner_with_the_mouse_reshapes_the_outline_until_applied() {
+        let mut app = app_with(12, 12);
+        app.doc.cel_mut(0, 0).set(4, 4, RED);
+        app.selection = Some(IRect::new(4, 4, 2, 1));
+        app.transform = Some(Draft::free(IRect::new(4, 4, 2, 1)));
+        let inp = crate::platform::Input::default();
+        // Press on the bottom-right corner (6, 5), drag it to the pixel (8, 6), then let go. The
+        // mouse works in pixel centres, so the corner lands at (8.5, 6.5): a 7 by 4 box centred on (5, 4.5).
+        app.canvas_press(0, (6, 5), (0, 0), &inp);
+        assert_eq!(app.transform.as_ref().unwrap().grab, Some(Grab::Corner(2)));
+        app.canvas_drag((8, 6), (0, 0), false);
+        app.canvas_release();
+        let d = app.transform.as_ref().unwrap();
+        assert_eq!(d.grab, None);
+        assert_eq!(d.free_parameters().0, (7, 4));
+        // Nothing has changed yet; Enter applies it.
+        assert_eq!(app.selection, Some(IRect::new(4, 4, 2, 1)));
+        app.apply_transform();
+        assert_eq!(app.selection, Some(IRect::new(2, 3, 7, 4)));
+    }
+
+    #[test]
+    fn a_press_away_from_the_handles_grabs_nothing() {
+        let mut app = app_with(12, 12);
+        app.selection = Some(IRect::new(4, 4, 2, 1));
+        app.transform = Some(Draft::free(IRect::new(4, 4, 2, 1)));
+        app.canvas_press(0, (0, 0), (0, 0), &crate::platform::Input::default());
+        assert_eq!(app.transform.as_ref().unwrap().grab, None);
+    }
+
+    #[test]
+    fn cancelling_handles_changes_nothing() {
+        let mut app = app_with(6, 3);
+        app.doc.cel_mut(0, 0).set(0, 0, RED);
+        app.selection = Some(IRect::new(0, 0, 3, 2));
+        app.transform = Some(Draft::free(IRect::new(0, 0, 3, 2)));
+        app.transform = None;
+        assert_eq!(app.selection, Some(IRect::new(0, 0, 3, 2)));
+        assert_eq!(app.cel().get(0, 0), RED);
     }
 }

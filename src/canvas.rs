@@ -473,8 +473,8 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
         }
     }
 
-    // Marching-ants selection.
-    if let Some(s) = app.selection {
+    // Marching-ants selection (not while handles are shown over it).
+    if let (Some(s), None) = (app.selection, app.transform.as_ref()) {
         let r = Rect::new(sx(s.x), sy(s.y), (sx(s.x + s.w) - sx(s.x)).max(1), (sy(s.y + s.h) - sy(s.y)).max(1));
         let phase = (c.time * 16.0) as i32;
         let ant = |i: i32| if ((i + phase) / 4) % 2 == 0 { 0x000000 } else { WHITE };
@@ -485,6 +485,36 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
         for j in 0..r.h {
             c.cv.fill_p(Rect::new(r.right() - 1, r.y + j, 1, 1), ant(j));
             c.cv.fill_p(Rect::new(r.x, r.bottom() - 1 - j, 1, 1), ant(j));
+        }
+    }
+
+    // Handles for Free Transform or Perspective: the outline the pixels will land on, a square at
+    // each corner and, for Free Transform, a round-ended stalk to the turning handle.
+    if let Some(draft) = &app.transform {
+        let sxf = |x: f64| ox + (x * app.pixel_scale_x() as f64).floor() as i32;
+        let syf = |y: f64| oy + (y * z as f64).floor() as i32;
+        let edge = th.accent;
+        let q = draft.quad.map(|(x, y)| (sxf(x), syf(y)));
+        let mut sides: Vec<((i32, i32), (i32, i32))> = (0..4).map(|i| (q[i], q[(i + 1) % 4])).collect();
+        let mut points = q.to_vec();
+        if draft.kind == crate::handles::Kind::Free {
+            let mid = ((q[0].0 + q[1].0) / 2, (q[0].1 + q[1].1) / 2);
+            let t = draft.turn_handle();
+            let turn = (sxf(t.0), syf(t.1));
+            sides.push((mid, turn));
+            points.push(turn);
+        }
+        for (a, b) in sides {
+            let n = (b.0 - a.0).abs().max((b.1 - a.1).abs()).max(1);
+            for i in 0..=n {
+                let x = a.0 + (b.0 - a.0) * i / n;
+                let y = a.1 + (b.1 - a.1) * i / n;
+                c.cv.fill_p(Rect::new(x, y, 1, 1), edge);
+            }
+        }
+        for (x, y) in points {
+            c.cv.fill_p(Rect::new(x - 3, y - 3, 7, 7), 0x101318);
+            c.cv.fill_p(Rect::new(x - 2, y - 2, 5, 5), WHITE);
         }
     }
 

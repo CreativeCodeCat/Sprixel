@@ -182,13 +182,13 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Move pixels
 - [x] Move layers
 - [x] Scale pixels — Edit › Scale Selection… resizes the selected pixels to a typed size
-- [~] Free transform — Edit › Free Transform… scales and turns the selection from typed values; no drag handles yet
+- [x] Free transform — Edit › Free Transform… shows handles to scale and turn the selection; Enter applies, Esc cancels
 - [x] Rotate pixels — Edit › Rotate Selection by Angle… turns the selection with RotSprite smoothing; quarter turns stay exact
 - [x] Flip horizontal
 - [x] Flip vertical
 - [x] Skew — Edit › Skew Horizontally… and Skew Vertically… shift whole rows or columns, with no blended edges
 - [x] Shear — Shear Horizontally… and Shear Vertically… do the same around the middle line
-- [~] Perspective transform — Edit › Perspective… warps the selection onto four typed corners; no drag handles yet
+- [x] Perspective transform — Edit › Perspective… shows a handle on each corner to warp the selection; Enter applies, Esc cancels
 - [x] Resize canvas
 - [x] Resize sprite
 - [x] Rotate canvas

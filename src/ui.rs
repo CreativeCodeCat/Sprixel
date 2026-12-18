@@ -1743,7 +1743,9 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Smooth Scale Selection…", "", Cmd::SmoothScaleSelection, app.has_selection()),
             act("Rotate Selection by Angle…", "", Cmd::RotateSelectionByAngle, app.has_selection()),
             act("Free Transform…", "", Cmd::FreeTransform, app.has_selection()),
+            act("Free Transform by Values…", "", Cmd::FreeTransformValues, app.has_selection()),
             act("Perspective…", "", Cmd::PerspectiveSelection, app.has_selection()),
+            act("Perspective by Corners…", "", Cmd::PerspectiveValues, app.has_selection()),
             Sep,
             act("Preferences…", "Ctrl+,", Cmd::Preferences, true),
         ],
@@ -3585,7 +3587,7 @@ fn status_bar(app: &mut App, c: &mut Ctx, r: Rect) {
 
 // ------------------------------------------------------------------ dialogs
 
-const SHORTCUTS: [(&str, &str); 48] = [
+const SHORTCUTS: [(&str, &str); 49] = [
     ("New sprite", "Ctrl+N"),
     ("Open", "Ctrl+O"),
     ("Save / Save as", "Ctrl+S / Ctrl+Shift+S"),
@@ -3609,6 +3611,7 @@ const SHORTCUTS: [(&str, &str); 48] = [
     ("Bezier / Colour replace", "W / N"),
     ("Text", "Y"),
     ("Finish / cancel polygon", "Enter or double-click / Esc"),
+    ("Apply / cancel Free Transform or Perspective", "Enter / Esc"),
     ("Brush size", "[ / ]"),
     ("Move / Hand", "V / H"),
     ("Swap colours", "X"),

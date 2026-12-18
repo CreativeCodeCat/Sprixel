@@ -66,10 +66,14 @@ pub enum Cmd {
     SmoothScaleSelection,
     /// Opens the dialog that turns the selected pixels by an angle.
     RotateSelectionByAngle,
-    /// Opens the dialog that scales and turns the selected pixels together.
+    /// Shows handles on the selection to scale and turn it; Enter applies, Esc cancels.
     FreeTransform,
-    /// Opens the dialog that warps the selected pixels by four typed corners.
+    /// Opens the dialog that scales and turns the selected pixels from typed values.
+    FreeTransformValues,
+    /// Shows handles on the selection's corners to warp it; Enter applies, Esc cancels.
     PerspectiveSelection,
+    /// Opens the dialog that warps the selected pixels by four typed corners.
+    PerspectiveValues,
     /// Chooses which cels flips and turns apply to.
     SetTransformScope(TransformScope),
     CanvasSize,
@@ -586,6 +590,8 @@ pub struct App {
     pub submenu_leave: Option<std::time::Instant>,
     /// The polygon being drawn with clicks, if any.
     pub polygon: Option<crate::tools::PolygonDraft>,
+    /// The Free Transform or Perspective handles being dragged over the selection, if any.
+    pub transform: Option<crate::handles::Draft>,
     /// The polygonal lasso's points so far, if one is being drawn.
     pub lasso: Option<Vec<(i32, i32)>>,
     /// The magic wand's tolerance, 0 (exact colour) to 255, and whether it selects every match.
@@ -735,6 +741,7 @@ impl App {
             submenu: None,
             submenu_leave: None,
             polygon: None,
+            transform: None,
             lasso: None,
             wand_tolerance: 0,
             wand_global: false,
@@ -1370,6 +1377,13 @@ impl App {
         if self.polygon.is_some() && matches!(cmd, SetTool(_) | Undo | Redo | LayerSelect(_) | FrameSelect(_)) {
             self.finish_polygon();
         }
+        // Handles over the selection are dropped (not applied) before anything that would change
+        // the selection or the picture under it.
+        if self.transform.is_some()
+            && matches!(cmd, SetTool(_) | Undo | Redo | LayerSelect(_) | FrameSelect(_) | Deselect)
+        {
+            self.transform = None;
+        }
         if self.lasso.is_some() && matches!(cmd, SetTool(_) | Undo | Redo | LayerSelect(_) | FrameSelect(_)) {
             self.finish_lasso();
         }
@@ -1584,12 +1598,26 @@ impl App {
             }
             FreeTransform => match self.selection.map(|s| s.intersect(&self.doc.bounds())) {
                 Some(r) if !r.is_empty() => {
+                    self.transform = Some(crate::handles::Draft::free(r));
+                    self.set_status("Drag a corner to scale, the round handle to turn; Enter applies, Esc cancels");
+                }
+                _ => self.set_status("Select something first"),
+            },
+            FreeTransformValues => match self.selection.map(|s| s.intersect(&self.doc.bounds())) {
+                Some(r) if !r.is_empty() => {
                     let fields = vec![r.w.to_string(), r.h.to_string(), "0".to_string()];
                     self.modal = Some(Modal::new(ModalKind::FreeTransform, fields));
                 }
                 _ => self.set_status("Select something first"),
             },
             PerspectiveSelection => match self.selection.map(|s| s.intersect(&self.doc.bounds())) {
+                Some(r) if !r.is_empty() => {
+                    self.transform = Some(crate::handles::Draft::perspective(r));
+                    self.set_status("Drag a corner to warp the selection; Enter applies, Esc cancels");
+                }
+                _ => self.set_status("Select something first"),
+            },
+            PerspectiveValues => match self.selection.map(|s| s.intersect(&self.doc.bounds())) {
                 Some(r) if !r.is_empty() => {
                     let (x0, y0, x1, y1) = (r.x, r.y, r.x + r.w, r.y + r.h);
                     let text = format!("{x0},{y0} {x1},{y0} {x1},{y1} {x0},{y1}");
@@ -2568,6 +2596,14 @@ impl App {
                 }
                 Key::Enter | Key::NumPadEnter if self.curve.is_some() => {
                     self.finish_curve();
+                    None
+                }
+                Key::Enter | Key::NumPadEnter if self.transform.is_some() => {
+                    self.apply_transform();
+                    None
+                }
+                Key::Escape if self.transform.is_some() => {
+                    self.transform = None;
                     None
                 }
                 Key::Enter | Key::NumPadEnter if self.polygon.is_some() => {

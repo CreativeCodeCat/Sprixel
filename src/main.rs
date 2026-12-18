@@ -13,6 +13,7 @@ mod cursor;
 mod doc;
 mod fonts;
 mod formats;
+mod handles;
 mod history;
 mod icons;
 mod layers;

@@ -529,6 +529,11 @@ pub fn quad_points(a: (i32, i32), c: (i32, i32), b: (i32, i32)) -> Vec<(i32, i32
         .collect()
 }
 
+/// The middle of a pixel, in canvas pixels, for handles that are dragged across the picture.
+fn cell_centre(p: (i32, i32)) -> (f64, f64) {
+    (p.0 as f64 + 0.5, p.1 as f64 + 0.5)
+}
+
 /// Calls `plot` for every pixel inside the polygon (even-odd rule), row by row.
 /// The outline is closed from the last point back to the first.
 pub fn polygon_fill(points: &[(i32, i32)], mut plot: impl FnMut(i32, i32)) {
@@ -757,6 +762,12 @@ impl App {
     pub fn canvas_press(&mut self, button: usize, p: (i32, i32), mouse: (i32, i32), inp: &Input) {
         if button == 2 || self.tool == Tool::Hand || inp.space {
             self.drag = Some(Drag::Pan { start: mouse, pan0: self.pan, button });
+            return;
+        }
+        // While handles are shown, a press either grabs one or does nothing.
+        if let Some(draft) = self.transform.as_mut() {
+            let tol = (7.0 / self.zoom as f64).max(0.5);
+            draft.grab = draft.hit(cell_centre(p), tol);
             return;
         }
         if self.tool != Tool::Move {
@@ -1031,6 +1042,12 @@ impl App {
     }
 
     pub fn canvas_drag(&mut self, p: (i32, i32), mouse: (i32, i32), shift: bool) {
+        if let Some(draft) = self.transform.as_mut() {
+            if draft.grab.is_some() {
+                draft.drag(cell_centre(p));
+                return;
+            }
+        }
         let Some(mut drag) = self.drag.take() else { return };
         match &mut drag {
             Drag::Paint { color, last, trail, base, .. } => {
@@ -1879,6 +1896,9 @@ impl App {
     }
 
     pub fn canvas_release(&mut self) {
+        if let Some(draft) = self.transform.as_mut() {
+            draft.grab = None;
+        }
         let freehand = match &self.drag {
             Some(Drag::Freehand { points, color, .. }) => Some((points.clone(), *color)),
             _ => None,
