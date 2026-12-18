@@ -213,3 +213,28 @@ kbd {
 .faq details p { color: #d3d8e2; line-height: 1.6; margin: .5rem 0 0; }
 .docs-toc .docs-search { font-size: .9rem; }
 .docs-toc h2 { margin-top: .5rem; }
+
+/* ---- changelog and download pages ---- */
+.release-page { padding-bottom: 2rem; }
+.release { margin: 0 0 2.25rem; }
+.release-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem 1rem; margin-bottom: .75rem; }
+.release-head h2 { margin: 0; font-size: 1.5rem; }
+.release-head h2 a { color: var(--accent); text-decoration: none; }
+.release-head h2 a:hover { text-decoration: underline; }
+.release-head time { color: var(--dim); font-size: .95rem; }
+.badge {
+  font-size: .75rem; font-weight: 700; vertical-align: middle; padding: .15rem .55rem; border-radius: 999px;
+  background: #8fd694; color: #0e1218;
+}
+.release-notes h3 { font-size: 1.05rem; margin: 1.25rem 0 .4rem; color: var(--text); }
+.release-notes p, .release-notes li { color: #d3d8e2; line-height: 1.6; }
+.release-notes ul { padding-left: 1.2rem; }
+.release-notes li { margin: .25rem 0; }
+.release-notes a { color: var(--accent); }
+.latest { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 1.25rem 1.25rem .75rem; }
+.release-links { margin: .25rem 0 0; }
+.older h2 { font-size: 1.3rem; color: var(--accent); margin: 0 0 .75rem; }
+.older details { border-bottom: 1px solid var(--border); padding: .6rem 0; }
+.older summary { cursor: pointer; font-weight: 600; color: var(--text); }
+.older details .docs-table { margin-top: .75rem; }
+.download-table td:nth-child(3), .download-table th:nth-child(3) { text-align: right; white-space: nowrap; }
