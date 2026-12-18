@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* Tidy the site footer into one row ([71663a1](https://github.com/CreativeCodeCat/Sprixel/commit/71663a1))
 * Drag handles for Free Transform and Perspective ([2243089](https://github.com/CreativeCodeCat/Sprixel/commit/2243089))
 * Reserve scrollbar space so the header does not shift between pages ([e5c7ae9](https://github.com/CreativeCodeCat/Sprixel/commit/e5c7ae9))
 * Match the downloads and changelog width to the home page ([e8b0fd7](https://github.com/CreativeCodeCat/Sprixel/commit/e8b0fd7))
