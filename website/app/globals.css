@@ -145,7 +145,7 @@ button.pill { border: 0; font: inherit; cursor: pointer; }
 .showcase li { margin: .2rem 0; }
 .more-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; margin-top: 1rem; }
 /* Home, blog and posts share one width, so the four cards fit in one row. */
-body:has(.hero), body:has(.blog-index), body:has(.post-page) { --max: 72rem; }
+body:has(.hero), body:has(.blog-index), body:has(.post-page), body:has(.docs-page) { --max: 72rem; }
 .more-item { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.1rem; }
 .more-item h3 { margin: 0 0 .3rem; font-size: 1.05rem; }
 .more-item p { margin: 0; color: var(--dim); font-size: .95rem; }
@@ -153,3 +153,63 @@ body:has(.hero), body:has(.blog-index), body:has(.post-page) { --max: 72rem; }
   .showcase-row { grid-template-columns: 1fr; }
   .showcase-row.reverse figure { order: 0; }
 }
+
+/* ---- documentation: contents sidebar, sections, tables ---- */
+.docs-page { padding-bottom: 2rem; }
+.docs-intro { margin: 2rem 0 1.5rem; }
+.docs-intro h1 { font-size: 2.2rem; margin: 0 0 .5rem; }
+.docs-intro p { color: var(--dim); font-size: 1.1rem; margin: 0; }
+.docs-layout { display: grid; grid-template-columns: 220px 1fr; gap: 2.5rem; align-items: start; }
+.docs-toc { position: sticky; top: 1.5rem; font-size: .95rem; }
+.docs-toc h2 { font-size: .85rem; text-transform: uppercase; letter-spacing: .08em; color: var(--dim); margin: 0 0 .6rem; }
+.docs-toc ol { list-style: none; padding: 0; margin: 0; counter-reset: toc; }
+.docs-toc li { margin: .2rem 0; }
+.docs-toc a { color: var(--dim); text-decoration: none; }
+.docs-toc a:hover { color: var(--text); }
+.docs-content { min-width: 0; }
+.docs-section { padding-top: .5rem; margin-bottom: 2.5rem; scroll-margin-top: 1.5rem; }
+.docs-section h2 { margin: 0 0 .75rem; font-size: 1.6rem; color: var(--accent); }
+.docs-section h3 { margin: 1.5rem 0 .5rem; font-size: 1.1rem; color: var(--text); }
+.docs-section p, .docs-section li { color: #d3d8e2; line-height: 1.6; }
+.docs-section ul { padding-left: 1.2rem; }
+.docs-section ul ul { margin: .25rem 0; }
+.docs-section li { margin: .3rem 0; }
+.docs-section > p:first-of-type { margin-top: 0; }
+kbd {
+  font-family: ui-monospace, "JetBrains Mono", Consolas, monospace; font-size: .85em;
+  padding: .05rem .4rem; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px;
+  background: var(--panel); color: var(--text); white-space: nowrap;
+}
+.docs-table { width: 100%; border-collapse: collapse; margin: .75rem 0 1rem; font-size: .95rem; }
+.docs-table th, .docs-table td { text-align: left; vertical-align: top; padding: .5rem .6rem; border-bottom: 1px solid var(--border); }
+.docs-table th { color: var(--text); font-weight: 600; }
+.docs-table td { color: #d3d8e2; }
+.docs-table td:first-child { white-space: nowrap; }
+.docs-page pre { overflow-x: auto; }
+@media (max-width: 800px) {
+  .docs-layout { grid-template-columns: 1fr; gap: 1.5rem; }
+  .docs-toc { position: static; }
+}
+
+/* ---- docs tabs, search, FAQ ---- */
+.docs-tabs { display: grid; grid-template-columns: repeat(2, 1fr); margin: 0 0 1.5rem; border-bottom: 1px solid var(--border); }
+.docs-tabs a {
+  text-align: center; padding: .7rem .5rem; color: var(--dim); text-decoration: none; font-weight: 600;
+  border-bottom: 2px solid transparent; margin-bottom: -1px;
+}
+.docs-tabs a:hover { color: var(--text); }
+.docs-tabs a.active { color: var(--text); border-bottom-color: var(--accent); }
+.docs-search {
+  display: block; width: 100%; box-sizing: border-box; padding: .5rem .7rem; margin: 0 0 1rem;
+  background: var(--field, var(--panel)); color: var(--text); border: 1px solid var(--border); border-radius: 6px; font: inherit;
+}
+.docs-search:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.docs-empty { color: var(--dim); }
+.faq-search { max-width: 32rem; }
+.faq-group { margin-bottom: 2rem; }
+.faq-group h2 { font-size: 1.3rem; color: var(--accent); margin: 0 0 .5rem; }
+.faq details { border-bottom: 1px solid var(--border); padding: .6rem 0; }
+.faq summary { cursor: pointer; color: var(--text); font-weight: 600; }
+.faq details p { color: #d3d8e2; line-height: 1.6; margin: .5rem 0 0; }
+.docs-toc .docs-search { font-size: .9rem; }
+.docs-toc h2 { margin-top: .5rem; }

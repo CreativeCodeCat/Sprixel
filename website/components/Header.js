@@ -9,6 +9,7 @@ export default function Header() {
         Sprixel
       </Link>
       <nav>
+        <Link href="/docs/">Docs</Link>
         <Link href="/blog/">Blog</Link>
         <a href="https://github.com/CreativeCodeCat/Sprixel">GitHub</a>
       </nav>

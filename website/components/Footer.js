@@ -10,6 +10,7 @@ export default function Footer() {
           <div>
             <h4>Sprixel</h4>
             <Link href="/">Home</Link>
+            <Link href="/docs/">Documentation</Link>
             <Link href="/blog/">Blog</Link>
             <a href={`${REPO}#run`}>Build it</a>
           </div>
