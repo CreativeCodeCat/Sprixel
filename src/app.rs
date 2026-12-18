@@ -62,6 +62,16 @@ pub enum Cmd {
     FeatherSelection,
     /// Opens the dialog that scales the selected pixels to a typed size.
     ScaleSelection,
+    /// Like ScaleSelection, but blends the edges (bilinear) instead of keeping them hard.
+    SmoothScaleSelection,
+    /// Opens the dialog that turns the selected pixels by an angle.
+    RotateSelectionByAngle,
+    /// Opens the dialog that scales and turns the selected pixels together.
+    FreeTransform,
+    /// Opens the dialog that warps the selected pixels by four typed corners.
+    PerspectiveSelection,
+    /// Chooses which cels flips and turns apply to.
+    SetTransformScope(TransformScope),
     CanvasSize,
     ResizeSprite,
     CropSprite,
@@ -222,6 +232,30 @@ pub enum Pending {
     Quit,
 }
 
+/// Which cels the flips and turns change: the whole sprite by default, or part of it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum TransformScope {
+    Sprite,
+    Layer,
+    Frame,
+    Frames,
+    Cel,
+}
+
+impl TransformScope {
+    /// Whether the cel at `frame` and `layer` is changed, given the current frame and layer and
+    /// the selected frames.
+    pub fn covers(self, frame: usize, layer: usize, current: (usize, usize), frames: &std::ops::Range<usize>) -> bool {
+        match self {
+            TransformScope::Sprite => true,
+            TransformScope::Layer => layer == current.1,
+            TransformScope::Frame => frame == current.0,
+            TransformScope::Frames => frames.contains(&frame),
+            TransformScope::Cel => (frame, layer) == current,
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub enum ModalKind {
     NewSprite,
@@ -250,8 +284,16 @@ pub enum ModalKind {
     },
     /// Softens the selection's edge by some pixels.
     FeatherSelection,
-    /// Scales the selected pixels to a width and height.
-    ScaleSelection,
+    /// Scales the selected pixels to a width and height (smoothly when `smooth` is set).
+    ScaleSelection {
+        smooth: bool,
+    },
+    /// Turns the selected pixels by an angle, in degrees clockwise.
+    RotateSelection,
+    /// Scales and turns the selected pixels together.
+    FreeTransform,
+    /// The four corners the selected pixels are warped onto, as `x,y` pairs.
+    Perspective,
     /// Rotate the whole sprite by an angle in degrees.
     RotateAngle,
     /// Skew (`centred` false) or shear (`centred` true) the whole sprite by whole pixels.
@@ -292,7 +334,7 @@ impl Modal {
                 | ModalKind::GridSize
                 | ModalKind::GrowSelection { .. }
                 | ModalKind::FeatherSelection
-                | ModalKind::ScaleSelection
+                | ModalKind::RotateSelection
                 | ModalKind::RotateAngle
                 | ModalKind::Duration
                 | ModalKind::GifScale
@@ -549,6 +591,8 @@ pub struct App {
     /// The magic wand's tolerance, 0 (exact colour) to 255, and whether it selects every match.
     pub wand_tolerance: u8,
     pub wand_global: bool,
+    /// Which cels flips and turns change.
+    pub transform_scope: TransformScope,
     /// The tool each tool-column button shows: the last one used from its set.
     pub tool_set_shown: Vec<Tool>,
     /// The curve being drawn or bent, if any.
@@ -694,6 +738,7 @@ impl App {
             lasso: None,
             wand_tolerance: 0,
             wand_global: false,
+            transform_scope: TransformScope::Sprite,
             tool_set_shown: Tool::GROUPS.iter().map(|g| g[0]).collect(),
             curve: None,
             bezier: None,
@@ -1528,11 +1573,30 @@ impl App {
             }
             ToggleWandGlobal => self.wand_global = !self.wand_global,
             FeatherSelection => self.modal = Some(Modal::new(ModalKind::FeatherSelection, vec!["2".to_string()])),
-            ScaleSelection => {
+            ScaleSelection | SmoothScaleSelection => {
                 let r = self.selection.unwrap_or(self.doc.bounds()).intersect(&self.doc.bounds());
                 let fields = vec![r.w.to_string(), r.h.to_string()];
-                self.modal = Some(Modal::new(ModalKind::ScaleSelection, fields));
+                let smooth = cmd == SmoothScaleSelection;
+                self.modal = Some(Modal::new(ModalKind::ScaleSelection { smooth }, fields));
             }
+            RotateSelectionByAngle => {
+                self.modal = Some(Modal::new(ModalKind::RotateSelection, vec!["15".to_string()]));
+            }
+            FreeTransform => match self.selection.map(|s| s.intersect(&self.doc.bounds())) {
+                Some(r) if !r.is_empty() => {
+                    let fields = vec![r.w.to_string(), r.h.to_string(), "0".to_string()];
+                    self.modal = Some(Modal::new(ModalKind::FreeTransform, fields));
+                }
+                _ => self.set_status("Select something first"),
+            },
+            PerspectiveSelection => match self.selection.map(|s| s.intersect(&self.doc.bounds())) {
+                Some(r) if !r.is_empty() => {
+                    let (x0, y0, x1, y1) = (r.x, r.y, r.x + r.w, r.y + r.h);
+                    let text = format!("{x0},{y0} {x1},{y0} {x1},{y1} {x0},{y1}");
+                    self.modal = Some(Modal::new(ModalKind::Perspective, vec![text]));
+                }
+                _ => self.set_status("Select something first"),
+            },
             Deselect => {
                 self.selection = None;
                 self.selection_mask = None;
@@ -1568,17 +1632,34 @@ impl App {
                 None => self.set_status("The sprite is empty"),
             },
             FlipH | FlipV | RotateCw | RotateCcw | Rotate180 => {
-                self.push_undo();
                 let (w, h) = (self.doc.w, self.doc.h);
-                match cmd {
-                    FlipH => self.doc.map_cels(w, h, Image::flipped_h),
-                    FlipV => self.doc.map_cels(w, h, Image::flipped_v),
-                    Rotate180 => self.doc.map_cels(w, h, |c| c.flipped_h().flipped_v()),
-                    RotateCw => self.doc.map_cels(h, w, Image::rotated_cw),
-                    _ => self.doc.map_cels(h, w, Image::rotated_ccw),
+                let quarter = matches!(cmd, RotateCw | RotateCcw);
+                let scope = self.transform_scope;
+                if quarter && scope != TransformScope::Sprite && w != h {
+                    self.set_status(
+                        "Turning part of the sprite a quarter turn needs a square canvas; turn the whole sprite",
+                    );
+                } else {
+                    self.push_undo();
+                    let op: fn(&Image) -> Image = match cmd {
+                        FlipH => Image::flipped_h,
+                        FlipV => Image::flipped_v,
+                        Rotate180 => |c| c.flipped_h().flipped_v(),
+                        RotateCw => Image::rotated_cw,
+                        _ => Image::rotated_ccw,
+                    };
+                    let (cw, ch) = if quarter { (h, w) } else { (w, h) };
+                    if scope == TransformScope::Sprite {
+                        self.doc.map_cels(cw, ch, op);
+                    } else {
+                        let current = (self.frame, self.layer);
+                        let frames = self.frame_range();
+                        self.doc.map_cels_where(cw, ch, |fi, li| scope.covers(fi, li, current, &frames), op);
+                    }
+                    self.selection = None;
                 }
-                self.selection = None;
             }
+            SetTransformScope(scope) => self.transform_scope = scope,
 
             LayerNew | LayerDuplicate => {
                 self.push_undo();
@@ -2272,9 +2353,23 @@ impl App {
                 Some(n @ 1..=16) => self.feather_selection(n as u32),
                 _ => Err("Use 1 to 16 pixels".into()),
             },
-            ModalKind::ScaleSelection => match (num(&m.fields[0]), num(&m.fields[1])) {
-                (Some(w), Some(h)) => self.scale_selection(w, h),
+            ModalKind::ScaleSelection { smooth } => match (num(&m.fields[0]), num(&m.fields[1])) {
+                (Some(w), Some(h)) => self.scale_selection(w, h, smooth),
                 _ => Err("Width and height must be whole numbers".into()),
+            },
+            ModalKind::RotateSelection => match num(&m.fields[0]) {
+                Some(d @ 0..=359) => self.free_transform(None, d as f64),
+                _ => Err("Angle must be 0–359 degrees".into()),
+            },
+            ModalKind::FreeTransform => {
+                match (num(&m.fields[0]), num(&m.fields[1]), m.fields[2].trim().parse::<f64>()) {
+                    (Some(w @ 1..=MAX_SIDE), Some(h @ 1..=MAX_SIDE), Ok(deg)) => self.free_transform(Some((w, h)), deg),
+                    _ => Err(format!("Width and height must be 1–{MAX_SIDE}, and the angle a number")),
+                }
+            }
+            ModalKind::Perspective => match parse_corners(&m.fields[0]) {
+                Some(corners) => self.perspective_selection(corners),
+                None => Err("Give four corners as x,y: top-left, top-right, bottom-right, bottom-left".into()),
             },
             ModalKind::GrowSelection { contract } => match num(&m.fields[0]) {
                 Some(n @ 1..=16) => {
@@ -2555,6 +2650,19 @@ impl App {
             }
         }
     }
+}
+
+/// Reads four `x,y` pairs separated by spaces, in the order top-left, top-right, bottom-right,
+/// bottom-left. None unless there are exactly four, each with two numbers.
+pub fn parse_corners(text: &str) -> Option<[(f64, f64); 4]> {
+    let pairs: Vec<(f64, f64)> = text
+        .split_whitespace()
+        .map(|pair| {
+            let (x, y) = pair.split_once(',')?;
+            Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+        })
+        .collect::<Option<_>>()?;
+    <[(f64, f64); 4]>::try_from(pairs).ok()
 }
 
 #[cfg(test)]

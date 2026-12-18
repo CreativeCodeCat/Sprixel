@@ -181,24 +181,24 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 
 - [x] Move pixels
 - [x] Move layers
-- [ ] Scale pixels
-- [ ] Free transform
-- [ ] Rotate pixels
+- [x] Scale pixels — Edit › Scale Selection… resizes the selected pixels to a typed size
+- [~] Free transform — Edit › Free Transform… scales and turns the selection from typed values; no drag handles yet
+- [x] Rotate pixels — Edit › Rotate Selection by Angle… turns the selection with RotSprite smoothing; quarter turns stay exact
 - [x] Flip horizontal
 - [x] Flip vertical
 - [x] Skew — Edit › Skew Horizontally… and Skew Vertically… shift whole rows or columns, with no blended edges
 - [x] Shear — Shear Horizontally… and Shear Vertically… do the same around the middle line
-- [ ] Perspective transform
+- [~] Perspective transform — Edit › Perspective… warps the selection onto four typed corners; no drag handles yet
 - [x] Resize canvas
 - [x] Resize sprite
 - [x] Rotate canvas
-- [~] Transform multiple cels — flip and rotate apply to the whole sprite only
-- [~] Transform multiple frames — flip and rotate apply to the whole sprite only
-- [~] Transform multiple layers — flip and rotate apply to the whole sprite only
-- [ ] Transform selection
-- [ ] Nearest-neighbour scaling
-- [ ] Smooth scaling
-- [ ] RotSprite rotation
+- [x] Transform multiple cels — Sprite › Flips and Turns: Current Cel applies flips and turns to one cel
+- [x] Transform multiple frames — Sprite › Flips and Turns: Current Frame or Selected Frames
+- [x] Transform multiple layers — Sprite › Flips and Turns: Current Layer (quarter turns need a square canvas)
+- [x] Transform selection — Scale Selection…, Free Transform…, flip and rotate of the selected pixels
+- [x] Nearest-neighbour scaling — Resize Sprite and Scale Selection keep edges hard
+- [x] Smooth scaling — Edit › Smooth Scale Selection… blends the edges bilinearly (selection only)
+- [x] RotSprite rotation — Sprite › Rotate by Angle… and Rotate Selection by Angle…
 
 ## 07. Colour management
 

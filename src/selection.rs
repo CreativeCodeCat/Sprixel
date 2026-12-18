@@ -446,18 +446,77 @@ impl App {
         let (r, content, mask) = self.selection_parts()?;
         let turned = op.apply(&content);
         let mask = op.apply(&mask);
-        self.replace_selection(r, turned, mask)
+        self.replace_selection(r, turned, mask, (r.x, r.y))
     }
 
-    /// Scales the selected pixels to `w` by `h` (nearest neighbour, so edges stay hard), keeping
-    /// the top-left corner. A result that would leave the canvas is refused.
-    pub(crate) fn scale_selection(&mut self, w: usize, h: usize) -> Result<(), String> {
+    /// Scales the selected pixels to `w` by `h`, keeping the top-left corner. Nearest neighbour keeps
+    /// the edges hard; `smooth` blends them bilinearly instead. The selection's shape stays hard
+    /// either way. A result that would leave the canvas is refused.
+    pub(crate) fn scale_selection(&mut self, w: usize, h: usize, smooth: bool) -> Result<(), String> {
         if w == 0 || h == 0 || w > crate::app::MAX_SIDE || h > crate::app::MAX_SIDE {
             return Err(format!("Width and height must be 1 to {}", crate::app::MAX_SIDE));
         }
         let (r, content, mask) = self.selection_parts()?;
-        let (scaled, mask) = (content.scaled(w, h), mask.scaled(w, h));
-        self.replace_selection(r, scaled, mask)
+        let scaled = if smooth { content.scaled_smooth(w, h) } else { content.scaled(w, h) };
+        self.replace_selection(r, scaled, mask.scaled(w, h), (r.x, r.y))
+    }
+
+    /// Turns the selected pixels by `degrees` clockwise (RotSprite), after scaling them to `size`
+    /// when one is given. The block turns about its centre, so it can move off the original
+    /// corner; the selection follows it.
+    pub(crate) fn free_transform(&mut self, size: Option<(usize, usize)>, degrees: f64) -> Result<(), String> {
+        let (r, content, mask) = self.selection_parts()?;
+        let (content, mask) = match size {
+            Some((w, h)) => (content.scaled(w, h), mask.scaled(w, h)),
+            None => (content, mask),
+        };
+        // A multiple of a quarter turn is exact, so it turns the pixels as Rotate Selection does, keeping
+        // the top-left corner. Any other angle turns about the centre, where the pixels may fall
+        // between grid lines and RotSprite smooths them.
+        if degrees.rem_euclid(90.0) == 0.0 {
+            let op = match (degrees.rem_euclid(360.0) / 90.0).round() as u32 {
+                1 => Some(SelOp::Clockwise),
+                2 => Some(SelOp::Half),
+                3 => Some(SelOp::Anticlockwise),
+                _ => None,
+            };
+            let (content, mask) = match op {
+                Some(op) => (op.apply(&content), op.apply(&mask)),
+                None => (content, mask),
+            };
+            return self.replace_selection(r, content, mask, (r.x, r.y));
+        }
+        // Pad evenly on every side by enough for any angle, so no corner is cut off as it turns and
+        // the picture's centre is the centre the turn happens about.
+        let (w, h) = (content.w, content.h);
+        let pad = (((w * w + h * h) as f64).sqrt() / 2.0).ceil() as usize + 1;
+        let (pw, ph) = (w + 2 * pad, h + 2 * pad);
+        let too_big = || "Turning a selection works up to about 100 × 100 pixels".to_string();
+        if pw * ph > crate::doc::ROTATE_MAX_PIXELS {
+            return Err(too_big());
+        }
+        let (ox, oy) = (pad as i32, pad as i32);
+        let turn = |img: &Image| img.recanvased(pw, ph, ox, oy).rotated_by(degrees).ok_or_else(too_big);
+        let (turned, turned_mask) = (turn(&content)?, turn(&mask)?);
+        let bounds = turned
+            .content_bounds()
+            .ok_or_else(|| "Nothing is left after turning; RotSprite keeps only colours that fill most of a block, so try a larger selection".to_string())?;
+        let at = (r.x + bounds.x - ox, r.y + bounds.y - oy);
+        self.replace_selection(r, turned.crop(bounds), turned_mask.crop(bounds), at)
+    }
+
+    /// Warps the selected pixels so that the picture's corners (top-left, top-right, bottom-right,
+    /// bottom-left) land on `corners`, given in canvas pixels. Nearest neighbour keeps edges hard.
+    pub(crate) fn perspective_selection(&mut self, corners: [(f64, f64); 4]) -> Result<(), String> {
+        let (r, content, mask) = self.selection_parts()?;
+        let rel = corners.map(|(x, y)| (x - r.x as f64, y - r.y as f64));
+        let no_shape = || "Those corners do not make a shape that can be drawn".to_string();
+        let (warped, at) = content.warped(rel).ok_or_else(no_shape)?;
+        let (warped_mask, mask_at) = mask.warped(rel).ok_or_else(no_shape)?;
+        if at != mask_at {
+            return Err(no_shape());
+        }
+        self.replace_selection(r, warped, warped_mask, (r.x + at.0, r.y + at.1))
     }
 
     /// Softens the selection's edge over `n` pixels: each picked pixel is painted more weakly the
@@ -543,15 +602,16 @@ impl App {
     }
 
     /// Puts `turned` (and its mask) in place of the selection at `r`, keeping the top-left corner.
-    fn replace_selection(&mut self, r: IRect, turned: Image, mask: Image) -> Result<(), String> {
+    fn replace_selection(&mut self, r: IRect, turned: Image, mask: Image, at: (i32, i32)) -> Result<(), String> {
         let (nw, nh) = (turned.w as i32, turned.h as i32);
-        if r.x + nw > self.doc.w as i32 || r.y + nh > self.doc.h as i32 {
+        let (x, y) = at;
+        if x < 0 || y < 0 || x + nw > self.doc.w as i32 || y + nh > self.doc.h as i32 {
             return Err("The changed selection would run off the canvas; move it first".into());
         }
         self.push_undo();
         self.clear_selected_in(r);
-        self.cel_mut().stamp(&turned, r.x, r.y);
-        let after = IRect::new(r.x, r.y, nw, nh);
+        self.cel_mut().stamp(&turned, x, y);
+        let after = IRect::new(x, y, nw, nh);
         self.selection = Some(after);
         self.selection_mask = SelectionMask::from_image(after, &mask);
         Ok(())
@@ -1077,7 +1137,7 @@ mod feather_tests {
         app.doc.cel_mut(0, 0).set(0, 0, [255, 0, 0, 255]);
         app.doc.cel_mut(0, 0).set(1, 0, BLUE);
         app.selection = Some(IRect::new(0, 0, 2, 1));
-        app.scale_selection(4, 2).unwrap();
+        app.scale_selection(4, 2, false).unwrap();
         assert_eq!(app.selection, Some(IRect::new(0, 0, 4, 2)));
         assert_eq!(app.cel().get(0, 0), [255, 0, 0, 255]);
         assert_eq!(app.cel().get(1, 1), [255, 0, 0, 255]);
@@ -1092,7 +1152,7 @@ mod feather_tests {
         let mut app = app_with(4, 4);
         app.doc.cel_mut(0, 0).set(0, 0, BLUE);
         app.selection = Some(IRect::new(0, 0, 2, 2));
-        assert!(app.scale_selection(5, 2).is_err());
+        assert!(app.scale_selection(5, 2, false).is_err());
         assert_eq!(app.selection, Some(IRect::new(0, 0, 2, 2)));
         assert_eq!(app.cel().get(0, 0), BLUE);
     }
@@ -1102,7 +1162,7 @@ mod feather_tests {
         let mut app = app_with(6, 6);
         app.selection = Some(IRect::new(1, 1, 2, 3));
         app.run(Cmd::ScaleSelection);
-        assert!(matches!(app.modal.as_ref().map(|m| &m.kind), Some(ModalKind::ScaleSelection)));
+        assert!(matches!(app.modal.as_ref().map(|m| &m.kind), Some(ModalKind::ScaleSelection { smooth: false })));
         assert_eq!(app.modal.as_ref().unwrap().fields, vec!["2".to_string(), "3".to_string()]);
         app.modal.as_mut().unwrap().fields = vec!["4".into(), "3".into()];
         app.modal_accept(0);
@@ -1113,5 +1173,178 @@ mod feather_tests {
     fn feathering_needs_a_selection() {
         let mut app = app_with(4, 4);
         assert!(app.feather_selection(2).is_err());
+    }
+}
+
+#[cfg(test)]
+mod turn_tests {
+    use super::*;
+    use crate::app::{parse_corners, Cmd, ModalKind, TransformScope};
+    use crate::doc::{Layer, Sprite};
+
+    const RED: Rgba = [255, 0, 0, 255];
+    const BLUE: Rgba = [0, 0, 255, 255];
+
+    fn app_with(w: usize, h: usize) -> App {
+        let mut app = App::new();
+        app.doc = Sprite::new(w, h);
+        app
+    }
+
+    fn opaque(app: &App) -> usize {
+        app.cel().px.iter().filter(|p| p[3] > 0).count()
+    }
+
+    #[test]
+    fn turning_a_selection_by_a_quarter_keeps_its_pixels() {
+        let mut app = app_with(6, 6);
+        app.doc.cel_mut(0, 0).set(0, 0, RED);
+        app.doc.cel_mut(0, 0).set(1, 0, BLUE);
+        app.selection = Some(IRect::new(0, 0, 2, 1));
+        app.free_transform(None, 90.0).unwrap();
+        assert_eq!(opaque(&app), 2);
+        assert_eq!(app.selection.map(|r| (r.w, r.h)), Some((1, 2)));
+    }
+
+    #[test]
+    fn a_turn_by_an_odd_angle_moves_the_block_about_its_centre() {
+        let mut app = app_with(12, 12);
+        for y in 4..7 {
+            for x in 4..7 {
+                app.doc.cel_mut(0, 0).set(x, y, RED);
+            }
+        }
+        app.selection = Some(IRect::new(4, 4, 3, 3));
+        app.free_transform(None, 45.0).unwrap();
+        assert!(opaque(&app) >= 1);
+        let r = app.selection.unwrap();
+        let (cx, cy) = (r.x * 2 + r.w, r.y * 2 + r.h);
+        assert!((cx - 12).abs() <= 2 && (cy - 12).abs() <= 2, "stays near the middle of the selection");
+    }
+
+    #[test]
+    fn free_transform_scales_then_keeps_the_top_left_corner() {
+        let mut app = app_with(8, 8);
+        app.doc.cel_mut(0, 0).set(0, 0, RED);
+        app.selection = Some(IRect::new(0, 0, 2, 1));
+        app.free_transform(Some((4, 2)), 0.0).unwrap();
+        assert_eq!(app.selection, Some(IRect::new(0, 0, 4, 2)));
+        assert_eq!(app.cel().get(1, 1), RED);
+    }
+
+    #[test]
+    fn a_perspective_onto_the_same_corners_changes_nothing() {
+        let mut app = app_with(6, 4);
+        app.doc.cel_mut(0, 0).set(0, 0, RED);
+        app.doc.cel_mut(0, 0).set(2, 1, BLUE);
+        app.selection = Some(IRect::new(0, 0, 3, 2));
+        app.perspective_selection([(0.0, 0.0), (3.0, 0.0), (3.0, 2.0), (0.0, 2.0)]).unwrap();
+        assert_eq!(app.selection, Some(IRect::new(0, 0, 3, 2)));
+        assert_eq!(app.cel().get(0, 0), RED);
+        assert_eq!(app.cel().get(2, 1), BLUE);
+    }
+
+    #[test]
+    fn a_perspective_moves_the_block_to_its_new_corners() {
+        let mut app = app_with(6, 3);
+        app.doc.cel_mut(0, 0).set(0, 0, RED);
+        app.selection = Some(IRect::new(0, 0, 3, 2));
+        app.perspective_selection([(1.0, 0.0), (4.0, 0.0), (4.0, 2.0), (1.0, 2.0)]).unwrap();
+        assert_eq!(app.selection, Some(IRect::new(1, 0, 3, 2)));
+        assert_eq!(app.cel().get(1, 0), RED);
+        assert_eq!(app.cel().get(0, 0), CLEAR);
+    }
+
+    #[test]
+    fn a_perspective_that_leaves_the_canvas_is_refused() {
+        let mut app = app_with(6, 3);
+        app.selection = Some(IRect::new(0, 0, 3, 2));
+        assert!(app.perspective_selection([(-1.0, 0.0), (2.0, 0.0), (2.0, 2.0), (-1.0, 2.0)]).is_err());
+    }
+
+    #[test]
+    fn a_smooth_scale_blends_where_a_hard_one_would_not() {
+        let mut hard = app_with(6, 2);
+        hard.doc.cel_mut(0, 0).set(0, 0, RED);
+        hard.doc.cel_mut(0, 0).set(1, 0, BLUE);
+        hard.selection = Some(IRect::new(0, 0, 2, 1));
+        hard.scale_selection(4, 1, false).unwrap();
+        let mut soft = app_with(6, 2);
+        soft.doc.cel_mut(0, 0).set(0, 0, RED);
+        soft.doc.cel_mut(0, 0).set(1, 0, BLUE);
+        soft.selection = Some(IRect::new(0, 0, 2, 1));
+        soft.scale_selection(4, 1, true).unwrap();
+        assert!(hard.cel().px.iter().all(|c| *c == CLEAR || *c == RED || *c == BLUE));
+        assert!(soft.cel().px.iter().any(|c| *c != CLEAR && *c != RED && *c != BLUE), "the middle is a blend");
+    }
+
+    #[test]
+    fn the_flip_scope_changes_only_the_current_layer() {
+        let mut app = app_with(4, 2);
+        app.doc.layers.push(Layer::new("Top"));
+        for f in &mut app.doc.frames {
+            f.cels.push(Image::new(4, 2));
+        }
+        app.doc.cel_mut(0, 0).set(0, 0, RED);
+        app.doc.cel_mut(0, 1).set(0, 0, BLUE);
+        app.layer = 1;
+        app.run(Cmd::SetTransformScope(TransformScope::Layer));
+        app.run(Cmd::FlipH);
+        assert_eq!(app.doc.cel(0, 1).get(3, 0), BLUE, "the current layer is flipped");
+        assert_eq!(app.doc.cel(0, 0).get(0, 0), RED, "the layer below is left alone");
+        app.run(Cmd::SetTransformScope(TransformScope::Sprite));
+        app.run(Cmd::FlipH);
+        assert_eq!(app.doc.cel(0, 0).get(3, 0), RED, "the whole sprite flips again");
+    }
+
+    #[test]
+    fn a_quarter_turn_of_part_of_a_wide_sprite_is_refused() {
+        let mut app = app_with(4, 2);
+        app.run(Cmd::SetTransformScope(TransformScope::Layer));
+        app.run(Cmd::RotateCw);
+        assert_eq!((app.doc.w, app.doc.h), (4, 2), "the canvas keeps its shape");
+    }
+
+    #[test]
+    fn the_frame_scope_changes_only_the_current_frame() {
+        let mut app = app_with(3, 1);
+        app.doc.insert_frame_after(
+            0,
+            crate::doc::Frame { duration: 100, cels: vec![Image::new(3, 1)], hidden: Vec::new(), links: Vec::new() },
+        );
+        app.doc.cel_mut(0, 0).set(0, 0, RED);
+        app.doc.cel_mut(1, 0).set(0, 0, RED);
+        app.frame = 1;
+        app.run(Cmd::SetTransformScope(TransformScope::Frame));
+        app.run(Cmd::FlipH);
+        assert_eq!(app.doc.cel(1, 0).get(2, 0), RED);
+        assert_eq!(app.doc.cel(0, 0).get(0, 0), RED);
+    }
+
+    #[test]
+    fn the_new_dialogs_take_their_fields() {
+        let mut app = app_with(6, 6);
+        app.selection = Some(IRect::new(0, 0, 2, 1));
+        app.run(Cmd::FreeTransform);
+        app.modal.as_mut().unwrap().fields = vec!["4".into(), "2".into(), "0".into()];
+        app.modal_accept(0);
+        assert_eq!(app.selection, Some(IRect::new(0, 0, 4, 2)));
+
+        app.run(Cmd::RotateSelectionByAngle);
+        assert!(matches!(app.modal.as_ref().map(|m| &m.kind), Some(ModalKind::RotateSelection)));
+        app.modal.as_mut().unwrap().fields = vec!["400".into()];
+        app.modal_accept(0);
+        assert!(app.modal.is_some(), "an angle past 359 is refused");
+
+        app.run(Cmd::SmoothScaleSelection);
+        assert!(matches!(app.modal.as_ref().map(|m| &m.kind), Some(ModalKind::ScaleSelection { smooth: true })));
+    }
+
+    #[test]
+    fn corners_are_read_as_four_pairs() {
+        assert_eq!(parse_corners("0,0 3,0 3,2 0,2"), Some([(0.0, 0.0), (3.0, 0.0), (3.0, 2.0), (0.0, 2.0)]));
+        assert_eq!(parse_corners("0,0 3,0 3,2"), None, "three corners are not enough");
+        assert_eq!(parse_corners("0,0 3,0 3,2 x,2"), None, "a corner must be numbers");
+        assert_eq!(parse_corners("-1,-2 3,0 3,2 0,2"), Some([(-1.0, -2.0), (3.0, 0.0), (3.0, 2.0), (0.0, 2.0)]));
     }
 }

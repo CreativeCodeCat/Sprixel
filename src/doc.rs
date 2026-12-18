@@ -7,6 +7,8 @@ use std::ops::Range;
 /// The largest sprite, in pixels, that RotSprite rotation handles: it enlarges each cel
 /// 8× first, which takes too much memory for bigger artwork.
 pub const ROTATE_MAX_PIXELS: usize = 256 * 256;
+/// The most pixels a perspective warp may produce.
+pub const WARP_MAX_PIXELS: usize = 4_000_000;
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Image {
@@ -614,6 +616,26 @@ impl Sprite {
         })
     }
 
+    /// Like `map_cels`, but only the cels that `keep(frame, layer)` accepts change. The canvas is
+    /// set to `w` by `h`, which the caller keeps as it is when only some cels change.
+    pub fn map_cels_where(
+        &mut self,
+        w: usize,
+        h: usize,
+        keep: impl Fn(usize, usize) -> bool,
+        f: impl Fn(&Image) -> Image,
+    ) {
+        for (fi, fr) in self.frames.iter_mut().enumerate() {
+            for (li, c) in fr.cels.iter_mut().enumerate() {
+                if keep(fi, li) {
+                    *c = f(c);
+                }
+            }
+        }
+        self.w = w;
+        self.h = h;
+    }
+
     pub fn map_cels(&mut self, w: usize, h: usize, f: impl Fn(&Image) -> Image) {
         for fr in &mut self.frames {
             for c in &mut fr.cels {
@@ -656,6 +678,131 @@ impl Image {
             }
         }
         out
+    }
+}
+
+/// Solves the eight unknowns of an 8×8 linear system given as rows of coefficients followed by the
+/// right-hand side (Gauss-Jordan with partial pivoting). None when the system has no single answer.
+fn solve_eight(mut a: [[f64; 9]; 8]) -> Option<[f64; 8]> {
+    for col in 0..8 {
+        let pivot = (col..8).max_by(|&i, &j| a[i][col].abs().total_cmp(&a[j][col].abs()))?;
+        if a[pivot][col].abs() < 1e-9 {
+            return None;
+        }
+        a.swap(col, pivot);
+        for row in 0..8 {
+            if row != col {
+                let f = a[row][col] / a[col][col];
+                for k in col..9 {
+                    a[row][k] -= f * a[col][k];
+                }
+            }
+        }
+    }
+    let mut x = [0.0; 8];
+    for (i, xi) in x.iter_mut().enumerate() {
+        *xi = a[i][8] / a[i][i];
+    }
+    Some(x)
+}
+
+/// The perspective transform (its ninth entry fixed at 1) that takes each `from` point to the
+/// matching `to` point.
+fn homography(from: [(f64, f64); 4], to: [(f64, f64); 4]) -> Option<[f64; 8]> {
+    let mut a = [[0.0; 9]; 8];
+    for i in 0..4 {
+        let ((x, y), (u, v)) = (from[i], to[i]);
+        a[2 * i] = [x, y, 1.0, 0.0, 0.0, 0.0, -x * u, -y * u, u];
+        a[2 * i + 1] = [0.0, 0.0, 0.0, x, y, 1.0, -x * v, -y * v, v];
+    }
+    solve_eight(a)
+}
+
+/// Applies a homography to a point. None where the point maps to infinity.
+fn project(h: &[f64; 8], x: f64, y: f64) -> Option<(f64, f64)> {
+    let d = h[6] * x + h[7] * y + 1.0;
+    if d.abs() < 1e-12 {
+        return None;
+    }
+    Some(((h[0] * x + h[1] * y + h[2]) / d, (h[3] * x + h[4] * y + h[5]) / d))
+}
+
+impl Image {
+    /// Maps the picture's corners (top-left, top-right, bottom-right, bottom-left) onto `dst`, a
+    /// quadrilateral in pixels, with a perspective transform. Each output pixel takes the nearest
+    /// source pixel, so edges stay hard. Returns the picture and its top-left corner.
+    pub fn warped(&self, dst: [(f64, f64); 4]) -> Option<(Image, (i32, i32))> {
+        let (w, h) = (self.w as f64, self.h as f64);
+        let src = [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)];
+        // Output pixels look back through the inverse: from the destination to the source.
+        let inverse = homography(dst, src)?;
+        let x0 = dst.iter().map(|p| p.0).fold(f64::INFINITY, f64::min).floor();
+        let y0 = dst.iter().map(|p| p.1).fold(f64::INFINITY, f64::min).floor();
+        let x1 = dst.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max).ceil();
+        let y1 = dst.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max).ceil();
+        let (ow, oh) = ((x1 - x0) as usize, (y1 - y0) as usize);
+        if ow == 0 || oh == 0 || ow.saturating_mul(oh) > WARP_MAX_PIXELS {
+            return None;
+        }
+        let mut out = Image::new(ow, oh);
+        for y in 0..oh {
+            for x in 0..ow {
+                let (px, py) = (x0 + x as f64 + 0.5, y0 + y as f64 + 0.5);
+                if let Some((sx, sy)) = project(&inverse, px, py) {
+                    if sx >= 0.0 && sy >= 0.0 && sx < w && sy < h {
+                        out.px[y * ow + x] = self.get(sx as i32, sy as i32);
+                    }
+                }
+            }
+        }
+        Some((out, (x0 as i32, y0 as i32)))
+    }
+
+    /// Scales to `w` by `h` with bilinear smoothing. Colours are mixed weighted by their alpha, so
+    /// a transparent pixel does not darken its neighbours. Unlike `scaled`, the edges blend.
+    pub fn scaled_smooth(&self, w: usize, h: usize) -> Image {
+        let mut o = Image::new(w, h);
+        if self.w == 0 || self.h == 0 || w == 0 || h == 0 {
+            return o;
+        }
+        let axis = |i: usize, out: usize, size: usize| {
+            let f = ((i as f64 + 0.5) * size as f64 / out as f64 - 0.5).max(0.0);
+            let lo = f.floor();
+            ((lo as usize), (lo as usize + 1).min(size - 1), f - lo)
+        };
+        for y in 0..h {
+            let (y0, y1, ty) = axis(y, h, self.h);
+            for x in 0..w {
+                let (x0, x1, tx) = axis(x, w, self.w);
+                let taps = [
+                    (x0, y0, (1.0 - tx) * (1.0 - ty)),
+                    (x1, y0, tx * (1.0 - ty)),
+                    (x0, y1, (1.0 - tx) * ty),
+                    (x1, y1, tx * ty),
+                ];
+                let (mut weight, mut r, mut g, mut b, mut a) = (0.0, 0.0, 0.0, 0.0, 0.0);
+                for (sx, sy, t) in taps {
+                    let p = self.px[sy * self.w + sx];
+                    let k = t * p[3] as f64 / 255.0;
+                    weight += k;
+                    r += k * p[0] as f64;
+                    g += k * p[1] as f64;
+                    b += k * p[2] as f64;
+                    a += t * p[3] as f64;
+                }
+                o.px[y * w + x] = if weight > 0.0 {
+                    [
+                        (r / weight).round() as u8,
+                        (g / weight).round() as u8,
+                        (b / weight).round() as u8,
+                        a.round() as u8,
+                    ]
+                } else {
+                    CLEAR
+                };
+            }
+        }
+        o
     }
 }
 
@@ -939,5 +1086,86 @@ mod tests {
         assert_eq!(s.onion_composite(0).get(0, 0)[3], 0, "the bottom layer is left out");
         assert_eq!(s.onion_composite(0).get(1, 1)[3], 255, "the top layer still shows");
         assert_eq!(s.composite(0).get(0, 0)[3], 255, "the frame itself still shows every layer");
+    }
+}
+
+#[cfg(test)]
+mod transform_tests {
+    use super::*;
+
+    const RED: Rgba = [255, 0, 0, 255];
+    const BLUE: Rgba = [0, 0, 255, 255];
+
+    fn two_by_two() -> Image {
+        let mut img = Image::new(2, 2);
+        img.set(0, 0, RED);
+        img.set(1, 0, BLUE);
+        img.set(0, 1, BLUE);
+        img.set(1, 1, RED);
+        img
+    }
+
+    #[test]
+    fn a_warp_onto_the_picture_s_own_corners_changes_nothing() {
+        let img = two_by_two();
+        let (out, at) = img.warped([(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)]).unwrap();
+        assert_eq!(at, (0, 0));
+        assert_eq!(out, img);
+    }
+
+    #[test]
+    fn a_warp_onto_a_bigger_square_doubles_each_pixel() {
+        let (out, _) = two_by_two().warped([(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)]).unwrap();
+        assert_eq!((out.w, out.h), (4, 4));
+        assert_eq!(out.get(1, 1), RED);
+        assert_eq!(out.get(3, 1), BLUE);
+        assert_eq!(out.get(0, 3), BLUE);
+    }
+
+    #[test]
+    fn a_warp_reports_where_its_picture_lands() {
+        let (out, at) = two_by_two().warped([(3.0, 1.0), (5.0, 1.0), (5.0, 3.0), (3.0, 3.0)]).unwrap();
+        assert_eq!(at, (3, 1));
+        assert_eq!(out.get(0, 0), RED);
+    }
+
+    #[test]
+    fn a_flat_quadrilateral_is_refused() {
+        assert!(two_by_two().warped([(0.0, 0.0), (1.0, 1.0), (2.0, 2.0), (3.0, 3.0)]).is_none());
+    }
+
+    #[test]
+    fn a_smooth_scale_blends_the_edge_between_two_colours() {
+        let mut img = Image::new(2, 1);
+        img.set(0, 0, [0, 0, 0, 255]);
+        img.set(1, 0, [255, 255, 255, 255]);
+        let out = img.scaled_smooth(4, 1);
+        assert!(out.get(1, 0)[0] > 0 && out.get(1, 0)[0] < 128, "near the dark end");
+        assert!(out.get(2, 0)[0] > 128 && out.get(2, 0)[0] < 255, "near the light end");
+        assert!(out.get(2, 0)[0] > out.get(1, 0)[0]);
+    }
+
+    #[test]
+    fn a_smooth_scale_does_not_darken_next_to_transparency() {
+        let mut img = Image::new(2, 1);
+        img.set(0, 0, RED);
+        let out = img.scaled_smooth(3, 1);
+        let mid = out.get(1, 0);
+        assert_eq!([mid[0], mid[1], mid[2]], [255, 0, 0], "the colour is still red");
+        assert!(mid[3] > 0 && mid[3] < 255, "and it fades out");
+    }
+
+    #[test]
+    fn a_cel_map_changes_only_the_cels_it_keeps() {
+        let mut s = Sprite::new(2, 2);
+        s.layers.push(Layer::new("Top"));
+        for f in &mut s.frames {
+            f.cels.push(Image::new(2, 2));
+        }
+        s.cel_mut(0, 0).set(0, 0, RED);
+        s.cel_mut(0, 1).set(0, 0, RED);
+        s.map_cels_where(2, 2, |_, layer| layer == 1, |c| c.flipped_h());
+        assert_eq!(s.cel(0, 0).get(0, 0), RED, "the bottom layer is kept");
+        assert_eq!(s.cel(0, 1).get(1, 0), RED, "the top layer is flipped");
     }
 }

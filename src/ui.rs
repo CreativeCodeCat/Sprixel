@@ -1,7 +1,7 @@
 //! Immediate-mode UI: lays out and draws every frame, and turns mouse input
 //! into commands (queued in `Ctx::cmds`) or direct state changes.
 
-use crate::app::{App, Cmd, ModalKind, Popup, PopupKind, Reorder};
+use crate::app::{App, Cmd, ModalKind, Popup, PopupKind, Reorder, TransformScope};
 use crate::canvas::{canvas_view, zoom_label, ZOOM_LEVELS};
 use crate::core::{rgba_to_u32, Rect, Rgba};
 use crate::doc::{FrameMode, Image, Sprite};
@@ -1740,6 +1740,10 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Selection to New Layer", "", Cmd::SelectionToNewLayer, app.has_selection()),
             act("Feather Selection…", "", Cmd::FeatherSelection, app.has_selection()),
             act("Scale Selection…", "", Cmd::ScaleSelection, app.has_selection()),
+            act("Smooth Scale Selection…", "", Cmd::SmoothScaleSelection, app.has_selection()),
+            act("Rotate Selection by Angle…", "", Cmd::RotateSelectionByAngle, app.has_selection()),
+            act("Free Transform…", "", Cmd::FreeTransform, app.has_selection()),
+            act("Perspective…", "", Cmd::PerspectiveSelection, app.has_selection()),
             Sep,
             act("Preferences…", "Ctrl+,", Cmd::Preferences, true),
         ],
@@ -1758,6 +1762,37 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Rotate 90° Clockwise", "", Cmd::RotateCw, true),
             act("Rotate 90° Anticlockwise", "", Cmd::RotateCcw, true),
             act("Rotate by Angle…", "", Cmd::RotateAngle, true),
+            Sep,
+            chk(
+                "Flips and Turns: Whole Sprite",
+                "",
+                Cmd::SetTransformScope(TransformScope::Sprite),
+                app.transform_scope == TransformScope::Sprite,
+            ),
+            chk(
+                "Flips and Turns: Current Layer",
+                "",
+                Cmd::SetTransformScope(TransformScope::Layer),
+                app.transform_scope == TransformScope::Layer,
+            ),
+            chk(
+                "Flips and Turns: Current Frame",
+                "",
+                Cmd::SetTransformScope(TransformScope::Frame),
+                app.transform_scope == TransformScope::Frame,
+            ),
+            chk(
+                "Flips and Turns: Selected Frames",
+                "",
+                Cmd::SetTransformScope(TransformScope::Frames),
+                app.transform_scope == TransformScope::Frames,
+            ),
+            chk(
+                "Flips and Turns: Current Cel",
+                "",
+                Cmd::SetTransformScope(TransformScope::Cel),
+                app.transform_scope == TransformScope::Cel,
+            ),
             act("Rotate 180°", "", Cmd::Rotate180, true),
             Sep,
             act("Skew Horizontally…", "", Cmd::SlantDialog { vertical: false, centred: false }, true),
@@ -3978,7 +4013,22 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::GridSize => ("Grid Size", vec!["Spacing (pixels)"], vec!["Apply", "Cancel"]),
         ModalKind::RotateAngle => ("Rotate by Angle", vec!["Angle (0–359°, clockwise)"], vec!["Rotate", "Cancel"]),
         ModalKind::FeatherSelection => ("Feather Selection", vec!["Pixels"], vec!["Apply", "Cancel"]),
-        ModalKind::ScaleSelection => ("Scale Selection", vec!["Width (px)", "Height (px)"], vec!["Scale", "Cancel"]),
+        ModalKind::ScaleSelection { smooth } => (
+            if *smooth { "Smooth Scale Selection" } else { "Scale Selection" },
+            vec!["Width (px)", "Height (px)"],
+            vec!["Scale", "Cancel"],
+        ),
+        ModalKind::RotateSelection => {
+            ("Rotate Selection by Angle", vec!["Angle (0–359°, clockwise)"], vec!["Rotate", "Cancel"])
+        }
+        ModalKind::FreeTransform => {
+            ("Free Transform", vec!["Width (px)", "Height (px)", "Angle (degrees, clockwise)"], vec!["Apply", "Cancel"])
+        }
+        ModalKind::Perspective => (
+            "Perspective",
+            vec!["Corners: x,y for top-left, top-right, bottom-right, bottom-left"],
+            vec!["Apply", "Cancel"],
+        ),
         ModalKind::GrowSelection { contract } => {
             (if *contract { "Contract Selection" } else { "Expand Selection" }, vec!["Pixels"], vec!["Apply", "Cancel"])
         }
@@ -4030,8 +4080,18 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::FeatherSelection => {
             vec!["Fades the edge of the selection over this many pixels: brush strokes near the edge are painted more weakly.".into()]
         }
-        ModalKind::ScaleSelection => {
-            vec!["Scales the selected pixels to this size, nearest neighbour, keeping the top-left corner. Edges stay hard.".into()]
+        ModalKind::ScaleSelection { smooth } => {
+            let edges = if *smooth { "Smooth blends the edges." } else { "Nearest neighbour keeps the edges hard." };
+            vec![format!("Scales the selected pixels to this size, keeping the top-left corner. {edges}")]
+        }
+        ModalKind::RotateSelection => {
+            vec!["Turns the selected pixels about their centre with RotSprite smoothing. Colours stay the same.".into()]
+        }
+        ModalKind::FreeTransform => {
+            vec!["Scales the selected pixels, then turns them about their centre. The angle may be negative.".into()]
+        }
+        ModalKind::Perspective => {
+            vec!["Warps the selected pixels so their corners land on the points you give, in canvas pixels. Edges stay hard.".into()]
         }
         ModalKind::GrowSelection { .. } => {
             vec!["Grows the selection by this many pixels in every direction, or shrinks it. Pixels near the canvas edge count as unselected when shrinking.".into()]
