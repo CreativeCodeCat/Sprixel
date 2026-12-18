@@ -219,9 +219,9 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [ ] Colour history
 - [ ] Recent colours
 - [ ] Colour harmonies
-- [ ] Complementary colours
-- [ ] Analogous colours
-- [ ] Triadic colours
+- [x] Complementary colours — Palette ▾ › Add Complementary Colour
+- [x] Analogous colours — Palette ▾ › Add Analogous Colours
+- [x] Triadic colours — Palette ▾ › Add Triadic Colours
 - [x] Colour adjustment — Edit › Brightness…, Contrast…, Hue…, Saturation… and Gamma…, on the selected pixels
 - [x] Brightness adjustment — Edit › Brightness…
 - [x] Contrast adjustment — Edit › Contrast…

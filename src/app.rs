@@ -217,6 +217,8 @@ pub enum Cmd {
     SetTextFont(usize),
     ToggleContiguous,
     PaletteAdd,
+    /// Adds the colours of a harmony for the primary colour to the palette.
+    PaletteHarmony(crate::palette::Harmony),
     PaletteRemove,
     PaletteEdit,
     PaletteReset,
@@ -1432,6 +1434,7 @@ impl App {
                 | SetTool(Tool::Move)
                 | SwapColors
                 | PaletteAdd
+                | PaletteHarmony(_)
                 | PaletteEdit
                 | PaletteRemove
                 | PaletteReset
@@ -2057,6 +2060,22 @@ impl App {
                     self.palette.push(self.primary);
                     self.palette_sel = self.palette.len() - 1;
                     self.dirty = true;
+                }
+            }
+            PaletteHarmony(kind) => {
+                let mut added = 0;
+                for c in crate::palette::harmony(self.primary, kind) {
+                    if self.palette.len() < 256 && !self.palette.contains(&c) {
+                        self.palette.push(c);
+                        added += 1;
+                    }
+                }
+                if added > 0 {
+                    self.palette_sel = self.palette.len() - 1;
+                    self.dirty = true;
+                    self.set_status(format!("Added {added} colours"));
+                } else {
+                    self.set_status("Nothing new to add (the palette is full or already has these)");
                 }
             }
             PaletteRemove => {

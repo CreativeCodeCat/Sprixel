@@ -1958,6 +1958,9 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
         }
         PopupKind::Palette => vec![
             act("Add Primary Colour", "", Cmd::PaletteAdd, true),
+            act("Add Complementary Colour", "", Cmd::PaletteHarmony(crate::palette::Harmony::Complementary), true),
+            act("Add Analogous Colours", "", Cmd::PaletteHarmony(crate::palette::Harmony::Analogous), true),
+            act("Add Triadic Colours", "", Cmd::PaletteHarmony(crate::palette::Harmony::Triadic), true),
             act("Edit Colour…", "", Cmd::PaletteEdit, true),
             act("Remove Colour", "", Cmd::PaletteRemove, app.palette.len() > 1),
             Sep,

@@ -29,6 +29,29 @@ pub fn rgb_to_hsv(c: Rgba) -> (f32, f32, f32) {
     (h, s, max)
 }
 
+/// A set of colours that go well with a base colour, found by turning its hue on the colour wheel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Harmony {
+    /// The opposite hue.
+    Complementary,
+    /// The hues either side of the base, 30 degrees away.
+    Analogous,
+    /// Two hues, 120 degrees away on each side.
+    Triadic,
+}
+
+/// The colours of a harmony for `c`, keeping its saturation, value and alpha. The base colour itself
+/// is not included.
+pub fn harmony(c: Rgba, kind: Harmony) -> Vec<Rgba> {
+    let (h, s, v) = rgb_to_hsv(c);
+    let turns: &[f32] = match kind {
+        Harmony::Complementary => &[180.0],
+        Harmony::Analogous => &[-30.0, 30.0],
+        Harmony::Triadic => &[120.0, 240.0],
+    };
+    turns.iter().map(|&d| hsv_to_rgb(h + d, s, v, c[3])).collect()
+}
+
 pub fn hsv_to_rgb(h: f32, s: f32, v: f32, a: u8) -> Rgba {
     let h = h.rem_euclid(360.0);
     let c = v * s;
@@ -325,6 +348,44 @@ mod tests {
             assert_eq!(parse_hex(&hex(c)), Some(c));
         }
         assert_eq!(parse_hex("#12345"), None);
+    }
+
+    #[test]
+    fn complementary_is_the_opposite_hue() {
+        let c = [255, 0, 0, 255];
+        assert_eq!(harmony(c, Harmony::Complementary), vec![[0, 255, 255, 255]]);
+    }
+
+    #[test]
+    fn analogous_and_triadic_keep_saturation_value_and_alpha() {
+        let base = [200, 40, 40, 128];
+        let a = harmony(base, Harmony::Analogous);
+        assert_eq!(a.len(), 2);
+        assert!(a.iter().all(|c| c[3] == 128));
+        let t = harmony(base, Harmony::Triadic);
+        assert_eq!(t.len(), 2);
+        assert_ne!(t[0], t[1]);
+    }
+
+    #[test]
+    fn a_harmony_command_adds_its_colours_once() {
+        use crate::app::{App, Cmd};
+        let mut app = App::new();
+        app.primary = [255, 0, 0, 255];
+        let before = app.palette.len();
+        app.run(Cmd::PaletteHarmony(Harmony::Triadic));
+        assert_eq!(app.palette.len(), before + 2);
+        for c in harmony([255, 0, 0, 255], Harmony::Triadic) {
+            assert!(app.palette.contains(&c), "{c:?} was not added");
+        }
+        app.run(Cmd::PaletteHarmony(Harmony::Triadic));
+        assert_eq!(app.palette.len(), before + 2, "running it again adds nothing new");
+    }
+
+    #[test]
+    fn a_grey_base_gives_greys() {
+        let g = harmony([90, 90, 90, 255], Harmony::Triadic);
+        assert!(g.iter().all(|c| c[0] == c[1] && c[1] == c[2]));
     }
 
     #[test]
