@@ -10,6 +10,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :books: Documentation:
 
+* Add changelog and download pages to the website ([d54ce70](https://github.com/CreativeCodeCat/Sprixel/commit/d54ce70))
 * Add the documentation and FAQ pages to the website ([850f7db](https://github.com/CreativeCodeCat/Sprixel/commit/850f7db))
 * Refresh home page screenshots with the ghost sample ([46dc9a9](https://github.com/CreativeCodeCat/Sprixel/commit/46dc9a9))
 
