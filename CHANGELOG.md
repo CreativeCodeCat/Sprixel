@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* select a pixel cluster with a click on the Select tool ([bc59f19](https://github.com/CreativeCodeCat/Sprixel/commit/bc59f19))
 * select the contour of the artwork and clip drawing to it ([bfa0840](https://github.com/CreativeCodeCat/Sprixel/commit/bfa0840))
 * sprite sheet export with layouts, trimming, borders and JSON metadata ([83235c3](https://github.com/CreativeCodeCat/Sprixel/commit/83235c3))
 * import Aseprite tilemap layers as their drawn pixels ([38fb710](https://github.com/CreativeCodeCat/Sprixel/commit/38fb710))
