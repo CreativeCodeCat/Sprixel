@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* add the Luap palette as a built-in preset ([4c9d877](https://github.com/CreativeCodeCat/Sprixel/commit/4c9d877))
 * list palette presets alphabetically ([240d958](https://github.com/CreativeCodeCat/Sprixel/commit/240d958))
 * feather and scale selections ([e02810c](https://github.com/CreativeCodeCat/Sprixel/commit/e02810c))
 * elliptical, lasso and magic wand selections, and selection editing ([9ff4cfa](https://github.com/CreativeCodeCat/Sprixel/commit/9ff4cfa))
