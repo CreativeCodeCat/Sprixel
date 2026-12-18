@@ -1,8 +1,8 @@
-// Static export for GitHub Pages. The basePath must match the repository name
-// and lib/site.js.
+// Static export for GitHub Pages. The site is served from its custom domain at the
+// root, so there is no basePath. lib/site.js must match.
 const nextConfig = {
   output: 'export',
-  basePath: '/Sprixel',
+  basePath: '',
   trailingSlash: true,
   images: { unoptimized: true },
 };
