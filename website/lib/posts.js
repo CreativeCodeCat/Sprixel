@@ -8,7 +8,8 @@ const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 
 
 // Every post in content/posts, newest first (ties sorted by time, then title). File names look like
 // 2026-12-17-some-title.md; the date comes from the front matter. An optional `time: HH:MM` key
-// (24-hour, UTC) adds the time of day to the date shown.
+// (24-hour, UTC) adds the time of day to the date shown. Quote it (time: "14:30"): unquoted,
+// YAML reads 14:30 as a number.
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 export function getPosts() {
   return fs

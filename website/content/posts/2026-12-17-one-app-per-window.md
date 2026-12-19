@@ -1,7 +1,7 @@
 ---
 title: One editor per window
 date: 2026-12-17
-time: 11:22
+time: "11:22"
 image: /img/icon-64.png
 tag: Devlog
 tag_class: devlog
