@@ -216,7 +216,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Hex colour input
 - [x] HSV colour selection
 - [x] HSL colour selection
-- [ ] Colour history
+- [x] Colour history
 - [x] Recent colours
 - [ ] Colour harmonies
 - [x] Complementary colours — Palette ▾ › Add Complementary Colour

@@ -182,7 +182,7 @@ Press `F1` inside Sprixel for the full list.
 - **Layers:** drag a layer up or down to reorder it. Double-click to rename it, or right-click for the layer menu. The slider above the list sets the current layer's opacity.
 - **Frames:** drag a frame left or right to reorder it. Double-click to set its duration, or right-click for the frame menu.
 - **Palette:** click a swatch to make it the primary colour and right-click to make it the secondary. Double-click a swatch to edit it. Set as Default Palette makes the current palette the one new sprites and Reset Palette use (saved in the settings); Use Built-in Default goes back to the built-in one.
-- **Recent colours:** click a swatch in the row above the palette to make it the primary colour, or right-click for the secondary. The row is not saved with the project.
+- **Recent colours and history:** the two rows above the palette swatches hold the colours you painted with most recently (Recent) and the colours you have set as the primary colour, from the picker, eyedropper or palette (History). Click a swatch to make it the primary colour, or right-click for the secondary. Neither row is saved with the project.
 - **Colour chips:** click the primary chip below the tools to edit it, or click the secondary chip to swap the two colours.
 - **Size control:** scroll the mouse wheel over it to change the brush size.
 

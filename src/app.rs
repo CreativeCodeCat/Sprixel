@@ -520,6 +520,8 @@ pub struct App {
     pub palette_sel: usize,
     /// Colours recently painted with, newest first. Not saved with the document.
     pub recent_colours: Vec<Rgba>,
+    /// Colours set as the primary colour, newest first. Not saved with the document.
+    pub colour_history: Vec<Rgba>,
     pub zoom: f32,
     /// Display only: how many screen pixels wide each pixel is, relative to its height (1, 2 or 3).
     /// Never changes the saved pixels.
@@ -705,6 +707,7 @@ impl App {
             palette: DEFAULT_PALETTE.to_vec(),
             palette_sel: 2,
             recent_colours: Vec::new(),
+            colour_history: Vec::new(),
             zoom: 8.0,
             pixel_aspect: 1,
             ui_scale: 1.0,
@@ -804,6 +807,12 @@ impl App {
 
     pub fn title(&self) -> String {
         format!("{}{} — Sprixel", self.name, if self.dirty { " •" } else { "" })
+    }
+
+    /// Makes `c` the primary colour and logs it in the colour history.
+    pub fn set_primary(&mut self, c: Rgba) {
+        self.primary = c;
+        crate::palette::remember_within(&mut self.colour_history, c, crate::palette::HISTORY_MAX);
     }
 
     pub fn set_status(&mut self, s: impl Into<String>) {
@@ -2388,7 +2397,7 @@ impl App {
                         self.palette_sel = i;
                         self.dirty = true;
                     }
-                    self.primary = c;
+                    self.set_primary(c);
                     Ok(())
                 }
                 None => Err("Use #RRGGBB or #RRGGBBAA".into()),

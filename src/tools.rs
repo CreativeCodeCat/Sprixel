@@ -739,7 +739,7 @@ impl App {
         if secondary {
             self.secondary = c;
         } else {
-            self.primary = c;
+            self.set_primary(c);
             if let Some(i) = self.palette.iter().position(|&q| q == c) {
                 self.palette_sel = i;
             }

@@ -421,9 +421,17 @@ pub const RECENT_MAX: usize = 16;
 /// Records `c` as the most recent colour: it moves to the front, with no duplicates, and the
 /// oldest colours drop off past `RECENT_MAX`.
 pub fn remember(recent: &mut Vec<Rgba>, c: Rgba) {
-    recent.retain(|&q| q != c);
-    recent.insert(0, c);
-    recent.truncate(RECENT_MAX);
+    remember_within(recent, c, RECENT_MAX);
+}
+
+/// How many primary colours the colour history keeps.
+pub const HISTORY_MAX: usize = 24;
+
+/// Like `remember`, keeping at most `max` colours.
+pub fn remember_within(list: &mut Vec<Rgba>, c: Rgba, max: usize) {
+    list.retain(|&q| q != c);
+    list.insert(0, c);
+    list.truncate(max);
 }
 
 #[cfg(test)]
@@ -506,6 +514,16 @@ mod tests {
         let mut pk = Picker::new([200, 80, 40, 255]);
         pk.set_square(0.25, 0.75);
         assert_eq!(pk.square_axes(), (0.25, 0.75));
+    }
+
+    #[test]
+    fn history_is_capped_separately() {
+        let mut h = Vec::new();
+        for i in 0..(HISTORY_MAX as u8 + 3) {
+            remember_within(&mut h, [i, 0, 0, 255], HISTORY_MAX);
+        }
+        assert_eq!(h.len(), HISTORY_MAX);
+        assert_eq!(h[0][0], HISTORY_MAX as u8 + 2);
     }
 
     #[test]

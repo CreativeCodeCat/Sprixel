@@ -1584,6 +1584,16 @@ mod colour_tests {
     }
 
     #[test]
+    fn setting_the_primary_colour_logs_it_once_per_colour() {
+        let mut app = app_with(1, 1);
+        app.set_primary(RED);
+        app.set_primary(BLUE);
+        app.set_primary(RED);
+        assert_eq!(app.colour_history, vec![RED, BLUE]);
+        assert_eq!(app.primary, RED);
+    }
+
+    #[test]
     fn with_no_selection_the_whole_cel_changes() {
         let mut app = app_with(2, 1);
         app.doc.cel_mut(0, 0).set(0, 0, BLUE);
