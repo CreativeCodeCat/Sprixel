@@ -23,6 +23,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :books: Documentation:
 
+* bring README up to date with the current features and file format ([e91287f](https://github.com/CreativeCodeCat/Sprixel/commit/e91287f))
 * Add changelog and download pages to the website ([d54ce70](https://github.com/CreativeCodeCat/Sprixel/commit/d54ce70))
 * Add the documentation and FAQ pages to the website ([850f7db](https://github.com/CreativeCodeCat/Sprixel/commit/850f7db))
 * Refresh home page screenshots with the ghost sample ([46dc9a9](https://github.com/CreativeCodeCat/Sprixel/commit/46dc9a9))
@@ -31,7 +32,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 * bump to 0.4.1 ([43ed5db](https://github.com/CreativeCodeCat/Sprixel/commit/43ed5db))
 
-## [Sprixel 0.4.0](https://github.com/CreativeCodeCat/Sprixel/tree/v0.4.0) - (18, December 2026)
+## [v0.4.0](https://github.com/CreativeCodeCat/Sprixel/tree/v0.4.0) - (18, December 2026)
 
 ### :sparkles: Enhancements:
 
