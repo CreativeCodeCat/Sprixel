@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* colour wheel mode for the colour picker ([7ff424c](https://github.com/CreativeCodeCat/Sprixel/commit/7ff424c))
 * show the time of day on blog posts ([04e08c9](https://github.com/CreativeCodeCat/Sprixel/commit/04e08c9))
 * HSL mode for the colour picker square ([239af60](https://github.com/CreativeCodeCat/Sprixel/commit/239af60))
 * recent colours row above the palette ([cd32383](https://github.com/CreativeCodeCat/Sprixel/commit/cd32383))
