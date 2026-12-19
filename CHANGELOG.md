@@ -24,6 +24,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :books: Documentation:
 
+* add posts for the 0.3.0 and 0.4.0 releases; quote blog post times ([0a91cb4](https://github.com/CreativeCodeCat/Sprixel/commit/0a91cb4))
 * bring README up to date with the current features and file format ([e91287f](https://github.com/CreativeCodeCat/Sprixel/commit/e91287f))
 * Add changelog and download pages to the website ([d54ce70](https://github.com/CreativeCodeCat/Sprixel/commit/d54ce70))
 * Add the documentation and FAQ pages to the website ([850f7db](https://github.com/CreativeCodeCat/Sprixel/commit/850f7db))
