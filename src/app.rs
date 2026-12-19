@@ -52,6 +52,8 @@ pub enum Cmd {
     InvertColours,
     /// Turns the colours of the selected pixels to grey by their brightness.
     Desaturate,
+    /// Opens the dialog that replaces one exact colour with another.
+    ReplaceColour,
     /// Opens the dialog that adjusts the colours of the selected pixels by an amount.
     AdjustColours(crate::adjust::Kind),
     FlipSelectionH,
@@ -272,6 +274,8 @@ impl TransformScope {
 pub enum ModalKind {
     /// The amount dialog for a colour adjustment.
     AdjustColours(crate::adjust::Kind),
+    /// Two hex fields, From and To: exact matches of From become To.
+    ReplaceColour,
     NewSprite,
     CanvasSize,
     ResizeSprite,
@@ -1583,6 +1587,10 @@ impl App {
             }
             InvertColours => self.colours_command(crate::adjust::invert),
             Desaturate => self.colours_command(crate::adjust::desaturate),
+            ReplaceColour => {
+                // From defaults to the secondary colour and To to the primary.
+                self.modal = Some(Modal::new(ModalKind::ReplaceColour, vec![hex(self.secondary), hex(self.primary)]));
+            }
             AdjustColours(kind) => {
                 self.modal = Some(Modal::new(ModalKind::AdjustColours(kind), vec![kind.neutral().to_string()]))
             }
@@ -2305,6 +2313,17 @@ impl App {
                     _ => Err(format!("Use a whole number from {lo} to {hi}")),
                 }
             }
+            ModalKind::ReplaceColour => match (parse_hex(&m.fields[0]), parse_hex(&m.fields[1])) {
+                (Some(from), Some(to)) => {
+                    match self.adjust_colours(move |c| if c == from { to } else { c }) {
+                        Ok(0) => self.set_status("No pixels of that colour"),
+                        Ok(n) => self.set_status(format!("Replaced {n} pixels")),
+                        Err(e) => self.set_status(e),
+                    }
+                    Ok(())
+                }
+                _ => Err("Use #RRGGBB or #RRGGBBAA for both colours".into()),
+            },
             ModalKind::Slant { vertical, centred } => {
                 match (m.fields[0].trim().parse::<i32>(), m.fields[1].trim().parse::<u32>()) {
                     (Ok(amount @ -64..=64), Ok(period @ 1..=64)) => {

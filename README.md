@@ -46,7 +46,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It draws its own in
   - Edit › Perspective… shows a handle on each corner, to warp the selection freely.
   - The outline shows where the pixels will land. Enter applies the change and Esc cancels it. Turning is refused when the result would leave the canvas.
   - Free Transform by Values… and Perspective by Corners… take typed values instead (x,y pairs for the corners, top-left, top-right, bottom-right, bottom-left).
-- **Colour changes:** Edit › Invert Colours and Desaturate change the colours of the selected pixels, or of the whole current cel with no selection. Brightness…, Contrast…, Hue…, Saturation… and Gamma… take a typed amount and change the same pixels. Pixels inside a feathered edge are blended back by their weight.
+- **Colour changes:** Edit › Invert Colours and Desaturate change the colours of the selected pixels, or of the whole current cel with no selection. Edit › Replace Colour… takes two hex colours and changes every pixel that matches the first exactly to the second, in the same selection or cel. Brightness…, Contrast…, Hue…, Saturation… and Gamma… take a typed amount and change the same pixels. Pixels inside a feathered edge are blended back by their weight.
 
 ### Sprite and canvas
 

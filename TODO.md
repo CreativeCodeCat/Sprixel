@@ -230,7 +230,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Gamma adjustment — Edit › Gamma…
 - [x] Invert colours — Edit › Invert Colours
 - [x] Desaturate — Edit › Desaturate
-- [~] Replace colour — global fill
+- [x] Replace colour — Edit › Replace Colour… and the Colour replace tool
 - [ ] Colour profile support
 - [ ] Colour profile conversion
 

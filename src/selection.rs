@@ -1533,7 +1533,7 @@ mod handle_tests {
 mod colour_tests {
     use super::*;
     use crate::adjust::Kind;
-    use crate::app::{Cmd, ModalKind};
+    use crate::app::{Cmd, Modal, ModalKind};
     use crate::doc::Sprite;
 
     const RED: Rgba = [255, 0, 0, 255];
@@ -1556,6 +1556,31 @@ mod colour_tests {
         assert_eq!(app.cel().get(1, 0), RED, "outside the selection is untouched");
         app.run(Cmd::Undo);
         assert_eq!(app.cel().get(0, 0), RED);
+    }
+
+    #[test]
+    fn replace_colour_swaps_exact_matches_inside_the_selection() {
+        let mut app = app_with(3, 1);
+        app.doc.cel_mut(0, 0).set(0, 0, RED);
+        app.doc.cel_mut(0, 0).set(1, 0, RED);
+        app.doc.cel_mut(0, 0).set(2, 0, BLUE);
+        app.selection = Some(IRect::new(0, 0, 2, 1));
+        app.modal = Some(Modal::new(ModalKind::ReplaceColour, vec!["#FF0000".into(), "#00FF00".into()]));
+        app.modal_accept(0);
+        assert_eq!(app.cel().get(0, 0), [0, 255, 0, 255]);
+        assert_eq!(app.cel().get(1, 0), [0, 255, 0, 255]);
+        assert_eq!(app.cel().get(2, 0), BLUE, "outside the selection is untouched");
+        app.run(Cmd::Undo);
+        assert_eq!(app.cel().get(0, 0), RED, "one undo step restores it");
+    }
+
+    #[test]
+    fn replace_colour_needs_two_valid_colours() {
+        let mut app = app_with(1, 1);
+        app.modal = Some(Modal::new(ModalKind::ReplaceColour, vec!["red".into(), "#00FF00".into()]));
+        app.modal_accept(0);
+        let m = app.modal.as_ref().expect("the dialog stays open");
+        assert!(m.error.is_some());
     }
 
     #[test]

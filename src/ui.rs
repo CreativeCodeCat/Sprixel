@@ -1735,6 +1735,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             Sep,
             act("Invert Colours", "", Cmd::InvertColours, true),
             act("Desaturate", "", Cmd::Desaturate, true),
+            act("Replace Colour…", "", Cmd::ReplaceColour, true),
             act("Brightness…", "", Cmd::AdjustColours(crate::adjust::Kind::Brightness), true),
             act("Contrast…", "", Cmd::AdjustColours(crate::adjust::Kind::Contrast), true),
             act("Hue…", "", Cmd::AdjustColours(crate::adjust::Kind::Hue), true),
@@ -4146,6 +4147,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
             let (title, label, _) = adjust_text(*kind);
             (title, vec![label], vec!["Apply", "Cancel"])
         }
+        ModalKind::ReplaceColour => ("Replace Colour", vec!["From (#RRGGBB)", "To (#RRGGBB)"], vec!["Apply", "Cancel"]),
         ModalKind::GrowSelection { contract } => {
             (if *contract { "Contract Selection" } else { "Expand Selection" }, vec!["Pixels"], vec!["Apply", "Cancel"])
         }
@@ -4211,6 +4213,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
             vec!["Warps the selected pixels so their corners land on the points you give, in canvas pixels. Edges stay hard.".into()]
         }
         ModalKind::AdjustColours(kind) => vec![adjust_text(*kind).2.into()],
+        ModalKind::ReplaceColour => vec!["Exact matches of From become To, in the selection or cel.".into()],
         ModalKind::GrowSelection { .. } => {
             vec!["Grows the selection by this many pixels in every direction, or shrinks it. Pixels near the canvas edge count as unselected when shrinking.".into()]
         }
