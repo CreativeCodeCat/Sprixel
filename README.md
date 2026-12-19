@@ -6,35 +6,85 @@ Sprixel is a pixel-art and animation editor written in Rust. It draws its own in
 
 ## Features
 
-- **Tools:** rectangle select, pencil, eraser, fill, eyedropper, line, rectangle, ellipse, move and hand.
+### Drawing
+
+- **Tools:** rectangle, ellipse, lasso, polygon lasso and magic wand selection; pencil, brush, eraser, fill, eyedropper, line, rectangle, ellipse, filled rectangle and filled ellipse, freehand, polygon, spray, airbrush, gradient, outline, zoom, blur, jumble, curve, Bezier, text, move, hand, smudge, shading, colour replace and dither. Tools that share a toolbar button show the one last used, and the button's side menu lists the rest.
 - **Tool options:** the strip under the toolbar shows settings for the active tool.
   - Brush size from 1 to 8 pixels. Sizes 1 and 2 are square; larger sizes are round.
   - Pixel-perfect pencil, which removes doubled corners from 1 px strokes.
   - Filled rectangles and ellipses.
   - Contiguous or global fill.
   - Mirror drawing across the vertical and/or horizontal centre line.
+- **Brushes:** the Brush tool has Size, Hardness, Opacity, Spacing, Angle and Rotation options. Its Presets menu saves and applies presets, can use a PNG as the tip, and imports or exports preset files (`.json`).
+- **Dither:** paints the brush area with a 4 × 4 Bayer pattern of the primary and secondary colours; Density sets the share of the primary colour. Pattern… uses a PNG's grey levels as the pattern instead.
 - **Colours:** primary and secondary colours. The left mouse button paints with the primary colour and the right button with the secondary.
 - **Colour picker:** a square, a hue bar, an alpha bar and a hex field. The square is saturation and value (HSV) by default; the HSV/HSL button under the swatches switches it to saturation and lightness (HSL). It shows the new colour next to the original.
-- **Palette:** add, edit, remove and reset colours. The ▾ menu's Add Complementary, Analogous or Triadic Colour adds the colours that go with the primary colour, keeping its saturation and brightness. Docked in the row under the canvas, the swatches are smaller and pack in more columns. Palettes can be imported from GIMP (`.gpl`), Lospec (`.hex`) or the colours of a PNG, and exported as `.gpl` or `.hex`. Palette presets replace the palette: the presets button beside the ▾ button in the palette header opens a list, in alphabetical order, showing each preset's name and its colours. The palette is saved with the project; opening a PNG or Aseprite file gives a palette of only the colours its layers use.
-- **Layers:** add, duplicate, delete, rename, merge down, show or hide, lock, and set opacity. Reorder layers by dragging them or with the arrow buttons. Each layer has a thumbnail. A locked layer can't be painted on, and its padlock is in the Layers list and the Frames timeline.
-- **Frames:** add, duplicate, delete and reorder frames by dragging, and set a duration for each one. Thumbnails show every frame. A sprite can hold several animations, each a run of frames. Basic (the default) shows the current animation's frames as one strip. Click the eye in the Frames header for Advanced, a timeline with the layers as rows and the frames as columns. Each cell has an eye: open where its layer shows in that frame, crossed out where it is hidden there. `+` adds a frame, a frame number or cell selects it, and a layer's name to select the layer. Clicking a cell's eye hides or shows that layer in that frame only; the Layers panel's eye still hides a layer everywhere. Right-click a frame or layer for its menu. Shift-click a frame to select the frames from the last one clicked to it. Each layer's FREE, COPY or LINK chip sets how its frames are continued: FREE keeps each frame's own picture, COPY gives the selected frames a one-time copy of the first one, and LINK makes them share one picture, so editing any of them changes all. A new frame follows each layer's mode too: a COPY layer gets a copy of the current frame's picture, and a LINK layer joins its link. Choosing COPY or LINK applies it to the selected frames at once, and Frames › Continue Frames re-applies every layer's mode to the selection. Playback, the frame keys and onion skin stay within the current animation, and exports show each frame as it is set.
-- **Playback:** play, pause and loop an animation, with optional onion skinning. The onion skin shows the frames before and after the current one (the sliders button in the Frames header opens the onion skin settings: the Before and After frame counts, up to 5 each, and the opacity of the frames shown, 50% by default; the nearest are strongest). Select several frames in the Frames header and the onion skin shows those selected frames instead. Each layer can be left out of it from its right-click menu.
-- **Editing:** undo and redo. Cut, copy and paste work with a floating selection that you can drag or nudge with the arrow keys; moves, copies and cuts take only the pixels inside the selection's shape. The Select group holds the rectangular and elliptical marquees, the freehand lasso, the polygonal lasso (click to add points, Enter closes it, Esc cancels) and the magic wand, which selects the connected pixels of the colour you click. Its Tolerance widens the match, and Global selects every matching pixel in the layer. Edit › Invert Selection, Expand and Contract Selection (1 to 16 pixels), Fill and Stroke Selection (with the primary colour), Flip Selection, Rotate Selection (90°, 180° or 270°, turning the selected pixels in place) and Selection to New Layer (moves this frame's selected pixels onto a new layer) all work on the selected pixels. Edit › Feather Selection (1 to 16 pixels) fades the edge, so brush strokes near it are painted more weakly; the shape does not change. Edit › Scale Selection… resizes the selected pixels to a typed width and height, nearest neighbour, so edges stay hard; Smooth Scale Selection… blends the edges instead. Edit › Rotate Selection by Angle… turns the selection with RotSprite smoothing (quarter turns stay exact), Free Transform… shows handles on the selection: drag a corner to scale it about its centre, or the round handle above the top edge to turn it. Perspective… shows a handle on each corner, to warp the selection freely. The outline shows where the pixels will land; Enter applies the change and Esc cancels it. Free Transform by Values… and Perspective by Corners… take typed values instead (x,y pairs for the corners, top-left, top-right, bottom-right, bottom-left). Turning is refused when the result would leave the canvas. Edit › Invert Colours and Desaturate change the colours of the selected pixels, or of the whole current cel with no selection. Brightness…, Contrast…, Hue…, Saturation… and Gamma… take a typed amount and change the same pixels; each change is one undo step, and pixels inside a feathered edge are blended back by their weight. Edit › Align Selection to Grid moves a selection onto the nearest grid lines. Layer › Align Layer lines the current layer up with the layer below it by its left, centre, right, top, middle or bottom edge; the move is refused if it would push pixels off the canvas.
-- **Sprite:** flip, rotate 90° or 180° (Sprite › Flips and Turns chooses what they change: the whole sprite, the current layer, the current frame, the selected frames or the current cel; a quarter turn of part of a sprite needs a square canvas), rotate by any angle (Sprite › Rotate by Angle…, smoothed RotSprite-style, sprites up to 256×256 pixels in total), skew and shear by whole pixels (Sprite › Skew or Shear, horizontal or vertical; the canvas grows to fit, and no pixels are blended) and change the canvas size. Sprite Properties shows the size, layers, frames, duration and background. A background colour (Sprite › Background Colour) sits behind the artwork in the editor and in exports. Resize the whole sprite (every frame and layer), crop to the selection, or trim transparent pixels from the edges.
-- **View:** zoom from 0.25× to 64× (mouse wheel zooms at the pointer), fit to window, and pan. View › Pixel Aspect shows pixels 1:1, 2:1 or 3:1 (wide) in the editor and previews, for display only: the pixels in a file are never changed, and the setting is not saved in the file.
-  - Pixel grid with a stronger line every 8 pixels by default. Change the spacing in View › Grid Size (2–64 pixels), and the sprite has a thin outline. View › Split View shows the sprite in two panes with their own zoom and pan; hovering a pane makes it the one you work in. View › Rulers adds sprite-pixel rulers along the top and left edges. Press a ruler and drag to pull out a guide, or press near an existing guide to move it; drag it off the sprite to remove it, and clear them all from View › Clear Guides. View › Snap to Grid (`Ctrl+Shift+G`) snaps guides to grid lines and moves a selection in grid steps. Guides are saved in the file.
-  - Transparency checkerboard can be turned off.
+- **Palette:** add, edit, remove and reset colours. Docked in the row under the canvas, the swatches are smaller and pack in more columns. Palettes can be imported from GIMP (`.gpl`), Lospec (`.hex`) or the colours of a PNG, and exported as `.gpl` or `.hex`. Palette presets replace the palette: the presets button beside the ▾ button opens a list, in alphabetical order, showing each preset's name and colours. The palette is saved with the project; opening a PNG or Aseprite file gives a palette of only the colours its layers use.
+- **Colour management:** the ▾ menu's Add Complementary, Analogous or Triadic Colour adds colours that go with the primary colour, keeping its saturation and brightness. A row above the palette swatches shows the colours you painted with most recently. Edit › Invert Colours, Desaturate, Brightness…, Contrast…, Hue…, Saturation… and Gamma… change colours (see [Editing](#selections-and-editing)).
+
+### Layers and frames
+
+- **Layers:** add, duplicate, delete, rename, merge down, show or hide, lock, and set opacity. Reorder layers by dragging them or with the arrow buttons. Each layer has a thumbnail. A locked layer can't be painted on, and its padlock is in the Layers list and the Frames timeline. Layer › Align Layer lines the current layer up with the layer below it by its left, centre, right, top, middle or bottom edge; the move is refused if it would push pixels off the canvas.
+- **Frames:**
+  - Add, duplicate, delete and reorder frames by dragging, and set a duration for each one. Thumbnails show every frame.
+  - A sprite can hold several animations, each a run of frames. Basic (the default) shows the current animation's frames as one strip.
+  - **Advanced** is a timeline with the layers as rows and the frames as columns. Click the eye in the Frames header to switch to it. Each cell has an eye: open where its layer shows in that frame, crossed out where it is hidden there. `+` adds a frame, a frame number or cell selects it, and a layer's name selects the layer. Clicking a cell's eye hides or shows that layer in that frame only; the Layers panel's eye still hides a layer everywhere. Right-click a frame or layer for its menu. Shift-click a frame to select the frames from the last one clicked to it.
+  - **Frame modes:** each layer's FREE, COPY or LINK chip sets how its frames are continued. FREE keeps each frame's own picture. COPY gives the selected frames a one-time copy of the first one. LINK makes them share one picture, so editing any of them changes all. A new frame follows each layer's mode too: a COPY layer gets a copy of the current frame's picture, and a LINK layer joins its link. Choosing COPY or LINK applies it to the selected frames at once, and Frames › Continue Frames re-applies every layer's mode to the selection.
+  - Playback, the frame keys and onion skin stay within the current animation, and exports show each frame as it is set.
+- **Playback:** play, pause and loop an animation, with optional onion skinning. The onion skin shows the frames before and after the current one; the nearest are strongest. The sliders button in the Frames header opens its settings: the Before and After frame counts (up to 5 each) and the opacity of the frames shown, 50% by default. Select several frames in the Frames header and the onion skin shows those selected frames instead. Each layer can be left out of it with the Onion Skin item in its right-click menu, and the saved file keeps the choice.
+
+### Selections and editing
+
+- **Undo and redo** for every change. Each colour change is one undo step.
+- **Clipboard:** cut, copy and paste work with a floating selection that you can drag or nudge with the arrow keys. Moves, copies and cuts take only the pixels inside the selection's shape.
+- **Selecting:** the Select group holds the rectangular and elliptical marquees, the freehand lasso, the polygonal lasso (click to add points, Enter closes it, Esc cancels) and the magic wand, which selects the connected pixels of the colour you click. Its Tolerance widens the match, and Global selects every matching pixel in the layer.
+- **Selection commands:** Edit › Invert Selection, Expand and Contract Selection (1 to 16 pixels), Fill and Stroke Selection (with the primary colour), Flip Selection, Rotate Selection (90°, 180° or 270°, turning the selected pixels in place) and Selection to New Layer (moves this frame's selected pixels onto a new layer) all work on the selected pixels. Edit › Feather Selection (1 to 16 pixels) fades the edge, so brush strokes near it are painted more weakly; the shape does not change. Edit › Align Selection to Grid moves a selection onto the nearest grid lines.
+- **Transforms:**
+  - Edit › Scale Selection… resizes the selected pixels to a typed width and height, nearest neighbour, so edges stay hard; Smooth Scale Selection… blends the edges instead.
+  - Edit › Rotate Selection by Angle… turns the selection with RotSprite smoothing (quarter turns stay exact).
+  - Edit › Free Transform… shows handles on the selection: drag a corner to scale it about its centre, or the round handle above the top edge to turn it.
+  - Edit › Perspective… shows a handle on each corner, to warp the selection freely.
+  - The outline shows where the pixels will land. Enter applies the change and Esc cancels it. Turning is refused when the result would leave the canvas.
+  - Free Transform by Values… and Perspective by Corners… take typed values instead (x,y pairs for the corners, top-left, top-right, bottom-right, bottom-left).
+- **Colour changes:** Edit › Invert Colours and Desaturate change the colours of the selected pixels, or of the whole current cel with no selection. Brightness…, Contrast…, Hue…, Saturation… and Gamma… take a typed amount and change the same pixels. Pixels inside a feathered edge are blended back by their weight.
+
+### Sprite and canvas
+
+- **Sprite:**
+  - Flip, rotate 90° or 180° (Sprite › Flips and Turns chooses what they change: the whole sprite, the current layer, the current frame, the selected frames or the current cel; a quarter turn of part of a sprite needs a square canvas).
+  - Rotate by any angle (Sprite › Rotate by Angle…, smoothed RotSprite-style, sprites up to 256 × 256 pixels in total).
+  - Skew and shear by whole pixels (Sprite › Skew or Shear, horizontal or vertical; the canvas grows to fit, and no pixels are blended).
+  - Change the canvas size, resize the whole sprite (every frame and layer), crop to the selection, or trim transparent pixels from the edges.
+  - Sprite Properties shows the size, layers, frames, duration and background. A background colour (Sprite › Background Colour) sits behind the artwork in the editor and in exports.
+- **View:**
+  - Zoom from 0.25× to 64× (mouse wheel zooms at the pointer), fit to window, and pan.
+  - View › Pixel Aspect shows pixels 1:1, 2:1 or 3:1 (wide) in the editor and previews, for display only: the pixels in a file are never changed, and the setting is not saved in the file.
+  - A pixel grid, with a stronger line every 8 pixels by default. Change the spacing in View › Grid Size (2–64 pixels). The sprite has a thin outline.
+  - View › Split View shows the sprite in two panes with their own zoom and pan; hovering a pane makes it the one you work in.
+  - View › Rulers adds sprite-pixel rulers along the top and left edges. Press a ruler and drag to pull out a guide, or press near an existing guide to move it; drag it off the sprite to remove it, and clear them all from View › Clear Guides. View › Snap to Grid (`Ctrl+Shift+G`) snaps guides to grid lines and moves a selection in grid steps. Guides are saved in the file.
+  - The transparency checkerboard can be turned off.
   - Interface scale of 100%, 125%, 150% or 200% for high-DPI screens (View menu or Preferences). The sprite itself always maps to whole screen pixels.
+
+### Files, tabs and start
+
 - **Start page:** with no sprite open, the canvas area shows New, Open and the recent files; click a recent file to open it.
-- **Files:** native `.sprixel` projects, PNG import, and Aseprite `.ase` / `.aseprite` import (layers, frames, cels, palette and frame durations; group layers are flattened, tilemap layers come in as the pixels their tiles draw, and blend modes are not imported). Exports are PNG (current frame), sprite sheets and an animated GIF with a scale factor. Sprite sheets (File › Export Sprite Sheet…) lay the frames out as a row, a column, a grid of a chosen width, or packed onto shelves, with padding, spacing, trimmed frames, extruded edges, reversed order, one animation or every frame, and hidden layers optionally included. A live preview shows the sheet as it will be saved; it can also write a JSON file of each frame's rectangle, source rectangle and duration, and open the sheet afterwards. File › Open lists your recent files.
+- **Files:** native `.sprixel` projects, PNG import, and Aseprite `.ase` / `.aseprite` import (layers, frames, cels, palette and frame durations; group layers are flattened, tilemap layers come in as the pixels their tiles draw, and blend modes are not imported). File › Open lists your recent files.
+- **Exports:** PNG (current frame), sprite sheets and an animated GIF with a scale factor.
+  - Sprite sheets (File › Export Sprite Sheet…) lay the frames out as a row, a column, a grid of a chosen width, or packed onto shelves. Options include padding, spacing, trimmed frames, extruded edges, reversed order, one animation or every frame, and hidden layers. A live preview shows the sheet as it will be saved. It can also write a JSON file of each frame's rectangle, source rectangle and duration, and open the sheet afterwards.
 - **Tabs:** open several sprites at once, each with its own undo history, selection, view and palette. Tools, colours and the clipboard are shared, so you can copy from one sprite and paste into another.
   - New and Open use a new tab. An untouched blank sprite is replaced instead, and opening a file that's already open switches to its tab.
   - Close (`Ctrl+W`) asks about unsaved changes. Reopen Closed (`Ctrl+Shift+T`) brings back the last 10 closed tabs as they were, undo history included.
   - Middle-click a tab to close it. Sprite › Duplicate Sprite opens a copy in a new tab.
 - **Command search** (`Ctrl+K`): type part of any menu command or tool name, then press `Enter` to run it. It shows each command's shortcut.
+
+### Interface and settings
+
 - **Themes:** Dark and Light built in, plus your own theme files (see [Themes](#themes)).
-- **Workspace:** drag the gaps between the canvas and the panels to resize the panel columns and the Layers, Frames, Palette and Preview panels. The Preview panel shows the selected frame scaled to fit. Its own play button plays from there without moving the Frames, and the Frames' play button doesn't move the Preview; docked, its height can be dragged (and is remembered), and floating it can be resized from its corner; it floats over the canvas by default. Scroll over it to zoom (up to 5000% of fit), drag it to pan when it's zoomed in, and click the zoom label in its corner to fit again. Frame thumbnails grow with the Frames panel, and the palette scrolls when it's short. Double-click a gap to reset it. The Frames panel goes under the canvas or floats; it never sits in a side column.
-  - Drag a panel's header to the left or right column, or to the row under the canvas, to dock it, or out over the canvas to float it. The row under the canvas holds panels side by side; drag its top edge to make it taller or shorter. The Preview panel's header has play/pause and collapse buttons. Floating panels are resized from their corner. Click a header to collapse the panel.
+- **Workspace:**
+  - Drag the gaps between the canvas and the panels to resize the panel columns and the Layers, Frames, Palette and Preview panels. Double-click a gap to reset it.
+  - Drag a panel's header to the left or right column, or to the row under the canvas, to dock it, or out over the canvas to float it. The row under the canvas holds panels side by side; drag its top edge to make it taller or shorter. Floating panels are resized from their corner. Click a header to collapse the panel.
+  - The Preview panel shows the selected frame scaled to fit. Its own play/pause button plays from there without moving the Frames, and the Frames' play button doesn't move the Preview. Scroll over it to zoom (up to 5000% of fit), drag it to pan when it's zoomed in, and click the zoom label in its corner to fit again. Docked, its height can be dragged (and is remembered).
+  - Frame thumbnails grow with the Frames panel, and the palette scrolls when it's short. The Frames panel goes under the canvas or floats; it never sits in a side column.
   - View › Panels shows or hides each panel; a hidden panel keeps its place, and the choice is remembered.
   - The Window menu saves named layouts, switches between them, resets the layout, floats or docks panels, and opens a New Window. Each window is independent (its own tabs and undo history); documents can't be moved between windows yet.
 - **Window:** Sprixel draws its own title bar by default, with minimise, maximise and close in the top bar. Drag the bar to move the window, drag an edge or corner to resize it, and double-click the bar to maximise. Fullscreen is F11 (View menu). Preferences can switch back to the system title bar.
@@ -44,13 +94,13 @@ Sprixel is a pixel-art and animation editor written in Rust. It draws its own in
 
 ## Requirements
 
-- Rust 1.88 or later (install via https://rustup.rs)
+- A current stable Rust toolchain (install via https://rustup.rs; CI builds with stable)
 - A desktop with Wayland or X11 (Linux), macOS or Windows
 - On Linux:
   - An XDG desktop portal or `zenity` for the Open and Save dialogs.
   - Building needs nothing beyond the Rust toolchain: the windowing library loads the desktop's libraries when it starts.
 
-All text uses Sprixel's built-in pixel font, the same one as the menu bar, so no system fonts are needed.
+All text uses Sprixel's built-in pixel font, the same one as the menu bar, so no system fonts are needed. The Text tool can also use an installed TrueType or OpenType font.
 
 ## Run
 
@@ -72,6 +122,7 @@ This installs:
 - a desktop entry
 - app icons in the hicolor theme
 - a MIME type so file managers recognise `.sprixel` files
+- the built-in palettes, in `$(PREFIX)/share/sprixel/palettes`
 
 `make uninstall` removes them. `DESTDIR` and `PREFIX` work as usual, and `make check` runs the tests.
 
@@ -93,12 +144,13 @@ Press `F1` inside Sprixel for the full list.
 | Select, Pencil, Eraser, Fill, Eyedropper | `M`, `B`, `E`, `G`, `I` |
 | Apply / cancel Free Transform or Perspective | `Enter` / `Esc` (drag the handles first) |
 | Line, Rectangle, Ellipse, Freehand, Polygon, Move, Hand | `L`, `U`, `O`, `F`, `P`, `V`, `H` |
+| Finish / cancel polygon | `Enter` or double-click / `Esc` |
 | Spray, Airbrush, Gradient, Outline | `S`, `A`, `D`, `T` |
 | Zoom, Blur, Jumble, Curve | `Z`, `R`, `J`, `C` |
 | Bezier | `W`; drag the ends, click twice to set the two control points, `Enter` places it, `Esc` cancels |
 | Smudge, Shading, Colour replace | `K`, `Q`, `N`; Smudge drags the colours under the brush along, Shading lightens with the left button and darkens with the right (its Ramp option steps one colour at a time along the palette order, or along the colours from Ramp… when you set them, lightest last), Colour replace paints the pixels matching the colour under the press |
-| Brush | no key; pick it from the side menu of the Pencil button. Options: Size, Hardness, Opacity, Spacing, Angle and Rotation. The Presets menu on the options bar saves and applies presets, uses a PNG as the tip in place of the flat nib, and imports or exports preset files (`.json`) |
-| Dither | no key; pick it from the side menu of the Fill button. Paints the brush area with a 4 × 4 Bayer pattern of the primary and secondary colours; Density sets the share of the primary colour. Pattern… uses a PNG's grey levels as the pattern instead (Bayer goes back) |
+| Brush | no key; pick it from the side menu of the Pencil button |
+| Dither | no key; pick it from the side menu of the Fill button |
 | Contiguous fill, Diagonal | the Diagonal option (shown with Contiguous) lets the fill spread through pixels that touch only at a corner |
 | Outline's Inner option | draws the outline inside a shape's edge instead of outside it |
 | Mirror axes | with Mirror X or Y on, the Axis steppers move the mirror line (in pixels, half steps); Centre puts it back in the middle |
@@ -113,6 +165,7 @@ Press `F1` inside Sprixel for the full list.
 | Pan | `Space`+drag, middle drag, or the Hand tool |
 | Zoom in / out, fit, actual size | `+` / `-` or mouse wheel, `Ctrl+0`, `Ctrl+1` |
 | Grid, snap to grid, onion skin | `Ctrl+G`, `Ctrl+Shift+G`, `F3` |
+| Fullscreen | `F11` |
 | New / duplicate / merge down / rename layer | `Ctrl+Shift+N` / `Ctrl+J` / `Ctrl+E` / `F2` |
 | Move layer up / down | `Ctrl+]` / `Ctrl+[` |
 | New / duplicate / delete frame | `Alt+N` / `Alt+D` / `Alt+Del` |
@@ -126,9 +179,10 @@ Press `F1` inside Sprixel for the full list.
 
 ### Mouse shortcuts
 
-- **Layers:** drag a layer up or down to reorder it. Double-click to rename it, or right-click for the layer menu. The slider above the list sets the current layer's opacity. The layer menu's Onion Skin item leaves a layer out of the onion skin (on by default), so its previous frame isn't ghosted; the saved file keeps the choice.
+- **Layers:** drag a layer up or down to reorder it. Double-click to rename it, or right-click for the layer menu. The slider above the list sets the current layer's opacity.
 - **Frames:** drag a frame left or right to reorder it. Double-click to set its duration, or right-click for the frame menu.
-- **Palette:** click a swatch to make it the primary colour and right-click to make it the secondary. Double-click a swatch to edit it. A row above the swatches shows the colours you painted with most recently, newest first, as many as fit across the panel; click one to make it primary, right-click for secondary. The row is not saved with the project. The presets button beside the ▾ button opens the list of presets (name and colour strip, A to Z; click one to use it); the ▾ button has add, edit, remove, import, export and reset. Set as Default Palette makes the current palette the one new sprites and Reset Palette use (saved in the settings); Use Built-in Default goes back to the built-in one.
+- **Palette:** click a swatch to make it the primary colour and right-click to make it the secondary. Double-click a swatch to edit it. Set as Default Palette makes the current palette the one new sprites and Reset Palette use (saved in the settings); Use Built-in Default goes back to the built-in one.
+- **Recent colours:** click a swatch in the row above the palette to make it the primary colour, or right-click for the secondary. The row is not saved with the project.
 - **Colour chips:** click the primary chip below the tools to edit it, or click the secondary chip to swap the two colours.
 - **Size control:** scroll the mouse wheel over it to change the brush size.
 
@@ -141,10 +195,10 @@ Closing the window with its title-bar button can't show the save prompt. Sprixel
 | Settings and saved layouts | `~/.config/sprixel/settings.conf` (or `$XDG_CONFIG_HOME/sprixel/`) |
 | Recent files, open tabs and the last file | `~/.local/state/sprixel/history.json`, a JSON file (or `$XDG_STATE_HOME/sprixel/`) |
 | Custom themes | `~/.config/sprixel/themes/*.theme` |
-| Palette presets | `.gpl` or `.hex` files in `~/.local/share/sprixel/palettes/`; the built-in ones are in `data/palettes/` |
-| Recovery copies of unsaved work | `~/.local/state/sprixel/recovery-N.sprixel` and `recovery-N.txt`, one pair per unsaved tab (or `$XDG_STATE_HOME/sprixel/`) |
+| Palette presets you add | `.gpl` or `.hex` files in `~/.local/share/sprixel/palettes/`. Sprixel also looks in `/usr/share/sprixel/palettes/` and `/usr/local/share/sprixel/palettes/`; the built-in ones are in `data/palettes/` |
+| Recovery copies of unsaved work | `~/.local/state/sprixel/recovery-PID-WINDOW-N.sprixel`, each with a `.txt` file beside it naming the file it came from (or `$XDG_STATE_HOME/sprixel/`) |
 
-On Windows these are in `%APPDATA%\Sprixel`. The settings file holds plain `key = value` lines and is rewritten when Sprixel exits.
+On Windows these are in `%APPDATA%\Sprixel`, and presets are also read from a `palettes` folder beside the program. The settings file holds plain `key = value` lines and is rewritten when Sprixel exits.
 
 ## Themes
 
@@ -177,10 +231,13 @@ A theme file with a mistake is skipped, and Sprixel prints the problem and its l
 A `.sprixel` file has three parts:
 
 1. The magic `SPRX`.
-2. A little-endian `u32` version (currently 8).
-3. A zlib stream holding the sprite size, the layers (visibility, opacity, name, locked state and frame mode, which version 7 and later store, and version 8 adds the mode),  the frames, the background colour (version 3 and later), the guides (version 4 and later), the palette, and the animations (version 5 and later: each name and frame count, in order). Each frame has its duration, then one raw RGBA cel per layer, bottom layer first, then the layers hidden in that frame (version 6 and later), then its linked cels (version 8 and later: each layer and link group). Version 4 files load as one animation, and version 5 files with every layer shown in every frame.
+2. A little-endian `u32` version (currently 9).
+3. A zlib stream holding the sprite size, the layers, the frames, the background colour (version 3 and later), the guides (version 4 and later), the palette, and the animations (version 5 and later: each name and frame count, in order).
+   - Each layer stores its visibility, opacity and name. Version 7 and later add the locked state, version 8 adds the frame mode, and version 9 adds whether the layer appears in the onion skin.
+   - Each frame has its duration, then one raw RGBA cel per layer, bottom layer first, then the layers hidden in that frame (version 6 and later), then its linked cels (version 8 and later: each layer and link group).
+   - Version 4 files load as one animation, and version 5 files with every layer shown in every frame.
 
-Version 1 files, which have no layer opacity, version 2 files, which have no background colour, version 3 files, which have no guides, version 4 files, which have no animations, version 5 files, which have no per-frame hidden layers, version 6 files, which have no locked layers, and version 7 files, which have no frame modes or linked cels, still open. [src/formats.rs](src/formats.rs) has the exact layout.
+Older files still open: version 1 has no layer opacity, version 2 no background colour, version 3 no guides, version 4 no animations, version 5 no per-frame hidden layers, version 6 no locked layers, version 7 no frame modes or linked cels, and version 8 no per-layer onion skin choice. [src/formats.rs](src/formats.rs) has the exact layout.
 
 ## Architecture
 
@@ -196,15 +253,19 @@ The code follows the module plan in [LAYOUT.md](LAYOUT.md), which also lists the
 | [doc.rs](src/doc.rs) | The sprite: layers × frames of RGBA cels, compositing with opacity, transforms. |
 | [layers.rs](src/layers.rs) | Adding, removing, reordering and merging layers. |
 | [animation.rs](src/animation.rs) | Frame durations and order, playback. |
-| [selection.rs](src/selection.rs) | Selections, floating pixels, cut, copy and paste. |
+| [selection.rs](src/selection.rs) | Selections, floating pixels, cut, copy and paste, colour changes on selections. |
+| [handles.rs](src/handles.rs) | Free Transform and Perspective: the handles on the corners and the turning handle. |
+| [align.rs](src/align.rs) | Pixel alignment: moving a selection or a layer onto the grid or another layer's edge. |
 | [history.rs](src/history.rs) | Undo and redo (whole-document snapshots). |
 | [tools.rs](src/tools.rs) | What each tool does on the canvas; lines, rectangles, ellipses and fills. |
 | [brushes.rs](src/brushes.rs) | Brush shapes and sizes, mirroring, pixel-perfect strokes. |
-| [palette.rs](src/palette.rs) | Default palette, hex, HSV and HSL conversion, the colour picker model, palette files. |
+| [adjust.rs](src/adjust.rs) | Colour maths for invert, desaturate, brightness, contrast, hue, saturation and gamma. |
+| [palette.rs](src/palette.rs) | Default palette, hex, HSV and HSL conversion, harmonies, the colour picker model, recent colours, palette files. |
 | [formats.rs](src/formats.rs) | `.sprixel` load/save, PNG import/export, Aseprite import and GIF export. |
 | [sheet.rs](src/sheet.rs) | Sprite sheet layout, trimming, extrusion and JSON metadata. |
 | [settings.rs](src/settings.rs) | Settings file, history file (recent and open files), recovery files, theme files. |
-| [renderer.rs](src/renderer.rs) | Software renderer with UI scaling: clipping, rounded panels, text (`fontdue`), icons. |
+| [renderer.rs](src/renderer.rs) | Software renderer with UI scaling: clipping, rounded panels, text, icons. |
+| [fonts.rs](src/fonts.rs) | Outline fonts for the text tool, including the TrueType and OpenType fonts installed on the system. |
 | [canvas.rs](src/canvas.rs) | The sprite viewport: zoom, pan, drawing the sprite and its overlays, canvas input. |
 | [icons.rs](src/icons.rs) | Icons as small vector drawings, rasterised with anti-aliasing at any size. |
 | [ui.rs](src/ui.rs) | Themes, the workspace layout, widgets, panels, menus, popups and dialogs. |
