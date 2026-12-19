@@ -3682,7 +3682,7 @@ const PICK: i32 = 200;
 /// Dragging updates `hex_field`; typing a valid hex updates the controls.
 fn picker_widget(c: &mut Ctx, pk: &mut Picker, hex_field: &mut String, fresh: &mut bool, area: Rect) {
     let th = c.th;
-    use crate::palette::hsv_to_rgb;
+    use crate::palette::{hsl_to_rgb, hsv_to_rgb, Model};
     let sv = Rect::new(area.x, area.y, PICK, PICK);
     let hue = Rect::new(sv.right() + 14, area.y, 18, PICK);
     let alpha = Rect::new(hue.right() + 12, area.y, 18, PICK);
@@ -3702,10 +3702,7 @@ fn picker_widget(c: &mut Ctx, pk: &mut Picker, hex_field: &mut String, fresh: &m
         if c.inp.down[0] {
             let (mx, my) = (c.inp.mx, c.inp.my);
             match pk.drag {
-                1 => {
-                    pk.s = frac(mx - sv.x, PICK);
-                    pk.v = 1.0 - frac(my - sv.y, PICK);
-                }
+                1 => pk.set_square(frac(mx - sv.x, PICK), 1.0 - frac(my - sv.y, PICK)),
                 2 => pk.h = frac(my - hue.y, PICK) * 359.9,
                 _ => pk.a = ((1.0 - frac(my - alpha.y, PICK)) * 255.0).round() as u8,
             }
@@ -3719,7 +3716,10 @@ fn picker_widget(c: &mut Ctx, pk: &mut Picker, hex_field: &mut String, fresh: &m
     for j in 0..PICK {
         let v = 1.0 - frac(j, PICK);
         for i in 0..PICK {
-            let col = hsv_to_rgb(pk.h, frac(i, PICK), v, 255);
+            let col = match pk.model {
+                Model::Hsv => hsv_to_rgb(pk.h, frac(i, PICK), v, 255),
+                Model::Hsl => hsl_to_rgb(pk.h, frac(i, PICK), v, 255),
+            };
             c.cv.fill(Rect::new(sv.x + i, sv.y + j, 1, 1), rgba_to_u32(col));
         }
         let hc = hsv_to_rgb(frac(j, PICK) * 359.9, 1.0, 1.0, 255);
@@ -3738,8 +3738,9 @@ fn picker_widget(c: &mut Ctx, pk: &mut Picker, hex_field: &mut String, fresh: &m
     }
 
     // Markers.
-    let px = sv.x + (pk.s * (PICK - 1) as f32).round() as i32;
-    let py = sv.y + ((1.0 - pk.v) * (PICK - 1) as f32).round() as i32;
+    let (ax, ay) = pk.square_axes();
+    let px = sv.x + (ax * (PICK - 1) as f32).round() as i32;
+    let py = sv.y + ((1.0 - ay) * (PICK - 1) as f32).round() as i32;
     c.cv.stroke(Rect::new(px - 6, py - 6, 13, 13), 0x000000);
     c.cv.stroke(Rect::new(px - 5, py - 5, 11, 11), WHITE);
     let bar_marker = |c: &mut Ctx, bar: Rect, t: f32| {
@@ -3765,6 +3766,19 @@ fn picker_widget(c: &mut Ctx, pk: &mut Picker, hex_field: &mut String, fresh: &m
     if c.click(old_r) {
         *hex_field = hex(pk.original);
         *fresh = true;
+    }
+    // Which two axes the square shows; the colour itself is the same either way.
+    let tog = Rect::new(sx, area.y + 166, sw, 24);
+    let label = match pk.model {
+        Model::Hsv => "HSV",
+        Model::Hsl => "HSL",
+    };
+    c.tip(tog, "Switch the square between saturation and value (HSV) or saturation and lightness (HSL)");
+    if text_button(c, tog, label, false) {
+        pk.model = match pk.model {
+            Model::Hsv => Model::Hsl,
+            Model::Hsl => Model::Hsv,
+        };
     }
 }
 

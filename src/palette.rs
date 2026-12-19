@@ -53,10 +53,15 @@ pub fn harmony(c: Rgba, kind: Harmony) -> Vec<Rgba> {
 }
 
 pub fn hsv_to_rgb(h: f32, s: f32, v: f32, a: u8) -> Rgba {
-    let h = h.rem_euclid(360.0);
     let c = v * s;
+    from_chroma(h, c, v - c, a)
+}
+
+/// The colour with hue `h` (degrees), chroma `c` and lightness offset `m`, where the largest
+/// channel is `c + m` and the smallest is `m`.
+fn from_chroma(h: f32, c: f32, m: f32, a: u8) -> Rgba {
+    let h = h.rem_euclid(360.0);
     let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
-    let m = v - c;
     let (r, g, b) = match (h / 60.0) as i32 {
         0 => (c, x, 0.0),
         1 => (x, c, 0.0),
@@ -67,6 +72,22 @@ pub fn hsv_to_rgb(h: f32, s: f32, v: f32, a: u8) -> Rgba {
     };
     let to = |f: f32| ((f + m) * 255.0).round().clamp(0.0, 255.0) as u8;
     [to(r), to(g), to(b), a]
+}
+
+/// Hue in degrees, saturation and lightness 0..=1, from a colour.
+pub fn rgb_to_hsl(c: Rgba) -> (f32, f32, f32) {
+    let (h, _, v) = rgb_to_hsv(c);
+    let min = c[0].min(c[1]).min(c[2]) as f32 / 255.0;
+    let l = (v + min) / 2.0;
+    let d = v - min;
+    let s = if d == 0.0 { 0.0 } else { d / (1.0 - (2.0 * l - 1.0).abs()) };
+    (h, s, l)
+}
+
+/// The colour with hue `h` (degrees), saturation and lightness 0..=1.
+pub fn hsl_to_rgb(h: f32, s: f32, l: f32, a: u8) -> Rgba {
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    from_chroma(h, c, l - c / 2.0, a)
 }
 
 const MAX_COLORS: usize = 256;
@@ -301,6 +322,14 @@ pub fn parse_hex(s: &str) -> Option<Rgba> {
     }
 }
 
+/// Which two axes the picker's square shows: saturation and value, or saturation and lightness.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub enum Model {
+    #[default]
+    Hsv,
+    Hsl,
+}
+
 /// Colour picker state: hue in degrees, saturation/value 0..=1.
 #[derive(Clone, Copy, Debug)]
 pub struct Picker {
@@ -309,14 +338,39 @@ pub struct Picker {
     pub v: f32,
     pub a: u8,
     pub original: Rgba,
-    /// Control being dragged: 0 none, 1 saturation/value, 2 hue, 3 alpha.
+    /// Control being dragged: 0 none, 1 the square, 2 hue, 3 alpha.
     pub drag: u8,
+    /// The square's axes. The state above is always HSV; this only changes what the square shows.
+    pub model: Model,
 }
 
 impl Picker {
     pub fn new(c: Rgba) -> Self {
         let (h, s, v) = rgb_to_hsv(c);
-        Self { h, s, v, a: c[3], original: c, drag: 0 }
+        Self { h, s, v, a: c[3], original: c, drag: 0, model: Model::Hsv }
+    }
+
+    /// The square's position as (across, up) in 0..=1: saturation and then value, or saturation
+    /// and lightness, depending on the model.
+    pub fn square_axes(&self) -> (f32, f32) {
+        match self.model {
+            Model::Hsv => (self.s, self.v),
+            Model::Hsl => {
+                let (_, s, l) = rgb_to_hsl(self.rgba());
+                (s, l)
+            }
+        }
+    }
+
+    /// Moves the square's marker to (across, up), each 0..=1, keeping the hue.
+    pub fn set_square(&mut self, across: f32, up: f32) {
+        match self.model {
+            Model::Hsv => {
+                self.s = across;
+                self.v = up;
+            }
+            Model::Hsl => self.set(hsl_to_rgb(self.h, across, up, self.a)),
+        }
     }
 
     pub fn rgba(&self) -> Rgba {
@@ -352,6 +406,49 @@ pub fn remember(recent: &mut Vec<Rgba>, c: Rgba) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hsl_known_colours() {
+        assert_eq!(rgb_to_hsl([255, 0, 0, 255]), (0.0, 1.0, 0.5));
+        assert_eq!(hsl_to_rgb(120.0, 1.0, 0.5, 255), [0, 255, 0, 255]);
+        assert_eq!(hsl_to_rgb(0.0, 0.0, 1.0, 255), [255, 255, 255, 255]);
+        assert_eq!(hsl_to_rgb(0.0, 0.0, 0.0, 255), [0, 0, 0, 255]);
+        let (_, s, l) = rgb_to_hsl([128, 128, 128, 255]);
+        assert_eq!(s, 0.0);
+        assert!((l - 128.0 / 255.0).abs() < 0.01, "{l}");
+    }
+
+    #[test]
+    fn hsl_round_trips_within_a_unit() {
+        for c in [[200, 80, 40, 255], [10, 200, 90, 255], [255, 255, 0, 255], [1, 2, 3, 255]] {
+            let (h, s, l) = rgb_to_hsl(c);
+            let back = hsl_to_rgb(h, s, l, 255);
+            for k in 0..3 {
+                assert!((back[k] as i32 - c[k] as i32).abs() <= 1, "{c:?} -> {back:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn hsl_square_keeps_the_hue_and_moves_the_marker() {
+        let mut pk = Picker::new([200, 80, 40, 255]);
+        pk.model = Model::Hsl;
+        pk.set_square(0.3, 0.6);
+        let (a, u) = pk.square_axes();
+        assert!((a - 0.3).abs() < 0.01 && (u - 0.6).abs() < 0.01, "{a} {u}");
+        assert_eq!(pk.rgba(), hsl_to_rgb(pk.h, 0.3, 0.6, 255));
+        // Greys have no hue, so the hue is kept when the square goes grey.
+        let h = pk.h;
+        pk.set_square(0.0, 0.5);
+        assert_eq!(pk.h, h);
+    }
+
+    #[test]
+    fn hsv_square_is_saturation_and_value() {
+        let mut pk = Picker::new([200, 80, 40, 255]);
+        pk.set_square(0.25, 0.75);
+        assert_eq!(pk.square_axes(), (0.25, 0.75));
+    }
 
     #[test]
     fn remember_moves_to_front_without_duplicates() {
