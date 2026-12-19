@@ -1,6 +1,7 @@
 ---
 title: Why Sprixel draws its own interface
 date: 2026-12-17
+time: 11:22
 image: /img/logo.png
 tag: Tech
 tag_class: tech
