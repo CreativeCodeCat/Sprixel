@@ -212,7 +212,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Alpha channel
 - [x] Alpha transparency
 - [x] Colour wheel
-- [~] Colour sliders — hue and alpha bars
+- [x] Colour sliders — hue, alpha and RGB bars
 - [x] Hex colour input
 - [x] HSV colour selection
 - [x] HSL colour selection

@@ -3677,6 +3677,8 @@ const SHORTCUTS: [(&str, &str); 49] = [
 ];
 
 const PICK: i32 = 200;
+/// The three RGB sliders under the picker square: a gap, then a 26 px row each.
+const SLIDERS_H: i32 = 8 + 3 * 26;
 
 /// Saturation/value square, hue and alpha bars, and new/original swatches.
 /// Dragging updates `hex_field`; typing a valid hex updates the controls.
@@ -3687,6 +3689,8 @@ fn picker_widget(c: &mut Ctx, pk: &mut Picker, hex_field: &mut String, fresh: &m
     let hue = Rect::new(sv.right() + 14, area.y, 18, PICK);
     let alpha = Rect::new(hue.right() + 12, area.y, 18, PICK);
     let frac = |v: i32, len: i32| (v as f32 / (len - 1) as f32).clamp(0.0, 1.0);
+    // The bar of RGB slider k, under the square.
+    let slider = |k: usize| Rect::new(area.x + 26, area.y + PICK + 8 + k as i32 * 26 + 3, area.w - 26 - 56, 14);
 
     if pk.drag == 0 {
         if let Some(col) = crate::palette::parse_hex(hex_field) {
@@ -3698,12 +3702,22 @@ fn picker_widget(c: &mut Ctx, pk: &mut Picker, hex_field: &mut String, fresh: &m
             pk.drag = i as u8 + 1;
         }
     }
+    for k in 0..3 {
+        if c.click(slider(k).inset(-4)) {
+            pk.drag = 4 + k as u8;
+        }
+    }
     if pk.drag > 0 {
         if c.inp.down[0] {
             let (mx, my) = (c.inp.mx, c.inp.my);
             match pk.drag {
                 1 => pk.set_square(frac(mx - sv.x, PICK), 1.0 - frac(my - sv.y, PICK)),
                 2 => pk.h = frac(my - hue.y, PICK) * 359.9,
+                4..=6 => {
+                    let k = (pk.drag - 4) as usize;
+                    let bar = slider(k);
+                    pk.set_channel(k, (frac(mx - bar.x, bar.w) * 255.0).round() as u8);
+                }
                 _ => pk.a = ((1.0 - frac(my - alpha.y, PICK)) * 255.0).round() as u8,
             }
             *hex_field = hex(pk.rgba());
@@ -3760,6 +3774,24 @@ fn picker_widget(c: &mut Ctx, pk: &mut Picker, hex_field: &mut String, fresh: &m
     };
     bar_marker(c, hue, pk.h / 359.9);
     bar_marker(c, alpha, 1.0 - pk.a as f32 / 255.0);
+
+    // RGB sliders: each shows its channel from 0 to 255 over the current colour, with the value.
+    let cur = pk.rgba();
+    for (k, name) in ["R", "G", "B"].into_iter().enumerate() {
+        let bar = slider(k);
+        c.cv.text_mid(area.x, Rect::new(area.x, bar.y - 3, 20, 20), name, FS_SMALL, th.dim);
+        for i in 0..bar.w {
+            let mut col = cur;
+            col[k] = (frac(i, bar.w) * 255.0).round() as u8;
+            c.cv.fill(Rect::new(bar.x + i, bar.y, 1, bar.h), rgba_to_u32(col));
+        }
+        c.cv.stroke(bar.inset(-1), th.border);
+        let x = bar.x + (cur[k] as f32 / 255.0 * (bar.w - 1) as f32).round() as i32;
+        c.cv.stroke(Rect::new(x - 3, bar.y - 3, 7, bar.h + 6), 0x000000);
+        c.cv.stroke(Rect::new(x - 2, bar.y - 2, 5, bar.h + 4), WHITE);
+        let value = Rect::new(bar.right() + 10, bar.y - 3, 40, 20);
+        c.cv.text_mid(value.x, value, &cur[k].to_string(), FS_SMALL, th.text);
+    }
 
     // New / original swatches.
     let sx = alpha.right() + 20;
@@ -4205,7 +4237,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
     let preview = matches!(m.kind, ModalKind::EditColor(_)) && m.picker.is_none();
     let mut height = 56 + body_lines.len() as i32 * 22 + labels.len() as i32 * 62 + 64;
     if m.picker.is_some() {
-        height += PICK + 16;
+        height += PICK + SLIDERS_H + 16;
     }
     if !body_lines.is_empty() {
         height += 8;
@@ -4242,7 +4274,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
 
     if let Some(pk) = m.picker.as_mut() {
         picker_widget(c, pk, &mut m.fields[0], &mut m.fresh, Rect::new(r.x + 20, y, r.w - 40, PICK));
-        y += PICK + 16;
+        y += PICK + SLIDERS_H + 16;
     }
 
     if m.kind == ModalKind::Shortcuts {

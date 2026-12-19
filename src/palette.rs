@@ -393,6 +393,13 @@ impl Picker {
         hsv_to_rgb(self.h, self.s, self.v, self.a)
     }
 
+    /// Sets one channel (0 red, 1 green, 2 blue) to `v`, keeping the others.
+    pub fn set_channel(&mut self, k: usize, v: u8) {
+        let mut c = self.rgba();
+        c[k] = v;
+        self.set(c);
+    }
+
     /// Follows a colour typed into the hex field, keeping the hue for greys.
     pub fn set(&mut self, c: Rgba) {
         if c == self.rgba() {
@@ -482,6 +489,16 @@ mod tests {
         pk.set_square(0.5, 0.5);
         assert_eq!(pk.s, 0.0);
         assert_eq!(pk.h, h);
+    }
+
+    #[test]
+    fn set_channel_changes_one_channel() {
+        let mut pk = Picker::new([200, 80, 40, 255]);
+        pk.set_channel(0, 10);
+        assert_eq!(pk.rgba(), [10, 80, 40, 255]);
+        pk.set_channel(2, 255);
+        assert_eq!(pk.rgba(), [10, 80, 255, 255]);
+        assert_eq!(pk.a, 255);
     }
 
     #[test]
