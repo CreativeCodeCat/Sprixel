@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* show the time of day on blog posts ([04e08c9](https://github.com/CreativeCodeCat/Sprixel/commit/04e08c9))
 * HSL mode for the colour picker square ([239af60](https://github.com/CreativeCodeCat/Sprixel/commit/239af60))
 * recent colours row above the palette ([cd32383](https://github.com/CreativeCodeCat/Sprixel/commit/cd32383))
 * Add complementary, analogous and triadic colours to the palette ([521e46d](https://github.com/CreativeCodeCat/Sprixel/commit/521e46d))
@@ -32,7 +33,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 * bump to 0.4.1 ([43ed5db](https://github.com/CreativeCodeCat/Sprixel/commit/43ed5db))
 
-## [v0.4.0](https://github.com/CreativeCodeCat/Sprixel/tree/v0.4.0) - (18, December 2026)
+## [Sprixel 0.4.0](https://github.com/CreativeCodeCat/Sprixel/tree/v0.4.0) - (18, December 2026)
 
 ### :sparkles: Enhancements:
 
