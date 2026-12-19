@@ -774,6 +774,7 @@ impl App {
             self.commit_floating();
         }
         let color = if button == 0 { self.primary } else { self.secondary };
+        crate::palette::remember(&mut self.recent_colours, color);
         let tool = if inp.alt
             && matches!(
                 self.tool,

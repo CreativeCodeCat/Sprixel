@@ -338,9 +338,40 @@ impl Picker {
     }
 }
 
+/// How many recently painted-with colours are remembered.
+pub const RECENT_MAX: usize = 16;
+
+/// Records `c` as the most recent colour: it moves to the front, with no duplicates, and the
+/// oldest colours drop off past `RECENT_MAX`.
+pub fn remember(recent: &mut Vec<Rgba>, c: Rgba) {
+    recent.retain(|&q| q != c);
+    recent.insert(0, c);
+    recent.truncate(RECENT_MAX);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remember_moves_to_front_without_duplicates() {
+        let mut r = Vec::new();
+        remember(&mut r, [1, 0, 0, 255]);
+        remember(&mut r, [2, 0, 0, 255]);
+        remember(&mut r, [1, 0, 0, 255]);
+        assert_eq!(r, vec![[1, 0, 0, 255], [2, 0, 0, 255]]);
+    }
+
+    #[test]
+    fn remember_keeps_only_the_latest() {
+        let mut r = Vec::new();
+        for i in 0..(RECENT_MAX as u8 + 5) {
+            remember(&mut r, [i, 0, 0, 255]);
+        }
+        assert_eq!(r.len(), RECENT_MAX);
+        assert_eq!(r[0], [RECENT_MAX as u8 + 4, 0, 0, 255]);
+        assert_eq!(r[RECENT_MAX - 1], [5, 0, 0, 255]);
+    }
 
     #[test]
     fn hex_round_trip() {

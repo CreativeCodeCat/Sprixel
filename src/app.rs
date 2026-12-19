@@ -514,6 +514,8 @@ pub struct App {
     pub secondary: Rgba,
     pub palette: Vec<Rgba>,
     pub palette_sel: usize,
+    /// Colours recently painted with, newest first. Not saved with the document.
+    pub recent_colours: Vec<Rgba>,
     pub zoom: f32,
     /// Display only: how many screen pixels wide each pixel is, relative to its height (1, 2 or 3).
     /// Never changes the saved pixels.
@@ -698,6 +700,7 @@ impl App {
             secondary: CLEAR,
             palette: DEFAULT_PALETTE.to_vec(),
             palette_sel: 2,
+            recent_colours: Vec::new(),
             zoom: 8.0,
             pixel_aspect: 1,
             ui_scale: 1.0,

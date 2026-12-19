@@ -3504,12 +3504,38 @@ fn palette_panel(app: &mut App, c: &mut Ctx, r: Rect) {
     // The swatches scroll when the panel is shorter than they need.
     let area = Rect::new(r.x + 1, r.y + HEAD, r.w - 2, r.h - HEAD - 1);
     let rows = (app.palette.len() as i32 + 1 + cols - 1) / cols;
-    let max_scroll = (10 + rows * (s + PAL_GAP) + 6 - area.h).max(0);
+    // The recent row, when there is one, sits above the grid and takes one row of swatches.
+    let recent_n = app.recent_colours.len().min(cols as usize);
+    let recent_h = if recent_n > 0 { s + PAL_GAP } else { 0 };
+    let max_scroll = (10 + recent_h + rows * (s + PAL_GAP) + 6 - area.h).max(0);
     let wheel = c.take_wheel(area);
     app.panels.palette_scroll =
         (app.panels.palette_scroll - (wheel * (s + PAL_GAP) as f32) as i32).clamp(0, max_scroll);
     let old = c.cv.push_clip(area);
     let (x0, y0) = (r.x + 10, area.y + 10 - app.panels.palette_scroll);
+    for j in 0..recent_n {
+        let full = Rect::new(x0 + j as i32 * (s + PAL_GAP), y0, s, s);
+        let sr = full.intersect(&area);
+        if sr.is_empty() {
+            continue;
+        }
+        let colr = app.recent_colours[j];
+        if colr == app.primary {
+            c.cv.fill_round(full.inset(-3), 5, th.strong);
+            c.cv.fill_round(full.inset(-1), 4, th.panel);
+        }
+        swatch(c, full, colr);
+        c.tip(sr, &format!("Recent {} — click: primary, right-click: secondary", hex(colr)));
+        if c.click(sr) {
+            app.primary = colr;
+            if let Some(i) = app.palette.iter().position(|&q| q == colr) {
+                app.palette_sel = i;
+            }
+        } else if c.rclick(sr) {
+            app.secondary = colr;
+        }
+    }
+    let y0 = y0 + recent_h;
     for i in 0..=app.palette.len() {
         let col = i as i32 % cols;
         let row = i as i32 / cols;
