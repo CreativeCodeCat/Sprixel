@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* recent colours row above the palette ([cd32383](https://github.com/CreativeCodeCat/Sprixel/commit/cd32383))
 * Add complementary, analogous and triadic colours to the palette ([521e46d](https://github.com/CreativeCodeCat/Sprixel/commit/521e46d))
 * Colour adjustments for the selection: invert, desaturate, brightness, contrast, hue, saturation, gamma ([85e5040](https://github.com/CreativeCodeCat/Sprixel/commit/85e5040))
 * Tidy the site footer into one row ([71663a1](https://github.com/CreativeCodeCat/Sprixel/commit/71663a1))
@@ -29,7 +30,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 * bump to 0.4.1 ([43ed5db](https://github.com/CreativeCodeCat/Sprixel/commit/43ed5db))
 
-## [v0.4.0](https://github.com/CreativeCodeCat/Sprixel/tree/v0.4.0) - (18, December 2026)
+## [Sprixel 0.4.0](https://github.com/CreativeCodeCat/Sprixel/tree/v0.4.0) - (18, December 2026)
 
 ### :sparkles: Enhancements:
 
