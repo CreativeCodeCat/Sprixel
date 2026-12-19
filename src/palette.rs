@@ -328,6 +328,9 @@ pub enum Model {
     #[default]
     Hsv,
     Hsl,
+    /// A disc: the angle is the hue and the distance from the centre is the saturation. The
+    /// value is the picker's own, so the disc shows the colours at that brightness.
+    Wheel,
 }
 
 /// Colour picker state: hue in degrees, saturation/value 0..=1.
@@ -359,6 +362,10 @@ impl Picker {
                 let (_, s, l) = rgb_to_hsl(self.rgba());
                 (s, l)
             }
+            Model::Wheel => {
+                let a = self.h.to_radians();
+                ((1.0 + self.s * a.cos()) / 2.0, (1.0 + self.s * a.sin()) / 2.0)
+            }
         }
     }
 
@@ -370,6 +377,15 @@ impl Picker {
                 self.v = up;
             }
             Model::Hsl => self.set(hsl_to_rgb(self.h, across, up, self.a)),
+            Model::Wheel => {
+                let (dx, dy) = (2.0 * across - 1.0, 2.0 * up - 1.0);
+                let r = (dx * dx + dy * dy).sqrt();
+                // The centre is grey and has no hue, so the hue is kept there.
+                if r > 0.0 {
+                    self.h = dy.atan2(dx).to_degrees().rem_euclid(360.0);
+                }
+                self.s = r.min(1.0);
+            }
         }
     }
 
@@ -440,6 +456,31 @@ mod tests {
         // Greys have no hue, so the hue is kept when the square goes grey.
         let h = pk.h;
         pk.set_square(0.0, 0.5);
+        assert_eq!(pk.h, h);
+    }
+
+    #[test]
+    fn wheel_marker_sits_at_the_hue_and_saturation() {
+        let mut pk = Picker::new([255, 0, 0, 255]);
+        pk.model = Model::Wheel;
+        let (a, u) = pk.square_axes();
+        assert!((a - 1.0).abs() < 0.01 && (u - 0.5).abs() < 0.01, "{a} {u}");
+        // Hue 120° at half saturation.
+        pk.set_square(0.375, 0.5 + 0.25 * 0.866);
+        assert!((pk.h - 120.0).abs() < 1.0, "{}", pk.h);
+        assert!((pk.s - 0.5).abs() < 0.01, "{}", pk.s);
+    }
+
+    #[test]
+    fn wheel_clamps_saturation_at_the_rim_and_keeps_hue_at_the_centre() {
+        let mut pk = Picker::new([200, 80, 40, 255]);
+        pk.model = Model::Wheel;
+        pk.set_square(1.0, 1.0);
+        assert_eq!(pk.s, 1.0);
+        assert!((pk.h - 45.0).abs() < 0.5, "{}", pk.h);
+        let h = pk.h;
+        pk.set_square(0.5, 0.5);
+        assert_eq!(pk.s, 0.0);
         assert_eq!(pk.h, h);
     }
 

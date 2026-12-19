@@ -3716,11 +3716,21 @@ fn picker_widget(c: &mut Ctx, pk: &mut Picker, hex_field: &mut String, fresh: &m
     for j in 0..PICK {
         let v = 1.0 - frac(j, PICK);
         for i in 0..PICK {
-            let col = match pk.model {
-                Model::Hsv => hsv_to_rgb(pk.h, frac(i, PICK), v, 255),
-                Model::Hsl => hsl_to_rgb(pk.h, frac(i, PICK), v, 255),
+            let px = match pk.model {
+                Model::Hsv => rgba_to_u32(hsv_to_rgb(pk.h, frac(i, PICK), v, 255)),
+                Model::Hsl => rgba_to_u32(hsl_to_rgb(pk.h, frac(i, PICK), v, 255)),
+                Model::Wheel => {
+                    // Across and up in -1..=1 from the centre; outside the disc is the panel.
+                    let (x, y) = (2.0 * frac(i, PICK) - 1.0, 2.0 * v - 1.0);
+                    let r = (x * x + y * y).sqrt();
+                    if r > 1.0 {
+                        th.panel
+                    } else {
+                        rgba_to_u32(hsv_to_rgb(y.atan2(x).to_degrees(), r, pk.v, 255))
+                    }
+                }
             };
-            c.cv.fill(Rect::new(sv.x + i, sv.y + j, 1, 1), rgba_to_u32(col));
+            c.cv.fill(Rect::new(sv.x + i, sv.y + j, 1, 1), px);
         }
         let hc = hsv_to_rgb(frac(j, PICK) * 359.9, 1.0, 1.0, 255);
         c.cv.fill(Rect::new(hue.x, hue.y + j, hue.w, 1), rgba_to_u32(hc));
@@ -3772,12 +3782,17 @@ fn picker_widget(c: &mut Ctx, pk: &mut Picker, hex_field: &mut String, fresh: &m
     let label = match pk.model {
         Model::Hsv => "HSV",
         Model::Hsl => "HSL",
+        Model::Wheel => "Wheel",
     };
-    c.tip(tog, "Switch the square between saturation and value (HSV) or saturation and lightness (HSL)");
+    c.tip(
+        tog,
+        "Switch the square between saturation and value (HSV), saturation and lightness (HSL) and a colour wheel",
+    );
     if text_button(c, tog, label, false) {
         pk.model = match pk.model {
             Model::Hsv => Model::Hsl,
-            Model::Hsl => Model::Hsv,
+            Model::Hsl => Model::Wheel,
+            Model::Wheel => Model::Hsv,
         };
     }
 }
