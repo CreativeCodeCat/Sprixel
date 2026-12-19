@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* colour history row above the palette ([ba1260f](https://github.com/CreativeCodeCat/Sprixel/commit/ba1260f))
 * Edit > Replace Colour to swap one exact colour for another ([c15e8ea](https://github.com/CreativeCodeCat/Sprixel/commit/c15e8ea))
 * red, green and blue sliders in the colour picker ([ca3e1de](https://github.com/CreativeCodeCat/Sprixel/commit/ca3e1de))
 * colour wheel mode for the colour picker ([7ff424c](https://github.com/CreativeCodeCat/Sprixel/commit/7ff424c))
