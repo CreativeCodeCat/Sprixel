@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
-## [v0.4.0 → Unreleased](https://github.com/CreativeCodeCat/Sprixel/tree/main) - In Development
+## [Sprixel 0.4.1](https://github.com/CreativeCodeCat/Sprixel/tree/v0.4.1) - (20, December 2026)
 
 ### :sparkles: Enhancements:
 
@@ -43,7 +43,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 * bump to 0.4.1 ([43ed5db](https://github.com/CreativeCodeCat/Sprixel/commit/43ed5db))
 
-## [v0.4.0](https://github.com/CreativeCodeCat/Sprixel/tree/v0.4.0) - (18, December 2026)
+## [Sprixel 0.4.0](https://github.com/CreativeCodeCat/Sprixel/tree/v0.4.0) - (18, December 2026)
 
 ### :sparkles: Enhancements:
 
