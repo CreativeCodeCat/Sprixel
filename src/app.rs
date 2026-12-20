@@ -282,6 +282,12 @@ pub enum Cmd {
     PaletteSectionClear,
     /// Brings back the palette at this index in the history.
     PaletteHistory(usize),
+    /// Asks for the swatches and speed of a new colour cycle.
+    PaletteCycleAdd,
+    /// Removes the colour cycle at this index.
+    PaletteCycleRemove(usize),
+    /// Starts or stops the colour cycles in the Preview panel.
+    ToggleCyclesPlaying,
     /// Asks for a new name for the saved palette at this index in the presets.
     PresetRename(usize),
     /// Asks to delete the saved palette at this index in the presets.
@@ -370,6 +376,8 @@ pub enum ModalKind {
     PaletteSectionNew,
     /// The new name for the palette section at this index.
     PaletteSectionRename(usize),
+    /// The first and last swatch and the speed of a new colour cycle.
+    PaletteCycle,
     /// The number of steps in a ramp from the primary to the secondary colour.
     PaletteRamp,
     /// The number of swatches the palette should have.
@@ -478,6 +486,8 @@ pub enum PopupKind {
     PaletteSections,
     /// The palettes that were replaced in this session, newest first.
     PaletteHistory,
+    /// The palette's colour cycles.
+    PaletteCycling,
     /// Resetting the palette and its defaults, under Palette ▾.
     PaletteDefaults,
     /// The recent files, under File.
@@ -679,6 +689,10 @@ pub struct App {
     pub palette_locked: bool,
     /// Palettes this session replaced, oldest first. Session only: they are not saved with the sprite.
     pub palette_history: Vec<Vec<Rgba>>,
+    /// Milliseconds since the start, which the colour cycles step by.
+    pub cycle_clock: f64,
+    /// Whether the Preview panel shows the colour cycles moving.
+    pub cycles_playing: bool,
     pub primary: Rgba,
     pub secondary: Rgba,
     pub palette: Vec<Rgba>,
@@ -879,6 +893,8 @@ impl App {
             default_palette: Vec::new(),
             palette_locked: false,
             palette_history: Vec::new(),
+            cycle_clock: 0.0,
+            cycles_playing: true,
             primary: DEFAULT_PALETTE[2],
             secondary: CLEAR,
             palette: DEFAULT_PALETTE.to_vec(),
@@ -1073,6 +1089,15 @@ impl App {
                 s.start += 1;
             }
         }
+        // A colour inserted inside a cycle joins it; one inserted before it moves it along.
+        for c in &mut self.doc.palette_cycles {
+            if at <= c.from {
+                c.from += 1;
+                c.to += 1;
+            } else if at <= c.to {
+                c.to += 1;
+            }
+        }
     }
 
     /// Moves the section starts after a swatch removed at `at`. Call `tidy_sections` once the change is done.
@@ -1080,6 +1105,14 @@ impl App {
         for s in &mut self.doc.palette_sections {
             if s.start > at {
                 s.start -= 1;
+            }
+        }
+        for c in &mut self.doc.palette_cycles {
+            if at < c.from {
+                c.from -= 1;
+                c.to -= 1;
+            } else if at <= c.to {
+                c.to -= 1;
             }
         }
     }
@@ -1102,6 +1135,14 @@ impl App {
             first.start = 0;
         }
         self.doc.palette_sections = out;
+        // A cycle needs two swatches, all inside the palette.
+        self.doc.palette_cycles.retain(|c| c.from < c.to && c.to < n);
+    }
+
+    /// Forgets the sections and colour cycles of a palette that has just been replaced as a whole.
+    fn palette_replaced(&mut self) {
+        self.doc.palette_sections.clear();
+        self.doc.palette_cycles.clear();
     }
 
     /// Adds each of `list` that the palette doesn't have yet, while there is room, and selects the last one
@@ -1135,7 +1176,7 @@ impl App {
         self.push_undo_with_palette();
         self.remember_palette();
         self.palette = reps;
-        self.doc.palette_sections.clear();
+        self.palette_replaced();
         self.palette_sel = 0;
         self.dirty = true;
         format!("Palette of {} colours from the sprite", self.palette.len())
@@ -1208,7 +1249,7 @@ impl App {
         }
         self.remember_palette();
         self.palette = reps;
-        self.doc.palette_sections.clear();
+        self.palette_replaced();
         self.palette_sel = 0;
         self.dirty = true;
         format!("Reduced to {} colours", self.palette.len())
@@ -1326,6 +1367,7 @@ impl App {
         }
         self.advance_playback(dt_ms);
         self.advance_preview(dt_ms);
+        self.cycle_clock += dt_ms;
         // Brush strokes edit the current frame without a command, so sync linked cels here too.
         self.doc.sync_links(self.frame);
     }
@@ -1779,7 +1821,7 @@ impl App {
                 self.set_status(format!("Imported {} colours", p.len()));
                 self.remember_palette();
                 self.palette = p;
-                self.doc.palette_sections.clear();
+                self.palette_replaced();
                 self.palette_sel = 0;
                 self.dirty = true;
             }
@@ -2779,7 +2821,7 @@ impl App {
             PaletteReset => {
                 self.remember_palette();
                 self.palette = self.default_colours();
-                self.doc.palette_sections.clear();
+                self.palette_replaced();
                 self.palette_sel = 0;
                 self.dirty = true;
             }
@@ -2794,6 +2836,9 @@ impl App {
                     self.palette_sel = to;
                     self.dirty = true;
                 }
+            }
+            PaletteSort(_) if !self.doc.palette_cycles.is_empty() => {
+                self.set_status("Remove the colour cycles before sorting");
             }
             PaletteSort(_) if !self.doc.palette_sections.is_empty() => {
                 self.set_status("Remove the palette sections before sorting");
@@ -2821,7 +2866,7 @@ impl App {
                 if let Some(colours) = self.palette_presets.get(i).map(|p| p.colours.clone()) {
                     self.remember_palette();
                     self.palette = colours;
-                    self.doc.palette_sections.clear();
+                    self.palette_replaced();
                     self.palette_sel = 0;
                     self.dirty = true;
                 }
@@ -2847,6 +2892,28 @@ impl App {
                 None => self.set_status("There are no sections to remove"),
             },
             PaletteDropOnCanvas(i, x, y) => self.recolour_from_swatch(i, x, y),
+            PaletteCycleAdd => {
+                let n = self.palette.len();
+                if n < 2 {
+                    self.set_status("A cycle needs at least two swatches");
+                } else {
+                    let first = self.palette_sel.min(n - 2) + 1;
+                    let last = (first + 3).min(n);
+                    let fields = vec![first.to_string(), last.to_string(), "100".into()];
+                    self.modal = Some(Modal::new(ModalKind::PaletteCycle, fields));
+                }
+            }
+            PaletteCycleRemove(i) => {
+                if i < self.doc.palette_cycles.len() {
+                    self.push_undo();
+                    self.doc.palette_cycles.remove(i);
+                    self.set_status("Cycle removed");
+                }
+            }
+            ToggleCyclesPlaying => {
+                self.cycles_playing = !self.cycles_playing;
+                self.set_status(if self.cycles_playing { "Colour cycles playing" } else { "Colour cycles stopped" });
+            }
             PaletteHistory(i) => match self.palette_history.get(i).cloned() {
                 None => self.set_status("That palette is no longer in the history"),
                 Some(p) => {
@@ -2854,7 +2921,7 @@ impl App {
                     self.remember_palette();
                     self.palette = p;
                     self.palette_sel = 0;
-                    self.doc.palette_sections.clear();
+                    self.palette_replaced();
                     self.dirty = true;
                     self.set_status(format!("Palette restored: {} colours", self.palette.len()));
                 }
@@ -3141,6 +3208,30 @@ impl App {
                     }),
                 },
             },
+            ModalKind::PaletteCycle => {
+                let n = self.palette.len();
+                let step = m.fields[2].trim().parse::<u32>().ok();
+                match (num(&m.fields[0]), num(&m.fields[1]), step) {
+                    (Some(a), Some(b), Some(ms))
+                        if 1 <= a
+                            && a < b
+                            && b <= n
+                            && (crate::doc::CYCLE_STEP_MIN..=crate::doc::CYCLE_STEP_MAX).contains(&ms) =>
+                    {
+                        let (from, to) = (a - 1, b - 1);
+                        if self.doc.palette_cycles.iter().any(|c| from <= c.to && c.from <= to) {
+                            Err("Cycles can't overlap".into())
+                        } else {
+                            self.push_undo();
+                            self.doc.palette_cycles.push(crate::doc::PaletteCycle { from, to, step_ms: ms });
+                            self.doc.palette_cycles.sort_by_key(|c| c.from);
+                            self.set_status(format!("Cycling swatches {a}–{b}"));
+                            Ok(())
+                        }
+                    }
+                    _ => Err(format!("Use swatches 1 to {n}, first before last, and 10 to 10000 ms per step")),
+                }
+            }
             ModalKind::PaletteSectionNew => match section_name(&m.fields[0]) {
                 Err(e) => Err(e),
                 Ok(name) => {

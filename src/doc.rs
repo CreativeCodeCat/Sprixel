@@ -336,6 +336,19 @@ pub struct PaletteSection {
     pub start: usize,
 }
 
+/// Fewest and most milliseconds a palette cycle waits between steps.
+pub const CYCLE_STEP_MIN: u32 = 10;
+pub const CYCLE_STEP_MAX: u32 = 10_000;
+
+/// Palette cycling: the swatches `from` to `to` (inclusive, `from < to`) pass their colours along by one,
+/// wrapping round, every `step_ms` in the Preview panel. The pixels themselves don't change.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct PaletteCycle {
+    pub from: usize,
+    pub to: usize,
+    pub step_ms: u32,
+}
+
 /// A guide line at a sprite pixel position: the row (horizontal) or column (vertical) it sits on.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Guide {
@@ -367,6 +380,8 @@ pub struct Sprite {
     pub tags: Vec<Tag>,
     /// The sections of the palette, in order. They are kept with the sprite, so undo restores them too.
     pub palette_sections: Vec<PaletteSection>,
+    /// The palette's colour cycles, in swatch order. They never overlap.
+    pub palette_cycles: Vec<PaletteCycle>,
 }
 
 impl Sprite {
@@ -467,6 +482,7 @@ impl Sprite {
             grayscale: false,
             tags: Vec::new(),
             palette_sections: Vec::new(),
+            palette_cycles: Vec::new(),
         }
     }
 
@@ -502,6 +518,7 @@ impl Sprite {
             grayscale: false,
             tags: Vec::new(),
             palette_sections: Vec::new(),
+            palette_cycles: Vec::new(),
         }
     }
 

@@ -89,6 +89,30 @@ pub fn ramp(a: Rgba, b: Rgba, steps: usize) -> Vec<Rgba> {
 
 /// The colours of a harmony for `c`, keeping its saturation, value and alpha. The base colour itself
 /// is not included.
+/// For palette cycling at `t_ms`: the colour each cycled swatch's pixels show instead. Each step, every
+/// colour moves on one swatch along its cycle, and the last wraps round to the first.
+pub fn cycle_map(
+    palette: &[Rgba],
+    cycles: &[crate::doc::PaletteCycle],
+    t_ms: f64,
+) -> std::collections::HashMap<Rgba, Rgba> {
+    let mut map = std::collections::HashMap::new();
+    for c in cycles {
+        if c.from >= c.to || c.to >= palette.len() || c.step_ms == 0 {
+            continue;
+        }
+        let n = c.to - c.from + 1;
+        let shift = (t_ms.max(0.0) / c.step_ms as f64) as usize % n;
+        if shift == 0 {
+            continue;
+        }
+        for k in 0..n {
+            map.entry(palette[c.from + k]).or_insert(palette[c.from + (k + n - shift) % n]);
+        }
+    }
+    map
+}
+
 pub fn harmony(c: Rgba, kind: Harmony) -> Vec<Rgba> {
     let (h, s, v) = rgb_to_hsv(c);
     let turns: &[f32] = match kind {
@@ -909,6 +933,18 @@ mod tests {
         let mut px = vec![[1, 2, 3, 200]];
         snap_to_palette(&mut px, &[]);
         assert_eq!(px, vec![[1, 2, 3, 200]]);
+    }
+
+    #[test]
+    fn a_cycle_moves_each_colour_along_its_range_and_wraps() {
+        let pal = vec![[1, 0, 0, 255], [2, 0, 0, 255], [3, 0, 0, 255], [9, 9, 9, 255]];
+        let cyc = [crate::doc::PaletteCycle { from: 0, to: 2, step_ms: 100 }];
+        assert!(cycle_map(&pal, &cyc, 50.0).is_empty(), "nothing moves before the first step");
+        let m = cycle_map(&pal, &cyc, 150.0);
+        assert_eq!(m[&[2, 0, 0, 255]], [1, 0, 0, 255], "the first colour has moved on to the second swatch");
+        assert_eq!(m[&[1, 0, 0, 255]], [3, 0, 0, 255], "the last colour wraps round to the first swatch");
+        assert!(!m.contains_key(&[9, 9, 9, 255]), "swatches outside the cycle stay as they are");
+        assert!(cycle_map(&pal, &cyc, 300.0).is_empty(), "after a full turn the colours are back");
     }
 
     #[test]

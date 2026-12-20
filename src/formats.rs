@@ -24,7 +24,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 const MAGIC: &[u8; 4] = b"SPRX";
-const VERSION: u32 = 15;
+const VERSION: u32 = 16;
 const MAX_SIDE: u32 = 8192;
 /// Guides past this count in a file are ignored.
 const MAX_GUIDES: u32 = 4096;
@@ -149,6 +149,15 @@ pub fn save_project(path: &Path, sprite: &Sprite, palette: &[Rgba]) -> Result<()
         put(&mut body, s.name.len() as u32);
         body.extend_from_slice(s.name.as_bytes());
         put(&mut body, s.start as u32);
+    }
+
+    // Version 16 adds the palette cycles: each one's first and last swatch and its milliseconds per step.
+    let cycles: Vec<_> = sprite.palette_cycles.iter().filter(|c| c.from < c.to && c.to < palette.len()).collect();
+    put(&mut body, cycles.len() as u32);
+    for c in cycles {
+        put(&mut body, c.from as u32);
+        put(&mut body, c.to as u32);
+        put(&mut body, c.step_ms);
     }
 
     let mut out = Vec::new();
@@ -391,6 +400,18 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
             palette_sections.push(crate::doc::PaletteSection { name, start });
         }
     }
+    let mut palette_cycles: Vec<crate::doc::PaletteCycle> = Vec::new();
+    if version >= 16 {
+        let plen = palette.as_ref().map_or(0, |p| p.len());
+        for _ in 0..r.u32()? {
+            let (from, to, step_ms) = (r.u32()? as usize, r.u32()? as usize, r.u32()?);
+            let step_ok = (crate::doc::CYCLE_STEP_MIN..=crate::doc::CYCLE_STEP_MAX).contains(&step_ms);
+            if from >= to || to >= plen || !step_ok {
+                return Err("A palette cycle is outside the palette".into());
+            }
+            palette_cycles.push(crate::doc::PaletteCycle { from, to, step_ms });
+        }
+    }
     Ok((
         Sprite {
             w,
@@ -405,6 +426,7 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
             grayscale,
             tags,
             palette_sections,
+            palette_cycles,
         },
         palette,
     ))
@@ -839,6 +861,7 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
         grayscale: false,
         tags,
         palette_sections: Vec::new(),
+        palette_cycles: Vec::new(),
     };
     Ok((sprite, palette))
 }
@@ -1782,6 +1805,18 @@ mod tests {
         let (back, _) = load_project(&path).unwrap();
         let _ = std::fs::remove_file(&path);
         assert_eq!(back.palette_sections.len(), 2);
+    }
+
+    #[test]
+    fn palette_cycles_are_saved_with_the_sprite() {
+        let mut s = Sprite::new(1, 1);
+        s.palette_cycles = vec![crate::doc::PaletteCycle { from: 1, to: 3, step_ms: 250 }];
+        let palette = [[1, 2, 3, 255], [4, 5, 6, 255], [7, 8, 9, 255], [10, 11, 12, 255]];
+        let path = std::env::temp_dir().join(format!("sprixel-cycles-{}.sprixel", std::process::id()));
+        save_project(&path, &s, &palette).unwrap();
+        let (back, _) = load_project(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(back.palette_cycles, s.palette_cycles);
     }
 
     #[test]

@@ -316,6 +316,49 @@ mod tests {
     }
 
     #[test]
+    fn colour_cycles_are_checked_follow_their_swatches_and_undo() {
+        use crate::app::{Modal, ModalKind};
+        use crate::doc::PaletteCycle;
+        let mut app = App::new();
+        app.palette = (0..6).map(|i| [i as u8 * 10, 0, 0, 255]).collect();
+        app.modal = Some(Modal::new(ModalKind::PaletteCycle, vec!["2".into(), "4".into(), "100".into()]));
+        app.modal_accept(0);
+        assert_eq!(app.doc.palette_cycles, vec![PaletteCycle { from: 1, to: 3, step_ms: 100 }]);
+
+        app.modal = Some(Modal::new(ModalKind::PaletteCycle, vec!["4".into(), "5".into(), "100".into()]));
+        app.modal_accept(0);
+        assert!(app.modal.as_ref().is_some_and(|m| m.error.is_some()), "overlapping cycles are refused");
+        app.modal = Some(Modal::new(ModalKind::PaletteCycle, vec!["5".into(), "5".into(), "100".into()]));
+        app.modal_accept(0);
+        assert!(app.modal.as_ref().is_some_and(|m| m.error.is_some()), "a cycle needs two swatches");
+        app.modal = None;
+
+        // Removing a swatch before the cycle moves it along; one inside it shrinks it.
+        app.palette_sel = 0;
+        app.run(Cmd::PaletteRemove);
+        assert_eq!(app.doc.palette_cycles, vec![PaletteCycle { from: 0, to: 2, step_ms: 100 }]);
+        app.palette_sel = 1;
+        app.run(Cmd::PaletteRemove);
+        assert_eq!(app.doc.palette_cycles, vec![PaletteCycle { from: 0, to: 1, step_ms: 100 }]);
+        app.palette_sel = 1;
+        app.run(Cmd::PaletteRemove);
+        assert!(app.doc.palette_cycles.is_empty(), "a cycle of one swatch is dropped");
+
+        app.run(Cmd::Undo);
+        assert!(app.doc.palette_cycles.is_empty(), "undo goes back to before the cycle was added");
+    }
+
+    #[test]
+    fn sorting_is_refused_while_there_are_colour_cycles() {
+        let mut app = App::new();
+        let before = app.palette.clone();
+        app.doc.palette_cycles = vec![crate::doc::PaletteCycle { from: 0, to: 1, step_ms: 100 }];
+        app.run(Cmd::PaletteSort(crate::palette::SortBy::Hue));
+        assert_eq!(app.status, "Remove the colour cycles before sorting");
+        assert_eq!(app.palette, before);
+    }
+
+    #[test]
     fn a_palette_from_an_empty_sprite_is_refused() {
         let mut app = App::new();
         let before = app.palette.clone();
