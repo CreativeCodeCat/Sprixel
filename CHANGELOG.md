@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* keep settings in settings.lua, a grouped and sorted Lua table ([daaa6af](https://github.com/CreativeCodeCat/Sprixel/commit/daaa6af))
 * Sprite > Grayscale Mode turns new colours grey for the session ([ae79ad9](https://github.com/CreativeCodeCat/Sprixel/commit/ae79ad9))
 * Sprite > Convert to Grayscale, one undo step ([e351587](https://github.com/CreativeCodeCat/Sprixel/commit/e351587))
 * colour history row above the palette ([ba1260f](https://github.com/CreativeCodeCat/Sprixel/commit/ba1260f))
