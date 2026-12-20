@@ -15,7 +15,8 @@
 //! Older files still load: version 1 has no opacity, version 2 no background,
 //! version 3 no guides, version 4 has no animations, so every frame is in one,
 //! and version 5 has no hidden layers. Version 9 adds each layer's onion skin flag (u8) after its
-//! frame mode; older layers are all in the onion skin.
+//! frame mode; older layers are all in the onion skin. Version 10 adds, after the animations, a
+//! colour profile flag (u8) and, if it is 1, the profile name (u32 length, UTF-8).
 
 use crate::core::{Rgba, CLEAR};
 use crate::doc::{Animation, Frame, FrameMode, Guide, Image, Layer, Sprite};
@@ -23,10 +24,12 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 const MAGIC: &[u8; 4] = b"SPRX";
-const VERSION: u32 = 9;
+const VERSION: u32 = 10;
 const MAX_SIDE: u32 = 8192;
 /// Guides past this count in a file are ignored.
 const MAX_GUIDES: u32 = 4096;
+/// The longest colour profile name kept in a file, in bytes.
+const MAX_PROFILE_NAME: usize = 4096;
 
 pub fn save_project(path: &Path, sprite: &Sprite, palette: &[Rgba]) -> Result<(), String> {
     let mut body = Vec::new();
@@ -95,6 +98,19 @@ pub fn save_project(path: &Path, sprite: &Sprite, palette: &[Rgba]) -> Result<()
         put(&mut body, a.name.len() as u32);
         body.extend_from_slice(a.name.as_bytes());
         put(&mut body, a.len as u32);
+    }
+    match &sprite.colour_profile {
+        Some(name) => {
+            // Longer names are cut at a character boundary, and the reader accepts up to that length.
+            let mut end = name.len().min(MAX_PROFILE_NAME);
+            while !name.is_char_boundary(end) {
+                end -= 1;
+            }
+            body.push(1);
+            put(&mut body, end as u32);
+            body.extend_from_slice(&name.as_bytes()[..end]);
+        }
+        None => body.push(0),
     }
 
     let mut out = Vec::new();
@@ -267,7 +283,22 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
     } else {
         vec![Animation { name: "Animation 1".into(), len: nf }]
     };
-    Ok((Sprite { w, h, layers, frames, animations, background, guides }, palette))
+    let colour_profile = if version >= 10 {
+        match r.u8()? {
+            0 => None,
+            1 => {
+                let n = r.u32()? as usize;
+                if n > MAX_PROFILE_NAME {
+                    return Err("The colour profile name is too long".into());
+                }
+                Some(String::from_utf8_lossy(r.bytes(n)?).into_owned())
+            }
+            _ => return Err("Invalid colour profile flag".into()),
+        }
+    } else {
+        None
+    };
+    Ok((Sprite { w, h, layers, frames, animations, background, guides, colour_profile }, palette))
 }
 
 pub fn load_png(path: &Path) -> Result<Image, String> {
@@ -649,8 +680,16 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
     }
     let len = out_frames.len();
     let animations = vec![Animation { name: "Animation 1".into(), len }];
-    let sprite =
-        Sprite { w, h, layers: out_layers, frames: out_frames, animations, background: None, guides: Vec::new() };
+    let sprite = Sprite {
+        w,
+        h,
+        layers: out_layers,
+        frames: out_frames,
+        animations,
+        background: None,
+        guides: Vec::new(),
+        colour_profile: None,
+    };
     Ok((sprite, palette))
 }
 
@@ -1175,6 +1214,18 @@ mod tests {
         std::fs::remove_file(&path).ok();
         let (loaded, _) = loaded.unwrap();
         assert!(!loaded.layers[0].onion);
+    }
+
+    #[test]
+    fn a_colour_profile_name_is_saved_in_the_file() {
+        let mut sprite = Sprite::new(2, 2);
+        sprite.colour_profile = Some("sRGB IEC61966-2.1".into());
+        let path = std::env::temp_dir().join(format!("sprixel-profile-{}.sprixel", std::process::id()));
+        save_project(&path, &sprite, &[]).unwrap();
+        let (back, _) = load_project(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_eq!(back.colour_profile.as_deref(), Some("sRGB IEC61966-2.1"));
+        assert_eq!(back, sprite);
     }
 
     #[test]

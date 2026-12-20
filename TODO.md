@@ -231,7 +231,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Invert colours — Edit › Invert Colours
 - [x] Desaturate — Edit › Desaturate
 - [x] Replace colour — Edit › Replace Colour… and the Colour replace tool
-- [~] Colour profile support — a PNG's embedded profile name is read on import and shown in Sprite Properties; not saved, pixels not converted
+- [~] Colour profile support — a PNG's embedded profile name is read on import, shown in Sprite Properties and saved in .sprixel (version 10); pixels are not converted
 - [ ] Colour profile conversion
 
 ## 08. Palette management

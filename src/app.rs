@@ -528,9 +528,6 @@ pub struct App {
     pub colour_history: Vec<Rgba>,
     /// Grayscale lock: new colours are turned to grey. Session only, not saved with the file.
     pub grayscale_mode: bool,
-    /// The name of the colour profile embedded in the PNG this sprite was imported from, if any.
-    /// Shown in Sprite Properties; the pixels are not converted and it is not saved.
-    pub colour_profile: Option<String>,
     pub zoom: f32,
     /// Display only: how many screen pixels wide each pixel is, relative to its height (1, 2 or 3).
     /// Never changes the saved pixels.
@@ -718,7 +715,6 @@ impl App {
             recent_colours: Vec::new(),
             colour_history: Vec::new(),
             grayscale_mode: false,
-            colour_profile: None,
             zoom: 8.0,
             pixel_aspect: 1,
             ui_scale: 1.0,
@@ -1218,9 +1214,11 @@ impl App {
             formats::load_project(&path)
         };
         match result {
-            Ok((doc, palette)) => {
+            Ok((mut doc, palette)) => {
+                if is_png {
+                    doc.colour_profile = profile;
+                }
                 let name = Self::stem(&path);
-                self.colour_profile = profile;
                 // Only a project keeps its own palette; an import gets the colours its pixels use.
                 let palette = if is_import {
                     let colours = doc.colours_used();
@@ -2336,7 +2334,7 @@ impl App {
             format!("Frames: {}", self.doc.frames.len()),
             format!("Duration: {total} ms"),
             "Colour: RGBA, 8 bits per channel".into(),
-            match &self.colour_profile {
+            match &self.doc.colour_profile {
                 Some(name) => format!("Colour profile: {name} (pixels not converted)"),
                 None => "Colour profile: none".into(),
             },

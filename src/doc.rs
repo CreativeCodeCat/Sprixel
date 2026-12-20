@@ -323,6 +323,9 @@ pub struct Sprite {
     pub background: Option<Rgba>,
     /// Guide lines shown on the canvas. They are not saved in the file.
     pub guides: Vec<Guide>,
+    /// The name of the colour profile the pixels came with, if an import had one. The pixels are not
+    /// converted from it.
+    pub colour_profile: Option<String>,
 }
 
 impl Sprite {
@@ -387,6 +390,7 @@ impl Sprite {
             animations: vec![Animation { name: "Animation 1".into(), len: 1 }],
             background: None,
             guides: Vec::new(),
+            colour_profile: None,
         }
     }
 
@@ -417,6 +421,7 @@ impl Sprite {
             animations: vec![Animation { name: "Animation 1".into(), len: 1 }],
             background: None,
             guides: Vec::new(),
+            colour_profile: None,
         }
     }
 

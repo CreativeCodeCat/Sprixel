@@ -68,7 +68,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It draws its own in
 ### Files, tabs and start
 
 - **Start page:** with no sprite open, the canvas area shows New, Open and the recent files; click a recent file to open it.
-- **Files:** native `.sprixel` projects, PNG import (which reads the name of an embedded colour profile and shows it in Sprite Properties; the pixels are not converted and the name is not saved), and Aseprite `.ase` / `.aseprite` import (layers, frames, cels, palette and frame durations; group layers are flattened, tilemap layers come in as the pixels their tiles draw, and blend modes are not imported). File › Open lists your recent files.
+- **Files:** native `.sprixel` projects, PNG import (which reads the name of an embedded colour profile, shows it in Sprite Properties and keeps it with the project; the pixels are not converted), and Aseprite `.ase` / `.aseprite` import (layers, frames, cels, palette and frame durations; group layers are flattened, tilemap layers come in as the pixels their tiles draw, and blend modes are not imported). File › Open lists your recent files.
 - **Exports:** PNG (current frame), sprite sheets and an animated GIF with a scale factor.
   - Sprite sheets (File › Export Sprite Sheet…) lay the frames out as a row, a column, a grid of a chosen width, or packed onto shelves. Options include padding, spacing, trimmed frames, extruded edges, reversed order, one animation or every frame, and hidden layers. A live preview shows the sheet as it will be saved. It can also write a JSON file of each frame's rectangle, source rectangle and duration, and open the sheet afterwards.
 - **Tabs:** open several sprites at once, each with its own undo history, selection, view and palette. Tools, colours and the clipboard are shared, so you can copy from one sprite and paste into another.
@@ -231,13 +231,13 @@ A theme file with a mistake is skipped, and Sprixel prints the problem and its l
 A `.sprixel` file has three parts:
 
 1. The magic `SPRX`.
-2. A little-endian `u32` version (currently 9).
+2. A little-endian `u32` version (currently 10).
 3. A zlib stream holding the sprite size, the layers, the frames, the background colour (version 3 and later), the guides (version 4 and later), the palette, and the animations (version 5 and later: each name and frame count, in order).
-   - Each layer stores its visibility, opacity and name. Version 7 and later add the locked state, version 8 adds the frame mode, and version 9 adds whether the layer appears in the onion skin.
+   - Each layer stores its visibility, opacity and name. Version 7 and later add the locked state, version 8 adds the frame mode, and version 9 adds whether the layer appears in the onion skin. Version 10 adds the name of the colour profile the pixels came with, if an import had one.
    - Each frame has its duration, then one raw RGBA cel per layer, bottom layer first, then the layers hidden in that frame (version 6 and later), then its linked cels (version 8 and later: each layer and link group).
    - Version 4 files load as one animation, and version 5 files with every layer shown in every frame.
 
-Older files still open: version 1 has no layer opacity, version 2 no background colour, version 3 no guides, version 4 no animations, version 5 no per-frame hidden layers, version 6 no locked layers, version 7 no frame modes or linked cels, and version 8 no per-layer onion skin choice. [src/formats.rs](src/formats.rs) has the exact layout.
+Older files still open: version 1 has no layer opacity, version 2 no background colour, version 3 no guides, version 4 no animations, version 5 no per-frame hidden layers, version 6 no locked layers, version 7 no frame modes or linked cels, version 8 no per-layer onion skin choice, and version 9 no colour profile name. [src/formats.rs](src/formats.rs) has the exact layout.
 
 ## Architecture
 
