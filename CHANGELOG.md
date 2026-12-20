@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* HSV and alpha sliders in the colour editor ([79dda6c](https://github.com/Sprixel-Org/Sprixel/commit/79dda6c))
 * copy and paste palette colours ([1dbef87](https://github.com/Sprixel-Org/Sprixel/commit/1dbef87))
 * frame tags that play in the preview ([7270ca3](https://github.com/Sprixel-Org/Sprixel/commit/7270ca3))
 * layer folders, with timeline eyes coloured by cel content ([afeb364](https://github.com/Sprixel-Org/Sprixel/commit/afeb364))
