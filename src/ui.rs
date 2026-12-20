@@ -2304,6 +2304,12 @@ fn menu_window(heights: &[i32], start: usize, room: i32) -> (usize, i32) {
 /// How long the pointer may rest on another row before an open submenu closes.
 const SUBMENU_PAUSE: std::time::Duration = std::time::Duration::from_millis(300);
 
+/// Whether `sub` is one of the submenus of the menu `menu`. A submenu left over from another menu, such
+/// as Open Recent after moving along the menu bar to Layer, is not.
+fn submenu_belongs(app: &App, menu: PopupKind, sub: PopupKind) -> bool {
+    menu_items(app, menu).iter().any(|it| matches!(it, Item::Submenu { kind, .. } if *kind == sub))
+}
+
 fn popup(app: &mut App, c: &mut Ctx) {
     let Some(p) = app.popup else {
         app.submenu = None;
@@ -2311,6 +2317,10 @@ fn popup(app: &mut App, c: &mut Ctx) {
         app.popup_scroll = 0;
         return;
     };
+    if app.submenu.is_some_and(|s| !submenu_belongs(app, p.kind, s.kind)) {
+        app.submenu = None;
+        app.submenu_leave = None;
+    }
     if p.kind == PopupKind::PalettePresets {
         let r = draw_preset_list(app, c, p);
         if c.inp.any_press() && !c.inp.used && !r.contains(c.inp.mx, c.inp.my) {
@@ -5263,6 +5273,16 @@ mod tests {
             Dock::Left,
             "the other panels still dock at the sides"
         );
+    }
+
+    #[test]
+    fn a_submenu_belongs_only_to_the_menu_it_came_from() {
+        let mut app = editing_app();
+        app.recent = vec![std::path::PathBuf::from("/tmp/a.png")];
+        assert!(submenu_belongs(&app, PopupKind::Menu(0), PopupKind::Recent));
+        assert!(!submenu_belongs(&app, PopupKind::Menu(3), PopupKind::Recent), "Open Recent is not under Layer");
+        assert!(submenu_belongs(&app, PopupKind::Menu(3), PopupKind::LayerType));
+        assert!(submenu_belongs(&app, PopupKind::LayerCtx, PopupKind::LayerBlend));
     }
 
     #[test]
