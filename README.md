@@ -2,6 +2,8 @@
 
 Sprixel is a pixel-art and animation editor written in Rust. It draws its own interface into a software framebuffer instead of using a widget toolkit.
 
+Website: [sprixel.org](https://sprixel.org/)
+
 ![Sprixel](Logo.png)
 
 ## Features
