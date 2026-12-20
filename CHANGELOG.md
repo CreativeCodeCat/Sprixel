@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* save colour profile names in .sprixel (format version 10) ([e885174](https://github.com/CreativeCodeCat/Sprixel/commit/e885174))
 * show the colour profile name of an imported PNG in Sprite Properties ([98a4293](https://github.com/CreativeCodeCat/Sprixel/commit/98a4293))
 * keep settings in settings.lua, a grouped and sorted Lua table ([daaa6af](https://github.com/CreativeCodeCat/Sprixel/commit/daaa6af))
 * Sprite > Grayscale Mode turns new colours grey for the session ([ae79ad9](https://github.com/CreativeCodeCat/Sprixel/commit/ae79ad9))
@@ -42,7 +43,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 * bump to 0.4.1 ([43ed5db](https://github.com/CreativeCodeCat/Sprixel/commit/43ed5db))
 
-## [Sprixel 0.4.0](https://github.com/CreativeCodeCat/Sprixel/tree/v0.4.0) - (18, December 2026)
+## [v0.4.0](https://github.com/CreativeCodeCat/Sprixel/tree/v0.4.0) - (18, December 2026)
 
 ### :sparkles: Enhancements:
 
