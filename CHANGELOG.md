@@ -12,6 +12,10 @@ All notable changes to this project will be documented in this file. See [conven
 
 * bump to 0.4.2 ([26830d4](https://github.com/Sprixel-Org/Sprixel/commit/26830d4))
 
+### :office: Infrastructure & Ops:
+
+* point repository links at Sprixel-Org ([466c05c](https://github.com/Sprixel-Org/Sprixel/commit/466c05c))
+
 ## [Sprixel 0.4.1](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.1) - (20, December 2026)
 
 ### :sparkles: Enhancements:
