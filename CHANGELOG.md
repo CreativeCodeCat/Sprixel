@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* save grayscale mode with the sprite (format version 12) ([073f47d](https://github.com/Sprixel-Org/Sprixel/commit/073f47d))
 * indexed colour mode and sRGB conversion on import ([dd3a371](https://github.com/Sprixel-Org/Sprixel/commit/dd3a371))
 
 ### :books: Documentation:
