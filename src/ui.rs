@@ -1934,9 +1934,17 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Play Tag", "", Cmd::TagPlay(i), true),
             act("Select Tag Frames", "", Cmd::TagSelect(i), true),
             Sep,
+            Item::Submenu { label: "Direction", kind: PopupKind::TagDirections(i) },
             act("Rename Tag…", "", Cmd::TagRename(i), true),
             act("Delete Tag", "", Cmd::TagDelete(i), true),
         ],
+        PopupKind::TagDirections(i) => {
+            let current = app.doc.tags.get(i).map(|t| t.direction);
+            crate::doc::TagDirection::ALL
+                .iter()
+                .map(|&d| chk(d.name(), "", Cmd::SetTagDirection(i, d), current == Some(d)))
+                .collect()
+        }
         PopupKind::Menu(3) | PopupKind::LayerCtx => vec![
             act("New Layer", "Ctrl+Shift+N", Cmd::LayerNew, true),
             act("New Folder", "", Cmd::LayerNewFolder, true),
@@ -5075,7 +5083,7 @@ mod tests {
 
     #[test]
     fn overlapping_tags_stack_in_rows() {
-        let tag = |name: &str, from, to| Tag { name: name.into(), from, to };
+        let tag = |name: &str, from, to| Tag { name: name.into(), from, to, direction: Default::default() };
         let tags = [tag("Idle", 0, 15), tag("Down", 0, 3), tag("Up", 4, 7), tag("Right", 8, 11), tag("Left", 12, 15)];
         assert_eq!(tag_lanes(&tags), (vec![0, 1, 1, 1, 1], 2));
         assert_eq!(tag_lanes_height(&[]), 0);

@@ -3,14 +3,57 @@
 use std::ops::Range;
 
 use crate::app::App;
-use crate::doc::Sprite;
+use crate::doc::{Sprite, TagDirection};
 
-/// Moves a playhead on by `dt_ms` through `range`, the frames being played. Returns false when playback
-/// stops at the end of the range.
-fn step(doc: &Sprite, frame: &mut usize, acc: &mut f64, dt_ms: f64, looping: bool, range: Range<usize>) -> bool {
+/// The frame after `frame` within `range`, for playing in `dir`. `back` records a ping-pong on its way back.
+/// Returns None when playback is at its end and not looping. When `frame` is outside `range` (the tag
+/// changed), playback starts again from the first frame it plays.
+fn next_frame(frame: usize, range: &Range<usize>, dir: TagDirection, back: &mut bool, looping: bool) -> Option<usize> {
+    let (lo, hi) = (range.start, range.end - 1);
+    if frame < lo || frame > hi {
+        *back = false;
+        return Some(if dir == TagDirection::Reverse { hi } else { lo });
+    }
+    match dir {
+        TagDirection::Forward if frame < hi => Some(frame + 1),
+        TagDirection::Forward if looping => Some(lo),
+        TagDirection::Forward => None,
+        TagDirection::Reverse if frame > lo => Some(frame - 1),
+        TagDirection::Reverse if looping => Some(hi),
+        TagDirection::Reverse => None,
+        TagDirection::PingPong if !*back && frame < hi => Some(frame + 1),
+        TagDirection::PingPong if !*back => {
+            *back = true;
+            Some(frame - 1)
+        }
+        TagDirection::PingPong if frame > lo => Some(frame - 1),
+        TagDirection::PingPong => {
+            // Back at the start: a looping ping-pong goes forward again, otherwise the pass is over.
+            *back = false;
+            if looping {
+                Some(frame + 1)
+            } else {
+                None
+            }
+        }
+    }
+}
+
+/// Moves a playhead on by `dt_ms` through `range`, the frames being played, in `mode`: whether it loops,
+/// and the tag's direction. Returns false when playback stops at the end of the range.
+fn step(
+    doc: &Sprite,
+    frame: &mut usize,
+    acc: &mut f64,
+    back: &mut bool,
+    dt_ms: f64,
+    mode: (bool, TagDirection),
+    range: Range<usize>,
+) -> bool {
     if range.len() < 2 {
         return false;
     }
+    let (looping, dir) = mode;
     *acc += dt_ms;
     loop {
         let dur = doc.frames[*frame].duration as f64;
@@ -18,13 +61,12 @@ fn step(doc: &Sprite, frame: &mut usize, acc: &mut f64, dt_ms: f64, looping: boo
             return true;
         }
         *acc -= dur;
-        if *frame + 1 < range.end {
-            *frame += 1;
-        } else if looping {
-            *frame = range.start;
-        } else {
-            *acc = 0.0;
-            return false;
+        match next_frame(*frame, &range, dir, back, looping) {
+            Some(next) => *frame = next,
+            None => {
+                *acc = 0.0;
+                return false;
+            }
         }
     }
 }
@@ -37,20 +79,40 @@ impl Sprite {
 }
 
 impl App {
+    /// The direction the playing tag plays in; forwards when no tag is playing.
+    pub(crate) fn play_direction(&self) -> crate::doc::TagDirection {
+        self.play_tag.and_then(|i| self.doc.tags.get(i)).map_or(crate::doc::TagDirection::Forward, |t| t.direction)
+    }
+
     /// Advances the Frames playback by `dt_ms`.
     pub(crate) fn advance_playback(&mut self, dt_ms: f64) {
-        let range = self.play_range();
-        if self.playing && !step(&self.doc, &mut self.frame, &mut self.play_acc, dt_ms, self.looping, range) {
+        let (range, dir) = (self.play_range(), self.play_direction());
+        if !self.playing {
+            self.play_back = false;
+            return;
+        }
+        if !step(&self.doc, &mut self.frame, &mut self.play_acc, &mut self.play_back, dt_ms, (self.looping, dir), range)
+        {
             self.playing = false;
         }
     }
 
     /// Advances the Preview's own playback by `dt_ms`. It has its own frame, so it doesn't move the Frames.
     pub(crate) fn advance_preview(&mut self, dt_ms: f64) {
-        let range = self.play_range();
-        if self.preview_playing
-            && !step(&self.doc, &mut self.preview_frame, &mut self.preview_acc, dt_ms, self.looping, range)
-        {
+        let (range, dir) = (self.play_range(), self.play_direction());
+        if !self.preview_playing {
+            self.preview_back = false;
+            return;
+        }
+        if !step(
+            &self.doc,
+            &mut self.preview_frame,
+            &mut self.preview_acc,
+            &mut self.preview_back,
+            dt_ms,
+            (self.looping, dir),
+            range,
+        ) {
             self.preview_playing = false;
         }
     }
@@ -60,6 +122,47 @@ impl App {
 mod tests {
     use super::*;
     use crate::app::Cmd;
+
+    /// The frames a playhead visits, one per 100 ms step, for at most `steps` steps.
+    fn visited(frame: usize, dir: crate::doc::TagDirection, looping: bool, steps: usize) -> Vec<usize> {
+        let mut doc = Sprite::new(1, 1);
+        let f = doc.frames[0].clone();
+        for i in 0..3 {
+            doc.insert_frame_after(i, f.clone());
+        }
+        let (mut frame, mut acc, mut back, mut out) = (frame, 0.0, false, Vec::new());
+        for _ in 0..steps {
+            if !step(&doc, &mut frame, &mut acc, &mut back, 100.0, (looping, dir), 0..4) {
+                break;
+            }
+            out.push(frame);
+        }
+        out
+    }
+
+    #[test]
+    fn tags_play_forwards_backwards_and_ping_pong() {
+        use crate::doc::TagDirection::*;
+        assert_eq!(visited(0, Forward, true, 5), vec![1, 2, 3, 0, 1]);
+        assert_eq!(visited(0, Reverse, true, 5), vec![3, 2, 1, 0, 3]);
+        assert_eq!(visited(0, PingPong, true, 7), vec![1, 2, 3, 2, 1, 0, 1]);
+        assert_eq!(visited(0, Forward, false, 9), vec![1, 2, 3], "stops at the end when not looping");
+        assert_eq!(visited(0, PingPong, false, 9), vec![1, 2, 3, 2, 1, 0], "one pass there and back");
+    }
+
+    #[test]
+    fn a_playhead_outside_its_tag_starts_again_inside_it() {
+        use crate::doc::TagDirection::*;
+        // The tag now covers frames 1 to 2 only; a playhead on frame 0 jumps in.
+        let mut doc = Sprite::new(1, 1);
+        let f = doc.frames[0].clone();
+        for i in 0..2 {
+            doc.insert_frame_after(i, f.clone());
+        }
+        let (mut frame, mut acc, mut back) = (0usize, 0.0, false);
+        assert!(step(&doc, &mut frame, &mut acc, &mut back, 100.0, (true, PingPong), 1..3));
+        assert_eq!(frame, 1, "the first frame of the tag");
+    }
 
     #[test]
     fn playback_stays_inside_the_current_animation() {

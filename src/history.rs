@@ -733,6 +733,19 @@ mod tests {
     }
 
     #[test]
+    fn a_tag_direction_is_set_and_undone() {
+        use crate::doc::TagDirection;
+        let mut app = App::new();
+        app.doc.insert_frame_after(0, app.doc.frames[0].clone());
+        app.doc.add_tag(0..2);
+        app.run(Cmd::SetTagDirection(0, TagDirection::PingPong));
+        assert_eq!(app.doc.tags[0].direction, TagDirection::PingPong);
+        assert_eq!(app.status, "“Tag 1” plays ping-pong");
+        app.run(Cmd::Undo);
+        assert_eq!(app.doc.tags[0].direction, TagDirection::Forward);
+    }
+
+    #[test]
     fn a_palette_from_an_empty_sprite_is_refused() {
         let mut app = App::new();
         let before = app.palette.clone();

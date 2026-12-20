@@ -177,6 +177,8 @@ pub enum Cmd {
     TagPlay(usize),
     TagRename(usize),
     TagDelete(usize),
+    /// Sets how the tag at this index plays: forwards, backwards or ping-pong.
+    SetTagDirection(usize, crate::doc::TagDirection),
     PlayToggle,
     /// Plays or pauses the Preview on its own, without moving the Frames.
     PreviewPlayToggle,
@@ -609,6 +611,8 @@ pub enum PopupKind {
     FrameCtx,
     /// The menu of frame tag `i`.
     TagCtx(usize),
+    /// How the tag at this index plays.
+    TagDirections(usize),
     /// The menu of the palette preset at this index.
     PresetCtx(usize),
 }
@@ -823,6 +827,8 @@ pub struct App {
     pub preview_playing: bool,
     pub preview_frame: usize,
     pub preview_acc: f64,
+    /// Whether the Preview's playback is on the way back of a ping-pong tag.
+    pub preview_back: bool,
     /// Zoom of the Preview panel, relative to fitting the frame in it (1.0 = fit).
     pub preview_zoom: f32,
     /// The sprite sheet export options, kept between dialogs.
@@ -835,6 +841,8 @@ pub struct App {
     pub preview_drag: Option<(i32, i32)>,
     pub looping: bool,
     pub(crate) play_acc: f64,
+    /// Whether the Frames playback is on the way back of a ping-pong tag.
+    pub(crate) play_back: bool,
     pub selection: Option<IRect>,
     /// Ramp shading: the Shading tool steps pixels along a colour ramp rather than by a fixed amount.
     pub shade_ink: bool,
@@ -1015,6 +1023,8 @@ impl App {
             preview_pan: (0, 0),
             preview_drag: None,
             looping: true,
+            play_back: false,
+            preview_back: false,
             play_acc: 0.0,
             selection: None,
             shade_ink: false,
@@ -2748,6 +2758,16 @@ impl App {
                     self.frame = r.start;
                     self.frame_anchor = r.end - 1;
                     self.play_tag = Some(i);
+                }
+            }
+            SetTagDirection(i, dir) => {
+                if let Some(t) = self.doc.tags.get(i).cloned() {
+                    if t.direction != dir {
+                        self.push_undo();
+                        self.doc.tags[i].direction = dir;
+                        self.dirty = true;
+                        self.set_status(format!("“{}” plays {}", t.name, dir.name().to_lowercase()));
+                    }
                 }
             }
             TagPlay(i) => {

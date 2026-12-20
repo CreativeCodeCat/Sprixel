@@ -24,7 +24,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 const MAGIC: &[u8; 4] = b"SPRX";
-const VERSION: u32 = 21;
+const VERSION: u32 = 22;
 const MAX_SIDE: u32 = 8192;
 /// Guides past this count in a file are ignored.
 const MAX_GUIDES: u32 = 4096;
@@ -140,6 +140,8 @@ pub fn save_project(path: &Path, sprite: &Sprite, palette: &[Rgba]) -> Result<()
         body.extend_from_slice(t.name.as_bytes());
         put(&mut body, t.from as u32);
         put(&mut body, t.to as u32);
+        // Version 22 adds each tag's direction: 0 forward, 1 reverse, 2 ping-pong.
+        body.push(t.direction as u8);
     }
 
     // Version 15 adds the palette sections: each one's name, then the swatch it starts at.
@@ -451,10 +453,15 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
             let n = r.u32()? as usize;
             let name = String::from_utf8_lossy(r.bytes(n)?).into_owned();
             let (from, to) = (r.u32()? as usize, r.u32()? as usize);
+            let direction = if version >= 22 {
+                crate::doc::TagDirection::from_u8(r.u8()?).ok_or("A frame tag has an unknown direction")?
+            } else {
+                crate::doc::TagDirection::Forward
+            };
             if from > to || to >= nf {
                 return Err("A frame tag is outside the frames".into());
             }
-            tags.push(Tag { name, from, to });
+            tags.push(Tag { name, from, to, direction });
         }
     }
     let mut palette_sections: Vec<crate::doc::PaletteSection> = Vec::new();
@@ -852,7 +859,7 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
     let mut palette_new: Option<Vec<Rgba>> = None;
     let mut palette_old: Option<Vec<Rgba>> = None;
     let mut tilesets: Vec<AseTileset> = Vec::new();
-    let mut ase_tags: Vec<(String, usize, usize)> = Vec::new();
+    let mut ase_tags: Vec<(String, usize, usize, crate::doc::TagDirection)> = Vec::new();
     for _ in 0..frame_count {
         let start = r.i;
         let frame_bytes = r.u32()? as usize;
@@ -1014,8 +1021,8 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
     // A tag outside the frames, or with its last frame before its first, is dropped.
     let tags: Vec<Tag> = ase_tags
         .into_iter()
-        .filter(|(_, from, to)| from <= to && *to < len)
-        .map(|(name, from, to)| Tag { name, from, to })
+        .filter(|(_, from, to, _)| from <= to && *to < len)
+        .map(|(name, from, to, direction)| Tag { name, from, to, direction })
         .collect();
     let animations = vec![Animation { name: "Animation 1".into(), len }];
     let mut sprite = Sprite {
@@ -1048,16 +1055,23 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
 
 /// A tags chunk: each tag's name and its first and last frame, inclusive. The loop direction and
 /// repeat count are not kept.
-fn read_ase_tags(c: &mut AseReader) -> Result<Vec<(String, usize, usize)>, String> {
+fn read_ase_tags(c: &mut AseReader) -> Result<Vec<(String, usize, usize, crate::doc::TagDirection)>, String> {
+    use crate::doc::TagDirection;
     let n = c.u16()? as usize;
     c.bytes(8)?; // reserved
     let mut out = Vec::with_capacity(n);
     for _ in 0..n {
         let from = c.u16()? as usize;
         let to = c.u16()? as usize;
-        c.bytes(1 + 2 + 6 + 3 + 1)?; // direction, repeat, reserved, deprecated colour, extra byte
+        // Aseprite: 0 forward, 1 reverse, 2 ping-pong, 3 ping-pong starting backwards (kept as ping-pong).
+        let direction = match c.u8()? {
+            1 => TagDirection::Reverse,
+            2 | 3 => TagDirection::PingPong,
+            _ => TagDirection::Forward,
+        };
+        c.bytes(2 + 6 + 3 + 1)?; // repeat, reserved, deprecated colour, extra byte
         let name = c.string()?;
-        out.push((name, from, to));
+        out.push((name, from, to, direction));
     }
     Ok(out)
 }
@@ -1375,7 +1389,10 @@ mod ase_tests {
         let tags = chunk(0x2018, &d);
         let (sprite, _) =
             parse_aseprite(&file(2, 2, 32, 0, &[frame(100, &[layer("A"), tags]), frame(100, &[])])).unwrap();
-        assert_eq!(sprite.tags, vec![Tag { name: "Idle".into(), from: 0, to: 1 }]);
+        assert_eq!(
+            sprite.tags,
+            vec![Tag { name: "Idle".into(), from: 0, to: 1, direction: crate::doc::TagDirection::Forward }]
+        );
     }
 
     #[test]
@@ -2162,12 +2179,16 @@ mod tests {
         s.add_tag(0..3);
         s.add_tag(1..2);
         s.tags[1].name = "Down".into();
+        s.tags[1].direction = crate::doc::TagDirection::PingPong;
         let path = std::env::temp_dir().join(format!("sprixel-tags-{}.sprixel", std::process::id()));
         save_project(&path, &s, &[]).unwrap();
         let (back, _) = load_project(&path).unwrap();
         let _ = std::fs::remove_file(&path);
         assert_eq!(back.tags, s.tags);
-        assert_eq!(back.tags[1], Tag { name: "Down".into(), from: 1, to: 1 });
+        assert_eq!(
+            back.tags[1],
+            Tag { name: "Down".into(), from: 1, to: 1, direction: crate::doc::TagDirection::PingPong }
+        );
     }
 
     #[test]

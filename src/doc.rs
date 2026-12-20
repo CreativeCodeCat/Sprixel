@@ -377,6 +377,33 @@ pub struct Animation {
     pub len: usize,
 }
 
+/// How a tag's frames play: forwards, backwards, or forwards and then backwards again (ping-pong).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum TagDirection {
+    #[default]
+    Forward,
+    Reverse,
+    PingPong,
+}
+
+impl TagDirection {
+    /// Every direction, in menu and file order.
+    pub const ALL: [TagDirection; 3] = [TagDirection::Forward, TagDirection::Reverse, TagDirection::PingPong];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            TagDirection::Forward => "Forward",
+            TagDirection::Reverse => "Reverse",
+            TagDirection::PingPong => "Ping-pong",
+        }
+    }
+
+    /// The direction stored as `v` in a `.sprixel` file.
+    pub fn from_u8(v: u8) -> Option<TagDirection> {
+        Self::ALL.get(v as usize).copied()
+    }
+}
+
 /// A named run of frames, from `from` to `to` inclusive. Unlike animations, tags may overlap, and they
 /// are how the Frames panel names a part of the sprite to play, such as an idle or a walk cycle.
 #[derive(Clone, PartialEq, Debug)]
@@ -384,6 +411,8 @@ pub struct Tag {
     pub name: String,
     pub from: usize,
     pub to: usize,
+    /// The order the frames play in.
+    pub direction: TagDirection,
 }
 
 /// A named run of palette swatches: from `start` up to the next section's start, or the end. A section
@@ -516,7 +545,7 @@ impl Sprite {
     /// Adds a tag over frames `range`, named "Tag" and its number. Returns its index.
     pub fn add_tag(&mut self, range: Range<usize>) -> usize {
         let name = format!("Tag {}", self.tags.len() + 1);
-        self.tags.push(Tag { name, from: range.start, to: range.end - 1 });
+        self.tags.push(Tag { name, from: range.start, to: range.end - 1, direction: TagDirection::Forward });
         self.tags.len() - 1
     }
 
