@@ -282,6 +282,9 @@ pub enum Cmd {
     FrameMove(usize, usize),
 }
 
+/// The status shown when a locked palette refuses a change.
+pub const PALETTE_LOCKED_MSG: &str = "The palette is locked (Palette ▾ › Lock Palette unlocks it)";
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Pending {
     New,
@@ -1745,7 +1748,7 @@ impl App {
     pub fn run(&mut self, cmd: Cmd) {
         use Cmd::*;
         if self.palette_locked && Self::changes_palette(&cmd) {
-            self.set_status("The palette is locked (Palette ▾ › Lock Palette unlocks it)");
+            self.set_status(PALETTE_LOCKED_MSG);
             return;
         }
         self.snap_due = true;

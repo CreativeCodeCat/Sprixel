@@ -86,7 +86,16 @@ impl App {
         self.dirty = true;
     }
 
+    /// Whether a palette lock refuses restoring `s`: it would change the palette the sprite has now.
+    fn refused_by_lock(&self, s: &Snapshot) -> bool {
+        self.palette_locked && s.palette.as_ref().is_some_and(|p| *p != self.palette)
+    }
+
     pub(crate) fn undo(&mut self) {
+        if self.undo.last().is_some_and(|s| self.refused_by_lock(s)) {
+            self.set_status(crate::app::PALETTE_LOCKED_MSG);
+            return;
+        }
         self.floating = None;
         if let Some(s) = self.undo.pop() {
             self.redo.push(self.snapshot_like(&s));
@@ -97,6 +106,10 @@ impl App {
     }
 
     pub(crate) fn redo(&mut self) {
+        if self.redo.last().is_some_and(|s| self.refused_by_lock(s)) {
+            self.set_status(crate::app::PALETTE_LOCKED_MSG);
+            return;
+        }
         self.floating = None;
         if let Some(s) = self.redo.pop() {
             self.undo.push(self.snapshot_like(&s));
@@ -162,7 +175,7 @@ mod tests {
         app.run(Cmd::PalettePreset(0));
         assert!(app.modal.is_none(), "a locked palette does not open its dialogs");
         assert_eq!(app.palette, before);
-        assert_eq!(app.status, "The palette is locked (Palette ▾ › Lock Palette unlocks it)");
+        assert_eq!(app.status, crate::app::PALETTE_LOCKED_MSG);
 
         app.doc.cel_mut(0, 0).set(0, 0, [1, 2, 3, 255]);
         assert_eq!(app.cel().get(0, 0), [1, 2, 3, 255]);
@@ -171,6 +184,31 @@ mod tests {
         assert!(!app.palette_locked);
         app.run(Cmd::PaletteRemove);
         assert_eq!(app.palette.len(), before.len() - 1, "unlocked, the palette changes again");
+    }
+
+    #[test]
+    fn a_locked_palette_also_refuses_undo_and_redo_that_would_change_it() {
+        let mut app = App::new();
+        let before = app.palette.clone();
+        app.push_undo_with_palette();
+        app.palette.pop();
+        app.run(Cmd::TogglePaletteLock);
+        app.push_undo();
+        app.doc.cel_mut(0, 0).set(0, 0, [1, 2, 3, 255]);
+
+        app.run(Cmd::Undo);
+        assert_ne!(app.cel().get(0, 0), [1, 2, 3, 255], "undoing a pixel step still works while locked");
+        app.run(Cmd::Undo);
+        assert_eq!(app.palette.len(), before.len() - 1, "undo would bring the palette back, so it is refused");
+        assert_eq!(app.status, crate::app::PALETTE_LOCKED_MSG);
+        assert!(app.can_undo(), "the refused step stays on the undo stack");
+
+        app.run(Cmd::Redo);
+        assert_eq!(app.palette.len(), before.len() - 1, "redo of a pixel step still works while locked");
+        app.run(Cmd::Undo);
+        app.run(Cmd::TogglePaletteLock);
+        app.run(Cmd::Undo);
+        assert_eq!(app.palette, before, "unlocked, the palette undo goes through");
     }
 
     #[test]
