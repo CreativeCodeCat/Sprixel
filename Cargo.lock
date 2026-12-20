@@ -2207,6 +2207,8 @@ dependencies = [
  "rfd",
  "serde_json",
  "softbuffer",
+ "wayland-backend",
+ "wayland-client",
  "winit",
 ]
 

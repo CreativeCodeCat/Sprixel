@@ -28,6 +28,8 @@ mod sheet;
 mod tilemap;
 mod tools;
 mod ui;
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+mod wayland_dnd;
 
 /// `sprixel --screenshot OUT.png [FILE]`: renders one frame of the UI at
 /// 1280×820 without opening a window (used for docs and visual checks).

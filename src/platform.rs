@@ -458,6 +458,8 @@ impl Gathered {
 struct Win {
     slot: usize,
     window: Rc<Window>,
+    /// The window's `wl_surface` under Wayland, to tell which window files were dropped on; 0 otherwise.
+    wl_surface: usize,
     surface: softbuffer::Surface<Rc<Window>, Rc<Window>>,
     // The surface needs the context alive.
     _context: softbuffer::Context<Rc<Window>>,
@@ -475,13 +477,22 @@ struct Runner<P: Program> {
     start: Instant,
     last: Instant,
     error: Option<String>,
+    /// Drag and drop under Wayland, which winit doesn't handle there.
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+    drop_target: Option<crate::wayland_dnd::DropTarget>,
 }
 
 impl<P: Program> Runner<P> {
     fn open(&mut self, el: &ActiveEventLoop, first: bool) {
         let slot = self.program.open_window(first);
         match self.create_window(el, slot) {
-            Ok(win) => self.wins.push(win),
+            Ok(win) => {
+                #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+                if self.drop_target.is_none() {
+                    self.drop_target = wayland_drop_target(&win.window);
+                }
+                self.wins.push(win);
+            }
             Err(e) => {
                 self.error.get_or_insert(format!("could not create a window: {e}"));
                 el.exit();
@@ -500,11 +511,13 @@ impl<P: Program> Runner<P> {
             attrs = attrs.with_window_icon(Icon::from_rgba(rgba.clone(), *iw, *ih).ok());
         }
         let window = Rc::new(el.create_window(attrs).map_err(|e| e.to_string())?);
+        let wl_surface = wayland_surface(&window);
         let context = softbuffer::Context::new(window.clone()).map_err(|e| e.to_string())?;
         let surface = softbuffer::Surface::new(&context, window.clone()).map_err(|e| e.to_string())?;
         Ok(Win {
             slot,
             window,
+            wl_surface,
             surface,
             _context: context,
             title: String::new(),
@@ -619,6 +632,18 @@ impl<P: Program> ApplicationHandler for Runner<P> {
             el.exit();
             return;
         }
+        // Files dropped under Wayland: the drop point becomes the pointer, so the UI can tell where.
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+        if let Some(target) = &mut self.drop_target {
+            for d in target.poll() {
+                if let Some(w) = self.wins.iter_mut().find(|w| w.wl_surface == d.surface) {
+                    let s = w.window.scale_factor();
+                    w.input.mouse = ((d.x * s) as i32, (d.y * s) as i32);
+                    w.input.dropped.extend(d.paths);
+                    w.window.request_redraw();
+                }
+            }
+        }
         let next = self.last + FRAME;
         if Instant::now() >= next {
             for w in &self.wins {
@@ -639,11 +664,41 @@ impl<P: Program> ApplicationHandler for Runner<P> {
     }
 }
 
+/// The `wl_surface` pointer of a window under Wayland, or 0.
+fn wayland_surface(window: &Window) -> usize {
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match window.window_handle().map(|h| h.as_raw()) {
+        Ok(RawWindowHandle::Wayland(w)) => w.surface.as_ptr() as usize,
+        _ => 0,
+    }
+}
+
+/// Listens for dropped files on the Wayland connection `window` belongs to, if it is a Wayland window.
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+fn wayland_drop_target(window: &Window) -> Option<crate::wayland_dnd::DropTarget> {
+    use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
+    match window.display_handle().map(|h| h.as_raw()) {
+        // Safety: the display is winit's, and the event loop that owns it outlives the runner.
+        Ok(RawDisplayHandle::Wayland(d)) => unsafe { crate::wayland_dnd::DropTarget::new(d.display.as_ptr()) },
+        _ => None,
+    }
+}
+
 /// Opens the first window and runs `program` until every window is closed.
 pub fn run(opts: WindowOptions, program: impl Program) -> Result<(), String> {
     let event_loop = EventLoop::new().map_err(|e| e.to_string())?;
     let now = Instant::now();
-    let mut runner = Runner { program, opts, wins: Vec::new(), started: false, start: now, last: now, error: None };
+    let mut runner = Runner {
+        program,
+        opts,
+        wins: Vec::new(),
+        started: false,
+        start: now,
+        last: now,
+        error: None,
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+        drop_target: None,
+    };
     event_loop.run_app(&mut runner).map_err(|e| e.to_string())?;
     runner.error.map_or(Ok(()), Err)
 }
