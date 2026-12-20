@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file. See [conven
 
 ## [v0.4.1 → Unreleased](https://github.com/Sprixel-Org/Sprixel/tree/main) - In Development
 
+### :sparkles: Enhancements:
+
+* indexed colour mode and sRGB conversion on import ([dd3a371](https://github.com/Sprixel-Org/Sprixel/commit/dd3a371))
+
 ### :books: Documentation:
 
 * link the website from the README ([45160b9](https://github.com/Sprixel-Org/Sprixel/commit/45160b9))
@@ -17,7 +21,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 * point repository links at Sprixel-Org ([466c05c](https://github.com/Sprixel-Org/Sprixel/commit/466c05c))
 
-## [v0.4.1](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.1) - (20, December 2026)
+## [Sprixel 0.4.1](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.1) - (20, December 2026)
 
 ### :sparkles: Enhancements:
 
@@ -58,7 +62,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 * bump to 0.4.1 ([43ed5db](https://github.com/Sprixel-Org/Sprixel/commit/43ed5db))
 
-## [v0.4.0](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.0) - (18, December 2026)
+## [Sprixel 0.4.0](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.0) - (18, December 2026)
 
 ### :sparkles: Enhancements:
 
