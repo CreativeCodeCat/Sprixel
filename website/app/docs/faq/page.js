@@ -73,7 +73,7 @@ const FAQ = [
     title: 'Troubleshooting',
     items: [
       ['My custom theme does not show up.', 'Put the .theme file in your themes folder and restart Sprixel. A file with a mistake is skipped, and Sprixel prints the problem and its line number when it starts.'],
-      ['Where are my settings kept?', 'On Linux, in ~/.config/sprixel/settings.conf. On Windows, in %APPDATA%\\Sprixel. See Settings and recovery in the documentation.'],
+      ['Where are my settings kept?', 'On Linux, in ~/.config/sprixel/settings.lua. On Windows, in %APPDATA%\\Sprixel. See Settings and recovery in the documentation.'],
       ['Closing the window did not ask me to save.', 'The title-bar close button cannot show the save prompt, so Sprixel keeps your work as a recovery copy instead. Use Ctrl+Q or File › Quit to be asked first.'],
     ],
   },

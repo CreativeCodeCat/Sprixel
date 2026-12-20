@@ -490,7 +490,7 @@ canvas = #d9cfc0`}</code>
           <tr>
             <td>Settings and saved layouts</td>
             <td>
-              <code>~/.config/sprixel/settings.conf</code> (or <code>$XDG_CONFIG_HOME/sprixel/</code>)
+              <code>~/.config/sprixel/settings.lua</code> (or <code>$XDG_CONFIG_HOME/sprixel/</code>)
             </td>
           </tr>
           <tr>

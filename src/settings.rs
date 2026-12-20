@@ -1,7 +1,8 @@
 //! Persistent settings, the recent-files list, and crash-recovery files.
 //!
-//! Settings live in `$XDG_CONFIG_HOME/sprixel/settings.conf` (default
-//! `~/.config/sprixel/`) as `key = value` lines. The history (recent files,
+//! Settings live in `$XDG_CONFIG_HOME/sprixel/settings.lua` (default
+//! `~/.config/sprixel/`), a Lua script that returns a table of the settings. An older
+//! `settings.conf` is read once and replaced by `settings.lua` at startup. The history (recent files,
 //! files open in tabs, the last file) lives beside the recovery files in
 //! `$XDG_STATE_HOME/sprixel/history.json`. The recovery copy of unsaved work
 //! is kept there too. On Windows all use `%APPDATA%\Sprixel`.
@@ -15,6 +16,91 @@ use crate::ui::{Theme, WorkspaceLayout};
 use std::path::{Path, PathBuf};
 
 pub const MAX_RECENT: usize = 8;
+
+/// Runs a settings script and returns the `key = value` lines of the table it returns, the same
+/// form as `Settings::to_text`. The script gets no file, process or package access, and is
+/// stopped if it runs for too long.
+pub fn lua_to_text(script: &str) -> Result<String, String> {
+    use mlua::{HookTriggers, Lua, LuaOptions, StdLib, Value};
+    let lua = Lua::new_with(StdLib::NONE, LuaOptions::new()).map_err(|e| e.to_string())?;
+    let globals = lua.globals();
+    for name in ["dofile", "loadfile", "load", "require"] {
+        globals.raw_set(name, Value::Nil).map_err(|e| e.to_string())?;
+    }
+    lua.set_hook(HookTriggers::default().every_nth_instruction(10_000_000), |_, _| {
+        Err(mlua::Error::runtime("the script ran for too long"))
+    })
+    .map_err(|e| e.to_string())?;
+    let table: mlua::Table = lua.load(script).eval().map_err(|e| e.to_string())?;
+    let mut out = String::new();
+    for pair in table.pairs::<String, Value>() {
+        let (key, value) = pair.map_err(|e| e.to_string())?;
+        add_setting(&mut out, &key, value, true)?;
+    }
+    Ok(out)
+}
+
+/// Adds the lines for one setting. At the top, a table without list items is a group whose keys are
+/// the setting names. Anywhere else a table is a list, with one line per item.
+fn add_setting(out: &mut String, key: &str, value: mlua::Value, top: bool) -> Result<(), String> {
+    use mlua::Value;
+    match value {
+        Value::Table(t) if top && t.raw_len() == 0 => {
+            for pair in t.pairs::<String, Value>() {
+                let (name, v) = pair.map_err(|e| e.to_string())?;
+                add_setting(out, &name, v, false)?;
+            }
+        }
+        Value::Table(list) => {
+            for item in list.sequence_values::<Value>() {
+                out.push_str(&format!("{key} = {}\n", lua_scalar(item.map_err(|e| e.to_string())?, key)?));
+            }
+        }
+        other => out.push_str(&format!("{key} = {}\n", lua_scalar(other, key)?)),
+    }
+    Ok(())
+}
+
+/// The group a setting is listed under in settings.lua. Unknown keys go under "other".
+fn category(key: &str) -> &'static str {
+    match key {
+        "frames_advanced" | "loop" => "animation",
+        "grid_size" | "rulers" | "show_grid" | "show_transparent" | "snap_to_grid" => "canvas",
+        "brush" | "contiguous_fill" | "pixel_perfect" | "undo_steps" => "editing",
+        "autosave_seconds" | "restore_session" => "files",
+        "custom_title_bar" | "theme" | "ui_scale" | "window" => "interface",
+        "layout" | "saved_layout" => "layout",
+        "onion_after" | "onion_before" | "onion_opacity" | "onion_skin" => "onion_skin",
+        "default_palette" => "palette",
+        _ => "other",
+    }
+}
+
+/// A settings value as text: booleans, numbers and strings. Anything else is an error.
+fn lua_scalar(v: mlua::Value, key: &str) -> Result<String, String> {
+    use mlua::Value;
+    let text = match v {
+        Value::Boolean(b) => b.to_string(),
+        Value::Integer(i) => i.to_string(),
+        Value::Number(n) => n.to_string(),
+        Value::String(s) => s.to_str().map_err(|e| e.to_string())?.to_string(),
+        _ => return Err(format!("{key} must be a boolean, a number or a string")),
+    };
+    if text.contains('\n') {
+        return Err(format!("{key} must be on one line"));
+    }
+    Ok(text)
+}
+
+/// A settings value written as a Lua literal: numbers and booleans bare, anything else quoted.
+fn lua_literal(v: &str) -> String {
+    let bare = v == "true" || v == "false" || v.parse::<i64>().ok().filter(|n| n.to_string() == v).is_some();
+    if bare {
+        v.to_string()
+    } else {
+        format!("\"{}\"", v.replace('\\', "\\\\").replace('"', "\\\""))
+    }
+}
 
 fn base_dir(xdg_var: &str, home_fallback: &str) -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os(xdg_var).filter(|v| !v.is_empty()) {
@@ -363,25 +449,72 @@ impl Settings {
         t
     }
 
+    /// The settings as a Lua script that returns a table with the same keys as `to_text`. A key
+    /// that repeats (such as `saved_layout`) becomes a list.
+    pub fn to_lua(&self) -> String {
+        // BTreeMaps keep the groups and the keys in alphabetical order whatever order they were added.
+        let mut groups: std::collections::BTreeMap<&str, std::collections::BTreeMap<String, Vec<String>>> =
+            std::collections::BTreeMap::new();
+        for line in self.to_text().lines() {
+            let Some((k, v)) = line.split_once('=') else { continue };
+            let (k, v) = (k.trim(), v.trim().to_string());
+            groups.entry(category(k)).or_default().entry(k.to_string()).or_default().push(v);
+        }
+        let mut out = String::from(
+            "-- Sprixel settings, rewritten when Sprixel exits.\n-- This file is run as Lua when Sprixel starts.\nreturn {\n",
+        );
+        for (group, keys) in groups {
+            out.push_str(&format!("  {group} = {{\n"));
+            for (k, values) in keys {
+                if let [v] = values.as_slice() {
+                    out.push_str(&format!("    {k} = {},\n", lua_literal(v)));
+                } else {
+                    let items: Vec<String> = values.iter().map(|v| lua_literal(v)).collect();
+                    out.push_str(&format!("    {k} = {{ {} }},\n", items.join(", ")));
+                }
+            }
+            out.push_str("  },\n");
+        }
+        out.push_str("}\n");
+        out
+    }
+
     /// The history part of these settings, for `history.json`.
     pub fn history(&self) -> History {
         History { recent: self.recent.clone(), open_files: self.open_files.clone(), last_file: self.last_file.clone() }
     }
 
-    /// Settings from `settings.conf`, with the history from `history.json`. A
-    /// `settings.conf` from an older version keeps its history until the first save.
-    /// Reads the settings at startup. History found in an older `settings.conf`
-    /// is moved to `history.json` straight away, and removed from the settings.
+    /// Settings from `settings.lua`, with the history from `history.json`. If there is no
+    /// `settings.lua` yet, an older `settings.conf` is read instead and rewritten as `settings.lua`
+    /// straight away. A `settings.lua` that fails to run is kept as `settings.lua.broken`, and the
+    /// defaults are used until the settings are saved.
     pub fn load() -> Self {
-        let text = config_dir().and_then(|d| std::fs::read_to_string(d.join("settings.conf")).ok()).unwrap_or_default();
+        let dir = config_dir();
+        let script = dir.as_ref().and_then(|d| std::fs::read_to_string(d.join("settings.lua")).ok());
+        let (text, from_lua) = match script {
+            Some(script) => match lua_to_text(&script) {
+                Ok(text) => (text, true),
+                Err(e) => {
+                    eprintln!("sprixel: settings.lua: {e}. Keeping it as settings.lua.broken and using the defaults.");
+                    if let Some(d) = &dir {
+                        std::fs::rename(d.join("settings.lua"), d.join("settings.lua.broken")).ok();
+                    }
+                    (String::new(), true)
+                }
+            },
+            None => {
+                (dir.and_then(|d| std::fs::read_to_string(d.join("settings.conf")).ok()).unwrap_or_default(), false)
+            }
+        };
+        let migrate = !from_lua && !text.is_empty();
         let (s, moved) = Self::from_files(&text, History::load());
-        if moved {
+        if moved || migrate {
             s.save().ok();
         }
         s
     }
 
-    /// The settings from `settings.conf` text and the history file (if any). The
+    /// The settings from `key = value` text (a `settings.conf`, or a script's table) and the history file (if any). The
     /// history file wins. The flag says whether `conf` still holds history lines.
     pub fn from_files(conf: &str, history: Option<History>) -> (Self, bool) {
         let mut s = Self::parse(conf);
@@ -399,7 +532,7 @@ impl Settings {
     pub fn save(&self) -> Result<(), String> {
         let dir = config_dir().ok_or("No configuration directory")?;
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        std::fs::write(dir.join("settings.conf"), self.to_text()).map_err(|e| e.to_string())?;
+        std::fs::write(dir.join("settings.lua"), self.to_lua()).map_err(|e| e.to_string())?;
         self.history().save()
     }
 }
@@ -721,6 +854,91 @@ mod tests {
             ..Settings::default()
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
+    }
+
+    #[test]
+    fn lua_settings_round_trip_to_the_same_lines() {
+        let s = Settings {
+            saved_layouts: vec![
+                ("Wide".into(), WorkspaceLayout::default()),
+                ("Tall".into(), WorkspaceLayout::default()),
+            ],
+            theme: "Dark \"night\"".into(),
+            ..Settings::default()
+        };
+        let mut lines: Vec<String> = s.to_text().lines().filter(|l| l.contains('=')).map(str::to_string).collect();
+        let mut back: Vec<String> = lua_to_text(&s.to_lua()).unwrap().lines().map(str::to_string).collect();
+        lines.sort();
+        back.sort();
+        assert_eq!(lines, back);
+    }
+
+    #[test]
+    fn lua_settings_cannot_reach_files_or_processes() {
+        for script in [
+            "return { x = os.execute('true') }",
+            "return { x = io.open('/etc/passwd') }",
+            "dofile('/etc/passwd') return {}",
+        ] {
+            assert!(lua_to_text(script).is_err(), "{script}");
+        }
+    }
+
+    #[test]
+    fn a_looping_settings_script_is_stopped() {
+        assert!(lua_to_text("while true do end").is_err());
+    }
+
+    #[test]
+    fn lua_settings_are_grouped_and_sorted() {
+        let s = Settings {
+            saved_layouts: vec![
+                ("Wide".into(), WorkspaceLayout::default()),
+                ("Tall".into(), WorkspaceLayout::default()),
+            ],
+            ..Settings::default()
+        };
+        let lua = s.to_lua();
+        let mut groups: Vec<(String, Vec<String>)> = Vec::new();
+        for line in lua.lines() {
+            if let Some(name) = line.strip_prefix("  ").and_then(|l| l.strip_suffix(" = {")) {
+                groups.push((name.to_string(), Vec::new()));
+            } else if let Some(key) = line.strip_prefix("    ").and_then(|l| l.split(" = ").next()) {
+                groups.last_mut().expect("keys sit in a group").1.push(key.to_string());
+            }
+        }
+        let names: Vec<&str> = groups.iter().map(|g| g.0.as_str()).collect();
+        assert!(names.windows(2).all(|w| w[0] < w[1]), "groups out of order: {names:?}");
+        for (group, keys) in &groups {
+            assert!(keys.windows(2).all(|w| w[0] < w[1]), "{group} keys out of order: {keys:?}");
+        }
+        // Grouping does not change what loads.
+        assert_eq!(Settings::parse(&lua_to_text(&lua).unwrap()), s);
+    }
+
+    #[test]
+    fn grouped_and_flat_scripts_both_load() {
+        let grouped =
+            lua_to_text("return { canvas = { grid_size = 4 }, layout = { saved_layout = { 'a|x', 'b|y' } } }").unwrap();
+        assert!(grouped.contains("grid_size = 4"));
+        assert_eq!(grouped.matches("saved_layout = ").count(), 2);
+    }
+
+    #[test]
+    fn lua_values_become_settings_lines() {
+        let text = lua_to_text(
+            "return { grid_size = 8, show_grid = false, theme = 'Light', saved_layout = { 'a|x', 'b|y' } }",
+        )
+        .unwrap();
+        assert!(text.contains("grid_size = 8"));
+        assert!(text.contains("show_grid = false"));
+        assert!(text.contains("theme = Light"));
+        assert_eq!(text.matches("saved_layout = ").count(), 2);
+    }
+
+    #[test]
+    fn a_table_value_that_is_not_a_list_is_an_error() {
+        assert!(lua_to_text("return { x = function() end }").is_err());
     }
 
     #[test]

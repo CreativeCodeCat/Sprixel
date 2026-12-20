@@ -90,7 +90,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It draws its own in
 - **Window:** Sprixel draws its own title bar by default, with minimise, maximise and close in the top bar. Drag the bar to move the window, drag an edge or corner to resize it, and double-click the bar to maximise. Fullscreen is F11 (View menu). Preferences can switch back to the system title bar.
 - **Preferences** (Edit › Preferences, `Ctrl+,`): theme, interface size, reopening your tabs at startup, the autosave interval and how many undo steps to keep.
 - **Safety:** unsaved work in every tab is copied to recovery files every 30 seconds (adjustable in Preferences) and when Sprixel closes. If Sprixel crashes or closes with unsaved changes, it offers to restore them the next time it starts, each in its own tab. Quit asks about each tab with unsaved changes in turn.
-- **Settings:** grid and its spacing, transparency, onion skin, loop, panel layout and saved layouts, brush and fill options, theme, interface scale and window size are remembered between sessions in `settings.conf`. Recent files, the open tabs and the last file are kept apart, in `history.json`. The palette is not: a new sprite starts with the default palette, and opening a project brings back the palette saved in it.
+- **Settings:** grid and its spacing, transparency, onion skin, loop, panel layout and saved layouts, brush and fill options, theme, interface scale and window size are remembered between sessions in `settings.lua`, a Lua script that returns a table of the settings. The script can't reach files or other programs, and it is stopped if it runs too long. If it fails, Sprixel keeps it as `settings.lua.broken` and starts with the defaults. An older `settings.conf` is converted to `settings.lua` the first time Sprixel starts. Recent files, the open tabs and the last file are kept apart, in `history.json`. The palette is not: a new sprite starts with the default palette, and opening a project brings back the palette saved in it.
 
 ## Requirements
 
@@ -192,7 +192,7 @@ Closing the window with its title-bar button can't show the save prompt. Sprixel
 
 | What | Where (Linux) |
 |---|---|
-| Settings and saved layouts | `~/.config/sprixel/settings.conf` (or `$XDG_CONFIG_HOME/sprixel/`) |
+| Settings and saved layouts | `~/.config/sprixel/settings.lua` (or `$XDG_CONFIG_HOME/sprixel/`); an older `settings.conf` is converted once |
 | Recent files, open tabs and the last file | `~/.local/state/sprixel/history.json`, a JSON file (or `$XDG_STATE_HOME/sprixel/`) |
 | Custom themes | `~/.config/sprixel/themes/*.theme` |
 | Palette presets you add | `.gpl` or `.hex` files in `~/.local/share/sprixel/palettes/`. Sprixel also looks in `/usr/share/sprixel/palettes/` and `/usr/local/share/sprixel/palettes/`; the built-in ones are in `data/palettes/` |
