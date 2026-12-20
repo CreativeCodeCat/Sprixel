@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* include palette animation in GIF and sprite-sheet exports ([0644e95](https://github.com/Sprixel-Org/Sprixel/commit/0644e95))
 * undo every palette edit ([046afc6](https://github.com/Sprixel-Org/Sprixel/commit/046afc6))
 * recolour palette swatches per frame ([3c7266d](https://github.com/Sprixel-Org/Sprixel/commit/3c7266d))
 * cycle palette colours in the preview ([76cd7a2](https://github.com/Sprixel-Org/Sprixel/commit/76cd7a2))
