@@ -54,6 +54,8 @@ pub enum Cmd {
     Desaturate,
     /// Turns every cel of every frame to grey, as one undo step.
     GrayscaleSprite,
+    /// Turns the grayscale lock on or off.
+    ToggleGrayscaleMode,
     /// Opens the dialog that replaces one exact colour with another.
     ReplaceColour,
     /// Opens the dialog that adjusts the colours of the selected pixels by an amount.
@@ -524,6 +526,8 @@ pub struct App {
     pub recent_colours: Vec<Rgba>,
     /// Colours set as the primary colour, newest first. Not saved with the document.
     pub colour_history: Vec<Rgba>,
+    /// Grayscale lock: new colours are turned to grey. Session only, not saved with the file.
+    pub grayscale_mode: bool,
     pub zoom: f32,
     /// Display only: how many screen pixels wide each pixel is, relative to its height (1, 2 or 3).
     /// Never changes the saved pixels.
@@ -710,6 +714,7 @@ impl App {
             palette_sel: 2,
             recent_colours: Vec::new(),
             colour_history: Vec::new(),
+            grayscale_mode: false,
             zoom: 8.0,
             pixel_aspect: 1,
             ui_scale: 1.0,
@@ -811,6 +816,20 @@ impl App {
         format!("{}{} — Sprixel", self.name, if self.dirty { " •" } else { "" })
     }
 
+    /// Makes `c` the secondary colour.
+    pub fn set_secondary(&mut self, c: Rgba) {
+        self.secondary = self.locked(c);
+    }
+
+    /// `c`, turned to grey while the grayscale lock is on.
+    pub(crate) fn locked(&self, c: Rgba) -> Rgba {
+        if self.grayscale_mode {
+            crate::adjust::desaturate(c)
+        } else {
+            c
+        }
+    }
+
     /// Turns every pixel of every cel to grey, keeping alpha. Returns how many pixels changed; a sprite
     /// that is already grey is left alone, with no undo step.
     pub(crate) fn grayscale_sprite(&mut self) -> usize {
@@ -838,6 +857,7 @@ impl App {
 
     /// Makes `c` the primary colour and logs it in the colour history.
     pub fn set_primary(&mut self, c: Rgba) {
+        let c = self.locked(c);
         self.primary = c;
         crate::palette::remember_within(&mut self.colour_history, c, crate::palette::HISTORY_MAX);
     }
@@ -1623,6 +1643,16 @@ impl App {
             }
             InvertColours => self.colours_command(crate::adjust::invert),
             Desaturate => self.colours_command(crate::adjust::desaturate),
+            ToggleGrayscaleMode => {
+                self.grayscale_mode = !self.grayscale_mode;
+                self.primary = self.locked(self.primary);
+                self.secondary = self.locked(self.secondary);
+                self.set_status(if self.grayscale_mode {
+                    "Grayscale mode on: new colours are grey"
+                } else {
+                    "Grayscale mode off"
+                });
+            }
             GrayscaleSprite => {
                 let n = self.grayscale_sprite();
                 self.set_status(if n == 0 { "Already grey".to_string() } else { format!("Changed {n} pixels") });

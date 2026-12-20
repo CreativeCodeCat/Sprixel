@@ -1763,6 +1763,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Sprite Properties…", "", Cmd::SpriteProperties, true),
             act("Background Colour…", "", Cmd::BackgroundColour, true),
             act("Convert to Grayscale", "", Cmd::GrayscaleSprite, true),
+            chk("Grayscale Mode", "", Cmd::ToggleGrayscaleMode, app.grayscale_mode),
             act("Canvas Size…", "", Cmd::CanvasSize, true),
             act("Resize Sprite…", "", Cmd::ResizeSprite, true),
             act("Crop to Selection", "", Cmd::CropSprite, app.has_selection()),
@@ -3492,7 +3493,7 @@ fn swatch_row(app: &mut App, c: &mut Ctx, colours: &[Rgba], what: &str, origin: 
                 app.palette_sel = i;
             }
         } else if c.rclick(sr) {
-            app.secondary = colr;
+            app.set_secondary(colr);
         }
     }
 }
@@ -3582,7 +3583,7 @@ fn palette_panel(app: &mut App, c: &mut Ctx, r: Rect) {
                 c.cmds.push(Cmd::PaletteEdit);
             }
         } else if c.rclick(sr) {
-            app.secondary = colr;
+            app.set_secondary(colr);
         }
     }
     c.cv.pop_clip(old);

@@ -55,7 +55,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It draws its own in
   - Rotate by any angle (Sprite › Rotate by Angle…, smoothed RotSprite-style, sprites up to 256 × 256 pixels in total).
   - Skew and shear by whole pixels (Sprite › Skew or Shear, horizontal or vertical; the canvas grows to fit, and no pixels are blended).
   - Change the canvas size, resize the whole sprite (every frame and layer), crop to the selection, or trim transparent pixels from the edges.
-  - Sprite Properties shows the size, layers, frames, duration and background. A background colour (Sprite › Background Colour) sits behind the artwork in the editor and in exports. Sprite › Convert to Grayscale turns every cel of every frame to grey by brightness, as one undo step; alpha is kept.
+  - Sprite Properties shows the size, layers, frames, duration and background. A background colour (Sprite › Background Colour) sits behind the artwork in the editor and in exports. Sprite › Convert to Grayscale turns every cel of every frame to grey by brightness, as one undo step; alpha is kept. Sprite › Grayscale Mode turns each colour you choose grey as you choose it (primary, secondary, picker, eyedropper and swatches), for this session only; the file does not record it.
 - **View:**
   - Zoom from 0.25× to 64× (mouse wheel zooms at the pointer), fit to window, and pan.
   - View › Pixel Aspect shows pixels 1:1, 2:1 or 3:1 (wide) in the editor and previews, for display only: the pixels in a file are never changed, and the setting is not saved in the file.

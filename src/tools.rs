@@ -737,7 +737,7 @@ impl App {
         }
         let c = self.doc.sample(self.frame, p.0, p.1);
         if secondary {
-            self.secondary = c;
+            self.set_secondary(c);
         } else {
             self.set_primary(c);
             if let Some(i) = self.palette.iter().position(|&q| q == c) {

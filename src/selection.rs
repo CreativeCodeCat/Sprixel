@@ -1599,6 +1599,20 @@ mod colour_tests {
     }
 
     #[test]
+    fn grayscale_mode_turns_new_colours_grey_and_can_be_switched_off() {
+        let mut app = app_with(1, 1);
+        app.run(Cmd::ToggleGrayscaleMode);
+        app.set_primary([200, 80, 40, 255]);
+        app.set_secondary([10, 200, 30, 255]);
+        for c in [app.primary, app.secondary] {
+            assert!(c[0] == c[1] && c[1] == c[2], "{c:?}");
+        }
+        app.run(Cmd::ToggleGrayscaleMode);
+        app.set_primary([200, 80, 40, 255]);
+        assert_eq!(app.primary, [200, 80, 40, 255]);
+    }
+
+    #[test]
     fn setting_the_primary_colour_logs_it_once_per_colour() {
         let mut app = app_with(1, 1);
         app.set_primary(RED);
