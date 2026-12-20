@@ -300,6 +300,22 @@ mod tests {
     }
 
     #[test]
+    fn flatten_image_needs_two_layers_and_undoes_in_one_step() {
+        let mut app = App::new();
+        app.run(Cmd::LayerFlatten);
+        assert_eq!(app.status, "There is only one layer");
+        app.doc.insert_layer(1, crate::doc::Layer::new("Top"), None);
+        app.doc.frames[0].cels[1].set(0, 0, [9, 9, 9, 255]);
+        app.layer = 1;
+        app.run(Cmd::LayerFlatten);
+        assert_eq!(app.doc.layers.len(), 1);
+        assert_eq!(app.layer, 0);
+        assert_eq!(app.cel().get(0, 0), [9, 9, 9, 255]);
+        app.run(Cmd::Undo);
+        assert_eq!(app.doc.layers.len(), 2, "one undo brings the layers back");
+    }
+
+    #[test]
     fn a_palette_from_an_empty_sprite_is_refused() {
         let mut app = App::new();
         let before = app.palette.clone();

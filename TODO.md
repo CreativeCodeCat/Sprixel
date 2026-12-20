@@ -275,11 +275,11 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Reorder layers
 - [x] Move layers
 - [x] Merge layers — merge down
-- [ ] Flatten image
+- [x] Flatten image — Layer › Flatten Image keeps what the visible layers show; hidden layers are dropped
 - [x] Hide layer
 - [x] Show layer
-- [ ] Lock layer
-- [ ] Unlock layer
+- [x] Lock layer — the padlock on each layer row; a locked folder locks what is inside it
+- [x] Unlock layer — the same padlock
 - [x] Layer opacity
 - [ ] Layer blend modes
 - [ ] Layer properties

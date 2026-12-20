@@ -1905,6 +1905,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Move Up", "Ctrl+]", Cmd::LayerUp, app.layer + 1 < nl),
             act("Move Down", "Ctrl+[", Cmd::LayerDown, app.layer > 0),
             act("Merge Down", "Ctrl+E", Cmd::LayerMergeDown, app.layer > 0),
+            act("Flatten Image", "", Cmd::LayerFlatten, app.doc.layers.len() > 1),
             Sep,
             Item::Submenu { label: "Align Layer", kind: PopupKind::LayerAlign },
         ],

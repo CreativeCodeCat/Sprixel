@@ -124,6 +124,8 @@ pub enum Cmd {
     LayerDown,
     LayerToggle(usize),
     LayerMergeDown,
+    /// Flattens every layer into one, keeping what the visible layers show.
+    LayerFlatten,
     LayerSelect(usize),
     /// Hides or shows a layer in the current frame only.
     FrameLayerToggle(usize, usize),
@@ -2300,6 +2302,21 @@ impl App {
                 if let Some(l) = self.doc.layers.get_mut(i) {
                     l.visible = !l.visible;
                     self.dirty = true;
+                }
+            }
+            LayerFlatten => {
+                let anything_shown = (0..self.doc.frames.len()).any(|f| {
+                    (0..self.doc.layers.len()).any(|li| !self.doc.layers[li].folder && self.doc.layer_shown(f, li))
+                });
+                if self.doc.layers.len() < 2 {
+                    self.set_status("There is only one layer");
+                } else if !anything_shown {
+                    self.set_status("No layer is visible, so flattening would keep nothing");
+                } else {
+                    self.push_undo();
+                    self.doc.flatten();
+                    self.layer = 0;
+                    self.set_status("Flattened into one layer");
                 }
             }
             LayerMergeDown => {

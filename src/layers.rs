@@ -61,6 +61,18 @@ impl Sprite {
         }
         self.remove_layer(at);
     }
+
+    /// Flattens the sprite into one layer, "Flattened": each frame becomes what its visible layers show
+    /// together. Hidden layers and folders are dropped, and no cel stays linked.
+    pub fn flatten(&mut self) {
+        let pictures: Vec<Image> = (0..self.frames.len()).map(|f| self.composite(f)).collect();
+        self.layers = vec![Layer::new("Flattened")];
+        for (f, picture) in self.frames.iter_mut().zip(pictures) {
+            f.cels = vec![picture];
+            f.hidden = Vec::new();
+            f.links = Vec::new();
+        }
+    }
 }
 
 /// A layer with its cel, hidden flag and link group in every frame: what moving, copying and
@@ -300,6 +312,29 @@ mod tests {
         s.insert_layer(1, Layer { depth: 1, ..Layer::new("Child") }, None);
         s.insert_layer(2, Layer::folder("F"), None);
         s
+    }
+
+    #[test]
+    fn flattening_keeps_what_the_visible_layers_show() {
+        let mut s = with_folder();
+        s.frames[0].cels[0].set(0, 0, [255, 0, 0, 255]);
+        s.frames[0].cels[1].set(0, 0, [0, 0, 255, 255]);
+        let shown = s.composite(0);
+        s.flatten();
+        assert_eq!(names(&s), ["Flattened"]);
+        assert_eq!(s.frames[0].cels.len(), 1);
+        assert_eq!(s.frames[0].cels[0].px, shown.px);
+        assert_eq!(s.frames[0].cels[0].get(0, 0), [0, 0, 255, 255], "the top layer's colour wins");
+    }
+
+    #[test]
+    fn flattening_drops_hidden_layers() {
+        let mut s = with_folder();
+        s.frames[0].cels[0].set(0, 0, [255, 0, 0, 255]);
+        s.frames[0].cels[1].set(0, 0, [0, 0, 255, 255]);
+        s.layers[2].visible = false;
+        s.flatten();
+        assert_eq!(s.frames[0].cels[0].get(0, 0), [255, 0, 0, 255], "the hidden folder's layer is gone");
     }
 
     fn names(s: &Sprite) -> Vec<&str> {
