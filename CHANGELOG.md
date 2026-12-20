@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* copy and paste layers ([66dcb32](https://github.com/Sprixel-Org/Sprixel/commit/66dcb32))
 * Tile tool for painting tilemap layers ([30f9903](https://github.com/Sprixel-Org/Sprixel/commit/30f9903))
 * add tilemap functionality to layers ([8b45129](https://github.com/Sprixel-Org/Sprixel/commit/8b45129))
 * background layers ([587d620](https://github.com/Sprixel-Org/Sprixel/commit/587d620))
