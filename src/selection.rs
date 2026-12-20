@@ -1400,6 +1400,7 @@ mod turn_tests {
                 hidden: Vec::new(),
                 links: Vec::new(),
                 recolours: Vec::new(),
+                grids: Vec::new(),
             },
         );
         app.doc.cel_mut(0, 0).set(0, 0, RED);

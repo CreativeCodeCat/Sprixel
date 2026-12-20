@@ -25,6 +25,7 @@ mod renderer;
 mod selection;
 mod settings;
 mod sheet;
+mod tilemap;
 mod tools;
 mod ui;
 

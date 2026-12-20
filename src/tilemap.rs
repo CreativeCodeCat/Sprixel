@@ -1,0 +1,316 @@
+//! Tilemap layers: a layer whose pixels are a grid of tiles from the sprite's tileset.
+//!
+//! The cel pixels stay the picture that drawing, compositing and exports use. Each frame also keeps, per
+//! tilemap layer, which tile every cell of the grid shows. Edits to the current frame are found by
+//! comparing its cells with their tiles, and carried into the tileset and every other copy of the tile.
+
+use crate::doc::{Image, Sprite, Tileset};
+
+/// Largest tile side, in pixels.
+pub const MAX_TILE: usize = 256;
+
+/// The `w` × `h` block of `cel` whose top-left is (`x0`, `y0`). Pixels past the edge are clear.
+fn cut(cel: &Image, x0: usize, y0: usize, w: usize, h: usize) -> Image {
+    let mut out = Image::new(w, h);
+    for y in 0..h {
+        for x in 0..w {
+            out.set(x as i32, y as i32, cel.get((x0 + x) as i32, (y0 + y) as i32));
+        }
+    }
+    out
+}
+
+/// Draws `tile` onto `cel` with its top-left at (`x0`, `y0`), clipped to the cel.
+fn paste(cel: &mut Image, x0: usize, y0: usize, tile: &Image) {
+    for y in 0..tile.h {
+        for x in 0..tile.w {
+            cel.set((x0 + x) as i32, (y0 + y) as i32, tile.get(x as i32, y as i32));
+        }
+    }
+}
+
+impl Sprite {
+    /// Columns and rows of the tile grid, when the sprite has a tileset.
+    pub fn grid_size(&self) -> Option<(usize, usize)> {
+        let t = self.tileset.as_ref()?;
+        Some((self.w.div_ceil(t.w), self.h.div_ceil(t.h)))
+    }
+
+    /// The tile grid of layer `li` in `frame`, when it has one.
+    pub fn grid(&self, frame: usize, li: usize) -> Option<&Vec<u32>> {
+        self.frames[frame].grids.get(li)?.as_ref()
+    }
+
+    /// The top-left pixel of grid cell `k`.
+    fn cell_origin(&self, k: usize) -> (usize, usize) {
+        let t = self.tileset.as_ref().expect("a tileset");
+        let cols = self.w.div_ceil(t.w);
+        (k % cols * t.w, k / cols * t.h)
+    }
+
+    /// The grid for layer `li` in `frame` as its pixels stand: each cell matched to a tile with the same
+    /// pixels, or added to the tileset as a new one.
+    fn grid_from_pixels(&mut self, frame: usize, li: usize) -> Vec<u32> {
+        let (cols, rows) = self.grid_size().expect("a tileset");
+        let mut grid = Vec::with_capacity(cols * rows);
+        for k in 0..cols * rows {
+            let (x0, y0) = self.cell_origin(k);
+            let ts = self.tileset.as_mut().expect("a tileset");
+            let cell = cut(&self.frames[frame].cels[li], x0, y0, ts.w, ts.h);
+            let i = match ts.tiles.iter().position(|t| *t == cell) {
+                Some(i) => i,
+                None => {
+                    ts.tiles.push(cell);
+                    ts.tiles.len() - 1
+                }
+            };
+            grid.push(i as u32);
+        }
+        grid
+    }
+
+    fn set_grid(&mut self, frame: usize, li: usize, grid: Option<Vec<u32>>) {
+        let n = self.layers.len();
+        let grids = &mut self.frames[frame].grids;
+        if grids.len() < n {
+            grids.resize(n, None);
+        }
+        grids[li] = grid;
+    }
+
+    /// Makes layer `li` a tilemap of `w` × `h` tiles: every frame is cut into tiles, and identical tiles
+    /// are kept once. Returns how many tiles the tileset holds, not counting the empty one.
+    pub fn make_tilemap(&mut self, li: usize, w: usize, h: usize) -> Result<usize, String> {
+        if self.layers[li].folder {
+            return Err("A folder has no pixels to make tiles from".into());
+        }
+        if !(1..=MAX_TILE).contains(&w) || !(1..=MAX_TILE).contains(&h) {
+            return Err(format!("Tiles are 1 to {MAX_TILE} pixels on a side"));
+        }
+        match &self.tileset {
+            Some(t) if (t.w, t.h) != (w, h) => {
+                return Err(format!("This sprite's tiles are {} × {}; it has one tile size", t.w, t.h));
+            }
+            Some(_) => {}
+            None => self.tileset = Some(Tileset { w, h, tiles: vec![Image::new(w, h)] }),
+        }
+        for f in 0..self.frames.len() {
+            let grid = self.grid_from_pixels(f, li);
+            self.set_grid(f, li, Some(grid));
+        }
+        self.layers[li].tilemap = true;
+        Ok(self.tileset.as_ref().map_or(0, |t| t.tiles.len() - 1))
+    }
+
+    /// Makes layer `li` an ordinary layer again, keeping its pixels. The tileset goes when no tilemap
+    /// layer is left.
+    pub fn make_pixels(&mut self, li: usize) {
+        self.layers[li].tilemap = false;
+        for f in &mut self.frames {
+            if let Some(g) = f.grids.get_mut(li) {
+                *g = None;
+            }
+            if f.grids.iter().all(Option::is_none) {
+                f.grids.clear();
+            }
+        }
+        if !self.layers.iter().any(|l| l.tilemap) {
+            self.tileset = None;
+        }
+    }
+
+    /// Whether every cell of layer `li` in `frame` shows its tile.
+    fn grid_matches(&self, frame: usize, li: usize) -> bool {
+        let (Some(ts), Some((cols, rows)), Some(grid)) = (&self.tileset, self.grid_size(), self.grid(frame, li)) else {
+            return false;
+        };
+        grid.len() == cols * rows
+            && grid.iter().enumerate().all(|(k, &t)| {
+                let (x0, y0) = self.cell_origin(k);
+                ts.tiles
+                    .get(t as usize)
+                    .is_some_and(|tile| cut(&self.frames[frame].cels[li], x0, y0, ts.w, ts.h) == *tile)
+            })
+    }
+
+    /// Keeps the tilemap layers sound after a change. A frame with no grid yet (a new one) gets one from
+    /// its pixels. A tilemap layer whose grid no longer matches its pixels in some frame other than
+    /// `skip`, or whose grid no longer fits the sprite, becomes an ordinary layer, keeping its pixels.
+    /// Returns the names of the layers that did.
+    pub fn fix_tilemaps(&mut self, skip: Option<usize>) -> Vec<String> {
+        let mut dropped = Vec::new();
+        for li in 0..self.layers.len() {
+            if !self.layers[li].tilemap {
+                continue;
+            }
+            let Some((cols, rows)) = self.grid_size() else {
+                self.layers[li].tilemap = false;
+                dropped.push(self.layers[li].name.clone());
+                continue;
+            };
+            for f in 0..self.frames.len() {
+                if self.grid(f, li).is_none() {
+                    let grid = self.grid_from_pixels(f, li);
+                    self.set_grid(f, li, Some(grid));
+                }
+            }
+            let broken = (0..self.frames.len()).any(|f| {
+                let wrong_size = self.grid(f, li).is_none_or(|g| g.len() != cols * rows);
+                wrong_size || Some(f) != skip && !self.grid_matches(f, li)
+            });
+            if broken {
+                dropped.push(self.layers[li].name.clone());
+                self.make_pixels(li);
+            }
+        }
+        if !self.layers.iter().any(|l| l.tilemap) {
+            self.tileset = None;
+            for f in &mut self.frames {
+                f.grids.clear();
+            }
+        }
+        dropped
+    }
+
+    /// Carries pixel edits on the tilemap layers of `frame` into their tiles. A cell that no longer shows
+    /// its tile changes that tile, and every other copy of it that still shows the old tile is redrawn.
+    /// An edited empty cell, or a second copy edited differently at the same time, gets a new tile of
+    /// its own. Returns whether anything changed.
+    pub fn sync_tile_edits(&mut self, frame: usize) -> bool {
+        let Some((cols, rows)) = self.grid_size() else { return false };
+        let (tw, th) = self.tileset.as_ref().map(|t| (t.w, t.h)).expect("a tileset");
+        let mut changed = false;
+        for li in 0..self.layers.len() {
+            if !self.layers[li].tilemap || self.grid(frame, li).is_none_or(|g| g.len() != cols * rows) {
+                continue;
+            }
+            let mut taken: Vec<u32> = Vec::new();
+            for k in 0..cols * rows {
+                let (x0, y0) = self.cell_origin(k);
+                let cell = cut(&self.frames[frame].cels[li], x0, y0, tw, th);
+                let t = self.grid(frame, li).expect("a grid")[k];
+                let tiles = &mut self.tileset.as_mut().expect("a tileset").tiles;
+                if tiles.get(t as usize) == Some(&cell) {
+                    continue;
+                }
+                changed = true;
+                if t == 0 || taken.contains(&t) || t as usize >= tiles.len() {
+                    tiles.push(cell);
+                    let new = (tiles.len() - 1) as u32;
+                    if let Some(Some(g)) = self.frames[frame].grids.get_mut(li) {
+                        g[k] = new;
+                    }
+                    continue;
+                }
+                let old = std::mem::replace(&mut tiles[t as usize], cell.clone());
+                taken.push(t);
+                self.redraw_copies(t, &old, &cell, (frame, li, k));
+            }
+        }
+        changed
+    }
+
+    /// Redraws every cell that shows tile `t` with its old pixels `old` as `new`, apart from `except`.
+    fn redraw_copies(&mut self, t: u32, old: &Image, new: &Image, except: (usize, usize, usize)) {
+        for f in 0..self.frames.len() {
+            for li in 0..self.layers.len() {
+                if !self.layers[li].tilemap {
+                    continue;
+                }
+                let Some(grid) = self.grid(f, li).cloned() else { continue };
+                for (k, &g) in grid.iter().enumerate() {
+                    if g != t || (f, li, k) == except {
+                        continue;
+                    }
+                    let (x0, y0) = self.cell_origin(k);
+                    if cut(&self.frames[f].cels[li], x0, y0, old.w, old.h) == *old {
+                        paste(&mut self.frames[f].cels[li], x0, y0, new);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::doc::Layer;
+
+    /// A 4 × 2 sprite, one layer: two identical red 2 × 2 blocks side by side.
+    fn twin_blocks() -> Sprite {
+        let mut s = Sprite::new(4, 2);
+        for y in 0..2 {
+            for x in 0..4 {
+                s.cel_mut(0, 0).set(x, y, [200, 0, 0, 255]);
+            }
+        }
+        s
+    }
+
+    #[test]
+    fn making_a_tilemap_keeps_identical_tiles_once() {
+        let mut s = twin_blocks();
+        assert_eq!(s.make_tilemap(0, 2, 2), Ok(1), "the two blocks are one tile");
+        assert_eq!(s.grid(0, 0), Some(&vec![1, 1]));
+        assert!(s.layers[0].tilemap);
+        assert!(s.make_tilemap(0, 3, 3).is_err(), "a second tile size is refused");
+        s.make_pixels(0);
+        assert!(s.tileset.is_none(), "the tileset goes with the last tilemap");
+        assert_eq!(s.cel(0, 0).get(3, 1), [200, 0, 0, 255], "the pixels stay");
+    }
+
+    #[test]
+    fn painting_one_copy_of_a_tile_changes_every_copy() {
+        let mut s = twin_blocks();
+        s.make_tilemap(0, 2, 2).unwrap();
+        s.cel_mut(0, 0).set(0, 0, [0, 0, 255, 255]);
+        assert!(s.sync_tile_edits(0));
+        assert_eq!(s.cel(0, 0).get(2, 0), [0, 0, 255, 255], "the other copy follows");
+        assert_eq!(s.tileset.as_ref().unwrap().tiles[1].get(0, 0), [0, 0, 255, 255]);
+        assert!(!s.sync_tile_edits(0), "nothing more to carry");
+    }
+
+    #[test]
+    fn painting_an_empty_cell_makes_a_new_tile() {
+        let mut s = Sprite::new(4, 2);
+        s.make_tilemap(0, 2, 2).unwrap();
+        assert_eq!(s.grid(0, 0), Some(&vec![0, 0]));
+        s.cel_mut(0, 0).set(3, 1, [1, 2, 3, 255]);
+        s.sync_tile_edits(0);
+        assert_eq!(s.grid(0, 0), Some(&vec![0, 1]));
+        assert_eq!(s.cel(0, 0).get(1, 1)[3], 0, "the other empty cell stays empty");
+    }
+
+    #[test]
+    fn a_change_to_other_frames_turns_the_layer_back_into_pixels() {
+        let mut s = twin_blocks();
+        let f = s.frames[0].clone();
+        s.insert_frame_after(0, f);
+        s.make_tilemap(0, 2, 2).unwrap();
+        assert!(s.fix_tilemaps(Some(0)).is_empty(), "every frame matches its grid");
+        s.cel_mut(1, 0).set(0, 0, [9, 9, 9, 255]);
+        assert_eq!(s.fix_tilemaps(Some(0)), vec!["Layer 1".to_string()]);
+        assert!(!s.layers[0].tilemap);
+        assert_eq!(s.cel(1, 0).get(0, 0), [9, 9, 9, 255]);
+    }
+
+    #[test]
+    fn a_new_frame_gets_a_grid_from_its_pixels() {
+        let mut s = twin_blocks();
+        s.make_tilemap(0, 2, 2).unwrap();
+        let blank = crate::doc::Frame {
+            duration: 100,
+            cels: vec![Image::new(4, 2)],
+            hidden: Vec::new(),
+            links: Vec::new(),
+            recolours: Vec::new(),
+            grids: Vec::new(),
+        };
+        s.frames.push(blank);
+        assert!(s.fix_tilemaps(Some(0)).is_empty());
+        assert_eq!(s.grid(1, 0), Some(&vec![0, 0]));
+        s.insert_layer(1, Layer::new("Top"), None);
+        assert!(s.grid(0, 1).is_none(), "a new layer is not a tilemap");
+    }
+}

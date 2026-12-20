@@ -139,6 +139,10 @@ pub enum Cmd {
     LayerReferenceToggle,
     /// Makes the current layer the background layer, or an ordinary one again.
     LayerBackgroundToggle,
+    /// Asks for a tile size, then makes the current layer a tilemap.
+    LayerToTilemap,
+    /// Makes the current tilemap layer an ordinary layer, keeping its pixels.
+    LayerToPixels,
     /// Sets how a layer's frames are continued.
     LayerModeSet(usize, FrameMode),
     /// Selects the frames from the anchor to this one (Shift-click).
@@ -403,6 +407,8 @@ pub enum ModalKind {
     SpriteProperties,
     /// The name and opacity of the layer at this index, with a summary of the rest.
     LayerProperties(usize),
+    /// The tile size for making the layer at this index a tilemap.
+    TilemapSize(usize),
     Background,
     Rename,
     Duration,
@@ -1411,6 +1417,7 @@ impl App {
         self.cycle_clock += dt_ms;
         // Brush strokes edit the current frame without a command, so sync linked cels here too.
         self.doc.sync_links(self.frame);
+        self.sync_tiles();
     }
 
     // ------------------------------------------------------------ tabs
@@ -2592,6 +2599,25 @@ impl App {
                     self.doc.layers[li].locked = !self.doc.layers[li].locked;
                 }
             }
+            LayerToTilemap => {
+                let l = &self.doc.layers[self.layer];
+                if l.folder {
+                    self.set_status("A folder has no pixels to make tiles from");
+                } else if l.tilemap {
+                    self.set_status("The layer is already a tilemap");
+                } else {
+                    let (w, h) = self.doc.tileset.as_ref().map_or((16, 16), |t| (t.w, t.h));
+                    let fields = vec![w.to_string(), h.to_string()];
+                    self.modal = Some(Modal::new(ModalKind::TilemapSize(self.layer), fields));
+                }
+            }
+            LayerToPixels => {
+                if self.doc.layers[self.layer].tilemap {
+                    self.push_undo();
+                    self.doc.make_pixels(self.layer);
+                    self.set_status("An ordinary layer again; its pixels are kept");
+                }
+            }
             LayerBackgroundToggle => {
                 let li = self.layer;
                 let l = &self.doc.layers[li];
@@ -3123,6 +3149,25 @@ impl App {
         self.doc.sync_links(self.frame);
         // Only an ordinary bottom layer can stay the background, whatever the command did to the layers.
         self.doc.tidy_background();
+        // A command that changed other frames of a tilemap layer, or the sprite's size, leaves it an
+        // ordinary layer; edits to the current frame go into its tiles.
+        if self.doc.layers.iter().any(|l| l.tilemap) {
+            let dropped = self.doc.fix_tilemaps(Some(self.frame));
+            if !dropped.is_empty() {
+                self.set_status(format!(
+                    "{} is an ordinary layer again: the change reached its other frames",
+                    dropped.join(", ")
+                ));
+            }
+        }
+        self.sync_tiles();
+    }
+
+    /// Carries edits on the current frame's tilemap layers into their tiles.
+    pub(crate) fn sync_tiles(&mut self) {
+        if self.doc.tileset.is_some() {
+            self.doc.sync_tile_edits(self.frame);
+        }
     }
 
     /// Whether a layer command would move the background layer, or put a layer below it.
@@ -3153,6 +3198,7 @@ impl App {
     /// current frame to the other frames they are linked with, before the user can move to another frame.
     pub fn end_frame(&mut self) {
         self.doc.sync_links(self.frame);
+        self.sync_tiles();
         // Strokes and filters can leave colours off the palette of an indexed sprite. Snap them once
         // the drag has ended, rather than on every frame of it.
         if self.drag.is_some() {
@@ -3278,6 +3324,9 @@ impl App {
         let reference = if l.reference { ", a reference layer (left out of exports)" } else { "" };
         let background = if l.background { ", the background layer (opaque, kept at the bottom)" } else { "" };
         out.push(format!("{shown}{locked}{reference}{background}"));
+        if let (true, Some(t)) = (l.tilemap, &self.doc.tileset) {
+            out.push(format!("A tilemap of {} × {} tiles; the tileset holds {}", t.w, t.h, t.tiles.len() - 1));
+        }
         out
     }
 
@@ -3334,6 +3383,21 @@ impl App {
                 _ => Err(format!("Width and height must be 1–{MAX_SIDE}")),
             },
             ModalKind::SpriteProperties => Ok(()),
+            ModalKind::TilemapSize(li) => match (num(&m.fields[0]), num(&m.fields[1])) {
+                (Some(w), Some(h)) if li < self.doc.layers.len() => {
+                    let before = self.snapshot();
+                    match self.doc.make_tilemap(li, w, h) {
+                        Ok(tiles) => {
+                            self.push_snapshot(before);
+                            let (cols, rows) = self.doc.grid_size().unwrap_or((0, 0));
+                            self.set_status(format!("A {cols} × {rows} tilemap drawn from {tiles} tiles"));
+                            Ok(())
+                        }
+                        Err(e) => Err(e),
+                    }
+                }
+                _ => Err(format!("Tiles are 1 to {} pixels on a side", crate::tilemap::MAX_TILE)),
+            },
             ModalKind::LayerProperties(li) => {
                 let name = m.fields[0].trim().to_string();
                 match (num(&m.fields[1]), li < self.doc.layers.len()) {
@@ -4136,6 +4200,7 @@ mod tests {
             hidden: Vec::new(),
             links: Vec::new(),
             recolours: Vec::new(),
+            grids: Vec::new(),
         });
         let lines = app.sprite_properties();
         assert_eq!(lines[0], "Size: 8 × 4 px");
@@ -4571,6 +4636,7 @@ mod tests {
                 blend: crate::core::BlendMode::Normal,
                 reference: false,
                 background: false,
+                tilemap: false,
             },
             None,
         );

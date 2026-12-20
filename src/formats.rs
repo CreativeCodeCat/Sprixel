@@ -24,7 +24,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 const MAGIC: &[u8; 4] = b"SPRX";
-const VERSION: u32 = 20;
+const VERSION: u32 = 21;
 const MAX_SIDE: u32 = 8192;
 /// Guides past this count in a file are ignored.
 const MAX_GUIDES: u32 = 4096;
@@ -185,6 +185,38 @@ pub fn save_project(path: &Path, sprite: &Sprite, palette: &[Rgba]) -> Result<()
         body.push(l.background as u8);
     }
 
+    // Version 21 adds the tilemaps: whether there is a tileset, and if so its tile width, height and
+    // count, then each tile's RGBA pixels; whether each layer is a tilemap; then for every frame, each
+    // tilemap layer's cell count and the tile index of every cell, row by row.
+    match &sprite.tileset {
+        None => body.push(0),
+        Some(t) => {
+            body.push(1);
+            put(&mut body, t.w as u32);
+            put(&mut body, t.h as u32);
+            put(&mut body, t.tiles.len() as u32);
+            for tile in &t.tiles {
+                for p in &tile.px {
+                    body.extend_from_slice(p);
+                }
+            }
+        }
+    }
+    for l in &sprite.layers {
+        body.push(l.tilemap as u8);
+    }
+    for f in &sprite.frames {
+        for (li, l) in sprite.layers.iter().enumerate() {
+            if l.tilemap {
+                let grid = f.grids.get(li).and_then(|g| g.as_ref());
+                put(&mut body, grid.map_or(0, |g| g.len() as u32));
+                for &t in grid.into_iter().flatten() {
+                    put(&mut body, t);
+                }
+            }
+        }
+    }
+
     let mut out = Vec::new();
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&VERSION.to_le_bytes());
@@ -270,6 +302,7 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
             blend: crate::core::BlendMode::Normal,
             reference: false,
             background: false,
+            tilemap: false,
         });
     }
     let nf = r.u32()? as usize;
@@ -331,7 +364,7 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
                 links[li] = Some(id);
             }
         }
-        frames.push(Frame { duration, cels, hidden, links, recolours: Vec::new() });
+        frames.push(Frame { duration, cels, hidden, links, recolours: Vec::new(), grids: Vec::new() });
     }
     let background = if version >= 3 && r.u8()? != 0 {
         let c = r.bytes(4)?;
@@ -484,6 +517,47 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
             }
         }
     }
+    let mut tileset = None;
+    if version >= 21 {
+        if r.u8()? == 1 {
+            let (w, h, n) = (r.u32()? as usize, r.u32()? as usize, r.u32()? as usize);
+            let max = crate::tilemap::MAX_TILE;
+            if !(1..=max).contains(&w) || !(1..=max).contains(&h) || !(1..=65_536).contains(&n) {
+                return Err("The tileset is the wrong size".into());
+            }
+            let mut tiles = Vec::with_capacity(n);
+            for _ in 0..n {
+                let bytes = r.bytes(w * h * 4)?;
+                let mut tile = Image::new(w, h);
+                for (p, c) in tile.px.iter_mut().zip(bytes.as_chunks::<4>().0) {
+                    *p = *c;
+                }
+                tiles.push(tile);
+            }
+            tileset = Some(crate::doc::Tileset { w, h, tiles });
+        }
+        let tile_count = tileset.as_ref().map_or(0, |t: &crate::doc::Tileset| t.tiles.len());
+        for l in &mut layers {
+            l.tilemap = r.u8()? != 0;
+        }
+        for f in &mut frames {
+            f.grids = vec![None; layers.len()];
+            for (li, l) in layers.iter().enumerate() {
+                if l.tilemap {
+                    let n = r.u32()? as usize;
+                    let mut grid = Vec::with_capacity(n.min(1 << 20));
+                    for _ in 0..n {
+                        let t = r.u32()?;
+                        if t as usize >= tile_count {
+                            return Err("A tilemap uses a tile that is not in the tileset".into());
+                        }
+                        grid.push(t);
+                    }
+                    f.grids[li] = (n > 0).then_some(grid);
+                }
+            }
+        }
+    }
     Ok((
         Sprite {
             w,
@@ -499,9 +573,15 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
             tags,
             palette_sections,
             palette_cycles,
+            tileset,
         },
         palette,
     ))
+    .map(|(mut sprite, palette)| {
+        // A tilemap whose grid doesn't match its pixels is kept as an ordinary layer.
+        sprite.fix_tilemaps(None);
+        (sprite, palette)
+    })
 }
 
 pub fn load_png(path: &Path) -> Result<Image, String> {
@@ -861,6 +941,7 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
             reference: l.reference && !l.group,
             folder: l.group,
             collapsed: false,
+            tilemap: false,
         });
     }
     if out_layers.is_empty() {
@@ -916,6 +997,7 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
             hidden: Vec::new(),
             links: Vec::new(),
             recolours: Vec::new(),
+            grids: Vec::new(),
         });
     }
     if out_frames.is_empty() {
@@ -925,6 +1007,7 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
             hidden: Vec::new(),
             links: Vec::new(),
             recolours: Vec::new(),
+            grids: Vec::new(),
         });
     }
     let len = out_frames.len();
@@ -949,6 +1032,7 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
         tags,
         palette_sections: Vec::new(),
         palette_cycles: Vec::new(),
+        tileset: None,
     };
     Ok((sprite, palette))
 }
@@ -1644,6 +1728,7 @@ mod tests {
                 blend: crate::core::BlendMode::Normal,
                 reference: false,
                 background: false,
+                tilemap: false,
             },
             None,
         );
@@ -1653,6 +1738,7 @@ mod tests {
             hidden: Vec::new(),
             links: Vec::new(),
             recolours: Vec::new(),
+            grids: Vec::new(),
         });
         s.animations = vec![Animation { name: "Idle".into(), len: 1 }, Animation { name: "Walk ✓".into(), len: 1 }];
         let pal = vec![[1, 2, 3, 255]];
@@ -1682,6 +1768,7 @@ mod tests {
                 blend: crate::core::BlendMode::Normal,
                 reference: false,
                 background: false,
+                tilemap: false,
             },
             None,
         );
@@ -1693,6 +1780,7 @@ mod tests {
                 hidden: Vec::new(),
                 links: Vec::new(),
                 recolours: Vec::new(),
+                grids: Vec::new(),
             },
         );
         s.insert_frame_after(
@@ -1703,6 +1791,7 @@ mod tests {
                 hidden: Vec::new(),
                 links: Vec::new(),
                 recolours: Vec::new(),
+                grids: Vec::new(),
             },
         );
         s.animations[0].len = 3;
@@ -1728,6 +1817,7 @@ mod tests {
                 hidden: Vec::new(),
                 links: Vec::new(),
                 recolours: Vec::new(),
+                grids: Vec::new(),
             },
         );
         s.toggle_layer_in_frame(1, 1);
@@ -1752,6 +1842,7 @@ mod tests {
                 hidden: Vec::new(),
                 links: Vec::new(),
                 recolours: Vec::new(),
+                grids: Vec::new(),
             },
         );
         let path = std::env::temp_dir().join(format!("sprixel-v5-{}.sprixel", std::process::id()));
@@ -1807,6 +1898,7 @@ mod tests {
                 blend: crate::core::BlendMode::Normal,
                 reference: false,
                 background: false,
+                tilemap: false,
             },
             None,
         );
@@ -1837,6 +1929,7 @@ mod tests {
             hidden: Vec::new(),
             links: Vec::new(),
             recolours: Vec::new(),
+            grids: Vec::new(),
         });
         s.animations[0].len = 2;
         let path = std::env::temp_dir().join(format!("sprixel-v4-{}.sprixel", std::process::id()));
@@ -2027,6 +2120,22 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         assert!(back.layers[0].background);
         assert!(!back.layers[1].background);
+    }
+
+    #[test]
+    fn tilemaps_are_saved_with_the_sprite() {
+        let mut s = Sprite::new(4, 2);
+        s.cel_mut(0, 0).set(0, 0, [5, 6, 7, 255]);
+        s.cel_mut(0, 0).set(2, 0, [5, 6, 7, 255]);
+        s.insert_layer(1, Layer::new("Plain"), None);
+        s.make_tilemap(0, 2, 2).unwrap();
+        let path = std::env::temp_dir().join(format!("sprixel-tilemap-{}.sprixel", std::process::id()));
+        save_project(&path, &s, &[]).unwrap();
+        let (back, _) = load_project(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(back.tileset, s.tileset);
+        assert!(back.layers[0].tilemap && !back.layers[1].tilemap);
+        assert_eq!(back.grid(0, 0), Some(&vec![1, 1]));
     }
 
     #[test]

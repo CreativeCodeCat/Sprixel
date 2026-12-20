@@ -1926,6 +1926,13 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Layer Properties…", "", Cmd::LayerProperties, true),
             chk("Visible", "", Cmd::LayerToggle(app.layer), app.doc.layers[app.layer].visible),
             chk("Onion Skin", "", Cmd::LayerOnionToggle(app.layer), app.doc.layers[app.layer].onion),
+            act(
+                "Convert to Tilemap…",
+                "",
+                Cmd::LayerToTilemap,
+                !app.doc.layers[app.layer].folder && !app.doc.layers[app.layer].tilemap,
+            ),
+            act("Convert to Pixels", "", Cmd::LayerToPixels, app.doc.layers[app.layer].tilemap),
             Item::Act {
                 label: "Background Layer".into(),
                 key: "",
@@ -3077,6 +3084,9 @@ fn layers_panel(app: &mut App, c: &mut Ctx, r: Rect) {
         let mut tags: Vec<&str> = Vec::new();
         if layer.background {
             tags.push("BG");
+        }
+        if layer.tilemap {
+            tags.push("TILES");
         }
         if layer.reference {
             tags.push("REF");
@@ -4668,6 +4678,9 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
             vec!["Apply", "Cancel"],
         ),
         ModalKind::SpriteProperties => ("Sprite Properties", vec![], vec!["Done"]),
+        ModalKind::TilemapSize(_) => {
+            ("Convert to Tilemap", vec!["Tile width (1–256)", "Tile height (1–256)"], vec!["Convert", "Cancel"])
+        }
         ModalKind::LayerProperties(_) => {
             ("Layer Properties", vec!["Name", "Opacity (0–100%)"], vec!["Apply", "Cancel"])
         }
@@ -4729,6 +4742,10 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::PaletteCycle => {
             vec!["The colours of these swatches move along by one each step in the Preview panel.".into()]
         }
+        ModalKind::TilemapSize(_) => vec![
+            "The layer is cut into tiles, and identical tiles are kept once.".into(),
+            "Painting on one copy of a tile then changes every copy.".into(),
+        ],
         ModalKind::CanvasSize => vec!["The artwork stays centred.".into()],
         ModalKind::ResizeSprite => vec!["Every frame and layer is scaled. Pixels stay hard-edged.".into()],
         ModalKind::GridSize => vec!["Stronger lines every this many sprite pixels.".into()],

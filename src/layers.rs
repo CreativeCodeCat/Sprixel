@@ -30,6 +30,9 @@ impl Sprite {
             if !f.links.is_empty() {
                 f.links.insert(at, None);
             }
+            if !f.grids.is_empty() {
+                f.grids.insert(at, None);
+            }
         }
     }
 
@@ -42,6 +45,9 @@ impl Sprite {
             }
             if !f.links.is_empty() {
                 f.links.remove(at);
+            }
+            if !f.grids.is_empty() {
+                f.grids.remove(at);
             }
         }
     }
@@ -105,10 +111,12 @@ impl Sprite {
     pub fn flatten(&mut self) {
         let pictures: Vec<Image> = (0..self.frames.len()).map(|f| self.artwork(f)).collect();
         self.layers = vec![Layer::new("Flattened")];
+        self.tileset = None;
         for (f, picture) in self.frames.iter_mut().zip(pictures) {
             f.cels = vec![picture];
             f.hidden = Vec::new();
             f.links = Vec::new();
+            f.grids = Vec::new();
         }
     }
 }
@@ -124,6 +132,8 @@ pub struct StackedLayer {
     pub hidden: Vec<bool>,
     /// The link group of each frame's cel.
     pub links: Vec<Option<u32>>,
+    /// The tile grid of each frame, for a tilemap layer.
+    pub grids: Vec<Option<Vec<u32>>>,
 }
 
 /// Opacities multiply: a layer at half opacity inside a folder at half opacity is a quarter.
@@ -217,6 +227,7 @@ impl Sprite {
                 cels: self.frames.iter().map(|f| f.cels[li].clone()).collect(),
                 hidden: self.frames.iter().map(|f| f.hidden.get(li).copied().unwrap_or(false)).collect(),
                 links: self.frames.iter().map(|f| f.links.get(li).copied().flatten()).collect(),
+                grids: self.frames.iter().map(|f| f.grids.get(li).cloned().flatten()).collect(),
             })
             .collect()
     }
@@ -248,6 +259,12 @@ impl Sprite {
                         frame.links = vec![None; n];
                     }
                     frame.links[li] = Some(id);
+                }
+                if let Some(grid) = item.grids.get(f).cloned().flatten() {
+                    if frame.grids.is_empty() {
+                        frame.grids = vec![None; n];
+                    }
+                    frame.grids[li] = Some(grid);
                 }
             }
         }
@@ -362,6 +379,7 @@ mod tests {
             hidden: Vec::new(),
             links: Vec::new(),
             recolours: Vec::new(),
+            grids: Vec::new(),
         });
         s.move_frame(1, 0);
         assert_eq!(s.frames[0].duration, 7);

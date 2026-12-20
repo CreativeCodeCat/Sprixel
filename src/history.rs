@@ -78,7 +78,7 @@ impl App {
         self.push_snapshot(self.snapshot_with_palette());
     }
 
-    fn push_snapshot(&mut self, s: Snapshot) {
+    pub(crate) fn push_snapshot(&mut self, s: Snapshot) {
         self.redo.clear();
         self.undo.push(s);
         let mut total: usize = self.undo.iter().map(Snapshot::bytes).sum();
@@ -557,6 +557,51 @@ mod tests {
         app.layer = 0;
         app.run(Cmd::LayerBackgroundToggle);
         assert!(!app.doc.layers[0].background, "the toggle makes it ordinary again");
+    }
+
+    #[test]
+    fn a_tilemap_layer_carries_edits_to_every_copy_and_undoes() {
+        use crate::app::{Modal, ModalKind};
+        let mut app = App::new();
+        app.doc = crate::doc::Sprite::new(4, 2);
+        app.run(Cmd::LayerToTilemap);
+        assert!(matches!(app.modal, Some(ref m) if m.kind == ModalKind::TilemapSize(0) && m.fields[0] == "16"));
+        app.modal = Some(Modal::new(ModalKind::TilemapSize(0), vec!["2".into(), "2".into()]));
+        app.modal_accept(0);
+        assert!(app.doc.layers[0].tilemap);
+        assert_eq!(app.doc.grid(0, 0), Some(&vec![0, 0]));
+
+        // Paint one cell, which becomes a tile; copy it into the other cell by hand, as a stamp would.
+        app.push_undo();
+        app.doc.cel_mut(0, 0).set(0, 0, [9, 9, 9, 255]);
+        app.tick(16.0);
+        assert_eq!(app.doc.grid(0, 0), Some(&vec![1, 0]));
+        app.doc.frames[0].grids[0] = Some(vec![1, 1]);
+        app.doc.cel_mut(0, 0).set(2, 0, [9, 9, 9, 255]);
+        app.tick(16.0);
+        app.doc.cel_mut(0, 0).set(1, 1, [1, 1, 1, 255]);
+        app.tick(16.0);
+        assert_eq!(app.doc.cel(0, 0).get(3, 1), [1, 1, 1, 255], "the edit reached the other copy");
+
+        app.run(Cmd::Undo);
+        assert_eq!(app.doc.cel(0, 0).get(0, 0)[3], 0);
+        app.run(Cmd::Undo);
+        assert!(!app.doc.layers[0].tilemap, "undo takes the conversion back too");
+    }
+
+    #[test]
+    fn flipping_every_frame_turns_a_tilemap_back_into_pixels() {
+        let mut app = App::new();
+        app.doc = crate::doc::Sprite::new(4, 2);
+        app.doc.cel_mut(0, 0).set(0, 0, [9, 9, 9, 255]);
+        let f = app.doc.frames[0].clone();
+        app.doc.insert_frame_after(0, f);
+        app.doc.make_tilemap(0, 2, 2).unwrap();
+        app.run(Cmd::SetTransformScope(crate::app::TransformScope::Sprite));
+        app.run(Cmd::FlipH);
+        assert!(!app.doc.layers[0].tilemap);
+        assert!(app.status.contains("is an ordinary layer again"));
+        assert_eq!(app.doc.cel(1, 0).get(3, 0), [9, 9, 9, 255], "the pixels are kept");
     }
 
     #[test]

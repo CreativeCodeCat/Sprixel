@@ -275,6 +275,7 @@ mod tests {
                     hidden: vec![],
                     links: vec![],
                     recolours: Vec::new(),
+                    grids: Vec::new(),
                 },
             );
         }

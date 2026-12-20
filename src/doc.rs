@@ -268,6 +268,9 @@ pub struct Layer {
     /// The background layer: always the bottom layer, fully opaque, and never moved. Erasing on it paints
     /// the secondary colour instead of leaving clear pixels.
     pub background: bool,
+    /// A tilemap layer's pixels are a grid of tiles from the sprite's tileset (see `Frame::grids`), so
+    /// painting on one copy of a tile changes every copy.
+    pub tilemap: bool,
 }
 
 impl Layer {
@@ -285,6 +288,7 @@ impl Layer {
             blend: BlendMode::Normal,
             reference: false,
             background: false,
+            tilemap: false,
         }
     }
 
@@ -311,6 +315,9 @@ pub struct Frame {
     /// Palette animation: swatches whose pixels show another colour on this frame, as (swatch index,
     /// colour), sorted by index. Only the Preview panel shows them; the pixels don't change.
     pub recolours: Vec<(usize, Rgba)>,
+    /// Per layer, the tile grid of a tilemap layer: the tileset index of each cell, row by row. Empty, a
+    /// missing entry, or None means the layer has no grid in this frame.
+    pub grids: Vec<Option<Vec<u32>>>,
 }
 
 /// How a layer's frames are continued from one frame (Frames › Continue Frames).
@@ -348,6 +355,14 @@ pub struct Tag {
 pub struct PaletteSection {
     pub name: String,
     pub start: usize,
+}
+
+/// The tiles a sprite's tilemap layers draw from, all `w` × `h`. Tile 0 is always the empty tile.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Tileset {
+    pub w: usize,
+    pub h: usize,
+    pub tiles: Vec<Image>,
 }
 
 /// Fewest and most milliseconds a palette cycle waits between steps.
@@ -396,6 +411,8 @@ pub struct Sprite {
     pub palette_sections: Vec<PaletteSection>,
     /// The palette's colour cycles, in swatch order. They never overlap.
     pub palette_cycles: Vec<PaletteCycle>,
+    /// The tiles the tilemap layers use. None when no layer is a tilemap.
+    pub tileset: Option<Tileset>,
 }
 
 impl Sprite {
@@ -477,7 +494,14 @@ impl Sprite {
     pub fn add_animation(&mut self, duration: u32) -> usize {
         let name = format!("Animation {}", self.animations.len() + 1);
         let cels = vec![Image::new(self.w, self.h); self.layers.len()];
-        self.frames.push(Frame { duration, cels, hidden: Vec::new(), links: Vec::new(), recolours: Vec::new() });
+        self.frames.push(Frame {
+            duration,
+            cels,
+            hidden: Vec::new(),
+            links: Vec::new(),
+            recolours: Vec::new(),
+            grids: Vec::new(),
+        });
         self.animations.push(Animation { name, len: 1 });
         self.frames.len() - 1
     }
@@ -493,6 +517,7 @@ impl Sprite {
                 hidden: Vec::new(),
                 links: Vec::new(),
                 recolours: Vec::new(),
+                grids: Vec::new(),
             }],
             animations: vec![Animation { name: "Animation 1".into(), len: 1 }],
             background: None,
@@ -503,6 +528,7 @@ impl Sprite {
             tags: Vec::new(),
             palette_sections: Vec::new(),
             palette_cycles: Vec::new(),
+            tileset: None,
         }
     }
 
@@ -535,6 +561,7 @@ impl Sprite {
                 hidden: Vec::new(),
                 links: Vec::new(),
                 recolours: Vec::new(),
+                grids: Vec::new(),
             }],
             animations: vec![Animation { name: "Animation 1".into(), len: 1 }],
             background: None,
@@ -545,6 +572,7 @@ impl Sprite {
             tags: Vec::new(),
             palette_sections: Vec::new(),
             palette_cycles: Vec::new(),
+            tileset: None,
         }
     }
 
@@ -640,7 +668,10 @@ impl Sprite {
                 }
             }
         }
-        self.insert_frame_after(frame, Frame { duration, cels, hidden: Vec::new(), links, recolours: Vec::new() })
+        self.insert_frame_after(
+            frame,
+            Frame { duration, cels, hidden: Vec::new(), links, recolours: Vec::new(), grids: Vec::new() },
+        )
     }
 
     /// Copies the picture of linked cels in frame `from` to the other frames they are linked with.
@@ -994,6 +1025,7 @@ mod tests {
                     hidden: Vec::new(),
                     links: Vec::new(),
                     recolours: Vec::new(),
+                    grids: Vec::new(),
                 },
             );
         }
@@ -1052,6 +1084,7 @@ mod tests {
                 hidden: Vec::new(),
                 links: Vec::new(),
                 recolours: Vec::new(),
+                grids: Vec::new(),
             },
         );
         s.cel_mut(1, 0).set(0, 0, [255, 0, 0, 255]);
@@ -1121,6 +1154,7 @@ mod tests {
                 hidden: Vec::new(),
                 links: Vec::new(),
                 recolours: Vec::new(),
+                grids: Vec::new(),
             },
         );
         let second = s.add_animation(70);
@@ -1139,6 +1173,7 @@ mod tests {
                 hidden: Vec::new(),
                 links: Vec::new(),
                 recolours: Vec::new(),
+                grids: Vec::new(),
             },
         );
         assert_eq!((idx, s.anim_of(idx)), (2, 0));
