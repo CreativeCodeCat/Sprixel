@@ -283,10 +283,10 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Layer opacity
 - [ ] Layer blend modes
 - [ ] Layer properties
-- [ ] Layer groups
-- [ ] Nested layer groups
-- [ ] Collapse groups
-- [ ] Expand groups
+- [x] Layer groups — Layer › New Folder; drag layers onto a folder to put them inside; Aseprite groups import as folders
+- [x] Nested layer groups — folders can hold folders, as deep as you like
+- [x] Collapse groups — the + / − button on a folder row
+- [x] Expand groups — the same button
 - [ ] Reference layers
 - [ ] Background layers
 - [x] Transparent layers

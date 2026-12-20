@@ -1816,6 +1816,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
         ],
         PopupKind::Menu(3) | PopupKind::LayerCtx => vec![
             act("New Layer", "Ctrl+Shift+N", Cmd::LayerNew, true),
+            act("New Folder", "", Cmd::LayerNewFolder, true),
             act("Duplicate Layer", "Ctrl+J", Cmd::LayerDuplicate, true),
             act("Delete Layer", "", Cmd::LayerDelete, nl > 1),
             Sep,
@@ -2769,17 +2770,16 @@ fn layers_panel(app: &mut App, c: &mut Ctx, r: Rect) {
 
     let list = Rect::new(r.x + 6, bar.bottom() + 36, r.w - 12, r.bottom() - bar.bottom() - 42);
     const ROW: i32 = 34;
-    let max_scroll = (n as i32 * ROW - list.h).max(0);
+    // Rows follow the folders: the layers inside a collapsed folder are not listed.
+    let rows = app.doc.visible_rows();
+    let nr = rows.len() as i32;
+    let max_scroll = (nr * ROW - list.h).max(0);
     let wheel = c.take_wheel(list);
     app.panels.layer_scroll = (app.panels.layer_scroll - (wheel * ROW as f32) as i32).clamp(0, max_scroll);
-    let row_at =
-        |my: i32, scroll: i32| n - 1 - ((my - list.y + scroll).div_euclid(ROW)).clamp(0, n as i32 - 1) as usize;
-    let reorder = track_reorder(app, c, false, |mx, my, scroll| {
-        let _ = mx;
-        row_at(my, scroll)
-    });
+    let row_at = |my: i32, scroll: i32| rows[(my - list.y + scroll).div_euclid(ROW).clamp(0, nr - 1) as usize];
+    let reorder = track_reorder(app, c, false, |_, my, scroll| row_at(my, scroll));
     let old = c.cv.push_clip(list);
-    for (row, li) in (0..n).rev().enumerate() {
+    for (row, &li) in rows.iter().enumerate() {
         let rr = Rect::new(list.x, list.y + row as i32 * ROW - app.panels.layer_scroll, list.w, ROW - 2);
         let vis = rr.intersect(&list);
         if vis.is_empty() {
@@ -2793,6 +2793,9 @@ fn layers_panel(app: &mut App, c: &mut Ctx, r: Rect) {
             c.cv.fill_round(rr, 5, th.button);
         }
         let layer = &app.doc.layers[li];
+        let folder = layer.folder;
+        // Each level of folder nesting indents the row.
+        let indent = layer.depth as i32 * 14;
         let eye = Rect::new(rr.x + 4, rr.y + 3, 28, rr.h - 6);
         if c.hover(eye.intersect(&list)) {
             c.cv.fill_round(eye, 4, if sel { th.accent_hover } else { th.button_hover });
@@ -2803,9 +2806,31 @@ fn layers_panel(app: &mut App, c: &mut Ctx, r: Rect) {
             (false, false) => th.faint,
         };
         c.cv.icon_center(if layer.visible { Icon::Eye } else { Icon::EyeOff }, eye, 18, eye_col);
-        let thumb = Rect::new(rr.x + 38, rr.y + 3, 26, 26);
-        c.cv.fill(thumb.inset(-1), th.border);
-        thumbnail(c, thumb, &app.doc, app.pixel_aspect, app.frame, Some(li));
+        let thumb = Rect::new(rr.x + 38 + indent, rr.y + 3, 26, 26);
+        // The expander and the folder glyph take the place of a thumbnail.
+        let expander = Rect::new(thumb.x - 2, rr.y + (rr.h - 16) / 2, 16, 16).intersect(&list);
+        let name_x = if folder {
+            let col = if sel {
+                th.on_accent
+            } else if layer.visible {
+                th.dim
+            } else {
+                th.faint
+            };
+            if !expander.is_empty() {
+                let icon = if layer.collapsed { Icon::Plus } else { Icon::Minus };
+                c.cv.icon_center(icon, expander, 12, col);
+                c.tip(expander, if layer.collapsed { "Expand folder" } else { "Collapse folder" });
+            }
+            let glyph = Rect::new(thumb.x + 18, thumb.y + 2, 26, 22);
+            c.cv.fill_round(Rect::new(glyph.x, glyph.y, 11, 6), 2, col);
+            c.cv.fill_round(Rect::new(glyph.x, glyph.y + 4, 26, 18), 3, col);
+            thumb.x + 50
+        } else {
+            c.cv.fill(thumb.inset(-1), th.border);
+            thumbnail(c, thumb, &app.doc, app.pixel_aspect, app.frame, Some(li));
+            thumb.x + 36
+        };
         // The padlock sits at the right of the row.
         let lock = Rect::new(rr.right() - 24, rr.y + (rr.h - 16) / 2, 18, 16).intersect(&list);
         let lock_col = if layer.locked { th.text } else { th.faint };
@@ -2820,12 +2845,14 @@ fn layers_panel(app: &mut App, c: &mut Ctx, r: Rect) {
         }
         let name_clip = c.cv.push_clip(Rect::new(rr.x, rr.y, name_right - rr.x, rr.h).intersect(&list));
         let name = layer.name.clone();
-        c.cv.text_mid(rr.x + 74, rr, &name, FS, if sel || layer.visible { th.text } else { th.dim });
+        c.cv.text_mid(name_x, rr, &name, FS, if sel || layer.visible { th.text } else { th.dim });
         c.cv.pop_clip(name_clip);
-        if let Some(ro) = reorder.filter(|ro| ro.active && ro.target == li && ro.from != li) {
-            // Insertion marker: above the target row when moving up, below when moving down.
-            let y = if ro.target > ro.from { rr.y - 1 } else { rr.bottom() };
-            c.cv.fill(Rect::new(rr.x + 2, y - 1, rr.w - 4, 3), th.accent_hover);
+        if reorder.is_some_and(|ro| ro.active && ro.target == li && ro.from != li) {
+            // Insertion marker below the target row, indented to the depth the dropped layers take:
+            // the target's depth, or one deeper when the target is a folder.
+            let depth = layer.depth as i32 + i32::from(folder);
+            let x = rr.x + 2 + depth * 14;
+            c.cv.fill(Rect::new(x, rr.bottom() - 1, (rr.right() - 2 - x).max(0), 3), th.accent_hover);
         }
 
         if c.click(lock) {
@@ -2834,6 +2861,8 @@ fn layers_panel(app: &mut App, c: &mut Ctx, r: Rect) {
         c.tip(eye.intersect(&list), if layer.visible { "Hide layer" } else { "Show layer" });
         if c.click(eye.intersect(&list)) {
             c.cmds.push(Cmd::LayerToggle(li));
+        } else if folder && c.click(expander) {
+            c.cmds.push(Cmd::LayerCollapse(li));
         } else if c.click(vis) {
             c.cmds.push(Cmd::LayerSelect(li));
             if c.inp.double {
@@ -3315,7 +3344,8 @@ fn frames_timeline(app: &mut App, c: &mut Ctx, area: Rect) {
     let sx = app.panels.grid_scroll;
 
     // The body scrolls up and down with the wheel.
-    let max_y = (app.doc.layers.len() as i32 * row_h - body.h).max(0);
+    let rows = app.doc.visible_rows();
+    let max_y = (rows.len() as i32 * row_h - body.h).max(0);
     let wheel_y = c.take_wheel(body);
     app.panels.layer_list_scroll = (app.panels.layer_list_scroll - (wheel_y * row_h as f32) as i32).clamp(0, max_y);
     let sy = app.panels.layer_list_scroll;
@@ -3357,9 +3387,10 @@ fn frames_timeline(app: &mut App, c: &mut Ctx, area: Rect) {
     }
     c.cv.pop_clip(old);
 
-    // One row per layer, top first: the name on the left, and an eye in each frame's cell.
+    // One row per layer, top first: the name on the left, and an eye in each frame's cell. A folder
+    // has no cels: its row has one eye, which hides everything inside it.
     let old = c.cv.push_clip(body);
-    for (slot, li) in (0..app.doc.layers.len()).rev().enumerate() {
+    for (slot, &li) in rows.iter().enumerate() {
         let y = body.y + slot as i32 * row_h - sy;
         let row_cells = Rect::new(view.x, y, view.w, row_h - 2).intersect(&view_body);
         let name_r = Rect::new(area.x + 2, y, name_w - 6, row_h - 2).intersect(&body);
@@ -3367,12 +3398,38 @@ fn frames_timeline(app: &mut App, c: &mut Ctx, area: Rect) {
             continue;
         }
         let sel = li == app.layer;
-        let shown_now = app.doc.layer_shown(app.frame, li);
+        let folder = app.doc.layers[li].folder;
+        let indent = app.doc.layers[li].depth as i32 * 14;
+        let shown_now = if folder { app.doc.layers[li].visible } else { app.doc.layer_shown(app.frame, li) };
         if !name_r.is_empty() {
             if sel {
                 c.cv.fill_round(name_r, 5, th.button);
             }
             let fg = if shown_now { th.text } else { th.faint };
+            let mut text_x = name_r.x + 8 + indent;
+            if folder {
+                // The folder's eye and expander sit before its name.
+                let vis_r = Rect::new(text_x - 4, name_r.y + (name_r.h - 14) / 2, 14, 14).intersect(&body);
+                let exp_r = Rect::new(text_x + 14, name_r.y + (name_r.h - 14) / 2, 14, 14).intersect(&body);
+                let visible = app.doc.layers[li].visible;
+                if !vis_r.is_empty() {
+                    let col = if visible { th.text } else { th.faint };
+                    c.cv.icon_center(if visible { Icon::Eye } else { Icon::EyeOff }, vis_r, 12, col);
+                    c.tip(vis_r, if visible { "Hide folder and its layers" } else { "Show folder and its layers" });
+                    if c.click(vis_r) {
+                        c.cmds.push(Cmd::LayerToggle(li));
+                    }
+                }
+                if !exp_r.is_empty() {
+                    let collapsed = app.doc.layers[li].collapsed;
+                    c.cv.icon_center(if collapsed { Icon::Plus } else { Icon::Minus }, exp_r, 12, th.dim);
+                    c.tip(exp_r, if collapsed { "Expand folder" } else { "Collapse folder" });
+                    if c.click(exp_r) {
+                        c.cmds.push(Cmd::LayerCollapse(li));
+                    }
+                }
+                text_x += 34;
+            }
             // The padlock sits at the right of the name, and locks this layer everywhere.
             let lock = Rect::new(name_r.right() - 18, name_r.y + (name_r.h - 14) / 2, 14, 14).intersect(&body);
             if !lock.is_empty() {
@@ -3384,7 +3441,7 @@ fn frames_timeline(app: &mut App, c: &mut Ctx, area: Rect) {
                     c.cmds.push(Cmd::LayerLockToggle(li));
                 }
             }
-            // The mode chip sits left of the padlock: free, copied or linked frames.
+            // The mode chip sits left of the padlock: free, copied or linked frames. Folders have no cels.
             let mode = app.doc.layers[li].mode;
             let (icon, tip) = match mode {
                 FrameMode::Independent => (Icon::Free, "Frames are independent. Click to change"),
@@ -3392,7 +3449,7 @@ fn frames_timeline(app: &mut App, c: &mut Ctx, area: Rect) {
                 FrameMode::Linked => (Icon::Link, "Continued frames are linked. Click to change"),
             };
             let chip = Rect::new(name_r.right() - 46, name_r.y + (name_r.h - 18) / 2, 24, 18).intersect(&body);
-            if !chip.is_empty() {
+            if !chip.is_empty() && !folder {
                 let hov = c.hover(chip);
                 c.cv.fill_round(chip, 3, if hov { th.button_hover } else { th.button });
                 let col = if mode == FrameMode::Independent { th.dim } else { th.text };
@@ -3402,7 +3459,9 @@ fn frames_timeline(app: &mut App, c: &mut Ctx, area: Rect) {
                     app.popup = Some(Popup { kind: PopupKind::LayerMode(li), x: chip.x, y: chip.bottom() + 2 });
                 }
             }
-            let text_r = Rect::new(name_r.x + 8, name_r.y, name_r.w - 66, name_r.h);
+            // Names stop short of the padlock, and of the mode chip where there is one.
+            let text_right = name_r.right() - if folder { 22 } else { 52 };
+            let text_r = Rect::new(text_x, name_r.y, (text_right - text_x).max(0), name_r.h);
             let name = fit_label(c, &app.doc.layers[li].name, text_r.w - 4);
             c.cv.text_mid(text_r.x, text_r.intersect(&body), &name, FS_SMALL, fg);
             if c.click(name_r) {
@@ -3430,10 +3489,11 @@ fn frames_timeline(app: &mut App, c: &mut Ctx, area: Rect) {
             let eye = Rect::new(cell_full.x + (fw - 3) / 2 - 8, cell_full.y + (row_h - 2) / 2 - 8, 16, 16);
             let eye_hit = eye.intersect(&view_body);
             let shown = app.doc.layer_shown(fi, li);
-            let eye_clicked = !eye_hit.is_empty() && {
-                let col = match (shown, sel) {
-                    (true, true) => th.accent,
-                    (true, false) => th.text,
+            let eye_clicked = !folder && !eye_hit.is_empty() && {
+                // An open eye says what the layer holds in this frame: red for an empty cel, green for pixels.
+                let col = match (shown, app.doc.cel(fi, li).px.iter().all(|p| p[3] == 0)) {
+                    (true, true) => EYE_EMPTY,
+                    (true, false) => EYE_FILLED,
                     (false, _) => th.faint,
                 };
                 c.cv.icon_center(if shown { Icon::Eye } else { Icon::EyeOff }, eye, 14, col);
@@ -3476,6 +3536,10 @@ fn fit_label(c: &Ctx, s: &str, w: i32) -> String {
 
 /// One row of colour swatches, from the recent or history list. A click makes the swatch the primary
 /// colour, and a right-click the secondary. `origin` is the top-left of the first swatch.
+/// Timeline eyes for a layer that is shown in a frame whose cel is empty, and for one with pixels.
+const EYE_EMPTY: u32 = 0xE5534B;
+const EYE_FILLED: u32 = 0x3FB950;
+
 fn swatch_row(app: &mut App, c: &mut Ctx, colours: &[Rgba], what: &str, origin: (i32, i32), s: i32, area: Rect) {
     let th = c.th;
     for (j, &colr) in colours.iter().enumerate() {

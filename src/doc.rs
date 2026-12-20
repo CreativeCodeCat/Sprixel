@@ -253,6 +253,13 @@ pub struct Layer {
     pub mode: FrameMode,
     /// Whether the onion skin shows this layer's previous frame.
     pub onion: bool,
+    /// How many folders this layer sits inside. A folder lists the layers inside it directly below it,
+    /// at a greater depth.
+    pub depth: u8,
+    /// A folder groups the layers below it. It has no pixels of its own.
+    pub folder: bool,
+    /// A collapsed folder's layers are left out of the Layers panel and the timeline.
+    pub collapsed: bool,
 }
 
 impl Layer {
@@ -264,7 +271,15 @@ impl Layer {
             locked: false,
             mode: FrameMode::Independent,
             onion: true,
+            depth: 0,
+            folder: false,
+            collapsed: false,
         }
+    }
+
+    /// A new folder, with no layers in it yet.
+    pub fn folder(name: impl Into<String>) -> Self {
+        Self { folder: true, ..Self::new(name) }
     }
 }
 
@@ -446,9 +461,10 @@ impl Sprite {
         &mut self.frames[frame].cels[layer]
     }
 
-    /// Whether layer `li` is shown in `frame`: visible in the Layers list and not hidden in this frame.
+    /// Whether layer `li` is shown in `frame`: visible in the Layers list, with every folder it sits in
+    /// visible too, and not hidden in this frame.
     pub fn layer_shown(&self, frame: usize, li: usize) -> bool {
-        self.layers[li].visible && !self.frames[frame].hidden.get(li).copied().unwrap_or(false)
+        self.layer_visible(li) && !self.frames[frame].hidden.get(li).copied().unwrap_or(false)
     }
 
     /// The link group of the cel at (`frame`, `li`), if it is linked.
@@ -572,14 +588,14 @@ impl Sprite {
     /// Blends the cels of the layers `keep` accepts, bottom first.
     fn composite_layers(&self, frame: usize, keep: impl Fn(usize) -> bool) -> Image {
         let mut out = Image::new(self.w, self.h);
-        for (li, layer) in self.layers.iter().enumerate() {
+        for li in 0..self.layers.len() {
             if !keep(li) {
                 continue;
             }
             let cel = &self.frames[frame].cels[li];
             for (d, s) in out.px.iter_mut().zip(&cel.px) {
                 if s[3] > 0 {
-                    *d = over(*d, with_opacity(*s, layer.opacity));
+                    *d = over(*d, with_opacity(*s, self.layer_opacity(li)));
                 }
             }
         }
@@ -610,11 +626,11 @@ impl Sprite {
     /// Composited colour of one pixel (for thumbnails and the eyedropper).
     pub fn sample(&self, frame: usize, x: i32, y: i32) -> Rgba {
         let mut c = CLEAR;
-        for (li, layer) in self.layers.iter().enumerate() {
+        for li in 0..self.layers.len() {
             if self.layer_shown(frame, li) {
                 let s = self.frames[frame].cels[li].get(x, y);
                 if s[3] > 0 {
-                    c = over(c, with_opacity(s, layer.opacity));
+                    c = over(c, with_opacity(s, self.layer_opacity(li)));
                 }
             }
         }
@@ -907,11 +923,11 @@ mod tests {
         s.insert_layer(1, Layer::new("B"), None);
         s.insert_layer(2, Layer::new("C"), None);
         s.toggle_layer_in_frame(0, 0);
-        s.move_layer(0, 2);
+        s.move_block(0..1, 3);
         assert!(!s.layer_shown(0, 2), "layer A moved to the top with its hidden flag");
         assert!(s.layer_shown(0, 0));
         // Layers now run B, C, Layer 1 (hidden in frame 0). Swap B and C, then delete Layer 1.
-        s.swap_layers(0, 1);
+        s.swap_blocks(0..1, 1..2);
         assert_eq!(s.layers.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["C", "B", "Layer 1"]);
         assert!(!s.layer_shown(0, 2) && s.layer_shown(0, 0));
         s.remove_layer(2);

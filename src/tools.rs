@@ -720,7 +720,7 @@ fn img_bounds(img: &Image) -> IRect {
 impl App {
     /// Whether painting on the current layer is refused, because it is locked or hidden in this frame.
     pub(crate) fn layer_blocked(&mut self) -> bool {
-        if self.doc.layers[self.layer].locked {
+        if self.doc.layer_locked(self.layer) {
             self.set_status("The current layer is locked");
             return true;
         }

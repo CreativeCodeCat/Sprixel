@@ -24,7 +24,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 const MAGIC: &[u8; 4] = b"SPRX";
-const VERSION: u32 = 12;
+const VERSION: u32 = 13;
 const MAX_SIDE: u32 = 8192;
 /// Guides past this count in a file are ignored.
 const MAX_GUIDES: u32 = 4096;
@@ -54,6 +54,10 @@ pub fn save_project(path: &Path, sprite: &Sprite, palette: &[Rgba]) -> Result<()
             FrameMode::Linked => 2,
         });
         body.push(l.onion as u8);
+        // Version 13 adds the folder depth, whether the layer is a folder, and whether it is collapsed.
+        body.push(l.depth);
+        body.push(l.folder as u8);
+        body.push(l.collapsed as u8);
     }
     put(&mut body, sprite.frames.len() as u32);
     for f in &sprite.frames {
@@ -199,7 +203,9 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
             FrameMode::Independent
         };
         let onion = version < 9 || r.u8()? != 0;
-        layers.push(Layer { name, visible, opacity, locked, mode, onion });
+        let (depth, folder, collapsed) =
+            if version >= 13 { (r.u8()?, r.u8()? != 0, r.u8()? != 0) } else { (0, false, false) };
+        layers.push(Layer { name, visible, opacity, locked, mode, onion, depth, folder, collapsed });
     }
     let nf = r.u32()? as usize;
     if nf == 0 || nf > 100_000 {
@@ -514,6 +520,8 @@ struct AseLayer {
     name: String,
     visible: bool,
     opacity: u8,
+    /// How deep the layer sits in groups: 0 at the top level.
+    level: u16,
     group: bool,
     background: bool,
     /// The tileset a tilemap layer draws its tiles from.
@@ -627,7 +635,8 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
                 0x2004 => {
                     let layer_flags = c.u16()?;
                     let layer_type = c.u16()?;
-                    c.bytes(2 + 2 + 2 + 2)?; // child level, default width and height, blend mode
+                    let level = c.u16()?;
+                    c.bytes(2 + 2 + 2)?; // default width and height, blend mode
                     let opacity = c.u8()?;
                     c.bytes(3)?;
                     let name = c.string()?;
@@ -636,6 +645,7 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
                         name,
                         visible: layer_flags & 1 != 0,
                         opacity: if layer_opacity_valid { opacity } else { 255 },
+                        level,
                         group: layer_type == 1,
                         background: layer_flags & 8 != 0,
                         tileset,
@@ -661,21 +671,28 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
         }
     }
 
-    // Sprixel's layers, bottom first. Group layers are dropped; their children stay.
+    // Sprixel's layers, bottom first. A group becomes a folder, after the layers inside it.
+    let order = ase_stack_order(&layers);
     let mut map = vec![None; layers.len()];
     let mut out_layers = Vec::new();
-    for (i, l) in layers.iter().enumerate() {
+    for &i in &order {
+        let l = &layers[i];
         if !l.group {
             map[i] = Some(out_layers.len());
-            out_layers.push(Layer {
-                name: l.name.clone(),
-                visible: l.visible,
-                opacity: l.opacity,
-                locked: false,
-                mode: FrameMode::Independent,
-                onion: true,
-            });
         }
+        out_layers.push(Layer {
+            name: l.name.clone(),
+            visible: l.visible,
+            // Aseprite stores 0 for a group's opacity, and it does not apply it, so a folder is
+            // always full strength; its layers keep their own opacity.
+            opacity: if l.group { 255 } else { l.opacity },
+            locked: false,
+            mode: FrameMode::Independent,
+            onion: true,
+            depth: l.level.min(255) as u8,
+            folder: l.group,
+            collapsed: false,
+        });
     }
     if out_layers.is_empty() {
         return Err("The Aseprite file has no layers to import".into());
@@ -757,6 +774,28 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
 }
 
 /// A cel chunk: raw or zlib-compressed pixels, or a link to another frame.
+/// The order of the Aseprite layers in a Sprixel stack, bottom first. Aseprite lists a group before
+/// the layers inside it, with their child levels; Sprixel keeps a folder's layers below it, so each
+/// group's layers come first and the group after them.
+fn ase_stack_order(layers: &[AseLayer]) -> Vec<usize> {
+    fn run(layers: &[AseLayer], mut i: usize, level: u16, out: &mut Vec<usize>) -> usize {
+        while i < layers.len() && layers[i].level >= level {
+            if layers[i].group {
+                let group = i;
+                i = run(layers, i + 1, level + 1, out);
+                out.push(group);
+            } else {
+                out.push(i);
+                i += 1;
+            }
+        }
+        i
+    }
+    let mut out = Vec::with_capacity(layers.len());
+    run(layers, 0, 0, &mut out);
+    out
+}
+
 fn read_ase_cel(c: &mut AseReader, bpp: usize) -> Result<AseCel, String> {
     let layer = c.u16()? as usize;
     let x = c.i16()? as i32;
@@ -1032,6 +1071,33 @@ mod ase_tests {
     }
 
     #[test]
+    fn an_aseprite_group_with_zero_opacity_still_shows_its_layers() {
+        // Aseprite writes 0 as a group's opacity; the group must not hide what is inside it.
+        let mut d = 1u16.to_le_bytes().to_vec(); // visible
+        d.extend_from_slice(&1u16.to_le_bytes()); // group
+        d.extend_from_slice(&[0u8; 8]); // child level 0, default size, blend mode
+        d.push(0); // opacity
+        d.extend_from_slice(&[0u8; 3]);
+        d.extend_from_slice(&1u16.to_le_bytes());
+        d.push(b'G');
+        let group = chunk(0x2004, &d);
+        let mut d = 1u16.to_le_bytes().to_vec();
+        d.extend_from_slice(&0u16.to_le_bytes());
+        d.extend_from_slice(&1u16.to_le_bytes()); // child level 1
+        d.extend_from_slice(&[0u8; 6]);
+        d.push(255);
+        d.extend_from_slice(&[0u8; 3]);
+        d.extend_from_slice(&1u16.to_le_bytes());
+        d.push(b'A');
+        let child = chunk(0x2004, &d);
+        let (sprite, _) = parse_aseprite(&file(2, 2, 32, 0, &[frame(100, &[group, child])])).unwrap();
+        assert_eq!(sprite.layers.len(), 2);
+        assert!(sprite.layers[1].folder);
+        assert_eq!(sprite.layers[1].opacity, 255);
+        assert_eq!(sprite.layer_opacity(0), 255);
+    }
+
+    #[test]
     fn imports_raw_and_linked_rgba_cels() {
         let raw_cel = {
             let mut b = 2u16.to_le_bytes().to_vec();
@@ -1195,6 +1261,21 @@ mod ase_tests {
 mod tests {
     use super::*;
 
+    /// Takes the folder depth, folder and collapsed bytes out of each layer of a version 13 body.
+    fn without_folder_fields(body: &[u8]) -> Vec<u8> {
+        let u32_at = |i: usize| u32::from_le_bytes(body[i..i + 4].try_into().unwrap()) as usize;
+        let nl = u32_at(8);
+        let mut out = body[..12].to_vec();
+        let mut pos = 12;
+        for _ in 0..nl {
+            let end = pos + 2 + 4 + u32_at(pos + 2); // just past the name
+            out.extend_from_slice(&body[pos..end + 3]); // the locked, mode and onion skin bytes
+            pos = end + 6;
+        }
+        out.extend_from_slice(&body[pos..]);
+        out
+    }
+
     /// Takes the indexed flag out of a version 11 body, which versions 10 and older don't have.
     fn without_indexed_flag(body: &[u8]) -> Vec<u8> {
         [&body[..8], &body[9..]].concat()
@@ -1251,7 +1332,7 @@ mod tests {
         let raw = std::fs::read(&path).unwrap();
         let mut body = Vec::new();
         flate2::read::ZlibDecoder::new(&raw[8..]).read_to_end(&mut body).unwrap();
-        let body = without_indexed_flag(&body);
+        let body = without_folder_fields(&without_indexed_flag(&body));
         let u32_at = |i: usize| u32::from_le_bytes(body[i..i + 4].try_into().unwrap()) as usize;
         let nl = u32_at(8);
         let mut out = body[..12].to_vec();
@@ -1312,6 +1393,9 @@ mod tests {
                 locked: true,
                 mode: FrameMode::Independent,
                 onion: true,
+                depth: 0,
+                folder: false,
+                collapsed: false,
             },
             None,
         );
@@ -1343,6 +1427,9 @@ mod tests {
                 locked: false,
                 mode: FrameMode::Linked,
                 onion: true,
+                depth: 0,
+                folder: false,
+                collapsed: false,
             },
             None,
         );
@@ -1397,7 +1484,7 @@ mod tests {
         let raw = std::fs::read(&path).unwrap();
         let mut body = Vec::new();
         flate2::read::ZlibDecoder::new(&raw[8..]).read_to_end(&mut body).unwrap();
-        let body = without_lock_bytes(&without_v8_fields(&without_indexed_flag(&body)));
+        let body = without_lock_bytes(&without_v8_fields(&without_folder_fields(&without_indexed_flag(&body))));
         let u32_at = |i: usize| u32::from_le_bytes(body[i..i + 4].try_into().unwrap()) as usize;
         let (w, h, nl) = (u32_at(0), u32_at(4), u32_at(8));
         let mut pos = 12;
@@ -1438,6 +1525,9 @@ mod tests {
                 locked: true,
                 mode: FrameMode::Independent,
                 onion: true,
+                depth: 0,
+                folder: false,
+                collapsed: false,
             },
             None,
         );
@@ -1447,7 +1537,7 @@ mod tests {
         let raw = std::fs::read(&path).unwrap();
         let mut body = Vec::new();
         flate2::read::ZlibDecoder::new(&raw[8..]).read_to_end(&mut body).unwrap();
-        let out = without_lock_bytes(&without_v8_fields(&without_indexed_flag(&body)));
+        let out = without_lock_bytes(&without_v8_fields(&without_folder_fields(&without_indexed_flag(&body))));
         let mut bytes = MAGIC.to_vec();
         bytes.extend_from_slice(&6u32.to_le_bytes());
         let mut z = flate2::write::ZlibEncoder::new(bytes, flate2::Compression::default());
@@ -1470,7 +1560,7 @@ mod tests {
         let raw = std::fs::read(&path).unwrap();
         let mut body = Vec::new();
         flate2::read::ZlibDecoder::new(&raw[8..]).read_to_end(&mut body).unwrap();
-        let mut body = without_lock_bytes(&without_v8_fields(&without_indexed_flag(&body)));
+        let mut body = without_lock_bytes(&without_v8_fields(&without_folder_fields(&without_indexed_flag(&body))));
         let trailer = 4 + 4 + "Animation 1".len() + 4;
         body.truncate(body.len() - trailer);
         let mut out = MAGIC.to_vec();
@@ -1578,5 +1668,36 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         assert!(back.grayscale);
         assert!(!Sprite::new(1, 1).grayscale);
+    }
+
+    #[test]
+    fn folders_are_saved_with_the_sprite() {
+        let mut s = Sprite::new(1, 1);
+        s.insert_layer(1, Layer::folder("Folder"), None);
+        s.layers[0].depth = 1;
+        s.layers[1].collapsed = true;
+        let path = std::env::temp_dir().join(format!("sprixel-folders-{}.sprixel", std::process::id()));
+        save_project(&path, &s, &[]).unwrap();
+        let (back, _) = load_project(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(back.layers[0].depth, 1);
+        assert!(back.layers[1].folder && back.layers[1].collapsed);
+        assert!(!back.layers[0].folder);
+    }
+
+    #[test]
+    fn aseprite_groups_come_after_the_layers_inside_them() {
+        let layer = |level: u16, group: bool| AseLayer {
+            name: String::new(),
+            visible: true,
+            opacity: 255,
+            level,
+            group,
+            background: false,
+            tileset: None,
+        };
+        // A group, its two layers, then a top-level layer: the group goes after its layers.
+        let layers = vec![layer(0, true), layer(1, false), layer(1, false), layer(0, false)];
+        assert_eq!(ase_stack_order(&layers), vec![1, 2, 0, 3]);
     }
 }

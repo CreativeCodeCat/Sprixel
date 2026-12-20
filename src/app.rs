@@ -109,8 +109,12 @@ pub enum Cmd {
     /// Opens the dialog that asks for an angle and rotates every cel by it.
     RotateAngle,
     LayerNew,
+    /// Adds a folder above the current layer, at its depth.
+    LayerNewFolder,
     LayerDuplicate,
     LayerDelete,
+    /// Opens or closes a folder's list of layers.
+    LayerCollapse(usize),
     LayerRename,
     LayerUp,
     LayerDown,
@@ -1865,23 +1869,45 @@ impl App {
             }
             SetTransformScope(scope) => self.transform_scope = scope,
 
-            LayerNew | LayerDuplicate => {
+            LayerNew => {
                 self.push_undo();
-                let (layer, cels) = if cmd == LayerNew {
-                    (Layer::new(self.doc.unique_layer_name()), None)
-                } else {
-                    let src = &self.doc.layers[self.layer];
-                    let cels = self.doc.frames.iter().map(|f| f.cels[self.layer].clone()).collect();
-                    (Layer { name: format!("{} copy", src.name), ..src.clone() }, Some(cels))
-                };
-                self.doc.insert_layer(self.layer + 1, layer, cels);
+                // A new layer goes above the current one, at its depth. Inside an open folder it
+                // becomes the folder's top layer.
+                let cur = &self.doc.layers[self.layer];
+                let (at, depth) =
+                    if cur.folder { (self.layer, cur.depth.saturating_add(1)) } else { (self.layer + 1, cur.depth) };
+                let mut layer = Layer::new(self.doc.unique_layer_name());
+                layer.depth = depth;
+                self.doc.insert_layer(at, layer, None);
+                self.layer = at;
+            }
+            LayerNewFolder => {
+                self.push_undo();
+                let depth = self.doc.layers[self.layer].depth;
+                let n = self.doc.layers.iter().filter(|l| l.folder).count() + 1;
+                let mut folder = Layer::folder(format!("Folder {n}"));
+                folder.depth = depth;
+                self.doc.insert_layer(self.layer + 1, folder, None);
                 self.layer += 1;
             }
+            LayerDuplicate => {
+                self.push_undo();
+                let block = self.doc.block(self.layer);
+                self.layer = self.doc.duplicate_block(block);
+            }
+            LayerCollapse(li) => {
+                if self.doc.layers.get(li).is_some_and(|l| l.folder) {
+                    self.doc.layers[li].collapsed = !self.doc.layers[li].collapsed;
+                    self.dirty = true;
+                }
+            }
             LayerDelete => {
-                if self.doc.layers.len() > 1 {
+                // A folder goes with the layers inside it, and at least one layer is kept.
+                let block = self.doc.block(self.layer);
+                if self.doc.layers.len() > block.len() {
                     self.push_undo();
-                    self.doc.remove_layer(self.layer);
-                    self.layer = self.layer.saturating_sub(1).min(self.doc.layers.len() - 1);
+                    self.doc.delete_block(block.clone());
+                    self.layer = block.start.saturating_sub(1).min(self.doc.layers.len() - 1);
                 }
             }
             LayerRename => {
@@ -1889,17 +1915,24 @@ impl App {
                 self.modal = Some(Modal::new(ModalKind::Rename, vec![name]));
             }
             LayerUp => {
-                if self.layer < last_layer {
+                // Swaps with the block above, when that one is at the same depth.
+                let li = self.layer;
+                if li < last_layer && self.doc.layers[li + 1].depth == self.doc.layers[li].depth {
                     self.push_undo();
-                    self.doc.swap_layers(self.layer, self.layer + 1);
-                    self.layer += 1;
+                    let lower = self.doc.block(li);
+                    self.doc.swap_blocks(lower, li + 1..li + 2);
+                    self.layer = li + 1;
                 }
             }
             LayerDown => {
-                if self.layer > 0 {
+                // Swaps with the block below, when that one is at the same depth.
+                let block = self.doc.block(self.layer);
+                if block.start > 0 && self.doc.layers[block.start - 1].depth == self.doc.layers[self.layer].depth {
                     self.push_undo();
-                    self.doc.swap_layers(self.layer, self.layer - 1);
-                    self.layer -= 1;
+                    let below = self.doc.block(block.start - 1);
+                    let len = block.len();
+                    let start = self.doc.swap_blocks(below, block.clone());
+                    self.layer = start + len - 1;
                 }
             }
             LayerToggle(i) => {
@@ -1909,7 +1942,10 @@ impl App {
                 }
             }
             LayerMergeDown => {
-                if self.layer > 0 {
+                // Folders have no pixels, so they are neither merged nor merged into.
+                let folder_involved =
+                    self.doc.layers[self.layer].folder || self.layer > 0 && self.doc.layers[self.layer - 1].folder;
+                if self.layer > 0 && !folder_involved {
                     self.push_undo();
                     self.doc.merge_down(self.layer);
                     self.layer -= 1;
@@ -1917,10 +1953,13 @@ impl App {
             }
             LayerSelect(i) => self.layer = i.min(last_layer),
             LayerMove(from, to) => {
-                if from != to && from <= last_layer && to <= last_layer {
+                // The layer, or the folder and its layers, go below the layer at `to`.
+                let block = self.doc.block(from);
+                if from <= last_layer && to <= self.doc.layers.len() && !block.contains(&to) {
                     self.push_undo();
-                    self.doc.move_layer(from, to);
-                    self.layer = to;
+                    if let Some(top) = self.doc.move_block(block, to) {
+                        self.layer = top;
+                    }
                 }
             }
             FrameMove(from, to) => {
@@ -3442,6 +3481,9 @@ mod tests {
                 locked: false,
                 mode: FrameMode::Independent,
                 onion: true,
+                depth: 0,
+                folder: false,
+                collapsed: false,
             },
             None,
         );

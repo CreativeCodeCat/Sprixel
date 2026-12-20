@@ -2,6 +2,7 @@
 //! reorder, merge, opacity).
 
 use crate::doc::{with_opacity, Image, Layer, Sprite};
+use std::ops::Range;
 
 impl Sprite {
     pub fn unique_layer_name(&self) -> String {
@@ -45,19 +46,6 @@ impl Sprite {
         }
     }
 
-    pub fn swap_layers(&mut self, a: usize, b: usize) {
-        self.layers.swap(a, b);
-        for f in &mut self.frames {
-            f.cels.swap(a, b);
-            if !f.hidden.is_empty() {
-                f.hidden.swap(a, b);
-            }
-            if !f.links.is_empty() {
-                f.links.swap(a, b);
-            }
-        }
-    }
-
     /// Composites layer `at` onto the layer below it and removes it.
     pub fn merge_down(&mut self, at: usize) {
         if at == 0 {
@@ -73,23 +61,198 @@ impl Sprite {
         }
         self.remove_layer(at);
     }
+}
 
-    /// Moves layer `from` to index `to`, shifting the layers in between.
-    pub fn move_layer(&mut self, from: usize, to: usize) {
-        let l = self.layers.remove(from);
-        self.layers.insert(to, l);
-        for f in &mut self.frames {
-            let c = f.cels.remove(from);
-            f.cels.insert(to, c);
-            if !f.hidden.is_empty() {
-                let h = f.hidden.remove(from);
-                f.hidden.insert(to, h);
+/// A layer with its cel, hidden flag and link group in every frame: what moving, copying and
+/// deleting a block of layers works with.
+#[derive(Clone)]
+pub struct StackedLayer {
+    pub layer: Layer,
+    /// One cel per frame.
+    pub cels: Vec<Image>,
+    /// Whether the layer is hidden in each frame.
+    pub hidden: Vec<bool>,
+    /// The link group of each frame's cel.
+    pub links: Vec<Option<u32>>,
+}
+
+/// Opacities multiply: a layer at half opacity inside a folder at half opacity is a quarter.
+fn mul_opacity(a: u8, b: u8) -> u8 {
+    ((a as u32 * b as u32 + 127) / 255) as u8
+}
+
+impl Sprite {
+    /// The layers inside folder `li`: the ones directly below it that are deeper. Empty for a layer
+    /// that isn't a folder.
+    pub fn folder_children(&self, li: usize) -> Range<usize> {
+        if !self.layers[li].folder {
+            return li..li;
+        }
+        let d = self.layers[li].depth;
+        let mut start = li;
+        while start > 0 && self.layers[start - 1].depth > d {
+            start -= 1;
+        }
+        start..li
+    }
+
+    /// The layers a move, copy or delete of layer `li` takes along: a folder and everything inside
+    /// it, or just the layer.
+    pub fn block(&self, li: usize) -> Range<usize> {
+        self.folder_children(li).start..li + 1
+    }
+
+    /// The folders that hold layer `li`, nearest first.
+    pub fn ancestors(&self, li: usize) -> Vec<usize> {
+        let mut out = Vec::new();
+        let mut d = self.layers[li].depth;
+        for (j, layer) in self.layers.iter().enumerate().skip(li + 1) {
+            if d == 0 {
+                break;
             }
-            if !f.links.is_empty() {
-                let l = f.links.remove(from);
-                f.links.insert(to, l);
+            if layer.depth < d {
+                if layer.folder {
+                    out.push(j);
+                }
+                d = layer.depth;
             }
         }
+        out
+    }
+
+    /// Whether layer `li` is visible in the Layers list, with every folder it sits in visible too.
+    pub fn layer_visible(&self, li: usize) -> bool {
+        self.layers[li].visible && self.ancestors(li).iter().all(|&a| self.layers[a].visible)
+    }
+
+    /// Whether layer `li` is locked, directly or through a folder. A folder itself has no pixels to
+    /// paint, so it counts as locked.
+    pub fn layer_locked(&self, li: usize) -> bool {
+        self.layers[li].folder || self.layers[li].locked || self.ancestors(li).iter().any(|&a| self.layers[a].locked)
+    }
+
+    /// The opacity of layer `li` with the opacity of every folder it sits in applied.
+    pub fn layer_opacity(&self, li: usize) -> u8 {
+        self.ancestors(li).iter().fold(self.layers[li].opacity, |o, &a| mul_opacity(o, self.layers[a].opacity))
+    }
+
+    /// The layer indices in the order the Layers panel and the timeline list them, top first. The
+    /// layers inside a collapsed folder are left out.
+    pub fn visible_rows(&self) -> Vec<usize> {
+        let mut out = Vec::new();
+        let mut hide_below: Option<u8> = None;
+        for li in (0..self.layers.len()).rev() {
+            let d = self.layers[li].depth;
+            if let Some(hd) = hide_below {
+                if d > hd {
+                    continue;
+                }
+                hide_below = None;
+            }
+            out.push(li);
+            if self.layers[li].folder && self.layers[li].collapsed {
+                hide_below = Some(d);
+            }
+        }
+        out
+    }
+
+    fn copy_layers(&self, range: Range<usize>) -> Vec<StackedLayer> {
+        range
+            .map(|li| StackedLayer {
+                layer: self.layers[li].clone(),
+                cels: self.frames.iter().map(|f| f.cels[li].clone()).collect(),
+                hidden: self.frames.iter().map(|f| f.hidden.get(li).copied().unwrap_or(false)).collect(),
+                links: self.frames.iter().map(|f| f.links.get(li).copied().flatten()).collect(),
+            })
+            .collect()
+    }
+
+    fn take_layers(&mut self, range: Range<usize>) -> Vec<StackedLayer> {
+        let items = self.copy_layers(range.clone());
+        for li in range.rev() {
+            self.remove_layer(li);
+        }
+        items
+    }
+
+    fn put_layers(&mut self, at: usize, items: Vec<StackedLayer>) {
+        for (k, item) in items.into_iter().enumerate() {
+            let li = at + k;
+            self.insert_layer(li, item.layer, Some(item.cels));
+            let n = self.layers.len();
+            for (f, frame) in self.frames.iter_mut().enumerate() {
+                if item.hidden.get(f).copied().unwrap_or(false) {
+                    if frame.hidden.is_empty() {
+                        frame.hidden = vec![false; n];
+                    }
+                    frame.hidden[li] = true;
+                }
+                if let Some(id) = item.links.get(f).copied().flatten() {
+                    if frame.links.is_empty() {
+                        frame.links = vec![None; n];
+                    }
+                    frame.links[li] = Some(id);
+                }
+            }
+        }
+    }
+
+    /// Moves `block` to sit directly below the layer at index `row`, taking that layer's depth. A
+    /// folder row takes the block inside it, as its top layer. `row` equal to the layer count puts the
+    /// block at the top of the stack, at depth 0. Returns the new index of the block's top layer, or
+    /// None when the move isn't possible (onto itself or its own contents).
+    pub fn move_block(&mut self, block: Range<usize>, row: usize) -> Option<usize> {
+        let n = self.layers.len();
+        if block.contains(&row) || row > n {
+            return None;
+        }
+        let len = block.len();
+        let top = block.end - 1;
+        let (depth, at) = if row == n {
+            (0u8, n - len)
+        } else {
+            let t = &self.layers[row];
+            let depth = if t.folder { t.depth.saturating_add(1) } else { t.depth };
+            let at = if row >= block.end { row - len } else { row };
+            (depth, at)
+        };
+        let delta = depth as i32 - self.layers[top].depth as i32;
+        let mut items = self.take_layers(block);
+        for it in &mut items {
+            it.layer.depth = (it.layer.depth as i32 + delta).clamp(0, 255) as u8;
+        }
+        self.put_layers(at, items);
+        Some(at + len - 1)
+    }
+
+    /// Swaps two neighbouring blocks, `upper` directly above `lower`. Returns the index the upper block
+    /// now starts at.
+    pub fn swap_blocks(&mut self, lower: Range<usize>, upper: Range<usize>) -> usize {
+        let ll = lower.len();
+        let mut all = self.take_layers(lower.start..upper.end);
+        let mut new = all.split_off(ll);
+        new.extend(all);
+        self.put_layers(lower.start, new);
+        lower.start
+    }
+
+    /// Copies `block` above itself, with " copy" added to each name and no links shared with the
+    /// original. Returns the new index of the copy's top layer.
+    pub fn duplicate_block(&mut self, block: Range<usize>) -> usize {
+        let mut copies = self.copy_layers(block.clone());
+        let len = copies.len();
+        for c in &mut copies {
+            c.layer.name = format!("{} copy", c.layer.name);
+            c.links = vec![None; c.links.len()];
+        }
+        self.put_layers(block.end, copies);
+        block.end + len - 1
+    }
+
+    /// Removes `block` from the sprite.
+    pub fn delete_block(&mut self, block: Range<usize>) {
+        self.take_layers(block);
     }
 }
 
@@ -122,11 +285,122 @@ mod tests {
         let mut s = Sprite::new(1, 1);
         s.insert_layer(1, Layer::new("B"), None);
         s.insert_layer(2, Layer::new("C"), None);
-        s.move_layer(0, 2);
+        s.move_block(0..1, 3);
         let names: Vec<_> = s.layers.iter().map(|l| l.name.as_str()).collect();
         assert_eq!(names, ["B", "C", "Layer 1"]);
         s.frames.push(Frame { duration: 7, cels: vec![Image::new(1, 1); 3], hidden: Vec::new(), links: Vec::new() });
         s.move_frame(1, 0);
         assert_eq!(s.frames[0].duration, 7);
+    }
+
+    /// A sprite with bottom-to-top layers "A", "Child" inside the folder "F" (which sits above "Child").
+    fn with_folder() -> Sprite {
+        let mut s = Sprite::new(1, 1);
+        s.layers[0].name = "A".into();
+        s.insert_layer(1, Layer { depth: 1, ..Layer::new("Child") }, None);
+        s.insert_layer(2, Layer::folder("F"), None);
+        s
+    }
+
+    fn names(s: &Sprite) -> Vec<&str> {
+        s.layers.iter().map(|l| l.name.as_str()).collect()
+    }
+
+    #[test]
+    fn a_folder_holds_the_layers_directly_below_it() {
+        let s = with_folder();
+        assert_eq!(s.folder_children(2), 1..2);
+        assert_eq!(s.block(2), 1..3);
+        assert_eq!(s.block(1), 1..2);
+        assert_eq!(s.ancestors(1), vec![2]);
+        assert!(s.ancestors(0).is_empty());
+    }
+
+    #[test]
+    fn a_folder_hides_and_locks_and_fades_what_is_inside_it() {
+        let mut s = with_folder();
+        s.layers[2].opacity = 128;
+        s.layers[1].opacity = 128;
+        assert_eq!(s.layer_opacity(1), 64);
+        assert!(s.layer_locked(2), "a folder has no pixels to paint");
+        s.layers[2].visible = false;
+        assert!(!s.layer_visible(1));
+        assert!(s.layer_visible(0));
+        s.layers[2].locked = true;
+        assert!(s.layer_locked(1));
+        assert!(!s.layer_locked(0));
+    }
+
+    #[test]
+    fn a_collapsed_folder_leaves_its_layers_out_of_the_list() {
+        let mut s = with_folder();
+        assert_eq!(s.visible_rows(), vec![2, 1, 0]);
+        s.layers[2].collapsed = true;
+        assert_eq!(s.visible_rows(), vec![2, 0]);
+    }
+
+    #[test]
+    fn dropping_a_layer_onto_a_folder_puts_it_inside() {
+        let mut s = with_folder();
+        // "A" goes directly below the folder row, one level deeper: it becomes the folder's top layer.
+        assert_eq!(s.move_block(0..1, 2), Some(1));
+        assert_eq!(names(&s), vec!["Child", "A", "F"]);
+        assert_eq!(s.layers[1].depth, 1);
+        assert_eq!(s.folder_children(2), 0..2);
+    }
+
+    #[test]
+    fn dropping_below_a_layer_takes_its_depth_and_the_top_takes_depth_zero() {
+        let mut s = with_folder();
+        // "Child" (depth 1) dropped below "A" (depth 0) leaves the folder.
+        assert_eq!(s.move_block(1..2, 0), Some(0));
+        assert_eq!(names(&s), vec!["Child", "A", "F"]);
+        assert_eq!(s.layers[0].depth, 0);
+        // The folder is now empty; dropping "A" on top puts it above everything, at depth 0.
+        assert_eq!(s.move_block(1..2, 3), Some(2));
+        assert_eq!(names(&s), vec!["Child", "F", "A"]);
+        assert_eq!(s.layers[2].depth, 0);
+    }
+
+    #[test]
+    fn a_folder_cannot_be_dropped_onto_itself_or_its_contents() {
+        let mut s = with_folder();
+        assert_eq!(s.move_block(1..3, 1), None);
+        assert_eq!(s.move_block(1..3, 2), None);
+        assert_eq!(names(&s), vec!["A", "Child", "F"]);
+    }
+
+    #[test]
+    fn a_folder_moves_with_its_contents() {
+        let mut s = with_folder();
+        s.insert_layer(3, Layer::new("Top"), None);
+        // The folder and "Child" move as one block, to sit directly below "A" at the bottom of the stack.
+        assert_eq!(s.move_block(1..3, 0), Some(1));
+        assert_eq!(names(&s), vec!["Child", "F", "A", "Top"]);
+        assert_eq!(s.folder_children(1), 0..1);
+    }
+
+    #[test]
+    fn duplicating_and_deleting_a_block() {
+        let mut s = with_folder();
+        let top = s.duplicate_block(1..3);
+        assert_eq!(top, 4);
+        assert_eq!(names(&s), vec!["A", "Child", "F", "Child copy", "F copy"]);
+        assert!(s.layers[4].folder);
+        assert_eq!(s.folder_children(4), 3..4);
+        s.delete_block(1..3);
+        assert_eq!(names(&s), vec!["A", "Child copy", "F copy"]);
+        assert_eq!(s.cel(0, 0).w, 1);
+        assert_eq!(s.frames[0].cels.len(), 3);
+    }
+
+    #[test]
+    fn neighbouring_blocks_swap() {
+        let mut s = with_folder();
+        // Swap "A" (below) with the folder block above it.
+        let start = s.swap_blocks(0..1, 1..3);
+        assert_eq!(start, 0);
+        assert_eq!(names(&s), vec!["Child", "F", "A"]);
+        assert_eq!(s.folder_children(1), 0..1);
     }
 }
