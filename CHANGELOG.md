@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* reduce the sprite to a set number of colours ([683ca30](https://github.com/Sprixel-Org/Sprixel/commit/683ca30))
 * replace a palette swatch across the sprite ([309cad6](https://github.com/Sprixel-Org/Sprixel/commit/309cad6))
 * HSV and alpha sliders in the colour editor ([79dda6c](https://github.com/Sprixel-Org/Sprixel/commit/79dda6c))
 * copy and paste palette colours ([1dbef87](https://github.com/Sprixel-Org/Sprixel/commit/1dbef87))
