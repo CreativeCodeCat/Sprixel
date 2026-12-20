@@ -1923,6 +1923,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Delete Layer", "", Cmd::LayerDelete, nl > 1),
             Sep,
             act("Rename…", "F2", Cmd::LayerRename, true),
+            act("Layer Properties…", "", Cmd::LayerProperties, true),
             chk("Visible", "", Cmd::LayerToggle(app.layer), app.doc.layers[app.layer].visible),
             chk("Onion Skin", "", Cmd::LayerOnionToggle(app.layer), app.doc.layers[app.layer].onion),
             Sep,
@@ -4569,10 +4570,10 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         return;
     }
     let name = app.name.clone();
-    let props = if matches!(app.modal, Some(ref m) if m.kind == ModalKind::SpriteProperties) {
-        app.sprite_properties()
-    } else {
-        Vec::new()
+    let props = match app.modal.as_ref().map(|m| &m.kind) {
+        Some(ModalKind::SpriteProperties) => app.sprite_properties(),
+        Some(&ModalKind::LayerProperties(li)) => app.layer_properties(li),
+        _ => Vec::new(),
     };
     let recovery_name = if matches!(app.modal, Some(ref m) if m.kind == ModalKind::Recover) {
         app.recovery_name()
@@ -4634,6 +4635,9 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
             vec!["Apply", "Cancel"],
         ),
         ModalKind::SpriteProperties => ("Sprite Properties", vec![], vec!["Done"]),
+        ModalKind::LayerProperties(_) => {
+            ("Layer Properties", vec!["Name", "Opacity (0–100%)"], vec!["Apply", "Cancel"])
+        }
         ModalKind::Background => ("Background Colour", vec!["Colour (#RRGGBB, or none)"], vec!["Apply", "Cancel"]),
         ModalKind::Rename => ("Rename Layer", vec!["Name"], vec!["Rename", "Cancel"]),
         ModalKind::RenameTag(_) => ("Rename Tag", vec!["Name"], vec!["Rename", "Cancel"]),
@@ -4723,6 +4727,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
             vec!["Whole pixels only, nothing blended. Skew holds the top or left edge; shear holds the middle. The canvas grows to fit.".into()]
         }
         ModalKind::SpriteProperties => props.clone(),
+        ModalKind::LayerProperties(_) => props.clone(),
         ModalKind::Background => vec!["Shown behind the artwork in the editor and in exports.".into()],
         ModalKind::About => vec![
             format!("Sprixel {}", env!("CARGO_PKG_VERSION")),
@@ -5109,7 +5114,12 @@ mod tests {
             |q: &str| -> Vec<String> { search_commands(command_list(&app), q).into_iter().map(|e| e.label).collect() };
         assert_eq!(labels("sav")[..2], ["File › Save".to_string(), "File › Save As…".to_string()]);
         assert_eq!(labels("layer new")[0], "Layer › New Layer");
-        assert_eq!(labels("lay")[0], "Layer › New Layer", "word starts in the name beat the menu name");
+        let top = labels("lay")[0].clone();
+        let name = top.rsplit(" › ").next().unwrap().to_lowercase();
+        assert!(
+            name.split_whitespace().any(|w| w.starts_with("lay")),
+            "word starts in the name beat the menu name, but {top} came first"
+        );
         let lay = labels("lay");
         let play = lay.iter().position(|l| l.ends_with("Play")).unwrap();
         let layout = lay.iter().position(|l| l.ends_with("Save Layout As…")).unwrap();

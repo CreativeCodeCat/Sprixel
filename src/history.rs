@@ -472,6 +472,33 @@ mod tests {
     }
 
     #[test]
+    fn layer_properties_change_the_name_and_opacity_in_one_undo_step() {
+        use crate::app::ModalKind;
+        let mut app = App::new();
+        app.doc.layers[0].blend = crate::core::BlendMode::Screen;
+        app.doc.cel_mut(0, 0).set(0, 0, [1, 2, 3, 255]);
+        app.run(Cmd::LayerProperties);
+        let m = app.modal.as_mut().expect("the dialog opens");
+        assert_eq!(m.kind, ModalKind::LayerProperties(0));
+        assert_eq!(m.fields[1], "100");
+        assert!(app.layer_properties(0)[0].contains("Screen"), "the summary names the blend mode");
+        assert!(app.layer_properties(0)[0].contains("pixels on 1 of 1 frames"));
+
+        let before = app.doc.layers[0].name.clone();
+        let m = app.modal.as_mut().unwrap();
+        m.fields = vec!["Ink".into(), "150".into()];
+        app.modal_accept(0);
+        assert!(app.modal.as_ref().is_some_and(|m| m.error.is_some()), "opacity over 100 is refused");
+        app.modal.as_mut().unwrap().fields = vec!["Ink".into(), "50".into()];
+        app.modal_accept(0);
+        assert_eq!(app.doc.layers[0].name, "Ink");
+        assert_eq!(app.doc.layers[0].opacity, 128);
+        app.run(Cmd::Undo);
+        assert_eq!(app.doc.layers[0].name, before);
+        assert_eq!(app.doc.layers[0].opacity, 255, "one undo puts both back");
+    }
+
+    #[test]
     fn a_palette_from_an_empty_sprite_is_refused() {
         let mut app = App::new();
         let before = app.palette.clone();

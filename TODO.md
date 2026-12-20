@@ -282,7 +282,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Unlock layer — the same padlock
 - [x] Layer opacity
 - [x] Layer blend modes — Layer › Blend Mode: Normal and 14 separable modes; saved in the sprite file (format version 18)
-- [ ] Layer properties
+- [x] Layer properties — Layer › Layer Properties… edits the name and opacity and summarises the rest
 - [x] Layer groups — Layer › New Folder; drag layers onto a folder to put them inside; Aseprite groups import as folders
 - [x] Nested layer groups — folders can hold folders, as deep as you like
 - [x] Collapse groups — the + / − button on a folder row

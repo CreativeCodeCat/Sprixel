@@ -203,6 +203,8 @@ pub enum Cmd {
     ClearGuides,
     GridSize,
     SpriteProperties,
+    /// Shows the current layer's properties, with its name and opacity to edit.
+    LayerProperties,
     BackgroundColour,
     ToggleTransparent,
     ToggleOnion,
@@ -395,6 +397,8 @@ pub enum ModalKind {
     ResizeSprite,
     GridSize,
     SpriteProperties,
+    /// The name and opacity of the layer at this index, with a summary of the rest.
+    LayerProperties(usize),
     Background,
     Rename,
     Duration,
@@ -2666,6 +2670,12 @@ impl App {
                 }
             }
             SpriteProperties => self.modal = Some(Modal::new(ModalKind::SpriteProperties, vec![])),
+            LayerProperties => {
+                let l = &self.doc.layers[self.layer];
+                let percent = (l.opacity as u32 * 100 + 127) / 255;
+                let fields = vec![l.name.clone(), percent.to_string()];
+                self.modal = Some(Modal::new(ModalKind::LayerProperties(self.layer), fields));
+            }
             BackgroundColour => {
                 let f = vec![match self.doc.background {
                     Some(c) => format!("#{:02X}{:02X}{:02X}{:02X}", c[0], c[1], c[2], c[3]),
@@ -3167,6 +3177,27 @@ impl App {
         }
     }
 
+    /// Read-only summary of layer `li`, shown under the fields of the Layer Properties dialog.
+    pub fn layer_properties(&self, li: usize) -> Vec<String> {
+        let Some(l) = self.doc.layers.get(li) else { return Vec::new() };
+        let mut out = Vec::new();
+        if l.folder {
+            let inside = self.doc.folder_children(li).len();
+            out.push(format!("A folder holding {inside} layer{}", if inside == 1 { "" } else { "s" }));
+        } else {
+            let painted = self.doc.frames.iter().filter(|f| f.cels[li].content_bounds().is_some()).count();
+            let frames = self.doc.frames.len();
+            out.push(format!("Blend mode: {} · pixels on {painted} of {frames} frames", l.blend.name()));
+        }
+        if let Some(&parent) = self.doc.ancestors(li).first() {
+            out.push(format!("Inside the folder “{}”", self.doc.layers[parent].name));
+        }
+        let shown = if l.visible { "Visible" } else { "Hidden" };
+        let locked = if l.locked { ", locked" } else { "" };
+        out.push(format!("{shown}{locked}"));
+        out
+    }
+
     /// Read-only summary shown by the Sprite Properties dialog.
     pub fn sprite_properties(&self) -> Vec<String> {
         let total: u32 = self.doc.frames.iter().map(|f| f.duration).sum();
@@ -3220,6 +3251,25 @@ impl App {
                 _ => Err(format!("Width and height must be 1–{MAX_SIDE}")),
             },
             ModalKind::SpriteProperties => Ok(()),
+            ModalKind::LayerProperties(li) => {
+                let name = m.fields[0].trim().to_string();
+                match (num(&m.fields[1]), li < self.doc.layers.len()) {
+                    (_, false) => Err("That layer is gone".into()),
+                    _ if name.is_empty() => Err("Name cannot be empty".into()),
+                    (Some(p @ 0..=100), true) => {
+                        let opacity = ((p * 255 + 50) / 100) as u8;
+                        let l = &self.doc.layers[li];
+                        if l.name != name || l.opacity != opacity {
+                            self.push_undo();
+                            let l = &mut self.doc.layers[li];
+                            l.name = name;
+                            l.opacity = opacity;
+                        }
+                        Ok(())
+                    }
+                    _ => Err("Opacity must be 0 to 100".into()),
+                }
+            }
             ModalKind::Background => {
                 let text = m.fields[0].trim().to_ascii_lowercase();
                 let colour = if text.is_empty() || text == "none" {
