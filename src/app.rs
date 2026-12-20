@@ -240,6 +240,10 @@ pub enum Cmd {
     /// Adds the colours of a harmony for the primary colour to the palette.
     PaletteHarmony(crate::palette::Harmony),
     PaletteRemove,
+    /// Copies the selected palette colour to the palette clipboard.
+    PaletteCopy,
+    /// Pastes the palette clipboard colour as a new swatch after the selected one.
+    PalettePaste,
     PaletteEdit,
     PaletteReset,
     /// Moves the palette colour at the first index to the second index.
@@ -554,6 +558,8 @@ pub struct App {
     pub secondary: Rgba,
     pub palette: Vec<Rgba>,
     pub palette_sel: usize,
+    /// The colour the palette's Copy Colour command took, for Paste Colour.
+    pub palette_clip: Option<Rgba>,
     /// A swatch being dragged to a new place in the palette.
     pub palette_drag: Option<PaletteDrag>,
     /// Colours recently painted with, newest first. Not saved with the document.
@@ -750,6 +756,7 @@ impl App {
             secondary: CLEAR,
             palette: DEFAULT_PALETTE.to_vec(),
             palette_sel: 2,
+            palette_clip: None,
             palette_drag: None,
             recent_colours: Vec::new(),
             colour_history: Vec::new(),
@@ -2343,6 +2350,31 @@ impl App {
                     self.dirty = true;
                 }
             }
+            PaletteCopy => {
+                if let Some(&c) = self.palette.get(self.palette_sel) {
+                    self.palette_clip = Some(c);
+                    self.set_status(format!("Copied {}", hex(c)));
+                }
+            }
+            PalettePaste => {
+                if let Some(c) = self.palette_clip {
+                    if let Some(i) = self.palette.iter().position(|&p| p == c) {
+                        self.palette_sel = i;
+                        self.set_status(format!("{} is already in the palette", hex(c)));
+                    } else if self.palette.len() < 256 {
+                        let at = if self.palette_sel < self.palette.len() {
+                            self.palette_sel + 1
+                        } else {
+                            self.palette.len()
+                        };
+                        self.palette.insert(at, c);
+                        self.palette_sel = at;
+                        self.dirty = true;
+                    } else {
+                        self.set_status("The palette is full");
+                    }
+                }
+            }
             PaletteEdit => {
                 // Edits the selected swatch, or just the primary colour when
                 // no swatch is selected.
@@ -3079,6 +3111,36 @@ mod tests {
     fn accept_new(app: &mut App) {
         app.run(Cmd::New);
         app.modal_accept(0);
+    }
+
+    #[test]
+    fn palette_colours_copy_and_paste_as_new_swatches() {
+        let mut app = App::new();
+        let before = app.palette.len();
+        app.palette_sel = 0;
+        app.run(Cmd::PaletteCopy);
+        let c = app.palette[0];
+        assert_eq!(app.palette_clip, Some(c));
+        // A colour already in the palette is selected, not added again.
+        app.palette_sel = 1;
+        app.run(Cmd::PalettePaste);
+        assert_eq!((app.palette.len(), app.palette_sel), (before, 0));
+        // A new colour goes in after the selected swatch.
+        app.palette_clip = Some([1, 2, 3, 255]);
+        app.palette_sel = 1;
+        app.run(Cmd::PalettePaste);
+        assert_eq!(app.palette.len(), before + 1);
+        assert_eq!((app.palette[2], app.palette_sel), ([1, 2, 3, 255], 2));
+        // With no swatch selected, copying does nothing and the clipboard stays.
+        app.palette_sel = usize::MAX;
+        app.run(Cmd::PaletteCopy);
+        assert_eq!(app.palette_clip, Some([1, 2, 3, 255]));
+        // A full palette takes no more.
+        app.palette = (0..256).map(|i| [i as u8, 0, 0, 255]).collect();
+        app.palette_clip = Some([9, 9, 9, 255]);
+        app.palette_sel = 0;
+        app.run(Cmd::PalettePaste);
+        assert_eq!(app.palette.len(), 256);
     }
 
     #[test]
