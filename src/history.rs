@@ -1,7 +1,7 @@
 //! Undo and redo, as snapshots of the whole document.
 
 use crate::app::App;
-use crate::core::IRect;
+use crate::core::{IRect, Rgba};
 use crate::doc::Sprite;
 
 const MAX_UNDO_BYTES: usize = 512 << 20;
@@ -12,6 +12,8 @@ pub(crate) struct Snapshot {
     layer: usize,
     frame: usize,
     selection: Option<IRect>,
+    /// The palette, for the steps that change it along with the pixels. Other steps leave it alone.
+    palette: Option<Vec<Rgba>>,
 }
 
 impl Snapshot {
@@ -30,10 +32,34 @@ impl App {
     }
 
     pub(crate) fn snapshot(&self) -> Snapshot {
-        Snapshot { doc: self.doc.clone(), layer: self.layer, frame: self.frame, selection: self.selection }
+        Snapshot {
+            doc: self.doc.clone(),
+            layer: self.layer,
+            frame: self.frame,
+            selection: self.selection,
+            palette: None,
+        }
+    }
+
+    /// Like `snapshot`, but the palette is kept too. Use it for a step that changes the palette.
+    pub(crate) fn snapshot_with_palette(&self) -> Snapshot {
+        Snapshot { palette: Some(self.palette.clone()), ..self.snapshot() }
+    }
+
+    /// The current state, with the palette kept if `like` kept one, so undoing and redoing it restores it too.
+    fn snapshot_like(&self, like: &Snapshot) -> Snapshot {
+        if like.palette.is_some() {
+            self.snapshot_with_palette()
+        } else {
+            self.snapshot()
+        }
     }
 
     pub(crate) fn restore(&mut self, s: Snapshot) {
+        if let Some(p) = s.palette {
+            self.palette = p;
+            self.palette_sel = self.palette_sel.min(self.palette.len().saturating_sub(1));
+        }
         self.doc = s.doc;
         self.layer = s.layer.min(self.doc.layers.len() - 1);
         self.frame = s.frame.min(self.doc.frames.len() - 1);
@@ -42,8 +68,17 @@ impl App {
 
     /// Records the current state before an edit.
     pub fn push_undo(&mut self) {
+        self.push_snapshot(self.snapshot());
+    }
+
+    /// Records the current state, palette included, before an edit that changes both.
+    pub fn push_undo_with_palette(&mut self) {
+        self.push_snapshot(self.snapshot_with_palette());
+    }
+
+    fn push_snapshot(&mut self, s: Snapshot) {
         self.redo.clear();
-        self.undo.push(self.snapshot());
+        self.undo.push(s);
         let mut total: usize = self.undo.iter().map(Snapshot::bytes).sum();
         while self.undo.len() > self.undo_limit || (total > MAX_UNDO_BYTES && self.undo.len() > 1) {
             total -= self.undo.remove(0).bytes();
@@ -54,7 +89,7 @@ impl App {
     pub(crate) fn undo(&mut self) {
         self.floating = None;
         if let Some(s) = self.undo.pop() {
-            self.redo.push(self.snapshot());
+            self.redo.push(self.snapshot_like(&s));
             self.restore(s);
             self.dirty = true;
             self.set_status("Undo");
@@ -64,7 +99,7 @@ impl App {
     pub(crate) fn redo(&mut self) {
         self.floating = None;
         if let Some(s) = self.redo.pop() {
-            self.undo.push(self.snapshot());
+            self.undo.push(self.snapshot_like(&s));
             self.restore(s);
             self.dirty = true;
             self.set_status("Redo");
@@ -76,6 +111,39 @@ impl App {
 mod tests {
     use super::*;
     use crate::app::Cmd;
+
+    #[test]
+    fn replacing_a_swatch_changes_its_pixels_and_undo_and_redo_restore_both() {
+        let mut app = App::new();
+        let old = app.palette[0];
+        let new = [250, 1, 250, 255];
+        assert!(!app.palette.contains(&new), "the test colour must be new to the palette");
+        app.doc.cel_mut(0, 0).set(0, 0, old);
+        app.doc.cel_mut(0, 0).set(1, 0, [1, 2, 3, 255]);
+        app.palette_sel = 0;
+        app.primary = new;
+        app.run(Cmd::PaletteReplace);
+        assert_eq!((app.cel().get(0, 0), app.palette[0]), (new, new));
+        assert_eq!(app.cel().get(1, 0), [1, 2, 3, 255], "other colours are kept");
+        app.run(Cmd::Undo);
+        assert_eq!((app.cel().get(0, 0), app.palette[0]), (old, old));
+        app.run(Cmd::Redo);
+        assert_eq!((app.cel().get(0, 0), app.palette[0]), (new, new));
+    }
+
+    #[test]
+    fn a_palette_replacement_needs_a_new_colour_and_a_selected_swatch() {
+        let mut app = App::new();
+        let before = app.palette.clone();
+        app.palette_sel = 0;
+        app.primary = before[1];
+        app.run(Cmd::PaletteReplace);
+        assert_eq!(app.palette, before, "a colour already in the palette is refused");
+        app.primary = [250, 1, 250, 255];
+        app.palette_sel = usize::MAX;
+        app.run(Cmd::PaletteReplace);
+        assert_eq!(app.palette, before, "no swatch selected is refused");
+    }
 
     #[test]
     fn undo_limit_is_respected() {

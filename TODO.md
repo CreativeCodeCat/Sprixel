@@ -252,7 +252,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [ ] Drag and drop palette colours
 - [x] Palette colour editing
 - [x] Palette editor sliders — RGB, HSV, hex and alpha
-- [ ] Palette colour replacement
+- [x] Palette colour replacement — Palette ▾ › Replace Swatch with Primary recolours the sprite's pixels to match
 - [x] Palette transparency
 - [ ] Palette entry alpha values
 - [ ] Palette locking

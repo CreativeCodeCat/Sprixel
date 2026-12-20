@@ -244,6 +244,9 @@ pub enum Cmd {
     PaletteCopy,
     /// Pastes the palette clipboard colour as a new swatch after the selected one.
     PalettePaste,
+    /// Changes the selected swatch to the primary colour, and every pixel of that swatch's colour in
+    /// the sprite to match.
+    PaletteReplace,
     PaletteEdit,
     PaletteReset,
     /// Moves the palette colour at the first index to the second index.
@@ -2355,6 +2358,42 @@ impl App {
                     self.palette_clip = Some(c);
                     self.set_status(format!("Copied {}", hex(c)));
                 }
+            }
+            PaletteReplace => {
+                let Some(&old) = self.palette.get(self.palette_sel) else {
+                    self.set_status("Select a palette colour to replace");
+                    return;
+                };
+                let new = self.primary;
+                if old == new {
+                    self.set_status("That is already the swatch's colour");
+                    return;
+                }
+                if self.palette.contains(&new) {
+                    self.set_status(format!("{} is already in the palette", hex(new)));
+                    return;
+                }
+                self.commit_floating();
+                let changed: usize = self
+                    .doc
+                    .frames
+                    .iter()
+                    .flat_map(|f| f.cels.iter())
+                    .map(|img| img.px.iter().filter(|&&p| p == old).count())
+                    .sum();
+                self.push_undo_with_palette();
+                for f in &mut self.doc.frames {
+                    for img in &mut f.cels {
+                        for p in &mut img.px {
+                            if *p == old {
+                                *p = new;
+                            }
+                        }
+                    }
+                }
+                self.palette[self.palette_sel] = new;
+                self.dirty = true;
+                self.set_status(format!("Replaced {changed} pixels and the swatch"));
             }
             PalettePaste => {
                 if let Some(c) = self.palette_clip {

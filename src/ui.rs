@@ -1978,6 +1978,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Remove Colour", "", Cmd::PaletteRemove, app.palette.len() > 1),
             act("Copy Colour", "", Cmd::PaletteCopy, app.palette_sel < app.palette.len()),
             act("Paste Colour", "", Cmd::PalettePaste, app.palette_clip.is_some() && app.palette.len() < 256),
+            act("Replace Swatch with Primary", "", Cmd::PaletteReplace, app.palette_sel < app.palette.len()),
             Sep,
             act("Import Palette…", "", Cmd::PaletteImport, true),
             act("Export Palette…", "", Cmd::PaletteExport, true),
