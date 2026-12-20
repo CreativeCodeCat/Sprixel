@@ -1575,6 +1575,33 @@ mod colour_tests {
     }
 
     #[test]
+    fn a_swatch_dropped_on_the_canvas_recolours_that_colour_in_one_step() {
+        let mut app = app_with(3, 1);
+        app.doc.cel_mut(0, 0).set(0, 0, RED);
+        app.doc.cel_mut(0, 0).set(1, 0, RED);
+        app.doc.cel_mut(0, 0).set(2, 0, BLUE);
+        app.palette = vec![[0, 255, 0, 255]];
+        app.run(Cmd::PaletteDropOnCanvas(0, 1, 0));
+        assert_eq!(app.cel().get(0, 0), [0, 255, 0, 255], "every pixel of the colour changes");
+        assert_eq!(app.cel().get(1, 0), [0, 255, 0, 255]);
+        assert_eq!(app.cel().get(2, 0), BLUE, "other colours are left alone");
+        app.run(Cmd::Undo);
+        assert_eq!(app.cel().get(0, 0), RED, "one undo step restores it");
+        assert_eq!(app.cel().get(1, 0), RED);
+    }
+
+    #[test]
+    fn a_swatch_dropped_on_a_clear_pixel_changes_nothing() {
+        let mut app = app_with(2, 1);
+        app.doc.cel_mut(0, 0).set(1, 0, RED);
+        app.palette = vec![[0, 255, 0, 255]];
+        app.run(Cmd::PaletteDropOnCanvas(0, 0, 0));
+        assert_eq!(app.status, "Drop the colour on a pixel that has a colour");
+        assert_eq!(app.cel().get(1, 0), RED);
+        assert!(!app.can_undo(), "nothing to undo");
+    }
+
+    #[test]
     fn replace_colour_needs_two_valid_colours() {
         let mut app = app_with(1, 1);
         app.modal = Some(Modal::new(ModalKind::ReplaceColour, vec!["red".into(), "#00FF00".into()]));

@@ -257,6 +257,9 @@ pub enum Cmd {
     PaletteReplace,
     PaletteEdit,
     PaletteReset,
+    /// The swatch at this index was dropped on the canvas at this sprite pixel: every pixel of that
+    /// pixel's colour (in the selection, if there is one) takes the swatch's colour, as one undo step.
+    PaletteDropOnCanvas(usize, i32, i32),
     /// Moves the palette colour at the first index to the second index.
     PaletteMove(usize, usize),
     /// Sorts the palette by hue or by lightness.
@@ -1134,6 +1137,27 @@ impl App {
         self.palette_sel = 0;
         self.dirty = true;
         format!("Palette of {} colours from the sprite", self.palette.len())
+    }
+
+    /// Recolours every pixel of the colour at sprite pixel (`x`, `y`) in the current cel to swatch `i`,
+    /// inside the selection if there is one, as one undo step. A clear pixel is refused.
+    pub(crate) fn recolour_from_swatch(&mut self, i: usize, x: i32, y: i32) {
+        let Some(&to) = self.palette.get(i) else { return };
+        if !self.doc.bounds().contains(x, y) {
+            return;
+        }
+        let from = self.cel().get(x, y);
+        if from[3] == 0 {
+            self.set_status("Drop the colour on a pixel that has a colour");
+        } else if from == to {
+            self.set_status("That pixel is already this colour");
+        } else {
+            match self.adjust_colours(move |c| if c == from { to } else { c }) {
+                Ok(0) => self.set_status("No pixels of that colour in the selection"),
+                Ok(n) => self.set_status(format!("Recoloured {n} pixels to {}", hex(to))),
+                Err(e) => self.set_status(e),
+            }
+        }
     }
 
     /// Keeps the palette about to be replaced, so it can be brought back from Palette ▾ › History.
@@ -2805,6 +2829,7 @@ impl App {
                 }
                 None => self.set_status("There are no sections to remove"),
             },
+            PaletteDropOnCanvas(i, x, y) => self.recolour_from_swatch(i, x, y),
             PaletteHistory(i) => match self.palette_history.get(i).cloned() {
                 None => self.set_status("That palette is no longer in the history"),
                 Some(p) => {

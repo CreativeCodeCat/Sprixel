@@ -3890,7 +3890,13 @@ fn palette_panel(app: &mut App, c: &mut Ctx, r: Rect) {
             c.cv.fill_round(full.inset(-2), 4, th.faint);
         }
         swatch(c, full, colr);
-        c.tip(sr, &format!("{} — click: primary, right-click: secondary, double-click: edit", hex(colr)));
+        c.tip(
+            sr,
+            &format!(
+                "{} — click: primary, right-click: secondary, double-click: edit, drag onto the canvas: recolour",
+                hex(colr)
+            ),
+        );
         if c.click(sr) {
             app.set_primary(colr);
             app.palette_sel = i;
@@ -3926,8 +3932,14 @@ fn track_palette_drag(app: &mut App, c: &mut Ctx, origin: (i32, i32), s: i32, sl
         }
         app.palette_drag = Some(d);
     } else {
-        if d.active && d.target != d.from {
-            c.cmds.push(Cmd::PaletteMove(d.from, d.target));
+        // Released over the palette, the swatch moves; released over the canvas, it recolours the pixels
+        // of the colour it lands on. `hover_px` is from the canvas, drawn after the panels, last frame.
+        if d.active && area.contains(c.inp.mx, c.inp.my) {
+            if d.target != d.from {
+                c.cmds.push(Cmd::PaletteMove(d.from, d.target));
+            }
+        } else if let (true, Some((x, y))) = (d.active, app.hover_px) {
+            c.cmds.push(Cmd::PaletteDropOnCanvas(d.from, x, y));
         }
         app.palette_drag = None;
     }
