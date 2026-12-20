@@ -267,6 +267,8 @@ pub enum Cmd {
     PalettePreset(usize),
     PaletteImport,
     PaletteExport,
+    /// Asks for a name, then saves the palette as a new preset in the user's palette folder.
+    PaletteSaveAsPreset,
     /// Locks or unlocks the palette for this session, so its colours cannot be changed.
     TogglePaletteLock,
     Nudge(i32, i32),
@@ -321,6 +323,8 @@ pub enum ModalKind {
     ReduceColours,
     /// The number of colours to take from the sprite into the palette.
     PaletteFromSprite,
+    /// The name for a palette saved as a preset.
+    SavePalette,
     /// The number of steps in a ramp from the primary to the secondary colour.
     PaletteRamp,
     /// The number of swatches the palette should have.
@@ -2643,6 +2647,9 @@ impl App {
                     self.dirty = true;
                 }
             }
+            PaletteSaveAsPreset => {
+                self.modal = Some(Modal::new(ModalKind::SavePalette, vec!["My palette".into()]));
+            }
             TogglePaletteLock => {
                 self.palette_locked = !self.palette_locked;
                 self.set_status(if self.palette_locked { "Palette locked" } else { "Palette unlocked" });
@@ -2870,6 +2877,16 @@ impl App {
                     Ok(())
                 }
                 _ => Err("Swatches must be 1 to 256".into()),
+            },
+            ModalKind::SavePalette => match crate::settings::data_dir().map(|d| d.join("palettes")) {
+                None => Err("There is no folder to save palettes in".into()),
+                Some(dir) => {
+                    let name = m.fields[0].trim().to_string();
+                    crate::palette::save_preset_in(&dir, &name, &self.palette, &self.palette_presets).map(|_| {
+                        self.palette_presets = crate::palette::load_presets();
+                        self.set_status(format!("Saved palette \"{name}\""));
+                    })
+                }
             },
             ModalKind::PaletteRamp => match m.fields[0].trim().parse::<usize>() {
                 Ok(n @ 2..=32) => {

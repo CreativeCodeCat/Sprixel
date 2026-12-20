@@ -283,6 +283,32 @@ pub fn load_presets() -> Vec<PalettePreset> {
     presets
 }
 
+/// Saves `colours` as a new palette preset called `name`: a `.gpl` file in `dir`, named after it. Refuses
+/// a name that is empty, too long or has characters other than letters, digits, spaces, dashes and
+/// underscores, and a name that a preset already has, so no file is ever overwritten.
+pub fn save_preset_in(dir: &Path, name: &str, colours: &[Rgba], existing: &[PalettePreset]) -> Result<PathBuf, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Give the palette a name".into());
+    }
+    if name.chars().count() > 40 {
+        return Err("Palette names are at most 40 characters".into());
+    }
+    if !name.chars().all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_')) {
+        return Err("Palette names can use letters, numbers, spaces, dashes and underscores".into());
+    }
+    if existing.iter().any(|p| p.name.eq_ignore_ascii_case(name)) {
+        return Err(format!("A palette called \"{name}\" already exists"));
+    }
+    let path = dir.join(format!("{name}.gpl"));
+    if path.exists() {
+        return Err(format!("A file named \"{name}.gpl\" already exists"));
+    }
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    std::fs::write(&path, format_gpl(colours, name)).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
 /// Orders palettes alphabetically by name, ignoring case, so the palette menu reads A to Z.
 pub fn sort_by_name(presets: &mut [PalettePreset]) {
     presets.sort_by_key(|p| (p.name.to_lowercase(), p.name.clone()));
@@ -843,6 +869,26 @@ mod tests {
         assert_eq!(ramp([0, 0, 0, 0], [0, 0, 0, 255], 2), vec![[0, 0, 0, 0], [0, 0, 0, 255]]);
         assert_eq!(ramp([9, 9, 9, 255], [1, 2, 3, 255], 1), vec![[9, 9, 9, 255]]);
         assert!(ramp([9, 9, 9, 255], [1, 2, 3, 255], 0).is_empty());
+    }
+
+    #[test]
+    fn a_palette_saved_as_a_preset_is_read_back_and_never_overwritten() {
+        let dir = std::env::temp_dir().join(format!("sprixel-preset-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let colours = vec![[1, 2, 3, 255], [250, 0, 128, 255]];
+        let existing = vec![PalettePreset { name: "Taken".into(), colours: vec![[0, 0, 0, 255]] }];
+        assert!(save_preset_in(&dir, "  ", &colours, &existing).is_err());
+        assert!(save_preset_in(&dir, &"x".repeat(41), &colours, &existing).is_err());
+        assert!(save_preset_in(&dir, "a/b", &colours, &existing).is_err());
+        assert!(save_preset_in(&dir, "taken", &colours, &existing).is_err());
+        let path = save_preset_in(&dir, "My Palette", &colours, &existing).expect("the preset is saved");
+        assert_eq!(path, dir.join("My Palette.gpl"));
+        let back = load_presets_from(std::slice::from_ref(&dir));
+        assert_eq!(back.len(), 1);
+        assert_eq!(back[0].name, "My Palette");
+        assert_eq!(back[0].colours, colours);
+        assert!(save_preset_in(&dir, "My Palette", &colours, &[]).is_err(), "an existing file is not overwritten");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
