@@ -402,6 +402,40 @@ pub enum PopupKind {
     Menu(usize),
     /// The Panels submenu of the View menu.
     Panels,
+    /// The recent files, under File.
+    Recent,
+    /// The selection commands, under Edit.
+    EditSelect,
+    /// The transforms of the selection, under Edit.
+    EditTransform,
+    /// The colour changes of the selection, under Edit.
+    EditColours,
+    /// Grayscale and indexed modes, under Sprite.
+    SpriteColourMode,
+    /// The canvas and crop commands, under Sprite.
+    SpriteCanvas,
+    /// Flips and turns of the sprite, under Sprite.
+    SpriteFlips,
+    /// Skew and shear of the sprite, under Sprite.
+    SpriteSkew,
+    /// Aligning the current layer, under Layer.
+    LayerAlign,
+    /// Moving between frames, under Frame.
+    FrameNavigate,
+    /// Zoom levels, under View.
+    ViewZoom,
+    /// The grid, snapping, rulers and guides, under View.
+    ViewGrid,
+    /// Pixel aspect ratios, under View.
+    ViewAspect,
+    /// Interface scale, under View.
+    ViewInterface,
+    /// Themes, under View.
+    ViewThemes,
+    /// Docking and floating panels, under Window.
+    WindowPanels,
+    /// Saved panel layouts, under Window.
+    WindowLayouts,
     Zoom,
     /// The mode menu of a layer: how its frames are continued.
     LayerMode(usize),

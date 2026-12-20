@@ -1703,14 +1703,22 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
         PopupKind::Menu(0) => {
             let mut v = vec![act("New Sprite…", "Ctrl+N", Cmd::New, true), act("Open…", "Ctrl+O", Cmd::Open, true)];
             if !app.recent.is_empty() {
-                v.push(Sep);
-                for (i, p) in app.recent.iter().enumerate() {
-                    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    v.push(act(&format!("{}   {name}", i + 1), "", Cmd::OpenRecent(i), true));
-                }
-                v.push(act("Clear Recent Files", "", Cmd::ClearRecent, true));
+                v.push(Item::Submenu { label: "Open Recent", kind: PopupKind::Recent });
             }
             v.extend(file_menu_rest(app));
+            v
+        }
+        PopupKind::Recent => {
+            let mut v: Vec<Item> = app
+                .recent
+                .iter()
+                .enumerate()
+                .map(|(i, p)| {
+                    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    act(&format!("{}   {name}", i + 1), "", Cmd::OpenRecent(i), true)
+                })
+                .collect();
+            v.extend([Sep, act("Clear Recent Files", "", Cmd::ClearRecent, true)]);
             v
         }
         PopupKind::Menu(1) => vec![
@@ -1722,6 +1730,17 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Paste", "Ctrl+V", Cmd::Paste, app.has_clipboard()),
             act("Delete", "Del", Cmd::Delete, app.has_selection()),
             Sep,
+            act("Fill Selection", "", Cmd::FillSelection, app.has_selection()),
+            act("Stroke Selection", "", Cmd::StrokeSelection, app.has_selection()),
+            act("Selection to New Layer", "", Cmd::SelectionToNewLayer, app.has_selection()),
+            Sep,
+            Item::Submenu { label: "Select", kind: PopupKind::EditSelect },
+            Item::Submenu { label: "Transform Selection", kind: PopupKind::EditTransform },
+            Item::Submenu { label: "Colours", kind: PopupKind::EditColours },
+            Sep,
+            act("Preferences…", "Ctrl+,", Cmd::Preferences, true),
+        ],
+        PopupKind::EditSelect => vec![
             act("Select All", "Ctrl+A", Cmd::SelectAll, true),
             act("Deselect", "Ctrl+D", Cmd::Deselect, app.has_selection()),
             act("Select Contour", "", Cmd::SelectContour, true),
@@ -1730,52 +1749,66 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Invert Selection", "", Cmd::InvertSelection, app.has_selection()),
             act("Expand Selection…", "", Cmd::ExpandSelection, app.has_selection()),
             act("Contract Selection…", "", Cmd::ContractSelection, app.has_selection()),
-            act("Fill Selection", "", Cmd::FillSelection, app.has_selection()),
-            act("Stroke Selection", "", Cmd::StrokeSelection, app.has_selection()),
+            act("Feather Selection…", "", Cmd::FeatherSelection, app.has_selection()),
+        ],
+        PopupKind::EditTransform => vec![
+            act("Flip Selection Horizontally", "", Cmd::FlipSelectionH, app.has_selection()),
+            act("Flip Selection Vertically", "", Cmd::FlipSelectionV, app.has_selection()),
             Sep,
+            act("Rotate Selection 90° Clockwise", "", Cmd::RotateSelectionCw, app.has_selection()),
+            act("Rotate Selection 180°", "", Cmd::RotateSelectionHalf, app.has_selection()),
+            act("Rotate Selection 90° Anticlockwise", "", Cmd::RotateSelectionCcw, app.has_selection()),
+            act("Rotate Selection by Angle…", "", Cmd::RotateSelectionByAngle, app.has_selection()),
+            Sep,
+            act("Scale Selection…", "", Cmd::ScaleSelection, app.has_selection()),
+            act("Smooth Scale Selection…", "", Cmd::SmoothScaleSelection, app.has_selection()),
+            Sep,
+            act("Free Transform…", "", Cmd::FreeTransform, app.has_selection()),
+            act("Free Transform by Values…", "", Cmd::FreeTransformValues, app.has_selection()),
+            act("Perspective…", "", Cmd::PerspectiveSelection, app.has_selection()),
+            act("Perspective by Corners…", "", Cmd::PerspectiveValues, app.has_selection()),
+        ],
+        PopupKind::EditColours => vec![
             act("Invert Colours", "", Cmd::InvertColours, true),
             act("Desaturate", "", Cmd::Desaturate, true),
             act("Replace Colour…", "", Cmd::ReplaceColour, true),
+            Sep,
             act("Brightness…", "", Cmd::AdjustColours(crate::adjust::Kind::Brightness), true),
             act("Contrast…", "", Cmd::AdjustColours(crate::adjust::Kind::Contrast), true),
             act("Hue…", "", Cmd::AdjustColours(crate::adjust::Kind::Hue), true),
             act("Saturation…", "", Cmd::AdjustColours(crate::adjust::Kind::Saturation), true),
             act("Gamma…", "", Cmd::AdjustColours(crate::adjust::Kind::Gamma), true),
-            act("Flip Selection Horizontally", "", Cmd::FlipSelectionH, app.has_selection()),
-            act("Flip Selection Vertically", "", Cmd::FlipSelectionV, app.has_selection()),
-            act("Rotate Selection 90° Clockwise", "", Cmd::RotateSelectionCw, app.has_selection()),
-            act("Rotate Selection 180°", "", Cmd::RotateSelectionHalf, app.has_selection()),
-            act("Rotate Selection 90° Anticlockwise", "", Cmd::RotateSelectionCcw, app.has_selection()),
-            act("Selection to New Layer", "", Cmd::SelectionToNewLayer, app.has_selection()),
-            act("Feather Selection…", "", Cmd::FeatherSelection, app.has_selection()),
-            act("Scale Selection…", "", Cmd::ScaleSelection, app.has_selection()),
-            act("Smooth Scale Selection…", "", Cmd::SmoothScaleSelection, app.has_selection()),
-            act("Rotate Selection by Angle…", "", Cmd::RotateSelectionByAngle, app.has_selection()),
-            act("Free Transform…", "", Cmd::FreeTransform, app.has_selection()),
-            act("Free Transform by Values…", "", Cmd::FreeTransformValues, app.has_selection()),
-            act("Perspective…", "", Cmd::PerspectiveSelection, app.has_selection()),
-            act("Perspective by Corners…", "", Cmd::PerspectiveValues, app.has_selection()),
-            Sep,
-            act("Preferences…", "Ctrl+,", Cmd::Preferences, true),
         ],
         PopupKind::Menu(2) => vec![
             act("Duplicate Sprite", "", Cmd::DuplicateSprite, true),
             act("Sprite Properties…", "", Cmd::SpriteProperties, true),
             act("Background Colour…", "", Cmd::BackgroundColour, true),
+            Sep,
+            Item::Submenu { label: "Colour Mode", kind: PopupKind::SpriteColourMode },
+            Item::Submenu { label: "Canvas", kind: PopupKind::SpriteCanvas },
+            Item::Submenu { label: "Flips and Turns", kind: PopupKind::SpriteFlips },
+            Item::Submenu { label: "Skew and Shear", kind: PopupKind::SpriteSkew },
+        ],
+        PopupKind::SpriteColourMode => vec![
             act("Convert to Grayscale", "", Cmd::GrayscaleSprite, true),
             act("Reduce Colours…", "", Cmd::ReduceColours, true),
+            Sep,
             chk("Grayscale Mode", "", Cmd::ToggleGrayscaleMode, app.doc.grayscale),
             chk("Indexed Mode", "", Cmd::ToggleIndexed, app.doc.indexed),
+        ],
+        PopupKind::SpriteCanvas => vec![
             act("Canvas Size…", "", Cmd::CanvasSize, true),
             act("Resize Sprite…", "", Cmd::ResizeSprite, true),
             act("Crop to Selection", "", Cmd::CropSprite, app.has_selection()),
             act("Trim Transparent Pixels", "", Cmd::TrimSprite, true),
             act("Clear Canvas", "", Cmd::ClearCanvas, true),
-            Sep,
+        ],
+        PopupKind::SpriteFlips => vec![
             act("Flip Horizontal", "", Cmd::FlipH, true),
             act("Flip Vertical", "", Cmd::FlipV, true),
             act("Rotate 90° Clockwise", "", Cmd::RotateCw, true),
             act("Rotate 90° Anticlockwise", "", Cmd::RotateCcw, true),
+            act("Rotate 180°", "", Cmd::Rotate180, true),
             act("Rotate by Angle…", "", Cmd::RotateAngle, true),
             Sep,
             chk(
@@ -1808,8 +1841,8 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
                 Cmd::SetTransformScope(TransformScope::Cel),
                 app.transform_scope == TransformScope::Cel,
             ),
-            act("Rotate 180°", "", Cmd::Rotate180, true),
-            Sep,
+        ],
+        PopupKind::SpriteSkew => vec![
             act("Skew Horizontally…", "", Cmd::SlantDialog { vertical: false, centred: false }, true),
             act("Skew Vertically…", "", Cmd::SlantDialog { vertical: true, centred: false }, true),
             act("Shear Horizontally…", "", Cmd::SlantDialog { vertical: false, centred: true }, true),
@@ -1836,6 +1869,9 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Move Down", "Ctrl+[", Cmd::LayerDown, app.layer > 0),
             act("Merge Down", "Ctrl+E", Cmd::LayerMergeDown, app.layer > 0),
             Sep,
+            Item::Submenu { label: "Align Layer", kind: PopupKind::LayerAlign },
+        ],
+        PopupKind::LayerAlign => vec![
             act("Align Layer Left", "", Cmd::AlignCel(crate::align::Edge::Left), true),
             act("Align Layer Horizontal Centres", "", Cmd::AlignCel(crate::align::Edge::CentreX), true),
             act("Align Layer Right", "", Cmd::AlignCel(crate::align::Edge::Right), true),
@@ -1877,47 +1913,60 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Continue Frames", "", Cmd::ContinueFrames, app.frame_range().len() > 1),
             act("Add Tag from Selection", "", Cmd::TagAdd, true),
             Sep,
+            Item::Submenu { label: "Navigate", kind: PopupKind::FrameNavigate },
+        ],
+        PopupKind::FrameNavigate => vec![
             act("First Frame", "Home", Cmd::FrameFirst, true),
             act("Previous Frame", ",", Cmd::FramePrev, true),
             act("Next Frame", ".", Cmd::FrameNext, true),
             act("Last Frame", "End", Cmd::FrameLast, true),
         ],
-        PopupKind::Menu(5) => {
-            let mut v = vec![
-                act("Zoom In", "+", Cmd::ZoomIn, true),
-                act("Zoom Out", "−", Cmd::ZoomOut, true),
-                act("Fit to Window", "Ctrl+0", Cmd::ZoomFit, true),
-                act("Actual Size", "Ctrl+1", Cmd::ZoomActual, true),
-                Sep,
-                chk("Grid", "Ctrl+G", Cmd::ToggleGrid, app.show_grid),
-                chk("Snap to Grid", "Ctrl+Shift+G", Cmd::ToggleSnapGrid, app.snap_to_grid),
-                chk("Rulers", "", Cmd::ToggleRulers, app.show_rulers),
-                chk("Split View", "", Cmd::ToggleSplitView, app.split_view),
-                act("Clear Guides", "", Cmd::ClearGuides, !app.doc.guides.is_empty()),
-                act("Grid Size…", "", Cmd::GridSize, true),
-                chk("Pixel Aspect 1:1", "", Cmd::SetPixelAspect(1), app.pixel_aspect == 1),
-                chk("Pixel Aspect 2:1 (wide)", "", Cmd::SetPixelAspect(2), app.pixel_aspect == 2),
-                chk("Pixel Aspect 3:1 (wide)", "", Cmd::SetPixelAspect(3), app.pixel_aspect == 3),
-                chk("Show Transparent", "", Cmd::ToggleTransparent, app.show_transparent),
-                chk("Onion Skin", "F3", Cmd::ToggleOnion, app.onion),
-                Sep,
-            ];
-            v.push(Item::Submenu { label: "Panels", kind: PopupKind::Panels });
-            v.push(Sep);
-            v.extend([
-                chk("Fullscreen", "F11", Cmd::ToggleFullscreen, app.fullscreen),
-                Sep,
-                chk("Interface 100%", "", Cmd::SetUiScale(1.0), app.ui_scale == 1.0),
-                chk("Interface 125%", "", Cmd::SetUiScale(1.25), app.ui_scale == 1.25),
-                chk("Interface 150%", "", Cmd::SetUiScale(1.5), app.ui_scale == 1.5),
-                chk("Interface 200%", "", Cmd::SetUiScale(2.0), app.ui_scale == 2.0),
-                Sep,
-            ]);
-            for (i, (name, _)) in app.themes.iter().enumerate() {
-                v.push(chk(&format!("{name} Theme"), "", Cmd::SetTheme(i), *name == app.theme));
-            }
-            v
-        }
+        PopupKind::Menu(5) => vec![
+            Item::Submenu { label: "Zoom", kind: PopupKind::ViewZoom },
+            Item::Submenu { label: "Grid and Rulers", kind: PopupKind::ViewGrid },
+            Item::Submenu { label: "Pixel Aspect", kind: PopupKind::ViewAspect },
+            Sep,
+            chk("Split View", "", Cmd::ToggleSplitView, app.split_view),
+            chk("Show Transparent", "", Cmd::ToggleTransparent, app.show_transparent),
+            chk("Onion Skin", "F3", Cmd::ToggleOnion, app.onion),
+            Sep,
+            Item::Submenu { label: "Panels", kind: PopupKind::Panels },
+            Sep,
+            chk("Fullscreen", "F11", Cmd::ToggleFullscreen, app.fullscreen),
+            Item::Submenu { label: "Interface", kind: PopupKind::ViewInterface },
+            Item::Submenu { label: "Theme", kind: PopupKind::ViewThemes },
+        ],
+        PopupKind::ViewZoom => vec![
+            act("Zoom In", "+", Cmd::ZoomIn, true),
+            act("Zoom Out", "−", Cmd::ZoomOut, true),
+            act("Fit to Window", "Ctrl+0", Cmd::ZoomFit, true),
+            act("Actual Size", "Ctrl+1", Cmd::ZoomActual, true),
+        ],
+        PopupKind::ViewGrid => vec![
+            chk("Grid", "Ctrl+G", Cmd::ToggleGrid, app.show_grid),
+            chk("Snap to Grid", "Ctrl+Shift+G", Cmd::ToggleSnapGrid, app.snap_to_grid),
+            chk("Rulers", "", Cmd::ToggleRulers, app.show_rulers),
+            Sep,
+            act("Grid Size…", "", Cmd::GridSize, true),
+            act("Clear Guides", "", Cmd::ClearGuides, !app.doc.guides.is_empty()),
+        ],
+        PopupKind::ViewAspect => vec![
+            chk("Pixel Aspect 1:1", "", Cmd::SetPixelAspect(1), app.pixel_aspect == 1),
+            chk("Pixel Aspect 2:1 (wide)", "", Cmd::SetPixelAspect(2), app.pixel_aspect == 2),
+            chk("Pixel Aspect 3:1 (wide)", "", Cmd::SetPixelAspect(3), app.pixel_aspect == 3),
+        ],
+        PopupKind::ViewInterface => vec![
+            chk("Interface 100%", "", Cmd::SetUiScale(1.0), app.ui_scale == 1.0),
+            chk("Interface 125%", "", Cmd::SetUiScale(1.25), app.ui_scale == 1.25),
+            chk("Interface 150%", "", Cmd::SetUiScale(1.5), app.ui_scale == 1.5),
+            chk("Interface 200%", "", Cmd::SetUiScale(2.0), app.ui_scale == 2.0),
+        ],
+        PopupKind::ViewThemes => app
+            .themes
+            .iter()
+            .enumerate()
+            .map(|(i, (name, _))| chk(&format!("{name} Theme"), "", Cmd::SetTheme(i), *name == app.theme))
+            .collect(),
         PopupKind::Panels => PanelKind::ALL
             .into_iter()
             .map(|k| chk(k.name(), "", Cmd::TogglePanelVisible(k), !app.panels.layout.is_hidden(k)))
@@ -1934,18 +1983,25 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
                 act("Next Tab", "Ctrl+Tab", Cmd::NextTab, many),
                 act("Previous Tab", "Ctrl+Shift+Tab", Cmd::PrevTab, many),
                 Sep,
+                Item::Submenu { label: "Dock or Float Panel", kind: PopupKind::WindowPanels },
+                Item::Submenu { label: "Layouts", kind: PopupKind::WindowLayouts },
             ]);
-            for k in PanelKind::ALL {
+            v
+        }
+        PopupKind::WindowPanels => PanelKind::ALL
+            .into_iter()
+            .map(|k| {
                 let floating = matches!(app.panels.layout.dock_of(k), Dock::Floating(_));
                 let label =
                     if floating { format!("Dock {} Panel", k.name()) } else { format!("Float {} Panel", k.name()) };
-                v.push(act(&label, "", Cmd::TogglePanelFloat(k), true));
-            }
-            v.extend([
-                Sep,
+                act(&label, "", Cmd::TogglePanelFloat(k), true)
+            })
+            .collect(),
+        PopupKind::WindowLayouts => {
+            let mut v = vec![
                 act("Save Layout As…", "", Cmd::SaveLayout, true),
                 act("Reset Layout", "", Cmd::ResetLayout, true),
-            ]);
+            ];
             if !app.saved_layouts.is_empty() {
                 v.push(Sep);
                 for (i, (name, _)) in app.saved_layouts.iter().enumerate() {
@@ -4169,14 +4225,7 @@ struct Entry {
 fn command_list(app: &App) -> Vec<Entry> {
     let mut v = Vec::new();
     for (i, menu) in MENUS.iter().enumerate() {
-        for item in menu_items(app, PopupKind::Menu(i)) {
-            // Panel show/hide checkboxes stay in the View menu, out of command search.
-            if let Item::Act { label, key, cmd, enabled, .. } = item {
-                if !matches!(cmd, Cmd::TogglePanelVisible(_)) {
-                    v.push(Entry { label: format!("{menu} › {label}"), key, cmd, enabled });
-                }
-            }
-        }
+        push_menu_entries(app, PopupKind::Menu(i), menu, &mut v);
     }
     for item in menu_items(app, PopupKind::Palette) {
         if let Item::Act { label, key, cmd, enabled, .. } = item {
@@ -4191,6 +4240,21 @@ fn command_list(app: &App) -> Vec<Entry> {
     v
 }
 
+/// Adds the commands of a menu, and of the submenus in it, to command search. `path` names the menu and
+/// the submenus down to it, such as "Edit › Select".
+fn push_menu_entries(app: &App, kind: PopupKind, path: &str, out: &mut Vec<Entry>) {
+    for item in menu_items(app, kind) {
+        match item {
+            // Panel show/hide checkboxes stay in the View menu, out of command search.
+            Item::Act { label, key, cmd, enabled, .. } if !matches!(cmd, Cmd::TogglePanelVisible(_)) => {
+                out.push(Entry { label: format!("{path} › {label}"), key, cmd, enabled });
+            }
+            Item::Submenu { label, kind } => push_menu_entries(app, kind, &format!("{path} › {label}"), out),
+            _ => {}
+        }
+    }
+}
+
 /// Entries matching every word of `query` (case-insensitive), best first:
 /// matches in the command name beat matches in the menu name, and earlier
 /// matches beat later ones. Enabled commands come before disabled ones.
@@ -4200,8 +4264,9 @@ fn search_commands(entries: Vec<Entry>, query: &str) -> Vec<Entry> {
         .into_iter()
         .enumerate()
         .filter_map(|(order, e)| {
+            // The last part of the label is the command; the parts before it name its menu and submenus.
             let lower = e.label.to_lowercase();
-            let (menu, name) = lower.split_once(" › ").unwrap_or(("", &lower));
+            let (menu, name) = lower.rsplit_once(" › ").unwrap_or(("", &lower));
             let mut score = 0;
             for w in &words {
                 score += match_score(name, menu, w)?;
@@ -4294,7 +4359,7 @@ fn command_search(app: &mut App, c: &mut Ctx) {
             (false, true) => (th.text, th.dim),
             (false, false) => (th.faint, th.faint),
         };
-        let (menu, name) = e.label.split_once(" › ").unwrap_or(("", &e.label));
+        let (menu, name) = e.label.rsplit_once(" › ").unwrap_or(("", &e.label));
         let x = rr.x + 12;
         let mw = c.cv.text_mid(x, rr, menu, FS_SMALL, dim);
         let x = x + mw + 8;
@@ -4843,6 +4908,22 @@ mod tests {
         let undo = search_commands(command_list(&app), "undo");
         assert!(undo.iter().any(|e| e.label == "Edit › Undo" && !e.enabled));
         assert!(undo.first().is_some_and(|e| e.enabled || undo.iter().all(|x| !x.enabled)));
+    }
+
+    #[test]
+    fn command_search_finds_commands_inside_submenus() {
+        let app = editing_app();
+        let list = command_list(&app);
+        let has = |label: &str| list.iter().any(|e| e.label == label);
+        assert!(has("Sprite › Skew and Shear › Skew Horizontally…"));
+        assert!(has("Edit › Select › Select Contour"));
+        assert!(has("Edit › Colours › Brightness…"));
+        assert!(has("Layer › Align Layer › Align Layer Left"));
+        assert!(has("View › Zoom › Zoom In"));
+        assert!(has("Window › Layouts › Reset Layout"));
+        // A submenu's name is part of the path, so searching for it finds the commands inside.
+        let found = search_commands(list, "skew");
+        assert!(found.iter().any(|e| e.label == "Sprite › Skew and Shear › Skew Horizontally…"));
     }
 
     #[test]
