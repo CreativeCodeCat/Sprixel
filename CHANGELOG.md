@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* Aseprite tilemaps come in as tilemaps ([a734789](https://github.com/Sprixel-Org/Sprixel/commit/a734789))
 * scroll a long tileset, and remove unused tiles ([61b3bde](https://github.com/Sprixel-Org/Sprixel/commit/61b3bde))
 * drop files on the window under Wayland ([5337d80](https://github.com/Sprixel-Org/Sprixel/commit/5337d80))
 * import and export layers, and drop files on the window ([35b1846](https://github.com/Sprixel-Org/Sprixel/commit/35b1846))
