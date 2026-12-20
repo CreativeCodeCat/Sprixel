@@ -271,13 +271,59 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
 }
 
 pub fn load_png(path: &Path) -> Result<Image, String> {
-    let img = image::open(path).map_err(|e| e.to_string())?.to_rgba8();
+    load_png_profiled(path).map(|(img, _)| img)
+}
+
+/// Reads a PNG, and the name of its embedded colour profile if it has one. The pixels are not
+/// converted from the profile.
+pub fn load_png_profiled(path: &Path) -> Result<(Image, Option<String>), String> {
+    use image::ImageDecoder;
+    let reader = image::ImageReader::open(path).map_err(|e| e.to_string())?;
+    let reader = reader.with_guessed_format().map_err(|e| e.to_string())?;
+    let mut decoder = reader.into_decoder().map_err(|e| e.to_string())?;
+    let profile = decoder.icc_profile().map_err(|e| e.to_string())?;
+    let img = image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?.to_rgba8();
     let (w, h) = img.dimensions();
     if w > MAX_SIDE || h > MAX_SIDE {
         return Err(format!("Image is too large ({w} × {h})"));
     }
     let px = img.pixels().map(|p| p.0).collect();
-    Ok(Image { w: w as usize, h: h as usize, px })
+    let name = profile.map(|p| icc_description(&p).unwrap_or_else(|| "embedded profile".into()));
+    Ok((Image { w: w as usize, h: h as usize, px }, name))
+}
+
+/// The description text of an ICC profile, such as "sRGB IEC61966-2.1". Reads the 'desc' tag of
+/// version 2 profiles and the 'mluc' tag of version 4 profiles. A profile that doesn't parse gives None.
+pub fn icc_description(p: &[u8]) -> Option<String> {
+    let be32 = |at: usize| -> Option<usize> { Some(u32::from_be_bytes(p.get(at..at + 4)?.try_into().ok()?) as usize) };
+    let count = be32(128)?;
+    for i in 0..count {
+        let entry = 132 + i * 12;
+        if p.get(entry..entry + 4)? != b"desc" {
+            continue;
+        }
+        let (off, len) = (be32(entry + 4)?, be32(entry + 8)?);
+        let tag = p.get(off..off.checked_add(len)?)?;
+        let text: String = match tag.get(0..4)? {
+            b"desc" => {
+                let n = u32::from_be_bytes(tag.get(8..12)?.try_into().ok()?) as usize;
+                let bytes = tag.get(12..12usize.checked_add(n)?)?;
+                let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+                bytes[..end].iter().map(|&b| b as char).collect()
+            }
+            b"mluc" => {
+                let n = u32::from_be_bytes(tag.get(12..16)?.try_into().ok()?) as usize;
+                let at = u32::from_be_bytes(tag.get(20..24)?.try_into().ok()?) as usize;
+                let bytes = tag.get(at..at.checked_add(n)?)?;
+                let units = bytes.as_chunks::<2>().0.iter().map(|c| u16::from_be_bytes(*c));
+                char::decode_utf16(units).filter_map(Result::ok).collect()
+            }
+            _ => return None,
+        };
+        let text = text.trim_matches(char::from(0)).trim().to_string();
+        return (!text.is_empty()).then_some(text);
+    }
+    None
 }
 
 fn to_rgba_image(img: &Image) -> image::RgbaImage {

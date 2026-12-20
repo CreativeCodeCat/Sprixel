@@ -528,6 +528,9 @@ pub struct App {
     pub colour_history: Vec<Rgba>,
     /// Grayscale lock: new colours are turned to grey. Session only, not saved with the file.
     pub grayscale_mode: bool,
+    /// The name of the colour profile embedded in the PNG this sprite was imported from, if any.
+    /// Shown in Sprite Properties; the pixels are not converted and it is not saved.
+    pub colour_profile: Option<String>,
     pub zoom: f32,
     /// Display only: how many screen pixels wide each pixel is, relative to its height (1, 2 or 3).
     /// Never changes the saved pixels.
@@ -715,6 +718,7 @@ impl App {
             recent_colours: Vec::new(),
             colour_history: Vec::new(),
             grayscale_mode: false,
+            colour_profile: None,
             zoom: 8.0,
             pixel_aspect: 1,
             ui_scale: 1.0,
@@ -1202,8 +1206,12 @@ impl App {
         let is_png = ext("png");
         // Imported files (PNG, Aseprite) have no .sprixel path yet, so Save asks where to put one.
         let is_import = is_png || ext("ase") || ext("aseprite");
+        let mut profile = None;
         let result = if is_png {
-            formats::load_png(&path).map(|img| (Sprite::from_image(img), None))
+            formats::load_png_profiled(&path).map(|(img, name)| {
+                profile = name;
+                (Sprite::from_image(img), None)
+            })
         } else if is_import {
             formats::load_aseprite(&path)
         } else {
@@ -1212,6 +1220,7 @@ impl App {
         match result {
             Ok((doc, palette)) => {
                 let name = Self::stem(&path);
+                self.colour_profile = profile;
                 // Only a project keeps its own palette; an import gets the colours its pixels use.
                 let palette = if is_import {
                     let colours = doc.colours_used();
@@ -2327,6 +2336,10 @@ impl App {
             format!("Frames: {}", self.doc.frames.len()),
             format!("Duration: {total} ms"),
             "Colour: RGBA, 8 bits per channel".into(),
+            match &self.colour_profile {
+                Some(name) => format!("Colour profile: {name} (pixels not converted)"),
+                None => "Colour profile: none".into(),
+            },
             format!("Background: {background}"),
         ]
     }
@@ -2873,6 +2886,22 @@ mod tests {
         app.run(Cmd::CropSprite);
         assert_eq!((app.doc.w, app.doc.h), (2, 2));
         assert_eq!(app.selection, None);
+    }
+
+    #[test]
+    fn a_profile_name_is_read_from_icc_data() {
+        // A version 2 profile: a header, one tag ('desc') that holds an ASCII name.
+        let name = b"Test RGB\0";
+        let mut p = vec![0u8; 128];
+        p.extend_from_slice(&1u32.to_be_bytes());
+        p.extend_from_slice(b"desc");
+        p.extend_from_slice(&144u32.to_be_bytes());
+        p.extend_from_slice(&(12 + name.len() as u32).to_be_bytes());
+        p.extend_from_slice(b"desc\0\0\0\0");
+        p.extend_from_slice(&(name.len() as u32).to_be_bytes());
+        p.extend_from_slice(name);
+        assert_eq!(crate::formats::icc_description(&p).as_deref(), Some("Test RGB"));
+        assert_eq!(crate::formats::icc_description(&p[..140]), None, "a cut-off profile gives no name");
     }
 
     #[test]

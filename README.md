@@ -68,7 +68,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It draws its own in
 ### Files, tabs and start
 
 - **Start page:** with no sprite open, the canvas area shows New, Open and the recent files; click a recent file to open it.
-- **Files:** native `.sprixel` projects, PNG import, and Aseprite `.ase` / `.aseprite` import (layers, frames, cels, palette and frame durations; group layers are flattened, tilemap layers come in as the pixels their tiles draw, and blend modes are not imported). File › Open lists your recent files.
+- **Files:** native `.sprixel` projects, PNG import (which reads the name of an embedded colour profile and shows it in Sprite Properties; the pixels are not converted and the name is not saved), and Aseprite `.ase` / `.aseprite` import (layers, frames, cels, palette and frame durations; group layers are flattened, tilemap layers come in as the pixels their tiles draw, and blend modes are not imported). File › Open lists your recent files.
 - **Exports:** PNG (current frame), sprite sheets and an animated GIF with a scale factor.
   - Sprite sheets (File › Export Sprite Sheet…) lay the frames out as a row, a column, a grid of a chosen width, or packed onto shelves. Options include padding, spacing, trimmed frames, extruded edges, reversed order, one animation or every frame, and hidden layers. A live preview shows the sheet as it will be saved. It can also write a JSON file of each frame's rectangle, source rectangle and duration, and open the sheet afterwards.
 - **Tabs:** open several sprites at once, each with its own undo history, selection, view and palette. Tools, colours and the clipboard are shared, so you can copy from one sprite and paste into another.
