@@ -1751,9 +1751,7 @@ fn file_menu_rest(app: &App) -> Vec<Item> {
         act("Close", "Ctrl+W", Cmd::CloseTab, true),
         act("Reopen Closed", "Ctrl+Shift+T", Cmd::ReopenClosed, app.has_closed_tabs()),
         Item::Sep,
-        act("Export PNG…", "Ctrl+Shift+E", Cmd::ExportPng, true),
-        act("Export Sprite Sheet…", "", Cmd::ExportSheet, true),
-        act("Export Animated GIF…", "", Cmd::ExportGif, true),
+        Item::Submenu { label: "Export", kind: PopupKind::FileExport },
         Item::Sep,
         act("Quit", "Ctrl+Q", Cmd::Quit, true),
     ]
@@ -1801,11 +1799,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Paste", "Ctrl+V", Cmd::Paste, app.has_clipboard()),
             act("Delete", "Del", Cmd::Delete, app.has_selection()),
             Sep,
-            act("Fill Selection", "", Cmd::FillSelection, app.has_selection()),
-            act("Stroke Selection", "", Cmd::StrokeSelection, app.has_selection()),
-            act("Selection to New Layer", "", Cmd::SelectionToNewLayer, app.has_selection()),
-            Sep,
-            Item::Submenu { label: "Select", kind: PopupKind::EditSelect },
+            Item::Submenu { label: "Selection", kind: PopupKind::EditSelect },
             Item::Submenu { label: "Transform Selection", kind: PopupKind::EditTransform },
             Item::Submenu { label: "Colours", kind: PopupKind::EditColours },
             Sep,
@@ -1821,6 +1815,15 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Expand Selection…", "", Cmd::ExpandSelection, app.has_selection()),
             act("Contract Selection…", "", Cmd::ContractSelection, app.has_selection()),
             act("Feather Selection…", "", Cmd::FeatherSelection, app.has_selection()),
+            Sep,
+            act("Fill Selection", "", Cmd::FillSelection, app.has_selection()),
+            act("Stroke Selection", "", Cmd::StrokeSelection, app.has_selection()),
+            act("Selection to New Layer", "", Cmd::SelectionToNewLayer, app.has_selection()),
+        ],
+        PopupKind::FileExport => vec![
+            act("Export PNG…", "Ctrl+Shift+E", Cmd::ExportPng, true),
+            act("Export Sprite Sheet…", "", Cmd::ExportSheet, true),
+            act("Export Animated GIF…", "", Cmd::ExportGif, true),
         ],
         PopupKind::EditTransform => vec![
             act("Flip Selection Horizontally", "", Cmd::FlipSelectionH, app.has_selection()),
@@ -1942,13 +1945,13 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Layer Properties…", "", Cmd::LayerProperties, true),
             chk("Visible", "", Cmd::LayerToggle(app.layer), app.doc.layers[app.layer].visible),
             chk("Onion Skin", "", Cmd::LayerOnionToggle(app.layer), app.doc.layers[app.layer].onion),
-            act(
-                "Convert to Tilemap…",
-                "",
-                Cmd::LayerToTilemap,
-                !app.doc.layers[app.layer].folder && !app.doc.layers[app.layer].tilemap,
-            ),
-            act("Convert to Pixels", "", Cmd::LayerToPixels, app.doc.layers[app.layer].tilemap),
+            Sep,
+            Item::Submenu { label: "Layer Type", kind: PopupKind::LayerType },
+            Item::Submenu { label: "Arrange", kind: PopupKind::LayerArrange },
+            Item::Submenu { label: "Blend Mode", kind: PopupKind::LayerBlend },
+            Item::Submenu { label: "Align Layer", kind: PopupKind::LayerAlign },
+        ],
+        PopupKind::LayerType => vec![
             Item::Act {
                 label: "Background Layer".into(),
                 key: "",
@@ -1964,13 +1967,20 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
                 checked: Some(app.doc.layers[app.layer].reference),
             },
             Sep,
+            act(
+                "Convert to Tilemap…",
+                "",
+                Cmd::LayerToTilemap,
+                !app.doc.layers[app.layer].folder && !app.doc.layers[app.layer].tilemap,
+            ),
+            act("Convert to Pixels", "", Cmd::LayerToPixels, app.doc.layers[app.layer].tilemap),
+        ],
+        PopupKind::LayerArrange => vec![
             act("Move Up", "Ctrl+]", Cmd::LayerUp, app.layer + 1 < nl),
             act("Move Down", "Ctrl+[", Cmd::LayerDown, app.layer > 0),
+            Sep,
             act("Merge Down", "Ctrl+E", Cmd::LayerMergeDown, app.layer > 0),
             act("Flatten Image", "", Cmd::LayerFlatten, app.doc.layers.len() > 1),
-            Sep,
-            Item::Submenu { label: "Blend Mode", kind: PopupKind::LayerBlend },
-            Item::Submenu { label: "Align Layer", kind: PopupKind::LayerAlign },
         ],
         PopupKind::LayerBlend => {
             let layer = &app.doc.layers[app.layer];
@@ -2039,16 +2049,18 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             Item::Submenu { label: "Zoom", kind: PopupKind::ViewZoom },
             Item::Submenu { label: "Grid and Rulers", kind: PopupKind::ViewGrid },
             Item::Submenu { label: "Pixel Aspect", kind: PopupKind::ViewAspect },
-            Sep,
-            chk("Split View", "", Cmd::ToggleSplitView, app.split_view),
-            chk("Show Transparent", "", Cmd::ToggleTransparent, app.show_transparent),
-            chk("Onion Skin", "F3", Cmd::ToggleOnion, app.onion),
+            Item::Submenu { label: "Show", kind: PopupKind::ViewShow },
             Sep,
             Item::Submenu { label: "Panels", kind: PopupKind::Panels },
             Sep,
             chk("Fullscreen", "F11", Cmd::ToggleFullscreen, app.fullscreen),
             Item::Submenu { label: "Interface", kind: PopupKind::ViewInterface },
             Item::Submenu { label: "Theme", kind: PopupKind::ViewThemes },
+        ],
+        PopupKind::ViewShow => vec![
+            chk("Split View", "", Cmd::ToggleSplitView, app.split_view),
+            chk("Show Transparent", "", Cmd::ToggleTransparent, app.show_transparent),
+            chk("Onion Skin", "F3", Cmd::ToggleOnion, app.onion),
         ],
         PopupKind::ViewZoom => vec![
             act("Zoom In", "+", Cmd::ZoomIn, true),
@@ -2085,8 +2097,15 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             .into_iter()
             .map(|k| chk(k.name(), "", Cmd::TogglePanelVisible(k), !app.panels.layout.is_hidden(k)))
             .collect(),
-        PopupKind::Menu(6) => {
-            let mut v = vec![act("New Window", "", Cmd::NewWindow, true), Sep];
+        PopupKind::Menu(6) => vec![
+            act("New Window", "", Cmd::NewWindow, true),
+            Sep,
+            Item::Submenu { label: "Tabs", kind: PopupKind::WindowTabs },
+            Item::Submenu { label: "Dock or Float Panel", kind: PopupKind::WindowPanels },
+            Item::Submenu { label: "Layouts", kind: PopupKind::WindowLayouts },
+        ],
+        PopupKind::WindowTabs => {
+            let mut v = Vec::new();
             for (i, (name, dirty, _)) in app.tab_titles().into_iter().enumerate() {
                 let label = if dirty { format!("{name} •") } else { name };
                 v.push(chk(&label, "", Cmd::SwitchTab(i), i == app.active_tab));
@@ -2096,9 +2115,6 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
                 Sep,
                 act("Next Tab", "Ctrl+Tab", Cmd::NextTab, many),
                 act("Previous Tab", "Ctrl+Shift+Tab", Cmd::PrevTab, many),
-                Sep,
-                Item::Submenu { label: "Dock or Float Panel", kind: PopupKind::WindowPanels },
-                Item::Submenu { label: "Layouts", kind: PopupKind::WindowLayouts },
             ]);
             v
         }
@@ -5233,7 +5249,11 @@ mod tests {
         let list = command_list(&app);
         let has = |label: &str| list.iter().any(|e| e.label == label);
         assert!(has("Sprite › Skew and Shear › Skew Horizontally…"));
-        assert!(has("Edit › Select › Select Contour"));
+        assert!(has("Edit › Selection › Select Contour"));
+        assert!(has("File › Export › Export Animated GIF…"));
+        assert!(has("Layer › Arrange › Merge Down"));
+        assert!(has("Layer › Layer Type › Reference Layer"));
+        assert!(has("View › Show › Onion Skin"));
         assert!(has("Edit › Colours › Brightness…"));
         assert!(has("Layer › Align Layer › Align Layer Left"));
         assert!(has("View › Zoom › Zoom In"));

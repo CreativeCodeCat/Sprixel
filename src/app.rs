@@ -532,6 +532,16 @@ pub enum PopupKind {
     SpriteSkew,
     /// Aligning the current layer, under Layer.
     LayerAlign,
+    /// Background, reference and tilemap: what kind of layer it is, under Layer.
+    LayerType,
+    /// Moving, merging and flattening layers, under Layer.
+    LayerArrange,
+    /// The export commands, under File.
+    FileExport,
+    /// Split view, transparency and the onion skin, under View.
+    ViewShow,
+    /// The open tabs, under Window.
+    WindowTabs,
     /// The current layer's blend mode, under Layer.
     LayerBlend,
     /// Moving between frames, under Frame.

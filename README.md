@@ -80,7 +80,7 @@ Website: [sprixel.org](https://sprixel.org/)
   - Close (`Ctrl+W`) asks about unsaved changes. Reopen Closed (`Ctrl+Shift+T`) brings back the last 10 closed tabs as they were, undo history included.
   - Middle-click a tab to close it. Sprite › Duplicate Sprite opens a copy in a new tab.
 - **Command search** (`Ctrl+K`): type part of any menu command or tool name, then press `Enter` to run it. It shows each command's shortcut. Commands in a menu's submenus are included, shown as Menu › Submenu › Command.
-- **Menus:** the long menus group related commands into submenus, marked with `›`: Edit has Select, Transform Selection and Colours; Sprite has Colour Mode, Canvas, Flips and Turns, and Skew and Shear; View has Zoom, Grid and Rulers, Pixel Aspect, Panels, Interface and Theme; Window has Dock or Float Panel and Layouts.
+- **Menus:** the long menus group related commands into submenus, marked with `›`: File has Open Recent and Export; Edit has Selection (including Fill Selection, Stroke Selection and Selection to New Layer), Transform Selection and Colours; Sprite has Colour Mode, Canvas, Flips and Turns, and Skew and Shear; Layer has Layer Type (background, reference and tilemap), Arrange (move, merge and flatten), Blend Mode and Align Layer; Frame has Navigate; View has Zoom, Grid and Rulers, Pixel Aspect, Show (split view, transparency and the onion skin), Panels, Interface and Theme; Window has Tabs, Dock or Float Panel and Layouts.
 
 ### Interface and settings
 
