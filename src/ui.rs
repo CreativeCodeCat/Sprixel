@@ -324,6 +324,20 @@ fn swatch(c: &mut Ctx, r: Rect, col: Rgba) {
 }
 
 /// Scaled-down preview of a cel (`layer`) or the whole frame (`None`).
+/// Draws `img` scaled to fit `r` over a checkerboard, with hard pixel edges.
+fn image_thumb(c: &mut Ctx, r: Rect, img: &crate::doc::Image) {
+    checker(c, r, 4);
+    let pt = c.cv.sr(r);
+    for y in 0..pt.h {
+        for x in 0..pt.w {
+            let p = img.get(x * img.w as i32 / pt.w.max(1), y * img.h as i32 / pt.h.max(1));
+            if p[3] > 0 {
+                c.cv.blend_px(pt.x + x, pt.y + y, rgba_to_u32(p), p[3] as u32);
+            }
+        }
+    }
+}
+
 fn thumbnail(c: &mut Ctx, r: Rect, doc: &Sprite, aspect: u32, frame: usize, layer: Option<usize>) {
     thumbnail_mapped(c, r, doc, aspect, frame, layer, None);
 }
@@ -2750,6 +2764,34 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
             }
             x += 130 + 22;
         }
+        Tool::Tile => match &app.doc.tileset {
+            None => {
+                c.cv.text_mid(x, r, "Make a tilemap layer first: Layer › Convert to Tilemap…", FS_SMALL, th.dim);
+            }
+            Some(ts) => {
+                // Each tile as a small square; the chosen one outlined. Tile 0 is the empty tile.
+                let size = r.h - 14;
+                let tiles = ts.tiles.clone();
+                for (i, tile) in tiles.iter().enumerate() {
+                    let cell = Rect::new(x, r.y + 7, size, size);
+                    if cell.right() > r.right() - 60 {
+                        let more = format!("+{} more (Alt+click a cell to pick)", tiles.len() - i);
+                        c.cv.text_mid(x, r, &more, FS_SMALL, th.dim);
+                        break;
+                    }
+                    if app.tile_brush as usize == i {
+                        c.cv.fill_round(cell.inset(-2), 4, th.accent);
+                    }
+                    image_thumb(c, cell, tile);
+                    c.tip(cell, if i == 0 { "Empty tile" } else { "Tile" });
+                    if c.click(cell) {
+                        app.tile_brush = i as u32;
+                    }
+                    x += size + 6;
+                }
+                x += 16;
+            }
+        },
         Tool::Text => {
             let name = match &app.text_font {
                 Some(path) => crate::fonts::label(path),
@@ -2812,6 +2854,7 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
             Some("Press on a colour to paint its matching pixels  ·  right button uses the secondary colour")
         }
         Tool::Text => Some("Click, then type  ·  Enter places the text  ·  Esc cancels"),
+        Tool::Tile => Some("Click or drag to place the tile  ·  Right-click empties a cell  ·  Alt+click picks a cell's tile"),
         Tool::Polygon => {
             Some("Click to add points  ·  click the first point, double-click or Enter to close  ·  Esc cancels")
         }

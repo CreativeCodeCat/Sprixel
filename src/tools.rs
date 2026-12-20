@@ -43,6 +43,8 @@ pub enum Tool {
     Shading,
     ColourReplace,
     Dither,
+    /// Places the chosen tile in the cells of a tilemap layer.
+    Tile,
 }
 
 impl Tool {
@@ -50,7 +52,7 @@ impl Tool {
     /// the tool last used from it, and a side menu lists the rest.
     pub const GROUPS: [&'static [Tool]; 12] = [
         &[Tool::Select, Tool::EllipseSelect, Tool::Lasso, Tool::PolygonLasso, Tool::MagicWand],
-        &[Tool::Pencil, Tool::Brush, Tool::Spray, Tool::Airbrush],
+        &[Tool::Pencil, Tool::Brush, Tool::Spray, Tool::Airbrush, Tool::Tile],
         &[Tool::Eraser],
         &[Tool::Picker],
         &[Tool::Zoom, Tool::Hand],
@@ -73,7 +75,7 @@ impl Tool {
         }
     }
     /// Every tool, in the order of `GROUPS`.
-    pub const ALL: [Tool; 33] = [
+    pub const ALL: [Tool; 34] = [
         Tool::Select,
         Tool::EllipseSelect,
         Tool::Lasso,
@@ -83,6 +85,7 @@ impl Tool {
         Tool::Brush,
         Tool::Spray,
         Tool::Airbrush,
+        Tool::Tile,
         Tool::Eraser,
         Tool::Picker,
         Tool::Zoom,
@@ -115,6 +118,7 @@ impl Tool {
             Tool::Pencil => "B",
             Tool::Brush => "",
             Tool::Dither => "",
+            Tool::Tile => "",
             Tool::Eraser => "E",
             Tool::Fill => "G",
             Tool::Picker => "I",
@@ -152,6 +156,7 @@ impl Tool {
             Tool::Pencil => Icon::Pencil,
             Tool::Brush => Icon::Brush,
             Tool::Dither => Icon::Dither,
+            Tool::Tile => Icon::Tile,
             Tool::Eraser => Icon::Eraser,
             Tool::Fill => Icon::Fill,
             Tool::Picker => Icon::Picker,
@@ -189,6 +194,7 @@ impl Tool {
             Tool::Pencil => "Pencil (B)",
             Tool::Brush => "Brush",
             Tool::Dither => "Dither",
+            Tool::Tile => "Tile",
             Tool::Eraser => "Eraser (E)",
             Tool::Fill => "Fill (G)",
             Tool::Picker => "Eyedropper (I)",
@@ -258,6 +264,10 @@ pub enum Drag {
     Pan {
         start: (i32, i32),
         pan0: (f32, f32),
+        button: usize,
+    },
+    /// Placing tiles in the cells the pointer passes over.
+    Tiles {
         button: usize,
     },
     Pick {
@@ -346,6 +356,7 @@ impl Drag {
     pub fn button(&self) -> usize {
         match self {
             Drag::Paint { button, .. }
+            | Drag::Tiles { button, .. }
             | Drag::Shape { button, .. }
             | Drag::Select { button, .. }
             | Drag::Move { button, .. }
@@ -762,6 +773,29 @@ impl App {
         IRect::from_points(start, end)
     }
 
+    /// The Tile tool pressed at `p`: places the chosen tile (the empty tile with the right button), or
+    /// with Alt, picks the tile under the pointer.
+    fn tile_press(&mut self, p: (i32, i32), button: usize, pick: bool) {
+        if !self.doc.layers[self.layer].tilemap {
+            self.set_status("Tiles go on a tilemap layer: Layer › Convert to Tilemap… makes one");
+            return;
+        }
+        if pick {
+            if let Some(t) = self.doc.tile_at(self.frame, self.layer, p) {
+                self.tile_brush = t;
+                self.set_status(format!("Tile {t}"));
+            }
+            return;
+        }
+        if self.layer_blocked() {
+            return;
+        }
+        self.push_undo();
+        let t = if button == 0 { self.tile_brush } else { 0 };
+        self.doc.place_tile(self.frame, self.layer, p, t);
+        self.drag = Some(Drag::Tiles { button });
+    }
+
     /// Mouse button pressed over the canvas. `button`: 0 left, 1 right, 2 middle.
     pub fn canvas_press(&mut self, button: usize, p: (i32, i32), mouse: (i32, i32), inp: &Input) {
         if button == 2 || self.tool == Tool::Hand || inp.space {
@@ -795,6 +829,7 @@ impl App {
             self.tool
         };
         match tool {
+            Tool::Tile => self.tile_press(p, button, inp.alt),
             Tool::Pencil | Tool::Eraser => {
                 if self.layer_blocked() {
                     return;
@@ -1055,6 +1090,10 @@ impl App {
         }
         let Some(mut drag) = self.drag.take() else { return };
         match &mut drag {
+            Drag::Tiles { button } => {
+                let t = if *button == 0 { self.tile_brush } else { 0 };
+                self.doc.place_tile(self.frame, self.layer, p, t);
+            }
             Drag::Paint { color, last, trail, base, .. } => {
                 if *last != p {
                     let pts = line_points(*last, p);

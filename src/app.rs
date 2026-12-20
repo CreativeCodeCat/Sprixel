@@ -709,6 +709,8 @@ pub struct App {
     pub default_palette: Vec<Rgba>,
     /// While set, commands that would change the palette are refused. Lasts for the session only.
     pub palette_locked: bool,
+    /// The tile the Tile tool places.
+    pub tile_brush: u32,
     /// Palettes this session replaced, oldest first. Session only: they are not saved with the sprite.
     pub palette_history: Vec<Vec<Rgba>>,
     /// Milliseconds since the start, which the colour cycles step by.
@@ -914,6 +916,7 @@ impl App {
             palette_presets: Vec::new(),
             default_palette: Vec::new(),
             palette_locked: false,
+            tile_brush: 1,
             palette_history: Vec::new(),
             cycle_clock: 0.0,
             cycles_playing: true,

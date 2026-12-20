@@ -290,7 +290,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Reference layers — Layer › Reference Layer: shown on the canvas, left out of exports, thumbnails, onion skin and flattening; saved in the file (format version 19)
 - [x] Background layers — Layer › Background Layer: opaque, kept at the bottom, erasing leaves the secondary colour; saved in the file (format version 20)
 - [x] Transparent layers
-- [~] Tilemap layers — Layer › Convert to Tilemap…; painting one copy of a tile changes every copy; saved in the file (format version 21). Painting with a chosen tile is next
+- [x] Tilemap layers — Layer › Convert to Tilemap…; the Tile tool places tiles; painting one copy of a tile changes every copy; saved in the file (format version 21). Aseprite tilemaps still come in as pixels
 - [x] Layer visibility control
 - [x] Layer selection
 - [x] Layer duplication across frames
@@ -386,7 +386,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 
 ## 12. Tilemap editor
 
-- [~] Tilemap layers — see section 09
+- [x] Tilemap layers — see section 09
 - [ ] Tile palette
 - [ ] Tile selection
 - [ ] Tile placement

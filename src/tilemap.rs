@@ -119,6 +119,34 @@ impl Sprite {
         }
     }
 
+    /// The grid cell under sprite pixel `p`, if it is on the sprite and the sprite has a tileset.
+    fn cell_at(&self, p: (i32, i32)) -> Option<usize> {
+        let t = self.tileset.as_ref()?;
+        if p.0 < 0 || p.1 < 0 || p.0 as usize >= self.w || p.1 as usize >= self.h {
+            return None;
+        }
+        let cols = self.w.div_ceil(t.w);
+        Some(p.1 as usize / t.h * cols + p.0 as usize / t.w)
+    }
+
+    /// The tile of the cell under `p` on tilemap layer `li` in `frame`.
+    pub fn tile_at(&self, frame: usize, li: usize, p: (i32, i32)) -> Option<u32> {
+        let k = self.cell_at(p)?;
+        self.grid(frame, li)?.get(k).copied()
+    }
+
+    /// Puts tile `t` in the cell under `p` on tilemap layer `li` in `frame`, drawing its pixels. Returns
+    /// the cell, or None when there is nothing to place there.
+    pub fn place_tile(&mut self, frame: usize, li: usize, p: (i32, i32), t: u32) -> Option<usize> {
+        let k = self.cell_at(p)?;
+        let tile = self.tileset.as_ref()?.tiles.get(t as usize)?.clone();
+        let grid = self.frames[frame].grids.get_mut(li)?.as_mut()?;
+        *grid.get_mut(k)? = t;
+        let (x0, y0) = self.cell_origin(k);
+        paste(&mut self.frames[frame].cels[li], x0, y0, &tile);
+        Some(k)
+    }
+
     /// Whether every cell of layer `li` in `frame` shows its tile.
     fn grid_matches(&self, frame: usize, li: usize) -> bool {
         let (Some(ts), Some((cols, rows)), Some(grid)) = (&self.tileset, self.grid_size(), self.grid(frame, li)) else {
@@ -293,6 +321,20 @@ mod tests {
         assert_eq!(s.fix_tilemaps(Some(0)), vec!["Layer 1".to_string()]);
         assert!(!s.layers[0].tilemap);
         assert_eq!(s.cel(1, 0).get(0, 0), [9, 9, 9, 255]);
+    }
+
+    #[test]
+    fn a_placed_tile_draws_its_pixels_and_can_be_picked_back() {
+        let mut s = twin_blocks();
+        s.make_tilemap(0, 2, 2).unwrap();
+        assert_eq!(s.place_tile(0, 0, (3, 1), 0), Some(1));
+        assert_eq!(s.cel(0, 0).get(3, 1)[3], 0, "the empty tile clears the cell");
+        assert_eq!(s.tile_at(0, 0, (2, 0)), Some(0));
+        assert_eq!(s.place_tile(0, 0, (2, 0), 1), Some(1));
+        assert_eq!(s.cel(0, 0).get(3, 1), [200, 0, 0, 255]);
+        assert_eq!(s.place_tile(0, 0, (9, 9), 1), None, "off the sprite");
+        assert_eq!(s.place_tile(0, 0, (0, 0), 7), None, "no such tile");
+        assert!(!s.sync_tile_edits(0), "a placed tile is not an edit to carry");
     }
 
     #[test]

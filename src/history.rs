@@ -605,6 +605,35 @@ mod tests {
     }
 
     #[test]
+    fn the_tile_tool_places_picks_and_empties_tiles() {
+        use crate::tools::Tool;
+        let mut app = App::new();
+        app.doc = crate::doc::Sprite::new(4, 2);
+        app.doc.cel_mut(0, 0).set(0, 0, [9, 9, 9, 255]);
+        app.doc.make_tilemap(0, 2, 2).unwrap();
+        app.tool = Tool::Tile;
+        let inp = crate::platform::Input::default();
+        let alt = crate::platform::Input { alt: true, ..Default::default() };
+
+        app.canvas_press(0, (0, 0), (0, 0), &alt);
+        assert_eq!(app.tile_brush, 1, "Alt+click picks the cell's tile");
+        app.canvas_press(0, (3, 1), (0, 0), &inp);
+        app.drag = None;
+        assert_eq!(app.doc.grid(0, 0), Some(&vec![1, 1]));
+        assert_eq!(app.doc.cel(0, 0).get(2, 0), [9, 9, 9, 255]);
+        app.canvas_press(1, (0, 0), (0, 0), &inp);
+        app.drag = None;
+        assert_eq!(app.doc.grid(0, 0), Some(&vec![0, 1]), "the right button empties the cell");
+        app.run(Cmd::Undo);
+        assert_eq!(app.doc.grid(0, 0), Some(&vec![1, 1]), "each press is one undo step");
+
+        app.doc.insert_layer(1, crate::doc::Layer::new("Plain"), None);
+        app.layer = 1;
+        app.canvas_press(0, (0, 0), (0, 0), &inp);
+        assert!(app.status.starts_with("Tiles go on a tilemap layer"));
+    }
+
+    #[test]
     fn a_palette_from_an_empty_sprite_is_refused() {
         let mut app = App::new();
         let before = app.palette.clone();

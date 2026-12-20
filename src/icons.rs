@@ -44,6 +44,8 @@ pub enum Icon {
     FilledRectangle,
     FilledEllipse,
     Text,
+    /// A two by two grid: the Tile tool.
+    Tile,
     Move,
     Hand,
     Layers,
@@ -353,6 +355,14 @@ fn ops(icon: Icon) -> (Vec<Op>, bool, bool) {
             paint(Seg((2.0, 8.0), (8.0, 2.0), 1.2)),
             paint(Seg((2.0, 12.0), (12.0, 2.0), 1.2)),
             paint(Seg((6.0, 14.0), (14.0, 6.0), 1.2)),
+        ],
+        Icon::Tile => vec![
+            paint(Seg((2.0, 2.0), (14.0, 2.0), 1.2)),
+            paint(Seg((2.0, 14.0), (14.0, 14.0), 1.2)),
+            paint(Seg((2.0, 2.0), (2.0, 14.0), 1.2)),
+            paint(Seg((14.0, 2.0), (14.0, 14.0), 1.2)),
+            paint(Seg((8.0, 2.0), (8.0, 14.0), 1.2)),
+            paint(Seg((2.0, 8.0), (14.0, 8.0), 1.2)),
         ],
         Icon::Presets => vec![
             paint(Circle((3.0, 4.0), 1.3)),

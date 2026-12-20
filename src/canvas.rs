@@ -362,6 +362,18 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
                 }
             }
         }
+        // On a tilemap layer, the edges of its cells.
+        if let (true, Some(t)) = (app.doc.layers[app.layer].tilemap, &app.doc.tileset) {
+            let (tw, th) = (t.w as i32, t.h as i32);
+            let (top, height) = (oy + y0 * zi, (y1 - y0) * zi);
+            let (left, width) = (ox + x0 * zx, (x1 - x0) * zx);
+            for x in (x0..=x1).filter(|x| x % tw == 0) {
+                c.cv.blend_fill_p(Rect::new(ox + x * zx, top, 1, height), c.th.accent, 150);
+            }
+            for y in (y0..=y1).filter(|y| y % th == 0) {
+                c.cv.blend_fill_p(Rect::new(left, oy + y * zi, width, 1), c.th.accent, 150);
+            }
+        }
     } else {
         // Zoomed out: each screen pixel shows the sprite pixel at its top-left
         // (nearest neighbour keeps pixel art crisp). No grid at this size.
