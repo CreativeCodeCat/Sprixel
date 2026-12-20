@@ -256,10 +256,10 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Palette transparency
 - [ ] Palette entry alpha values
 - [x] Palette locking — Palette ▾ › Lock Palette refuses palette changes for the session (not saved in the file)
-- [x] Palette cycling — Palette ▾ › Cycling ▸ Add Cycle…; plays in the Preview panel and in GIF and sprite-sheet exports, saved in the sprite file (format version 16)
-- [x] Palette animation — Palette ▾ › Frame Palette ▸ recolours swatches per frame; the Preview and GIF and sprite-sheet exports show them (format version 17)
+- [x] Palette cycling — Palette ▾ › Animation ▸ Add Cycle…; plays in the Preview panel and in GIF and sprite-sheet exports, saved in the sprite file (format version 16)
+- [x] Palette animation — Palette ▾ › Animation ▸ recolours swatches per frame; the Preview and GIF and sprite-sheet exports show them (format version 17)
 - [x] Colour ramps — Palette ▾ › Add Colours › Colour Ramp… adds 2–32 steps from the primary to the secondary colour
-- [x] Colour grouping — Palette ▾ › Sections ▸ makes named sections of swatches, saved in the sprite file (format version 15)
+- [x] Colour grouping — Palette ▾ › Arrange ▸ makes named sections of swatches, saved in the sprite file (format version 15)
 - [x] Palette history — Palette ▾ › History brings back a palette this session replaced (session only, newest 10)
 - [x] Automatic palette generation — Palette ▾ › Import & Export › Palette from Sprite… picks colours by median cut
 - [x] Extract palette from sprite — Palette ▾ › Import & Export › Palette from Sprite…, or import the colours of a PNG file

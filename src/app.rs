@@ -484,18 +484,14 @@ pub enum PopupKind {
     /// Changing the selected swatch, under Palette ▾.
     PaletteSwatch,
     /// Sorting the palette, under Palette ▾.
-    /// Sorting and resizing the palette.
+    /// Sorting, resizing and sectioning the palette.
     PaletteArrange,
     /// Importing and exporting palettes, and making one from the sprite.
     PaletteFiles,
-    /// The sections of the palette.
-    PaletteSections,
     /// The palettes that were replaced in this session, newest first.
     PaletteHistory,
-    /// The palette's colour cycles.
-    PaletteCycling,
-    /// The current frame's palette recolours.
-    PaletteFrame,
+    /// Palette animation: the colour cycles and the current frame's recolours.
+    PaletteAnimation,
     /// Resetting the palette and its defaults, under Palette ▾.
     PaletteDefaults,
     /// The recent files, under File.

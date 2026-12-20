@@ -2092,9 +2092,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             Item::Submenu { label: "Add Colours", kind: PopupKind::PaletteAddColours },
             Item::Submenu { label: "Swatch", kind: PopupKind::PaletteSwatch },
             Item::Submenu { label: "Arrange", kind: PopupKind::PaletteArrange },
-            Item::Submenu { label: "Sections", kind: PopupKind::PaletteSections },
-            Item::Submenu { label: "Cycling", kind: PopupKind::PaletteCycling },
-            Item::Submenu { label: "Frame Palette", kind: PopupKind::PaletteFrame },
+            Item::Submenu { label: "Animation", kind: PopupKind::PaletteAnimation },
             Item::Submenu { label: "History", kind: PopupKind::PaletteHistory },
             Sep,
             Item::Submenu { label: "Import & Export", kind: PopupKind::PaletteFiles },
@@ -2102,27 +2100,23 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             Sep,
             Item::Submenu { label: "Defaults", kind: PopupKind::PaletteDefaults },
         ],
-        PopupKind::PaletteFrame => vec![
-            act("Recolour Swatch on This Frame…", "", Cmd::FrameRecolour, app.palette_sel < app.palette.len()),
-            act(
+        PopupKind::PaletteAnimation => {
+            let mut v = vec![
+                act("Add Cycle…", "", Cmd::PaletteCycleAdd, app.palette.len() >= 2),
+                chk("Play Cycles in Preview", "", Cmd::ToggleCyclesPlaying, app.cycles_playing),
+            ];
+            for (i, cy) in app.doc.palette_cycles.iter().enumerate() {
+                let label = format!("Remove Cycle {}–{}", cy.from + 1, cy.to + 1);
+                v.push(act(&label, "", Cmd::PaletteCycleRemove(i), true));
+            }
+            v.push(Sep);
+            v.push(act("Recolour Swatch on This Frame…", "", Cmd::FrameRecolour, app.palette_sel < app.palette.len()));
+            v.push(act(
                 "Clear This Frame's Recolours",
                 "",
                 Cmd::FrameRecolourClear,
                 !app.doc.frames[app.frame].recolours.is_empty(),
-            ),
-        ],
-        PopupKind::PaletteCycling => {
-            let mut v = vec![
-                act("Add Cycle…", "", Cmd::PaletteCycleAdd, app.palette.len() >= 2),
-                chk("Play in Preview", "", Cmd::ToggleCyclesPlaying, app.cycles_playing),
-            ];
-            if !app.doc.palette_cycles.is_empty() {
-                v.push(Sep);
-                for (i, cy) in app.doc.palette_cycles.iter().enumerate() {
-                    let label = format!("Remove Cycle {}–{}", cy.from + 1, cy.to + 1);
-                    v.push(act(&label, "", Cmd::PaletteCycleRemove(i), true));
-                }
-            }
+            ));
             v
         }
         PopupKind::PaletteHistory => {
@@ -2136,16 +2130,6 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
                     .map(|(i, p)| act(&format!("{} colours", p.len()), "", Cmd::PaletteHistory(i), true))
                     .collect::<Vec<_>>()
             }
-        }
-        PopupKind::PaletteSections => {
-            let here = app.section_at(app.palette_sel).is_some();
-            vec![
-                act("New Section Here…", "", Cmd::PaletteSectionNew, app.palette_sel < app.palette.len()),
-                act("Rename Section…", "", Cmd::PaletteSectionRename, here),
-                act("Remove Section", "", Cmd::PaletteSectionRemove, here),
-                Sep,
-                act("Clear Sections", "", Cmd::PaletteSectionClear, !app.doc.palette_sections.is_empty()),
-            ]
         }
         PopupKind::PaletteAddColours => vec![
             act("Add Primary Colour", "", Cmd::PaletteAdd, true),
@@ -2162,12 +2146,24 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             Sep,
             act("Remove Colour", "", Cmd::PaletteRemove, app.palette.len() > 1),
         ],
-        PopupKind::PaletteArrange => vec![
-            act("Sort by Hue", "", Cmd::PaletteSort(crate::palette::SortBy::Hue), app.palette.len() > 1),
-            act("Sort by Lightness", "", Cmd::PaletteSort(crate::palette::SortBy::Lightness), app.palette.len() > 1),
-            Sep,
-            act("Resize Palette…", "", Cmd::PaletteResize, true),
-        ],
+        PopupKind::PaletteArrange => {
+            let here = app.section_at(app.palette_sel).is_some();
+            vec![
+                act("Sort by Hue", "", Cmd::PaletteSort(crate::palette::SortBy::Hue), app.palette.len() > 1),
+                act(
+                    "Sort by Lightness",
+                    "",
+                    Cmd::PaletteSort(crate::palette::SortBy::Lightness),
+                    app.palette.len() > 1,
+                ),
+                act("Resize Palette…", "", Cmd::PaletteResize, true),
+                Sep,
+                act("New Section Here…", "", Cmd::PaletteSectionNew, app.palette_sel < app.palette.len()),
+                act("Rename Section…", "", Cmd::PaletteSectionRename, here),
+                act("Remove Section", "", Cmd::PaletteSectionRemove, here),
+                act("Clear Sections", "", Cmd::PaletteSectionClear, !app.doc.palette_sections.is_empty()),
+            ]
+        }
         PopupKind::PaletteFiles => vec![
             act("Import Palette…", "", Cmd::PaletteImport, true),
             act("Palette from Sprite…", "", Cmd::PaletteFromSprite, true),
