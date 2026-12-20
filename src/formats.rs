@@ -19,12 +19,12 @@
 //! colour profile flag (u8) and, if it is 1, the profile name (u32 length, UTF-8).
 
 use crate::core::{Rgba, CLEAR};
-use crate::doc::{Animation, Frame, FrameMode, Guide, Image, Layer, Sprite};
+use crate::doc::{Animation, Frame, FrameMode, Guide, Image, Layer, Sprite, Tag};
 use std::io::{Read, Write};
 use std::path::Path;
 
 const MAGIC: &[u8; 4] = b"SPRX";
-const VERSION: u32 = 13;
+const VERSION: u32 = 14;
 const MAX_SIDE: u32 = 8192;
 /// Guides past this count in a file are ignored.
 const MAX_GUIDES: u32 = 4096;
@@ -132,6 +132,15 @@ pub fn save_project(path: &Path, sprite: &Sprite, palette: &[Rgba]) -> Result<()
 
     // Version 12 adds the grayscale mode flag, after the colour profile.
     body.push(sprite.grayscale as u8);
+
+    // Version 14 adds the frame tags: each one's name, then its first and last frame.
+    put(&mut body, sprite.tags.len() as u32);
+    for t in &sprite.tags {
+        put(&mut body, t.name.len() as u32);
+        body.extend_from_slice(t.name.as_bytes());
+        put(&mut body, t.from as u32);
+        put(&mut body, t.to as u32);
+    }
 
     let mut out = Vec::new();
     out.extend_from_slice(MAGIC);
@@ -347,7 +356,22 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
         None
     };
     let grayscale = version >= 12 && r.u8()? != 0;
-    Ok((Sprite { w, h, layers, frames, animations, background, guides, colour_profile, indexed, grayscale }, palette))
+    let mut tags = Vec::new();
+    if version >= 14 {
+        for _ in 0..r.u32()? {
+            let n = r.u32()? as usize;
+            let name = String::from_utf8_lossy(r.bytes(n)?).into_owned();
+            let (from, to) = (r.u32()? as usize, r.u32()? as usize);
+            if from > to || to >= nf {
+                return Err("A frame tag is outside the frames".into());
+            }
+            tags.push(Tag { name, from, to });
+        }
+    }
+    Ok((
+        Sprite { w, h, layers, frames, animations, background, guides, colour_profile, indexed, grayscale, tags },
+        palette,
+    ))
 }
 
 pub fn load_png(path: &Path) -> Result<Image, String> {
@@ -612,6 +636,7 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
     let mut palette_new: Option<Vec<Rgba>> = None;
     let mut palette_old: Option<Vec<Rgba>> = None;
     let mut tilesets: Vec<AseTileset> = Vec::new();
+    let mut ase_tags: Vec<(String, usize, usize)> = Vec::new();
     for _ in 0..frame_count {
         let start = r.i;
         let frame_bytes = r.u32()? as usize;
@@ -653,6 +678,7 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
                 }
                 0x2005 => cels.push(read_ase_cel(&mut c, bpp)?),
                 0x2023 => tilesets.push(read_ase_tileset(&mut c, bpp)?),
+                0x2018 => ase_tags.extend(read_ase_tags(&mut c)?),
                 0x2019 => {
                     let mut pal = palette_new.take().unwrap_or_default();
                     read_ase_palette(&mut c, &mut pal)?;
@@ -757,6 +783,12 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
         });
     }
     let len = out_frames.len();
+    // A tag outside the frames, or with its last frame before its first, is dropped.
+    let tags: Vec<Tag> = ase_tags
+        .into_iter()
+        .filter(|(_, from, to)| from <= to && *to < len)
+        .map(|(name, from, to)| Tag { name, from, to })
+        .collect();
     let animations = vec![Animation { name: "Animation 1".into(), len }];
     let sprite = Sprite {
         w,
@@ -769,8 +801,25 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
         colour_profile: None,
         indexed: false,
         grayscale: false,
+        tags,
     };
     Ok((sprite, palette))
+}
+
+/// A tags chunk: each tag's name and its first and last frame, inclusive. The loop direction and
+/// repeat count are not kept.
+fn read_ase_tags(c: &mut AseReader) -> Result<Vec<(String, usize, usize)>, String> {
+    let n = c.u16()? as usize;
+    c.bytes(8)?; // reserved
+    let mut out = Vec::with_capacity(n);
+    for _ in 0..n {
+        let from = c.u16()? as usize;
+        let to = c.u16()? as usize;
+        c.bytes(1 + 2 + 6 + 3 + 1)?; // direction, repeat, reserved, deprecated colour, extra byte
+        let name = c.string()?;
+        out.push((name, from, to));
+    }
+    Ok(out)
 }
 
 /// A cel chunk: raw or zlib-compressed pixels, or a link to another frame.
@@ -1068,6 +1117,25 @@ mod ase_tests {
         let len = out.len() as u32;
         out[0..4].copy_from_slice(&len.to_le_bytes());
         out
+    }
+
+    #[test]
+    fn aseprite_tags_come_in_and_bad_ones_are_dropped() {
+        let mut d = 2u16.to_le_bytes().to_vec(); // two tags
+        d.extend_from_slice(&[0u8; 8]);
+        for (name, from, to) in [("Idle", 0u16, 1u16), ("Bad", 1, 5)] {
+            d.extend_from_slice(&from.to_le_bytes());
+            d.extend_from_slice(&to.to_le_bytes());
+            d.push(0); // direction
+            d.extend_from_slice(&0u16.to_le_bytes()); // repeat
+            d.extend_from_slice(&[0u8; 6 + 3 + 1]); // reserved, deprecated colour, extra byte
+            d.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            d.extend_from_slice(name.as_bytes());
+        }
+        let tags = chunk(0x2018, &d);
+        let (sprite, _) =
+            parse_aseprite(&file(2, 2, 32, 0, &[frame(100, &[layer("A"), tags]), frame(100, &[])])).unwrap();
+        assert_eq!(sprite.tags, vec![Tag { name: "Idle".into(), from: 0, to: 1 }]);
     }
 
     #[test]
@@ -1656,6 +1724,23 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         assert!(!back.indexed, "nothing to index with");
         assert_eq!(back.frames[0].cels[0].px, vec![[1, 2, 3, 255], [4, 5, 6, 128]]);
+    }
+
+    #[test]
+    fn frame_tags_are_saved_with_the_sprite() {
+        let mut s = Sprite::new(1, 1);
+        let f = s.frames[0].clone();
+        s.insert_frame_after(0, f.clone());
+        s.insert_frame_after(1, f);
+        s.add_tag(0..3);
+        s.add_tag(1..2);
+        s.tags[1].name = "Down".into();
+        let path = std::env::temp_dir().join(format!("sprixel-tags-{}.sprixel", std::process::id()));
+        save_project(&path, &s, &[]).unwrap();
+        let (back, _) = load_project(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(back.tags, s.tags);
+        assert_eq!(back.tags[1], Tag { name: "Down".into(), from: 1, to: 1 });
     }
 
     #[test]

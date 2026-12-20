@@ -336,7 +336,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [ ] Onion skin reset to defaults
 - [ ] Onion skin modes
 - [ ] Red/blue onion skin
-- [ ] Frame tags
+- [x] Frame tags — Frame › Add Tag from Selection; tags may overlap and are shown in rows above the frames
 - [ ] Animation sections
 - [ ] Loop sections
 - [ ] Linked cels
@@ -351,11 +351,11 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [ ] Cel linking
 - [x] Cel thumbnails
 - [~] Multiple animation sequences — Frames panel Advanced view shows the frames in a timeline with layers as rows, and layers can be hidden per frame. Sprixel works with one animation; the file format still holds several
-- [ ] Frame tag properties — name, from, to, colour, animation direction
+- [~] Frame tag properties — name, from, to; no colour or animation direction yet
 - [ ] Frame tag direction — forward, reverse, ping-pong per tag
-- [ ] Multiple frame tags in one file
-- [ ] Preview a single frame tag
-- [ ] Loop playback within a frame tag
+- [x] Multiple frame tags in one file — saved with the sprite (format version 14), and Aseprite tags come in
+- [x] Preview a single frame tag — click a tag, then Enter or Play Tag, and the Preview plays it
+- [x] Loop playback within a frame tag — Loop applies to the tag's frames
 
 ## 11. Timeline
 
@@ -379,7 +379,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Frame deletion
 - [x] Frame duplication
 - [x] Frame duration editing
-- [ ] Tag editing
+- [~] Tag editing — rename, delete and select; no drag to change a tag's frames yet
 - [ ] Linked cel indicators
 - [x] Timeline visibility toggle — panels collapse
 - [x] Timeline context menu

@@ -319,6 +319,15 @@ pub struct Animation {
     pub len: usize,
 }
 
+/// A named run of frames, from `from` to `to` inclusive. Unlike animations, tags may overlap, and they
+/// are how the Frames panel names a part of the sprite to play, such as an idle or a walk cycle.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Tag {
+    pub name: String,
+    pub from: usize,
+    pub to: usize,
+}
+
 /// A guide line at a sprite pixel position: the row (horizontal) or column (vertical) it sits on.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Guide {
@@ -346,6 +355,8 @@ pub struct Sprite {
     pub indexed: bool,
     /// Grayscale mode: colours picked while it is on are turned grey. It is saved with the sprite.
     pub grayscale: bool,
+    /// The frame tags, in the order they were made. They may overlap.
+    pub tags: Vec<Tag>,
 }
 
 impl Sprite {
@@ -372,15 +383,25 @@ impl Sprite {
         self.anim_range(self.anim_of(frame))
     }
 
-    /// Inserts `f` after `frame`, in the same animation. Returns its index.
+    /// Inserts `f` after `frame`, in the same animation. Returns its index. A tag that holds `frame`
+    /// grows to take the new frame.
     pub fn insert_frame_after(&mut self, frame: usize, f: Frame) -> usize {
         let a = self.anim_of(frame);
         self.frames.insert(frame + 1, f);
         self.animations[a].len += 1;
+        for t in &mut self.tags {
+            if t.from > frame {
+                t.from += 1;
+            }
+            if t.to > frame {
+                t.to += 1;
+            }
+        }
         frame + 1
     }
 
-    /// Removes `frame`. An animation left empty is removed too, unless it is the last one.
+    /// Removes `frame`. An animation left empty is removed too, unless it is the last one. A tag
+    /// shrinks to fit, and goes if no frame is left in it.
     pub fn remove_frame(&mut self, frame: usize) {
         let a = self.anim_of(frame);
         self.frames.remove(frame);
@@ -388,6 +409,27 @@ impl Sprite {
         if self.animations[a].len == 0 && self.animations.len() > 1 {
             self.animations.remove(a);
         }
+        self.tags.retain_mut(|t| {
+            let from = t.from - usize::from(t.from > frame);
+            let to = t.to as isize - isize::from(t.to >= frame);
+            t.from = from;
+            to >= from as isize && {
+                t.to = to as usize;
+                true
+            }
+        });
+    }
+
+    /// Adds a tag over frames `range`, named "Tag" and its number. Returns its index.
+    pub fn add_tag(&mut self, range: Range<usize>) -> usize {
+        let name = format!("Tag {}", self.tags.len() + 1);
+        self.tags.push(Tag { name, from: range.start, to: range.end - 1 });
+        self.tags.len() - 1
+    }
+
+    /// The frames of tag `i`, if it exists.
+    pub fn tag_range(&self, i: usize) -> Option<Range<usize>> {
+        self.tags.get(i).map(|t| t.from..t.to + 1)
     }
 
     /// Appends an animation of one new frame, which takes `duration` and one blank cel per layer.
@@ -413,6 +455,7 @@ impl Sprite {
             colour_profile: None,
             indexed: false,
             grayscale: false,
+            tags: Vec::new(),
         }
     }
 
@@ -446,6 +489,7 @@ impl Sprite {
             colour_profile: None,
             indexed: false,
             grayscale: false,
+            tags: Vec::new(),
         }
     }
 
@@ -933,6 +977,32 @@ mod tests {
         s.remove_layer(2);
         assert_eq!(s.layers.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["C", "B"]);
         assert!(s.layer_shown(0, 0) && s.layer_shown(0, 1));
+    }
+
+    #[test]
+    fn tags_follow_the_frames_they_name() {
+        let mut s = Sprite::new(1, 1);
+        let f = s.frames[0].clone();
+        for at in 0..3 {
+            s.insert_frame_after(at, f.clone());
+        }
+        let walk = s.add_tag(1..4);
+        assert_eq!(s.tag_range(walk), Some(1..4));
+        // A frame inserted inside the tag grows it; one after the tag leaves it alone.
+        s.insert_frame_after(2, f.clone());
+        assert_eq!(s.tag_range(walk), Some(1..5));
+        s.insert_frame_after(4, f.clone());
+        assert_eq!(s.tag_range(walk), Some(1..5));
+        // A frame removed before the tag moves it back; one removed inside shrinks it.
+        s.remove_frame(0);
+        assert_eq!(s.tag_range(walk), Some(0..4));
+        s.remove_frame(1);
+        assert_eq!(s.tag_range(walk), Some(0..3));
+        // A tag left with no frames goes.
+        let one = s.add_tag(2..3);
+        s.remove_frame(2);
+        assert_eq!(s.tag_range(one), None);
+        assert_eq!(s.tags.len(), 1);
     }
 
     #[test]

@@ -141,6 +141,14 @@ pub enum Cmd {
     FrameFirst,
     FrameLast,
     FrameSelect(usize),
+    /// Adds a tag over the selected frames.
+    TagAdd,
+    /// Selects the frames of a tag, and makes it the one playback plays.
+    TagSelect(usize),
+    /// Selects a tag's frames and plays them.
+    TagPlay(usize),
+    TagRename(usize),
+    TagDelete(usize),
     PlayToggle,
     /// Plays or pauses the Preview on its own, without moving the Frames.
     PreviewPlayToggle,
@@ -288,6 +296,8 @@ impl TransformScope {
 pub enum ModalKind {
     /// The amount dialog for a colour adjustment.
     AdjustColours(crate::adjust::Kind),
+    /// The name of frame tag `i`.
+    RenameTag(usize),
     /// Two hex fields, From and To: exact matches of From become To.
     ReplaceColour,
     NewSprite,
@@ -394,6 +404,8 @@ pub enum PopupKind {
     BrushPresets,
     LayerCtx,
     FrameCtx,
+    /// The menu of frame tag `i`.
+    TagCtx(usize),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -632,6 +644,8 @@ pub struct App {
     pub frames_advanced: bool,
     /// The frame where the current selection started; Shift-click extends from it.
     pub frame_anchor: usize,
+    /// The tag playback plays, if one was chosen. Selecting frames by hand clears it.
+    pub play_tag: Option<usize>,
     /// A submenu open beside the popup menu.
     pub submenu: Option<Popup>,
     /// When the pointer first moved from the submenu's row onto another row of
@@ -806,6 +820,7 @@ impl App {
             placed_texts: Vec::new(),
             frames_advanced: false,
             frame_anchor: 0,
+            play_tag: None,
             panels: PanelState::default(),
             hover_px: None,
             recent: Vec::new(),
@@ -1062,6 +1077,7 @@ impl App {
         self.layer = d.layer;
         self.frame = d.frame;
         self.frame_anchor = d.frame;
+        self.play_tag = None;
         self.palette = d.palette;
         self.palette_sel = d.palette_sel;
         self.zoom = d.zoom;
@@ -2013,8 +2029,52 @@ impl App {
             }
             FrameFirst => self.frame = self.doc.frames_of(self.frame).start,
             FrameLast => self.frame = self.doc.frames_of(self.frame).end - 1,
-            FrameSelect(i) => self.frame = i.min(last_frame),
-            FrameExtend(i) => self.frame = i.min(last_frame),
+            FrameSelect(i) => {
+                self.play_tag = None;
+                self.frame = i.min(last_frame);
+            }
+            FrameExtend(i) => {
+                self.play_tag = None;
+                self.frame = i.min(last_frame);
+            }
+            TagAdd => {
+                self.push_undo();
+                let r = self.frame_range();
+                let i = self.doc.add_tag(r);
+                self.set_status(format!("Added {}", self.doc.tags[i].name));
+            }
+            TagSelect(i) => {
+                if let Some(r) = self.doc.tag_range(i) {
+                    self.frame = r.start;
+                    self.frame_anchor = r.end - 1;
+                    self.play_tag = Some(i);
+                }
+            }
+            TagPlay(i) => {
+                if let Some(r) = self.doc.tag_range(i) {
+                    self.frame = r.start;
+                    self.frame_anchor = r.end - 1;
+                    self.play_tag = Some(i);
+                    self.playing = r.len() > 1;
+                    self.play_acc = 0.0;
+                }
+            }
+            TagRename(i) => {
+                if let Some(t) = self.doc.tags.get(i) {
+                    self.modal = Some(Modal::new(ModalKind::RenameTag(i), vec![t.name.clone()]));
+                }
+            }
+            TagDelete(i) => {
+                if i < self.doc.tags.len() {
+                    self.push_undo();
+                    self.doc.tags.remove(i);
+                    self.play_tag = match self.play_tag {
+                        Some(p) if p == i => None,
+                        Some(p) if p > i => Some(p - 1),
+                        other => other,
+                    };
+                }
+            }
             LayerModeSet(li, mode) => {
                 if li <= last_layer && self.doc.layers[li].mode != mode {
                     self.push_undo();
@@ -2036,7 +2096,7 @@ impl App {
                 }
             }
             PlayToggle => {
-                let r = self.doc.frames_of(self.frame);
+                let r = self.play_range();
                 if !self.playing && !self.looping && self.frame == r.end - 1 {
                     self.frame = r.start;
                 }
@@ -2048,7 +2108,7 @@ impl App {
                     self.preview_playing = false;
                 } else {
                     // Start from the frame the Preview shows now, which is the selected frame unless it is playing.
-                    let r = self.doc.frames_of(self.frame);
+                    let r = self.play_range();
                     self.preview_frame = self.frame;
                     if !self.looping && self.frame == r.end - 1 {
                         self.preview_frame = r.start;
@@ -2344,7 +2404,7 @@ impl App {
             self.playing = false;
         }
         // Any command other than Shift-click starts a new selection at the current frame.
-        if !matches!(cmd, FrameExtend(_) | ContinueFrames) {
+        if !matches!(cmd, FrameExtend(_) | ContinueFrames | TagSelect(_) | TagPlay(_)) {
             self.frame_anchor = self.frame;
         }
         // Edits to a linked cel are made on the current frame; copy them to the others it is linked with.
@@ -2363,6 +2423,11 @@ impl App {
             self.snap_due = false;
             self.snap_document();
         }
+    }
+
+    /// The frames playback runs over: the chosen tag, or else the animation of the current frame.
+    pub fn play_range(&self) -> std::ops::Range<usize> {
+        self.play_tag.and_then(|i| self.doc.tag_range(i)).unwrap_or_else(|| self.doc.frames_of(self.frame))
     }
 
     /// The frames selected in the Frames panel: from the anchor to the current frame, inclusive.
@@ -2573,6 +2638,20 @@ impl App {
                 }
                 _ => Err(format!("Width and height must be 1–{MAX_SIDE}")),
             },
+            ModalKind::RenameTag(i) => {
+                let name = m.fields[0].trim().to_string();
+                if name.is_empty() {
+                    Err("Name cannot be empty".into())
+                } else {
+                    if self.doc.tags.get(i).is_some_and(|t| t.name != name) {
+                        self.push_undo();
+                        if let Some(t) = self.doc.tags.get_mut(i) {
+                            t.name = name;
+                        }
+                    }
+                    Ok(())
+                }
+            }
             ModalKind::Rename => {
                 let name = m.fields[0].trim().to_string();
                 if name.is_empty() {
@@ -3000,6 +3079,50 @@ mod tests {
     fn accept_new(app: &mut App) {
         app.run(Cmd::New);
         app.modal_accept(0);
+    }
+
+    #[test]
+    fn a_tag_selects_and_plays_only_its_frames() {
+        let mut app = App::new();
+        for _ in 0..3 {
+            app.run(Cmd::FrameNew);
+        }
+        app.frame_anchor = 1;
+        app.frame = 2;
+        app.run(Cmd::TagAdd);
+        assert_eq!(app.doc.tags.len(), 1);
+        assert_eq!(app.doc.tags[0].name, "Tag 1");
+        app.run(Cmd::TagSelect(0));
+        assert_eq!((app.frame, app.frame_range()), (1, 1..3));
+        assert_eq!(app.play_range(), 1..3);
+        app.looping = true;
+        app.run(Cmd::PlayToggle);
+        for _ in 0..4 {
+            app.tick(150.0);
+            assert!((1..3).contains(&app.frame), "playback left the tag: frame {}", app.frame);
+        }
+        assert!(app.playing);
+    }
+
+    #[test]
+    fn selecting_frames_by_hand_clears_the_tag_and_deleting_one_shifts_the_choice() {
+        let mut app = App::new();
+        for _ in 0..3 {
+            app.run(Cmd::FrameNew);
+        }
+        app.frame_anchor = 0;
+        app.frame = 1;
+        app.run(Cmd::TagAdd);
+        app.frame_anchor = 2;
+        app.frame = 3;
+        app.run(Cmd::TagAdd);
+        app.run(Cmd::TagSelect(1));
+        assert_eq!(app.play_tag, Some(1));
+        app.run(Cmd::TagDelete(0));
+        assert_eq!(app.play_tag, Some(0), "the chosen tag moves down the list");
+        app.run(Cmd::FrameSelect(0));
+        assert_eq!(app.play_tag, None);
+        assert_eq!(app.play_range(), app.doc.frames_of(0));
     }
 
     #[test]

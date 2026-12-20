@@ -4,7 +4,7 @@
 use crate::app::{App, Cmd, ModalKind, PaletteDrag, Popup, PopupKind, Reorder, TransformScope};
 use crate::canvas::{canvas_view, zoom_label, ZOOM_LEVELS};
 use crate::core::{rgba_to_u32, Rect, Rgba};
-use crate::doc::{FrameMode, Image, Sprite};
+use crate::doc::{FrameMode, Image, Sprite, Tag};
 use crate::icons::Icon;
 use crate::palette::{hex, Picker};
 use crate::platform::{CursorStyle, Edge, Input, Key, WindowRequest};
@@ -1814,6 +1814,13 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Shear Horizontally…", "", Cmd::SlantDialog { vertical: false, centred: true }, true),
             act("Shear Vertically…", "", Cmd::SlantDialog { vertical: true, centred: true }, true),
         ],
+        PopupKind::TagCtx(i) => vec![
+            act("Play Tag", "", Cmd::TagPlay(i), true),
+            act("Select Tag Frames", "", Cmd::TagSelect(i), true),
+            Sep,
+            act("Rename Tag…", "", Cmd::TagRename(i), true),
+            act("Delete Tag", "", Cmd::TagDelete(i), true),
+        ],
         PopupKind::Menu(3) | PopupKind::LayerCtx => vec![
             act("New Layer", "Ctrl+Shift+N", Cmd::LayerNew, true),
             act("New Folder", "", Cmd::LayerNewFolder, true),
@@ -1867,6 +1874,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             chk("Loop", "", Cmd::LoopToggle, app.looping),
             act("Frame Duration…", "", Cmd::FrameDuration, true),
             act("Continue Frames", "", Cmd::ContinueFrames, app.frame_range().len() > 1),
+            act("Add Tag from Selection", "", Cmd::TagAdd, true),
             Sep,
             act("First Frame", "Home", Cmd::FrameFirst, true),
             act("Previous Frame", ",", Cmd::FramePrev, true),
@@ -3219,7 +3227,7 @@ fn frames_panel(app: &mut App, c: &mut Ctx, r: Rect) {
     let pitch = 36;
     for (i, (icon, cmd, sel, tip)) in buttons.into_iter().enumerate() {
         let br = Rect::new(ctl.x + i as i32 * pitch, ctl.y, pitch - 4, ctl.h);
-        let enabled = cmd != Cmd::PlayToggle || range.len() > 1;
+        let enabled = cmd != Cmd::PlayToggle || app.play_range().len() > 1;
         if icon_button(c, br, icon, sel, enabled, tip) {
             c.cmds.push(cmd);
         }
@@ -3234,6 +3242,10 @@ fn frames_panel(app: &mut App, c: &mut Ctx, r: Rect) {
     }
     let (start, n) = (range.start, range.len());
     let range_sel = app.frame_range();
+    // The tag bars take rows above the tiles.
+    let lanes_h = tag_lanes_height(&app.doc.tags);
+    let bars = Rect::new(strip.x, strip.y, strip.w, lanes_h);
+    let strip = Rect::new(strip.x, strip.y + lanes_h, strip.w, strip.h - lanes_h);
     // Tiles grow with the panel height, leaving room for the frame numbers.
     let tile_size = (strip.h - 24).clamp(28, 140);
     let pitch = tile_size + 6;
@@ -3250,6 +3262,8 @@ fn frames_panel(app: &mut App, c: &mut Ctx, r: Rect) {
         }
     }
     app.panels.frame_scroll = scroll.clamp(0, max_scroll);
+    let shown_from = app.panels.frame_scroll;
+    tag_bars(app, c, bars, |f| strip.x + (f - start as i32) * pitch - shown_from, tile_size);
     // Tiles are numbered within the animation, but reorder and select by frame index across the whole sprite.
     let reorder = track_reorder(app, c, true, |mx, _my, scroll| {
         start + ((mx - strip.x + scroll).div_euclid(pitch)).clamp(0, n as i32 - 1) as usize
@@ -3311,6 +3325,88 @@ fn frames_panel(app: &mut App, c: &mut Ctx, r: Rect) {
     c.cv.pop_clip(old);
 }
 
+/// The height of one row of tag bars above the frames.
+const TAG_LANE: i32 = 16;
+
+/// The row each tag's bar sits in, and how many rows there are. A tag takes the first row where it doesn't
+/// overlap a tag already there, so overlapping tags, such as a whole-walk tag and the tags inside it, stack.
+fn tag_lanes(tags: &[Tag]) -> (Vec<usize>, usize) {
+    let mut order: Vec<usize> = (0..tags.len()).collect();
+    order.sort_by_key(|&i| (tags[i].from, std::cmp::Reverse(tags[i].to)));
+    // The last frame of each row so far.
+    let mut ends: Vec<usize> = Vec::new();
+    let mut lane = vec![0; tags.len()];
+    for i in order {
+        let t = &tags[i];
+        lane[i] = match ends.iter().position(|&e| e < t.from) {
+            Some(l) => {
+                ends[l] = t.to;
+                l
+            }
+            None => {
+                ends.push(t.to);
+                ends.len() - 1
+            }
+        };
+    }
+    (lane, ends.len())
+}
+
+/// The height the tag bars take: none without tags.
+fn tag_lanes_height(tags: &[Tag]) -> i32 {
+    match tag_lanes(tags).1 {
+        0 => 0,
+        n => n as i32 * TAG_LANE + 2,
+    }
+}
+
+/// Draws the tag bars in their rows at the top of `area`. `x_of(f)` is where frame `f` starts, and `cell` is
+/// how wide a frame is drawn. Click a bar to select its frames and make it the one playback plays; double-click
+/// to rename it; right-click for its menu.
+fn tag_bars(app: &mut App, c: &mut Ctx, area: Rect, x_of: impl Fn(i32) -> i32, cell: i32) {
+    if app.doc.tags.is_empty() {
+        return;
+    }
+    let th = c.th;
+    let (lanes, _) = tag_lanes(&app.doc.tags);
+    let old = c.cv.push_clip(area);
+    for (i, t) in app.doc.tags.iter().enumerate() {
+        let x0 = x_of(t.from as i32);
+        let x1 = x_of(t.to as i32) + cell;
+        let r = Rect::new(x0, area.y + lanes[i] as i32 * TAG_LANE + 1, (x1 - x0).max(0), TAG_LANE - 2).intersect(&area);
+        if r.is_empty() {
+            continue;
+        }
+        let active = app.play_tag == Some(i);
+        let hov = c.hover(r);
+        c.cv.fill_round(
+            r,
+            4,
+            if active {
+                th.accent
+            } else if hov {
+                th.button_hover
+            } else {
+                th.button
+            },
+        );
+        let label = fit_label(c, &t.name, r.w - 8);
+        c.cv.text_mid(r.x + 6, r, &label, FS_SMALL, if active { th.on_accent } else { th.text });
+        c.tip(r, &format!("{}: frames {}–{}. Click to select, Play Tag to play it", t.name, t.from + 1, t.to + 1));
+        if c.click(r) {
+            if c.inp.double {
+                app.popup = None;
+                c.cmds.push(Cmd::TagRename(i));
+            } else {
+                c.cmds.push(Cmd::TagSelect(i));
+            }
+        } else if c.rclick(r) {
+            app.popup = Some(Popup { kind: PopupKind::TagCtx(i), x: c.inp.mx, y: c.inp.my });
+        }
+    }
+    c.cv.pop_clip(old);
+}
+
 /// Advanced view: a timeline with the layers as rows and the frames as columns, grouped under their animations.
 /// Each dot is a cel: filled where its layer shows in that frame, hollow where it is hidden there.
 /// Click an animation's number to select it, a frame number to select that frame, a cell to select its frame and
@@ -3321,8 +3417,10 @@ fn frames_timeline(app: &mut App, c: &mut Ctx, area: Rect) {
     let fw = 26;
     let num_h = 18;
     let row_h = 24;
-    let top = Rect::new(area.x, area.y, area.w, num_h);
-    let body = Rect::new(area.x, top.bottom(), area.w, (area.h - top.h).max(0));
+    // The tag bars sit above the frame numbers.
+    let lanes_h = tag_lanes_height(&app.doc.tags);
+    let top = Rect::new(area.x, area.y + lanes_h, area.w, num_h);
+    let body = Rect::new(area.x, top.bottom(), area.w, (area.h - top.h - lanes_h).max(0));
     let view = Rect::new(area.x + name_w, top.y, (area.w - name_w).max(0), top.h);
     let view_body = Rect::new(view.x, body.y, view.w, body.h);
     let total = app.doc.frames.len() as i32;
@@ -3351,6 +3449,7 @@ fn frames_timeline(app: &mut App, c: &mut Ctx, area: Rect) {
     let sy = app.panels.layer_list_scroll;
 
     let x_of = |f: i32| view.x + f * fw - sx;
+    tag_bars(app, c, Rect::new(view.x, area.y, view.w, lanes_h), x_of, fw - 3);
 
     // Animation titles, the frame numbers, and the button that adds an animation.
     let old = c.cv.push_clip(top);
@@ -4276,6 +4375,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::SpriteProperties => ("Sprite Properties", vec![], vec!["Done"]),
         ModalKind::Background => ("Background Colour", vec!["Colour (#RRGGBB, or none)"], vec!["Apply", "Cancel"]),
         ModalKind::Rename => ("Rename Layer", vec!["Name"], vec!["Rename", "Cancel"]),
+        ModalKind::RenameTag(_) => ("Rename Tag", vec!["Name"], vec!["Rename", "Cancel"]),
         ModalKind::Duration => ("Frame Duration", vec!["Duration (ms)"], vec!["Apply", "Cancel"]),
         ModalKind::EditColor(_) => ("Edit Colour", vec!["Hex (#RRGGBB or #RRGGBBAA)"], vec!["Apply", "Cancel"]),
         ModalKind::GifScale => ("Export Animated GIF", vec!["Scale (1–16×)"], vec!["Export…", "Cancel"]),
@@ -4504,6 +4604,15 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn overlapping_tags_stack_in_rows() {
+        let tag = |name: &str, from, to| Tag { name: name.into(), from, to };
+        let tags = [tag("Idle", 0, 15), tag("Down", 0, 3), tag("Up", 4, 7), tag("Right", 8, 11), tag("Left", 12, 15)];
+        assert_eq!(tag_lanes(&tags), (vec![0, 1, 1, 1, 1], 2));
+        assert_eq!(tag_lanes_height(&[]), 0);
+        assert_eq!(tag_lanes_height(&tags[..1]), TAG_LANE + 2);
     }
 
     #[test]

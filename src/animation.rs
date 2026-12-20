@@ -1,12 +1,13 @@
 //! Animation: frames and their durations, frame reordering, and playback.
 
+use std::ops::Range;
+
 use crate::app::App;
 use crate::doc::Sprite;
 
-/// Moves a playhead on by `dt_ms` through the animation holding `frame`. Returns false when playback
-/// stops at the end of the animation.
-fn step(doc: &Sprite, frame: &mut usize, acc: &mut f64, dt_ms: f64, looping: bool) -> bool {
-    let range = doc.frames_of(*frame);
+/// Moves a playhead on by `dt_ms` through `range`, the frames being played. Returns false when playback
+/// stops at the end of the range.
+fn step(doc: &Sprite, frame: &mut usize, acc: &mut f64, dt_ms: f64, looping: bool, range: Range<usize>) -> bool {
     if range.len() < 2 {
         return false;
     }
@@ -38,14 +39,17 @@ impl Sprite {
 impl App {
     /// Advances the Frames playback by `dt_ms`.
     pub(crate) fn advance_playback(&mut self, dt_ms: f64) {
-        if self.playing && !step(&self.doc, &mut self.frame, &mut self.play_acc, dt_ms, self.looping) {
+        let range = self.play_range();
+        if self.playing && !step(&self.doc, &mut self.frame, &mut self.play_acc, dt_ms, self.looping, range) {
             self.playing = false;
         }
     }
 
     /// Advances the Preview's own playback by `dt_ms`. It has its own frame, so it doesn't move the Frames.
     pub(crate) fn advance_preview(&mut self, dt_ms: f64) {
-        if self.preview_playing && !step(&self.doc, &mut self.preview_frame, &mut self.preview_acc, dt_ms, self.looping)
+        let range = self.play_range();
+        if self.preview_playing
+            && !step(&self.doc, &mut self.preview_frame, &mut self.preview_acc, dt_ms, self.looping, range)
         {
             self.preview_playing = false;
         }
