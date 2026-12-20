@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* drop files on the window under Wayland ([5337d80](https://github.com/Sprixel-Org/Sprixel/commit/5337d80))
 * import and export layers, and drop files on the window ([35b1846](https://github.com/Sprixel-Org/Sprixel/commit/35b1846))
 * group more of the top menus into submenus ([82a193d](https://github.com/Sprixel-Org/Sprixel/commit/82a193d))
 * copy and paste layers ([66dcb32](https://github.com/Sprixel-Org/Sprixel/commit/66dcb32))
@@ -45,6 +46,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :bug: Bug Fixes:
 
+* dropped images land where dropped and fit the sprite ([b6f47f9](https://github.com/Sprixel-Org/Sprixel/commit/b6f47f9))
 * a locked palette also refuses undo and redo that would change it ([d0987f9](https://github.com/Sprixel-Org/Sprixel/commit/d0987f9))
 
 ### :books: Documentation:
