@@ -30,6 +30,34 @@ pub fn rgb_to_hsv(c: Rgba) -> (f32, f32, f32) {
     (h, s, max)
 }
 
+/// How Palette > Sort orders the colours.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SortBy {
+    /// By hue around the colour wheel, then from dark to light. Greys come after the coloured entries.
+    Hue,
+    /// From dark to light, then by hue.
+    Lightness,
+}
+
+/// Sorts `colours` by `by`. The sort is stable, so equal colours keep their order, and each colour
+/// keeps its alpha.
+pub fn sort_colours(colours: &mut [Rgba], by: SortBy) {
+    let key = |c: &Rgba| {
+        let (h, s, _) = rgb_to_hsv(*c);
+        let (_, _, l) = rgb_to_hsl(*c);
+        match by {
+            // Greys have no hue, so they sort after the coloured entries, dark to light.
+            SortBy::Hue if s < 0.01 => (1, 0.0, l),
+            SortBy::Hue => (0, h, l),
+            SortBy::Lightness => (0, l, h),
+        }
+    };
+    colours.sort_by(|a, b| {
+        let (ka, kb) = (key(a), key(b));
+        ka.0.cmp(&kb.0).then(ka.1.total_cmp(&kb.1)).then(ka.2.total_cmp(&kb.2))
+    });
+}
+
 /// A set of colours that go well with a base colour, found by turning its hue on the colour wheel.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Harmony {
@@ -695,7 +723,7 @@ mod tests {
 
 #[cfg(test)]
 mod preset_tests {
-    use super::{load_presets_from, PalettePreset};
+    use super::{load_presets_from, sort_colours, PalettePreset, SortBy};
     use std::path::PathBuf;
 
     #[test]
@@ -745,5 +773,19 @@ mod preset_tests {
             ],
             "the broken file and the ignored file are skipped, and the second Bee is dropped"
         );
+    }
+
+    #[test]
+    fn sorting_by_hue_puts_greys_last() {
+        let mut c = vec![[0, 0, 255, 255], [128, 128, 128, 255], [255, 0, 0, 255], [0, 255, 0, 255]];
+        sort_colours(&mut c, SortBy::Hue);
+        assert_eq!(c, vec![[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [128, 128, 128, 255]]);
+    }
+
+    #[test]
+    fn sorting_by_lightness_goes_dark_to_light_and_keeps_alpha() {
+        let mut c = vec![[255, 255, 255, 255], [10, 10, 10, 40], [120, 120, 120, 255]];
+        sort_colours(&mut c, SortBy::Lightness);
+        assert_eq!(c, vec![[10, 10, 10, 40], [120, 120, 120, 255], [255, 255, 255, 255]]);
     }
 }

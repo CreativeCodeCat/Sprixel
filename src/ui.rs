@@ -1971,6 +1971,8 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Import Palette…", "", Cmd::PaletteImport, true),
             act("Export Palette…", "", Cmd::PaletteExport, true),
             act("Reset Palette", "", Cmd::PaletteReset, true),
+            act("Sort by Hue", "", Cmd::PaletteSort(crate::palette::SortBy::Hue), app.palette.len() > 1),
+            act("Sort by Lightness", "", Cmd::PaletteSort(crate::palette::SortBy::Lightness), app.palette.len() > 1),
             Sep,
             act("Set as Default Palette", "", Cmd::SetDefaultPalette, true),
             act("Use Built-in Default", "", Cmd::ResetDefaultPalette, !app.default_palette.is_empty()),

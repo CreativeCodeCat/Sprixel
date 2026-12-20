@@ -230,6 +230,8 @@ pub enum Cmd {
     PaletteRemove,
     PaletteEdit,
     PaletteReset,
+    /// Sorts the palette by hue or by lightness.
+    PaletteSort(crate::palette::SortBy),
     SetDefaultPalette,
     ResetDefaultPalette,
     /// Replaces the palette with the built-in preset at this index.
@@ -2242,6 +2244,15 @@ impl App {
                 self.palette = self.default_colours();
                 self.palette_sel = 0;
                 self.dirty = true;
+            }
+            PaletteSort(by) => {
+                crate::palette::sort_colours(&mut self.palette, by);
+                self.palette_sel = 0;
+                self.dirty = true;
+                self.set_status(format!(
+                    "Palette sorted by {}",
+                    if by == crate::palette::SortBy::Hue { "hue" } else { "lightness" }
+                ));
             }
             SetDefaultPalette => {
                 self.default_palette = self.palette.clone();
