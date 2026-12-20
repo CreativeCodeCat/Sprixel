@@ -24,7 +24,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 const MAGIC: &[u8; 4] = b"SPRX";
-const VERSION: u32 = 19;
+const VERSION: u32 = 20;
 const MAX_SIDE: u32 = 8192;
 /// Guides past this count in a file are ignored.
 const MAX_GUIDES: u32 = 4096;
@@ -180,6 +180,11 @@ pub fn save_project(path: &Path, sprite: &Sprite, palette: &[Rgba]) -> Result<()
         body.push(l.reference as u8);
     }
 
+    // Version 20 adds whether each layer is the background layer, one byte per layer, bottom first.
+    for l in &sprite.layers {
+        body.push(l.background as u8);
+    }
+
     let mut out = Vec::new();
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&VERSION.to_le_bytes());
@@ -264,6 +269,7 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
             collapsed,
             blend: crate::core::BlendMode::Normal,
             reference: false,
+            background: false,
         });
     }
     let nf = r.u32()? as usize;
@@ -465,6 +471,17 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
     if version >= 19 {
         for l in &mut layers {
             l.reference = r.u8()? != 0;
+        }
+    }
+    if version >= 20 {
+        for l in &mut layers {
+            l.background = r.u8()? != 0;
+        }
+        // Only an ordinary bottom layer can be the background.
+        for (li, l) in layers.iter_mut().enumerate() {
+            if li > 0 || l.folder || l.depth > 0 {
+                l.background = false;
+            }
         }
     }
     Ok((
@@ -828,7 +845,9 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
         if !l.group {
             map[i] = Some(out_layers.len());
         }
+        let bottom = out_layers.is_empty();
         out_layers.push(Layer {
+            background: l.background && !l.group && bottom && l.level == 0,
             name: l.name.clone(),
             visible: l.visible,
             // Aseprite stores 0 for a group's opacity, and it does not apply it, so a folder is
@@ -1267,6 +1286,15 @@ mod ase_tests {
     }
 
     #[test]
+    fn an_aseprite_background_layer_comes_in_as_the_background() {
+        let mut bg = layer("Background");
+        bg[6] |= 8; // flag 8: the background layer
+        let (sprite, _) = parse_aseprite(&file(2, 2, 32, 0, &[frame(100, &[bg, layer("A")])])).unwrap();
+        assert!(sprite.layers[0].background);
+        assert!(!sprite.layers[1].background);
+    }
+
+    #[test]
     fn aseprite_reference_layers_come_in() {
         let mut reference = layer("R");
         reference[6] |= 64; // flag 64 in the first word after the chunk header
@@ -1615,6 +1643,7 @@ mod tests {
                 collapsed: false,
                 blend: crate::core::BlendMode::Normal,
                 reference: false,
+                background: false,
             },
             None,
         );
@@ -1652,6 +1681,7 @@ mod tests {
                 collapsed: false,
                 blend: crate::core::BlendMode::Normal,
                 reference: false,
+                background: false,
             },
             None,
         );
@@ -1776,6 +1806,7 @@ mod tests {
                 collapsed: false,
                 blend: crate::core::BlendMode::Normal,
                 reference: false,
+                background: false,
             },
             None,
         );
@@ -1983,6 +2014,19 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         assert!(!back.layers[0].reference);
         assert!(back.layers[1].reference);
+    }
+
+    #[test]
+    fn the_background_layer_is_saved_with_the_sprite() {
+        let mut s = Sprite::new(1, 1);
+        s.make_background([0, 0, 0, 255]);
+        s.insert_layer(1, Layer::new("Top"), None);
+        let path = std::env::temp_dir().join(format!("sprixel-background-{}.sprixel", std::process::id()));
+        save_project(&path, &s, &[]).unwrap();
+        let (back, _) = load_project(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert!(back.layers[0].background);
+        assert!(!back.layers[1].background);
     }
 
     #[test]

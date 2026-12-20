@@ -137,6 +137,8 @@ pub enum Cmd {
     LayerOnionToggle(usize),
     /// Makes the current layer a reference layer, or an ordinary one again.
     LayerReferenceToggle,
+    /// Makes the current layer the background layer, or an ordinary one again.
+    LayerBackgroundToggle,
     /// Sets how a layer's frames are continued.
     LayerModeSet(usize, FrameMode),
     /// Selects the frames from the anchor to this one (Shift-click).
@@ -2361,6 +2363,9 @@ impl App {
                 let name = self.doc.layers[self.layer].name.clone();
                 self.modal = Some(Modal::new(ModalKind::Rename, vec![name]));
             }
+            LayerUp | LayerDown | LayerMove(..) if self.background_would_move(cmd) => {
+                self.set_status("The background layer stays at the bottom");
+            }
             LayerUp => {
                 // Swaps with the block above, when that one is at the same depth.
                 let li = self.layer;
@@ -2387,6 +2392,9 @@ impl App {
                     l.visible = !l.visible;
                     self.dirty = true;
                 }
+            }
+            LayerBlend(_) if self.doc.layers[self.layer].background => {
+                self.set_status("The background layer always blends normally");
             }
             LayerBlend(mode) => {
                 let li = self.layer;
@@ -2583,6 +2591,32 @@ impl App {
                     self.push_undo();
                     self.doc.layers[li].locked = !self.doc.layers[li].locked;
                 }
+            }
+            LayerBackgroundToggle => {
+                let li = self.layer;
+                let l = &self.doc.layers[li];
+                if l.background {
+                    self.push_undo();
+                    self.doc.layers[li].background = false;
+                    self.set_status("An ordinary layer again");
+                } else if l.folder {
+                    self.set_status("A folder can't be the background layer");
+                } else if l.depth > 0 {
+                    self.set_status("Take the layer out of its folder first");
+                } else if self.doc.has_background() {
+                    self.set_status("The sprite already has a background layer");
+                } else {
+                    self.push_undo();
+                    if li > 0 {
+                        self.doc.move_block(li..li + 1, 0);
+                    }
+                    self.doc.make_background(self.secondary);
+                    self.layer = 0;
+                    self.set_status("Background layer: opaque, and kept at the bottom");
+                }
+            }
+            LayerReferenceToggle if self.doc.layers[self.layer].background => {
+                self.set_status("The background layer can't be a reference layer");
             }
             LayerReferenceToggle => {
                 let li = self.layer;
@@ -3087,6 +3121,32 @@ impl App {
         }
         // Edits to a linked cel are made on the current frame; copy them to the others it is linked with.
         self.doc.sync_links(self.frame);
+        // Only an ordinary bottom layer can stay the background, whatever the command did to the layers.
+        self.doc.tidy_background();
+    }
+
+    /// Whether a layer command would move the background layer, or put a layer below it.
+    fn background_would_move(&self, cmd: Cmd) -> bool {
+        if !self.doc.has_background() {
+            return false;
+        }
+        match cmd {
+            Cmd::LayerUp => self.layer == 0,
+            Cmd::LayerDown => self.doc.block(self.layer).start == 1,
+            Cmd::LayerMove(from, to) => from == 0 || to == 0,
+            _ => false,
+        }
+    }
+
+    /// The colour that takes the place of erased or cleared pixels on layer `li`: clear, or on the
+    /// background layer, the secondary colour made opaque.
+    pub(crate) fn clear_colour(&self, li: usize) -> Rgba {
+        if self.doc.layers.get(li).is_some_and(|l| l.background) {
+            let s = self.secondary;
+            [s[0], s[1], s[2], 255]
+        } else {
+            CLEAR
+        }
     }
 
     /// Called once a frame's input, drawing and commands are done: copies edits made to linked cels on the
@@ -3216,7 +3276,8 @@ impl App {
         let shown = if l.visible { "Visible" } else { "Hidden" };
         let locked = if l.locked { ", locked" } else { "" };
         let reference = if l.reference { ", a reference layer (left out of exports)" } else { "" };
-        out.push(format!("{shown}{locked}{reference}"));
+        let background = if l.background { ", the background layer (opaque, kept at the bottom)" } else { "" };
+        out.push(format!("{shown}{locked}{reference}{background}"));
         out
     }
 
@@ -3278,6 +3339,9 @@ impl App {
                 match (num(&m.fields[1]), li < self.doc.layers.len()) {
                     (_, false) => Err("That layer is gone".into()),
                     _ if name.is_empty() => Err("Name cannot be empty".into()),
+                    (Some(p), true) if p != 100 && self.doc.layers[li].background => {
+                        Err("The background layer is always fully opaque".into())
+                    }
                     (Some(p @ 0..=100), true) => {
                         let opacity = ((p * 255 + 50) / 100) as u8;
                         let l = &self.doc.layers[li];
@@ -4506,6 +4570,7 @@ mod tests {
                 collapsed: false,
                 blend: crate::core::BlendMode::Normal,
                 reference: false,
+                background: false,
             },
             None,
         );

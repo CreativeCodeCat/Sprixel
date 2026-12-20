@@ -1927,6 +1927,13 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             chk("Visible", "", Cmd::LayerToggle(app.layer), app.doc.layers[app.layer].visible),
             chk("Onion Skin", "", Cmd::LayerOnionToggle(app.layer), app.doc.layers[app.layer].onion),
             Item::Act {
+                label: "Background Layer".into(),
+                key: "",
+                cmd: Cmd::LayerBackgroundToggle,
+                enabled: !app.doc.layers[app.layer].folder,
+                checked: Some(app.doc.layers[app.layer].background),
+            },
+            Item::Act {
                 label: "Reference Layer".into(),
                 key: "",
                 cmd: Cmd::LayerReferenceToggle,
@@ -3068,6 +3075,9 @@ fn layers_panel(app: &mut App, c: &mut Ctx, r: Rect) {
         }
         // Small tags before the padlock: a reference layer, and a blend mode other than Normal.
         let mut tags: Vec<&str> = Vec::new();
+        if layer.background {
+            tags.push("BG");
+        }
         if layer.reference {
             tags.push("REF");
         }
@@ -3156,7 +3166,10 @@ fn opacity_slider(app: &mut App, c: &mut Ctx, row: Rect) {
     let track = Rect::new(row.x + label_w, row.y + row.h / 2 - 2, row.w - label_w - value_w - 8, 4);
     let hit = Rect::new(track.x - 8, row.y, track.w + 16, row.h);
     let layer = app.layer;
-    if c.click(hit) {
+    if app.doc.layers[layer].background {
+        // The background layer is always opaque, so its slider doesn't move.
+        c.tip(hit, "The background layer is always fully opaque");
+    } else if c.click(hit) {
         app.push_undo();
         app.panels.opacity_drag = true;
     }

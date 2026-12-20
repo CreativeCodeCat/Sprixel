@@ -70,6 +70,36 @@ impl Sprite {
         self.remove_layer(at);
     }
 
+    /// Keeps the background flag where it belongs: only on the bottom layer, and never on a folder.
+    pub fn tidy_background(&mut self) {
+        for (li, l) in self.layers.iter_mut().enumerate() {
+            if li > 0 || l.folder || l.depth > 0 {
+                l.background = false;
+            }
+        }
+    }
+
+    /// Whether the bottom layer is the background layer.
+    pub fn has_background(&self) -> bool {
+        self.layers.first().is_some_and(|l| l.background)
+    }
+
+    /// Makes layer 0 the background layer: opaque, Normal, at full opacity, with every clear or
+    /// see-through pixel laid over `fill` (made opaque).
+    pub fn make_background(&mut self, fill: crate::core::Rgba) {
+        let fill = [fill[0], fill[1], fill[2], 255];
+        let l = &mut self.layers[0];
+        l.background = true;
+        l.opacity = 255;
+        l.blend = crate::core::BlendMode::Normal;
+        l.reference = false;
+        for f in &mut self.frames {
+            for p in &mut f.cels[0].px {
+                *p = crate::core::over(fill, *p);
+            }
+        }
+    }
+
     /// Flattens the sprite into one layer, "Flattened": each frame becomes what its visible layers show
     /// together. Hidden layers, reference layers and folders are dropped, and no cel stays linked.
     pub fn flatten(&mut self) {
@@ -200,8 +230,10 @@ impl Sprite {
     }
 
     fn put_layers(&mut self, at: usize, items: Vec<StackedLayer>) {
-        for (k, item) in items.into_iter().enumerate() {
+        for (k, mut item) in items.into_iter().enumerate() {
             let li = at + k;
+            // A copy of the background layer is an ordinary layer: there is only one background.
+            item.layer.background = false;
             self.insert_layer(li, item.layer, Some(item.cels));
             let n = self.layers.len();
             for (f, frame) in self.frames.iter_mut().enumerate() {

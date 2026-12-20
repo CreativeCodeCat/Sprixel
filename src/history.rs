@@ -515,6 +515,51 @@ mod tests {
     }
 
     #[test]
+    fn a_background_layer_goes_to_the_bottom_is_filled_and_stays_there() {
+        use crate::app::{Modal, ModalKind};
+        let mut app = App::new();
+        app.doc.insert_layer(1, crate::doc::Layer::new("Ground"), None);
+        app.doc.frames[0].cels[1].set(0, 0, [10, 20, 30, 255]);
+        app.secondary = [200, 210, 220, 0];
+        app.layer = 1;
+        app.run(Cmd::LayerBackgroundToggle);
+        assert_eq!(app.layer, 0);
+        assert!(app.doc.layers[0].background && app.doc.layers[0].name == "Ground");
+        assert_eq!(app.cel().get(0, 0), [10, 20, 30, 255]);
+        assert_eq!(app.cel().get(1, 1), [200, 210, 220, 255], "clear pixels take the secondary colour, opaque");
+
+        app.run(Cmd::LayerUp);
+        assert_eq!(app.status, "The background layer stays at the bottom");
+        app.layer = 1;
+        app.run(Cmd::LayerDown);
+        assert_eq!(app.doc.layers[1].name, "Layer 1", "nothing goes below the background");
+        app.run(Cmd::LayerMove(1, 0));
+        assert!(app.doc.layers[0].background);
+        app.layer = 0;
+        app.run(Cmd::LayerBlend(crate::core::BlendMode::Multiply));
+        assert_eq!(app.doc.layers[0].blend, crate::core::BlendMode::Normal);
+        app.run(Cmd::LayerReferenceToggle);
+        assert!(!app.doc.layers[0].reference);
+        app.modal = Some(Modal::new(ModalKind::LayerProperties(0), vec!["Ground".into(), "50".into()]));
+        app.modal_accept(0);
+        assert!(app.modal.as_ref().is_some_and(|m| m.error.is_some()), "its opacity stays at 100");
+        app.modal = None;
+
+        // Cutting a selection leaves the secondary colour, not clear pixels.
+        app.selection = Some(crate::core::IRect::new(0, 0, 1, 1));
+        app.secondary = [1, 1, 1, 255];
+        app.run(Cmd::Cut);
+        assert_eq!(app.cel().get(0, 0), [1, 1, 1, 255]);
+
+        app.run(Cmd::LayerDuplicate);
+        assert!(!app.doc.layers[1].background, "a copy of the background is an ordinary layer");
+
+        app.layer = 0;
+        app.run(Cmd::LayerBackgroundToggle);
+        assert!(!app.doc.layers[0].background, "the toggle makes it ordinary again");
+    }
+
+    #[test]
     fn a_palette_from_an_empty_sprite_is_refused() {
         let mut app = App::new();
         let before = app.palette.clone();

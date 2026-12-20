@@ -800,7 +800,7 @@ impl App {
                     return;
                 }
                 self.push_undo();
-                let c = if tool == Tool::Eraser { CLEAR } else { color };
+                let c = if tool == Tool::Eraser { self.clear_colour(self.layer) } else { color };
                 let base = (tool == Tool::Pencil && self.pixel_perfect && self.brush == 1).then(|| self.cel().clone());
                 let pts = match self.last_paint {
                     Some(last) if inp.shift => line_points(last, p),

@@ -265,6 +265,9 @@ pub struct Layer {
     /// A reference layer shows on the canvas as a guide, but can't be painted on and is left out of
     /// exports, thumbnails, the onion skin and flattening.
     pub reference: bool,
+    /// The background layer: always the bottom layer, fully opaque, and never moved. Erasing on it paints
+    /// the secondary colour instead of leaving clear pixels.
+    pub background: bool,
 }
 
 impl Layer {
@@ -281,6 +284,7 @@ impl Layer {
             collapsed: false,
             blend: BlendMode::Normal,
             reference: false,
+            background: false,
         }
     }
 

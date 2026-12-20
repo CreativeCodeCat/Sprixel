@@ -1,7 +1,9 @@
 //! Selections, floating pixels (lifted or pasted blocks) and the clipboard.
 
 use crate::app::App;
-use crate::core::{IRect, Rgba, CLEAR};
+#[cfg(test)]
+use crate::core::CLEAR;
+use crate::core::{IRect, Rgba};
 use crate::doc::{Image, Layer};
 use crate::tools::{polygon_fill, Tool};
 
@@ -241,9 +243,10 @@ impl App {
     /// Clears the selected pixels inside `r` from the current cel.
     fn clear_selected_in(&mut self, r: IRect) {
         let pts = self.selected_in(r);
+        let gone = self.clear_colour(self.layer);
         let cel = self.cel_mut();
         for (x, y) in pts {
-            cel.set(x, y, CLEAR);
+            cel.set(x, y, gone);
         }
     }
 
@@ -719,9 +722,10 @@ impl App {
         self.doc.insert_layer(old + 1, Layer::new(self.doc.unique_layer_name()), None);
         self.layer = old + 1;
         *self.doc.cel_mut(frame, old + 1) = moved;
+        let gone = self.clear_colour(old);
         let cel = self.doc.cel_mut(frame, old);
         for (x, y) in pts {
-            cel.set(x, y, CLEAR);
+            cel.set(x, y, gone);
         }
         Ok(())
     }
@@ -761,8 +765,9 @@ impl App {
         self.push_undo();
         let pixels = self.selected_image(r);
         let mut base = self.cel().clone();
+        let gone = self.clear_colour(self.layer);
         for (x, y) in self.selected_in(r) {
-            base.set(x, y, CLEAR);
+            base.set(x, y, gone);
         }
         self.floating = Some(Floating { base, pixels, x: r.x, y: r.y });
         self.apply_floating();
@@ -955,6 +960,7 @@ mod contour_tests {
 mod shape_tests {
     use super::*;
     use crate::app::{Cmd, ModalKind};
+    use crate::core::CLEAR;
     use crate::doc::Sprite;
     use crate::platform::Input;
 
