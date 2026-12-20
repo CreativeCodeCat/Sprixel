@@ -1177,12 +1177,16 @@ impl App {
     /// Adds each of `list` that the palette doesn't have yet, while there is room, and selects the last one
     /// added. Sets the status to say what happened.
     fn add_palette_colours(&mut self, list: impl IntoIterator<Item = Rgba>) {
-        let mut added = 0;
+        let mut fresh: Vec<Rgba> = Vec::new();
         for c in list {
-            if self.palette.len() < 256 && !self.palette.contains(&c) {
-                self.palette.push(c);
-                added += 1;
+            if self.palette.len() + fresh.len() < 256 && !self.palette.contains(&c) && !fresh.contains(&c) {
+                fresh.push(c);
             }
+        }
+        let added = fresh.len();
+        if added > 0 {
+            self.push_undo_with_palette();
+            self.palette.extend(fresh);
         }
         if added > 0 {
             self.palette_sel = self.palette.len() - 1;
@@ -1847,6 +1851,7 @@ impl App {
         };
         match crate::palette::load_palette(&path) {
             Ok(p) => {
+                self.push_undo_with_palette();
                 self.set_status(format!("Imported {} colours", p.len()));
                 self.remember_palette();
                 self.palette = p;
@@ -2750,6 +2755,7 @@ impl App {
             }
             PaletteAdd => {
                 if !self.palette.contains(&self.primary) && self.palette.len() < 256 {
+                    self.push_undo_with_palette();
                     self.palette.push(self.primary);
                     self.palette_sel = self.palette.len() - 1;
                     self.dirty = true;
@@ -2768,6 +2774,7 @@ impl App {
             }
             PaletteRemove => {
                 if self.palette.len() > 1 && self.palette_sel < self.palette.len() {
+                    self.push_undo_with_palette();
                     self.palette.remove(self.palette_sel);
                     self.sections_removed(self.palette_sel);
                     self.tidy_sections();
@@ -2828,6 +2835,7 @@ impl App {
                         } else {
                             self.palette.len()
                         };
+                        self.push_undo_with_palette();
                         self.palette.insert(at, c);
                         self.sections_inserted(at);
                         self.tidy_sections();
@@ -2850,6 +2858,7 @@ impl App {
             PaletteImport => self.import_palette(),
             PaletteExport => self.export_palette(),
             PaletteReset => {
+                self.push_undo_with_palette();
                 self.remember_palette();
                 self.palette = self.default_colours();
                 self.palette_replaced();
@@ -2859,6 +2868,7 @@ impl App {
             PaletteMove(from, to) => {
                 let n = self.palette.len();
                 if from != to && from < n && to < n {
+                    self.push_undo_with_palette();
                     // The moved swatch keeps its frame recolours, which removing it would drop.
                     let carried: Vec<Option<Rgba>> = self
                         .doc
@@ -2891,6 +2901,7 @@ impl App {
                 self.set_status("Remove the palette sections before sorting");
             }
             PaletteSort(by) => {
+                self.push_undo_with_palette();
                 crate::palette::sort_colours(&mut self.palette, by);
                 self.palette_sel = 0;
                 self.dirty = true;
@@ -2911,6 +2922,7 @@ impl App {
             }
             PalettePreset(i) => {
                 if let Some(colours) = self.palette_presets.get(i).map(|p| p.colours.clone()) {
+                    self.push_undo_with_palette();
                     self.remember_palette();
                     self.palette = colours;
                     self.palette_replaced();
@@ -3454,9 +3466,11 @@ impl App {
             ModalKind::EditColor(i) => match parse_hex(&m.fields[0]) {
                 Some(c) => {
                     if i < self.palette.len() {
-                        self.palette[i] = c;
+                        if self.palette[i] != c {
+                            self.push_undo_with_palette();
+                            self.palette[i] = c;
+                        }
                         self.palette_sel = i;
-                        self.dirty = true;
                     }
                     self.set_primary(c);
                     Ok(())

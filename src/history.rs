@@ -347,6 +347,14 @@ mod tests {
         assert!(app.doc.palette_cycles.is_empty(), "a cycle of one swatch is dropped");
 
         app.run(Cmd::Undo);
+        assert_eq!(
+            app.doc.palette_cycles,
+            vec![PaletteCycle { from: 0, to: 1, step_ms: 100 }],
+            "undo brings the removed swatch back into its cycle"
+        );
+        for _ in 0..3 {
+            app.run(Cmd::Undo);
+        }
         assert!(app.doc.palette_cycles.is_empty(), "undo goes back to before the cycle was added");
     }
 
@@ -385,6 +393,10 @@ mod tests {
         assert!(app.doc.frames[1].recolours.is_empty());
 
         app.run(Cmd::Undo);
+        assert_eq!(app.doc.frames[1].recolours, vec![(0, [255, 255, 255, 255])], "undo brings the swatch back");
+        app.run(Cmd::Undo);
+        assert_eq!(app.doc.frames[1].recolours, vec![(2, [255, 255, 255, 255])], "and the move");
+        app.run(Cmd::Undo);
         assert!(app.doc.frames[1].recolours.is_empty(), "undo goes back to before the recolour");
     }
 
@@ -409,6 +421,39 @@ mod tests {
 
     fn hex_of(c: crate::core::Rgba) -> String {
         crate::palette::hex(c)
+    }
+
+    #[test]
+    fn each_palette_edit_undoes_in_one_step() {
+        use crate::app::{Modal, ModalKind};
+        let mut app = App::new();
+        let start = app.palette.clone();
+        let mut steps = vec![start.clone()];
+
+        app.primary = [1, 2, 3, 255];
+        app.run(Cmd::PaletteAdd);
+        steps.push(app.palette.clone());
+        app.modal = Some(Modal::new(ModalKind::EditColor(0), vec!["#102030".into()]));
+        app.modal_accept(0);
+        steps.push(app.palette.clone());
+        app.run(Cmd::PaletteMove(0, 1));
+        steps.push(app.palette.clone());
+        app.palette_sel = 0;
+        app.run(Cmd::PaletteRemove);
+        steps.push(app.palette.clone());
+        app.palette_clip = Some([7, 7, 7, 255]);
+        app.run(Cmd::PalettePaste);
+        steps.push(app.palette.clone());
+        app.run(Cmd::PaletteSort(crate::palette::SortBy::Lightness));
+        steps.push(app.palette.clone());
+        app.run(Cmd::PaletteReset);
+        assert_eq!(app.palette.len(), start.len());
+
+        // Each undo takes back exactly one of the edits, newest first.
+        for expected in steps.iter().rev() {
+            app.run(Cmd::Undo);
+            assert_eq!(&app.palette, expected);
+        }
     }
 
     #[test]
