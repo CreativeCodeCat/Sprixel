@@ -147,6 +147,48 @@ impl Sprite {
         Some(k)
     }
 
+    /// Drops the tiles no cell uses, in any frame or tilemap layer, and renumbers the grids to match. The
+    /// empty tile always stays. Returns how many tiles went, and each old tile's new number (None for a
+    /// tile that went).
+    pub fn remove_unused_tiles(&mut self) -> (usize, Vec<Option<u32>>) {
+        let Some(n) = self.tileset.as_ref().map(|t| t.tiles.len()) else { return (0, Vec::new()) };
+        let mut used = vec![false; n];
+        used[0] = true;
+        for f in &self.frames {
+            for (li, grid) in f.grids.iter().enumerate() {
+                if self.layers.get(li).is_some_and(|l| l.tilemap) {
+                    for &t in grid.iter().flatten() {
+                        if let Some(u) = used.get_mut(t as usize) {
+                            *u = true;
+                        }
+                    }
+                }
+            }
+        }
+        let mut map = vec![None; n];
+        let mut next = 0u32;
+        for (i, &u) in used.iter().enumerate() {
+            if u {
+                map[i] = Some(next);
+                next += 1;
+            }
+        }
+        let removed = n - next as usize;
+        if removed > 0 {
+            let ts = self.tileset.as_mut().expect("a tileset");
+            let tiles = std::mem::take(&mut ts.tiles);
+            ts.tiles = tiles.into_iter().zip(&used).filter(|(_, &u)| u).map(|(t, _)| t).collect();
+            for f in &mut self.frames {
+                for t in f.grids.iter_mut().flatten().flatten() {
+                    if let Some(new) = map.get(*t as usize).copied().flatten() {
+                        *t = new;
+                    }
+                }
+            }
+        }
+        (removed, map)
+    }
+
     /// Whether every cell of layer `li` in `frame` shows its tile.
     fn grid_matches(&self, frame: usize, li: usize) -> bool {
         let (Some(ts), Some((cols, rows)), Some(grid)) = (&self.tileset, self.grid_size(), self.grid(frame, li)) else {
@@ -335,6 +377,25 @@ mod tests {
         assert_eq!(s.place_tile(0, 0, (9, 9), 1), None, "off the sprite");
         assert_eq!(s.place_tile(0, 0, (0, 0), 7), None, "no such tile");
         assert!(!s.sync_tile_edits(0), "a placed tile is not an edit to carry");
+    }
+
+    #[test]
+    fn unused_tiles_go_and_the_grid_is_renumbered() {
+        let mut s = Sprite::new(6, 2);
+        for (x, c) in [(0, [1, 0, 0, 255]), (2, [2, 0, 0, 255]), (4, [3, 0, 0, 255])] {
+            s.cel_mut(0, 0).set(x, 0, c);
+        }
+        s.make_tilemap(0, 2, 2).unwrap();
+        assert_eq!(s.grid(0, 0), Some(&vec![1, 2, 3]));
+        s.place_tile(0, 0, (2, 0), 0);
+        let (removed, map) = s.remove_unused_tiles();
+        assert_eq!(removed, 1);
+        assert_eq!(map, vec![Some(0), Some(1), None, Some(2)]);
+        assert_eq!(s.grid(0, 0), Some(&vec![1, 0, 2]));
+        assert_eq!(s.tileset.as_ref().unwrap().tiles.len(), 3);
+        assert_eq!(s.cel(0, 0).get(4, 0), [3, 0, 0, 255], "the pixels don't change");
+        assert!(s.fix_tilemaps(None).is_empty(), "the renumbered grid still matches");
+        assert_eq!(s.remove_unused_tiles().0, 0, "nothing more to remove");
     }
 
     #[test]

@@ -695,6 +695,25 @@ mod tests {
     }
 
     #[test]
+    fn removing_unused_tiles_keeps_the_chosen_tile_and_undoes() {
+        let mut app = App::new();
+        app.doc = crate::doc::Sprite::new(4, 2);
+        app.doc.cel_mut(0, 0).set(0, 0, [1, 0, 0, 255]);
+        app.doc.cel_mut(0, 0).set(2, 0, [2, 0, 0, 255]);
+        app.doc.make_tilemap(0, 2, 2).unwrap();
+        app.run(Cmd::RemoveUnusedTiles);
+        assert_eq!(app.status, "Every tile is in use");
+        app.doc.place_tile(0, 0, (0, 0), 0);
+        app.tile_brush = 2;
+        app.run(Cmd::RemoveUnusedTiles);
+        assert_eq!(app.status, "Removed 1 unused tile");
+        assert_eq!(app.tile_brush, 1, "the chosen tile is renumbered with the rest");
+        assert_eq!(app.doc.tileset.as_ref().unwrap().tiles.len(), 2);
+        app.run(Cmd::Undo);
+        assert_eq!(app.doc.tileset.as_ref().unwrap().tiles.len(), 3, "one undo brings the tile back");
+    }
+
+    #[test]
     fn a_palette_from_an_empty_sprite_is_refused() {
         let mut app = App::new();
         let before = app.palette.clone();

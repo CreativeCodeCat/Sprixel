@@ -1983,6 +1983,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
                 !app.doc.layers[app.layer].folder && !app.doc.layers[app.layer].tilemap,
             ),
             act("Convert to Pixels", "", Cmd::LayerToPixels, app.doc.layers[app.layer].tilemap),
+            act("Remove Unused Tiles", "", Cmd::RemoveUnusedTiles, app.doc.tileset.is_some()),
         ],
         PopupKind::LayerArrange => vec![
             act("Move Up", "Ctrl+]", Cmd::LayerUp, app.layer + 1 < nl),
@@ -2796,25 +2797,51 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
                 c.cv.text_mid(x, r, "Make a tilemap layer first: Layer › Convert to Tilemap…", FS_SMALL, th.dim);
             }
             Some(ts) => {
-                // Each tile as a small square; the chosen one outlined. Tile 0 is the empty tile.
+                // Each tile as a small square; the chosen one outlined. Tile 0 is the empty tile. A
+                // tileset too long for the bar scrolls, with the arrows or the mouse wheel.
                 let size = r.h - 14;
+                let step = size + 6;
                 let tiles = ts.tiles.clone();
-                for (i, tile) in tiles.iter().enumerate() {
-                    let cell = Rect::new(x, r.y + 7, size, size);
-                    if cell.right() > r.right() - 60 {
-                        let more = format!("+{} more (Alt+click a cell to pick)", tiles.len() - i);
-                        c.cv.text_mid(x, r, &more, FS_SMALL, th.dim);
-                        break;
+                let arrow_w = 22;
+                // At most 14 tiles at once, so the hint after them stays in view.
+                let room = (r.right() - 260 - x).min(14 * step + 2 * (arrow_w + 6)).max(step);
+                let fits = (room / step).max(1) as usize;
+                let scrolls = tiles.len() > fits;
+                let shown = if scrolls { ((room - 2 * (arrow_w + 6)) / step).max(1) as usize } else { tiles.len() };
+                let last_start = tiles.len().saturating_sub(shown);
+                app.tile_strip = app.tile_strip.min(last_start);
+                let strip = Rect::new(x, r.y, (shown as i32) * step + if scrolls { 2 * (arrow_w + 6) } else { 0 }, r.h);
+                if scrolls {
+                    let wheel = c.take_wheel(strip);
+                    if wheel != 0.0 {
+                        let by = if wheel > 0.0 { -1 } else { 1 };
+                        app.tile_strip = (app.tile_strip as i32 + by).clamp(0, last_start as i32) as usize;
                     }
+                    let back = Rect::new(x, r.y + 7, arrow_w, size);
+                    if text_button(c, back, "<", false) && app.tile_strip > 0 {
+                        app.tile_strip -= 1;
+                    }
+                    x += arrow_w + 6;
+                }
+                for (i, tile) in tiles.iter().enumerate().skip(app.tile_strip).take(shown) {
+                    let cell = Rect::new(x, r.y + 7, size, size);
                     if app.tile_brush as usize == i {
                         c.cv.fill_round(cell.inset(-2), 4, th.accent);
                     }
                     image_thumb(c, cell, tile);
-                    c.tip(cell, if i == 0 { "Empty tile" } else { "Tile" });
+                    let tip = if i == 0 { "Empty tile".to_string() } else { format!("Tile {i}") };
+                    c.tip(cell, &tip);
                     if c.click(cell) {
                         app.tile_brush = i as u32;
                     }
-                    x += size + 6;
+                    x += step;
+                }
+                if scrolls {
+                    let fwd = Rect::new(x, r.y + 7, arrow_w, size);
+                    if text_button(c, fwd, ">", false) && app.tile_strip < last_start {
+                        app.tile_strip += 1;
+                    }
+                    x += arrow_w + 6;
                 }
                 x += 16;
             }

@@ -151,6 +151,8 @@ pub enum Cmd {
     LayerToTilemap,
     /// Makes the current tilemap layer an ordinary layer, keeping its pixels.
     LayerToPixels,
+    /// Drops the tiles no cell uses from the tileset.
+    RemoveUnusedTiles,
     /// Sets how a layer's frames are continued.
     LayerModeSet(usize, FrameMode),
     /// Selects the frames from the anchor to this one (Shift-click).
@@ -731,6 +733,8 @@ pub struct App {
     pub palette_locked: bool,
     /// The tile the Tile tool places.
     pub tile_brush: u32,
+    /// The first tile the Tile tool's options bar shows, when the tileset is too long to show whole.
+    pub tile_strip: usize,
     /// Palettes this session replaced, oldest first. Session only: they are not saved with the sprite.
     pub palette_history: Vec<Vec<Rgba>>,
     /// Milliseconds since the start, which the colour cycles step by.
@@ -939,6 +943,7 @@ impl App {
             default_palette: Vec::new(),
             palette_locked: false,
             tile_brush: 1,
+            tile_strip: 0,
             palette_history: Vec::new(),
             cycle_clock: 0.0,
             cycles_playing: true,
@@ -2724,6 +2729,24 @@ impl App {
                     let (w, h) = self.doc.tileset.as_ref().map_or((16, 16), |t| (t.w, t.h));
                     let fields = vec![w.to_string(), h.to_string()];
                     self.modal = Some(Modal::new(ModalKind::TilemapSize(self.layer), fields));
+                }
+            }
+            RemoveUnusedTiles => {
+                if self.doc.tileset.is_none() {
+                    self.set_status("There is no tileset: Layer › Convert to Tilemap… makes one");
+                } else {
+                    let before = self.snapshot();
+                    let (removed, map) = self.doc.remove_unused_tiles();
+                    if removed == 0 {
+                        self.set_status("Every tile is in use");
+                    } else {
+                        self.push_snapshot(before);
+                        // The chosen tile keeps its place; if it went, the empty tile is chosen.
+                        self.tile_brush = map.get(self.tile_brush as usize).copied().flatten().unwrap_or(0);
+                        self.tile_strip = 0;
+                        let s = if removed == 1 { "" } else { "s" };
+                        self.set_status(format!("Removed {removed} unused tile{s}"));
+                    }
                 }
             }
             LayerToPixels => {
