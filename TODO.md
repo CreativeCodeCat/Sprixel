@@ -255,7 +255,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Palette colour replacement — Palette ▾ › Swatch › Replace Swatch with Primary recolours the sprite's pixels to match
 - [x] Palette transparency
 - [ ] Palette entry alpha values
-- [ ] Palette locking
+- [x] Palette locking — Palette ▾ › Lock Palette refuses palette changes for the session (not saved in the file)
 - [ ] Palette cycling
 - [ ] Palette animation
 - [x] Colour ramps — Palette ▾ › Add Colours › Colour Ramp… adds 2–32 steps from the primary to the secondary colour

@@ -267,6 +267,8 @@ pub enum Cmd {
     PalettePreset(usize),
     PaletteImport,
     PaletteExport,
+    /// Locks or unlocks the palette for this session, so its colours cannot be changed.
+    TogglePaletteLock,
     Nudge(i32, i32),
     OpenRecent(usize),
     ClearRecent,
@@ -615,6 +617,8 @@ pub struct App {
     pub palette_presets: Vec<PalettePreset>,
     /// The palette new sprites and Reset Palette use, set from the palette menu. Empty means the built-in one.
     pub default_palette: Vec<Rgba>,
+    /// While set, commands that would change the palette are refused. Lasts for the session only.
+    pub palette_locked: bool,
     pub primary: Rgba,
     pub secondary: Rgba,
     pub palette: Vec<Rgba>,
@@ -813,6 +817,7 @@ impl App {
             dither_pattern: None,
             palette_presets: Vec::new(),
             default_palette: Vec::new(),
+            palette_locked: false,
             primary: DEFAULT_PALETTE[2],
             secondary: CLEAR,
             palette: DEFAULT_PALETTE.to_vec(),
@@ -1695,8 +1700,35 @@ impl App {
 
     // ------------------------------------------------------------ commands
 
+    /// Whether a command would change the palette (or the colours of the sprite that come from it).
+    fn changes_palette(cmd: &Cmd) -> bool {
+        use Cmd::*;
+        matches!(
+            cmd,
+            PaletteAdd
+                | PaletteHarmony(_)
+                | PaletteRamp
+                | PaletteResize
+                | PaletteRemove
+                | PalettePaste
+                | PaletteReplace
+                | PaletteEdit
+                | PaletteReset
+                | PaletteMove(..)
+                | PaletteSort(_)
+                | PalettePreset(_)
+                | PaletteImport
+                | PaletteFromSprite
+                | ReduceColours
+        )
+    }
+
     pub fn run(&mut self, cmd: Cmd) {
         use Cmd::*;
+        if self.palette_locked && Self::changes_palette(&cmd) {
+            self.set_status("The palette is locked (Palette ▾ › Lock Palette unlocks it)");
+            return;
+        }
         self.snap_due = true;
         // A polygon in progress is completed before anything that would change
         // which picture it is drawn on, or the tool.
@@ -2610,6 +2642,10 @@ impl App {
                     self.palette_sel = 0;
                     self.dirty = true;
                 }
+            }
+            TogglePaletteLock => {
+                self.palette_locked = !self.palette_locked;
+                self.set_status(if self.palette_locked { "Palette locked" } else { "Palette unlocked" });
             }
             Nudge(dx, dy) => {
                 if self.selection.is_some() || self.tool == Tool::Move {

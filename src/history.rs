@@ -149,6 +149,31 @@ mod tests {
     }
 
     #[test]
+    fn a_locked_palette_refuses_changes_but_the_pixels_can_still_be_painted() {
+        let mut app = App::new();
+        let before = app.palette.clone();
+        app.run(Cmd::TogglePaletteLock);
+        assert!(app.palette_locked);
+        app.palette_sel = 1;
+        app.run(Cmd::PaletteRemove);
+        app.run(Cmd::PaletteResize);
+        app.run(Cmd::PaletteSort(crate::palette::SortBy::Hue));
+        app.run(Cmd::PaletteMove(0, 1));
+        app.run(Cmd::PalettePreset(0));
+        assert!(app.modal.is_none(), "a locked palette does not open its dialogs");
+        assert_eq!(app.palette, before);
+        assert_eq!(app.status, "The palette is locked (Palette ▾ › Lock Palette unlocks it)");
+
+        app.doc.cel_mut(0, 0).set(0, 0, [1, 2, 3, 255]);
+        assert_eq!(app.cel().get(0, 0), [1, 2, 3, 255]);
+
+        app.run(Cmd::TogglePaletteLock);
+        assert!(!app.palette_locked);
+        app.run(Cmd::PaletteRemove);
+        assert_eq!(app.palette.len(), before.len() - 1, "unlocked, the palette changes again");
+    }
+
+    #[test]
     fn a_palette_from_an_empty_sprite_is_refused() {
         let mut app = App::new();
         let before = app.palette.clone();

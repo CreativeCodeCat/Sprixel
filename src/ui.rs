@@ -2035,6 +2035,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Export Palette…", "", Cmd::PaletteExport, true),
             act("Palette from Sprite…", "", Cmd::PaletteFromSprite, true),
             act("Resize Palette…", "", Cmd::PaletteResize, true),
+            chk("Lock Palette", "", Cmd::TogglePaletteLock, app.palette_locked),
             Sep,
             Item::Submenu { label: "Defaults", kind: PopupKind::PaletteDefaults },
         ],
