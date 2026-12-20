@@ -1886,16 +1886,29 @@ impl App {
         }
     }
 
-    /// Adds the layers of a file above the current layer: a PNG as one layer holding the image in the
-    /// current frame, or every layer of a .sprixel or Aseprite file, fitted like pasted layers.
+    /// Adds the layers of a file above the current layer: a PNG as one layer holding the image, centred
+    /// and shrunk to fit if it is bigger than the sprite, in the current frame; or every layer of a
+    /// .sprixel or Aseprite file, fitted like pasted layers.
     pub(crate) fn import_layers(&mut self, path: &Path) {
         let name = path.file_stem().map_or_else(|| "Imported".to_string(), |s| s.to_string_lossy().into_owned());
         let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+        let mut note = String::new();
         let items: Result<Vec<crate::layers::StackedLayer>, String> = match ext.as_str() {
-            "png" => formats::load_png(path).map(|img| {
-                let nf = self.doc.frames.len();
-                let mut cels = vec![Image::new(img.w, img.h); nf];
-                cels[self.frame] = img;
+            "png" => formats::load_png(path).map(|mut img| {
+                let (w, h, nf) = (self.doc.w, self.doc.h, self.doc.frames.len());
+                if img.w > w || img.h > h {
+                    // Shrink it to fit, keeping its shape.
+                    let s = (w as f64 / img.w as f64).min(h as f64 / img.h as f64);
+                    let nw = ((img.w as f64 * s).round() as usize).clamp(1, w);
+                    let nh = ((img.h as f64 * s).round() as usize).clamp(1, h);
+                    note = format!(" (the {} × {} image is shrunk to {nw} × {nh} to fit)", img.w, img.h);
+                    img = img.shrunk(nw, nh);
+                }
+                // The image goes in the middle of the sprite.
+                let mut cel = Image::new(w, h);
+                cel.stamp(&img, (w as i32 - img.w as i32) / 2, (h as i32 - img.h as i32) / 2);
+                let mut cels = vec![Image::new(w, h); nf];
+                cels[self.frame] = cel;
                 vec![crate::layers::StackedLayer {
                     layer: Layer::new(name),
                     cels,
@@ -1916,7 +1929,7 @@ impl App {
                 let n = items.len();
                 self.layer = self.doc.paste_layers(at, depth, items);
                 let s = if n == 1 { "" } else { "s" };
-                self.set_status(format!("Imported {n} layer{s} from {}", path.display()));
+                self.set_status(format!("Imported {n} layer{s} from {}{note}", path.display()));
             }
             Ok(_) => self.set_status("That file has no layers"),
             Err(e) => self.set_status(format!("Could not import layers: {e}")),

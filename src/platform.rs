@@ -48,6 +48,9 @@ pub struct Input {
     pub used: bool,
     /// Files dropped on the window since the last frame.
     pub dropped: Vec<std::path::PathBuf>,
+    /// Where they were dropped, in physical pixels, when the window system says (Wayland does). The
+    /// pointer can't be trusted for this: during a drag it may be reported as having left the window.
+    pub drop_at: Option<(i32, i32)>,
 }
 
 impl Input {
@@ -360,6 +363,7 @@ struct Gathered {
     mods: ModifiersState,
     last_click: Option<(f64, i32, i32)>,
     dropped: Vec<std::path::PathBuf>,
+    drop_at: Option<(i32, i32)>,
 }
 
 impl Gathered {
@@ -450,6 +454,7 @@ impl Gathered {
             space: self.held.contains(&Key::Space),
             used: false,
             dropped: std::mem::take(&mut self.dropped),
+            drop_at: self.drop_at.take(),
         }
     }
 }
@@ -632,13 +637,13 @@ impl<P: Program> ApplicationHandler for Runner<P> {
             el.exit();
             return;
         }
-        // Files dropped under Wayland: the drop point becomes the pointer, so the UI can tell where.
+        // Files dropped under Wayland, with where they were dropped, so the UI can tell what they landed on.
         #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
         if let Some(target) = &mut self.drop_target {
             for d in target.poll() {
                 if let Some(w) = self.wins.iter_mut().find(|w| w.wl_surface == d.surface) {
                     let s = w.window.scale_factor();
-                    w.input.mouse = ((d.x * s) as i32, (d.y * s) as i32);
+                    w.input.drop_at = Some(((d.x * s) as i32, (d.y * s) as i32));
                     w.input.dropped.extend(d.paths);
                     w.window.request_redraw();
                 }

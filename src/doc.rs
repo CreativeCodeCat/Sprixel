@@ -198,6 +198,43 @@ impl Image {
         o
     }
 
+    /// Shrinks to `w` × `h` (no bigger than this image) by averaging the pixels each new pixel covers,
+    /// colours weighted by their alpha. Shrinking blocky pixel art by a whole number gives it back exactly.
+    pub fn shrunk(&self, w: usize, h: usize) -> Image {
+        let mut o = Image::new(w, h);
+        if w == 0 || h == 0 || self.w == 0 || self.h == 0 {
+            return o;
+        }
+        let span = |i: usize, out: usize, size: usize| {
+            let lo = i * size / out;
+            (lo, ((i + 1) * size / out).clamp(lo + 1, size))
+        };
+        for y in 0..h {
+            let (y0, y1) = span(y, h, self.h);
+            for x in 0..w {
+                let (x0, x1) = span(x, w, self.w);
+                let (mut sum, mut n) = ([0u64; 4], 0u64);
+                for sy in y0..y1 {
+                    for sx in x0..x1 {
+                        let p = self.px[sy * self.w + sx];
+                        let a = p[3] as u64;
+                        for k in 0..3 {
+                            sum[k] += p[k] as u64 * a;
+                        }
+                        sum[3] += a;
+                        n += 1;
+                    }
+                }
+                let a = sum[3];
+                if a > 0 {
+                    let ch = |k: usize| ((sum[k] + a / 2) / a) as u8;
+                    o.px[y * w + x] = [ch(0), ch(1), ch(2), ((a + n / 2) / n) as u8];
+                }
+            }
+        }
+        o
+    }
+
     /// Nearest-neighbour resample to w×h, which keeps pixel edges sharp.
     pub fn scaled(&self, w: usize, h: usize) -> Image {
         let mut o = Image::new(w, h);
@@ -1341,6 +1378,22 @@ mod tests {
         assert_eq!(second.get(0, 0), [99, 99, 99, 255], "the frame's recolour");
         assert_eq!((second.get(1, 0), second.get(2, 0)), (c, b), "the cycle has taken one step by 100 ms");
         assert_eq!(s.exported(1).get(0, 0), a, "the plain export keeps the real colours");
+    }
+
+    #[test]
+    fn shrinking_averages_and_gives_blocky_art_back_exactly() {
+        let mut img = Image::new(4, 2);
+        for y in 0..2 {
+            for x in 0..2 {
+                img.set(x, y, [200, 10, 10, 255]);
+                img.set(x + 2, y, [10, 10, 200, 255]);
+            }
+        }
+        let small = img.shrunk(2, 1);
+        assert_eq!(small.px, vec![[200, 10, 10, 255], [10, 10, 200, 255]]);
+        let mut dot = Image::new(2, 2);
+        dot.set(0, 0, [80, 80, 80, 255]);
+        assert_eq!(dot.shrunk(1, 1).get(0, 0), [80, 80, 80, 64], "a clear pixel thins the alpha, not the colour");
     }
 
     #[test]

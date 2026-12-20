@@ -666,7 +666,24 @@ mod tests {
         app.import_layers(&png);
         assert_eq!(app.doc.layers.len(), 2);
         assert_eq!(app.doc.layers[1].name, "Leaf");
-        assert_eq!(app.cel().get(1, 1), [3, 4, 5, 255]);
+        let (cx, cy) = ((app.doc.w as i32 - 2) / 2, (app.doc.h as i32 - 2) / 2);
+        assert_eq!(app.cel().get(cx + 1, cy + 1), [3, 4, 5, 255], "the image sits in the middle");
+
+        // An image bigger than the sprite is shrunk to fit, and the status says so.
+        let (w, h) = (app.doc.w, app.doc.h);
+        let mut big = crate::doc::Image::new(2 * w, 2 * h);
+        for (x, y) in [(0, 0), (2 * w - 1, 2 * h - 1)] {
+            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                big.set(x as i32 + dx - (x as i32 % 2), y as i32 + dy - (y as i32 % 2), [8, 8, 8, 255]);
+            }
+        }
+        let big_png = dir.join("Big.png");
+        crate::formats::save_png(&big_png, &big).unwrap();
+        app.import_layers(&big_png);
+        assert_eq!(app.cel().get(0, 0), [8, 8, 8, 255], "the whole image fits: its top-left corner…");
+        assert_eq!(app.cel().get(w as i32 - 1, h as i32 - 1), [8, 8, 8, 255], "…and its bottom-right");
+        assert!(app.status.contains("is shrunk to"), "{}", app.status);
+        app.run(Cmd::Undo);
         app.import_layers(&project);
         assert_eq!(app.doc.layers.len(), 4, "every layer of the project comes in");
         assert_eq!(app.doc.layers[3].name, "Top");

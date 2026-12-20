@@ -3042,7 +3042,11 @@ fn panel_header_ext(
 fn layers_panel(app: &mut App, c: &mut Ctx, r: Rect) {
     let th = c.th;
     // Image and sprite files dropped on the panel come in as layers.
-    if !c.inp.dropped.is_empty() && r.contains(c.inp.mx, c.inp.my) {
+    let at = match c.inp.drop_at {
+        Some((x, y)) => ((x as f32 / c.cv.scale).floor() as i32, (y as f32 / c.cv.scale).floor() as i32),
+        None => (c.inp.mx, c.inp.my),
+    };
+    if !c.inp.dropped.is_empty() && r.contains(at.0, at.1) {
         for path in std::mem::take(&mut c.inp.dropped) {
             app.import_layers(&path);
         }
