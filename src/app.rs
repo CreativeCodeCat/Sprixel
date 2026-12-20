@@ -1801,7 +1801,7 @@ impl App {
     pub(crate) fn sheet_preview(&mut self) -> Option<&Sheet> {
         let fresh = matches!(&self.sheet_cache, Some((opts, _)) if *opts == self.sheet);
         if !fresh {
-            let built = sheet::build(&self.doc, &self.name, &self.sheet);
+            let built = sheet::build_with_palette(&self.doc, &self.palette, &self.name, &self.sheet);
             self.sheet_cache = Some((self.sheet.clone(), built));
         }
         self.sheet_cache.as_ref().map(|(_, s)| s)
@@ -3456,7 +3456,7 @@ impl App {
             ModalKind::GifScale => match num(&m.fields[0]) {
                 Some(s @ 1..=16) => {
                     if let Some(p) = self.export_dialog("Export GIF", "", "gif") {
-                        let r = formats::save_gif(&p, &self.doc, s);
+                        let r = formats::save_gif(&p, &self.doc, &self.palette, s);
                         self.report("Exported GIF", &p, r);
                     }
                     Ok(())

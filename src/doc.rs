@@ -690,19 +690,45 @@ impl Sprite {
         out
     }
 
-    /// `composite` with the background colour underneath, as exported to PNG, GIF and sprite sheets.
+    /// `composite` with the background colour underneath, without palette animation.
+    #[cfg(test)]
     pub fn exported(&self, frame: usize) -> Image {
-        self.exported_with_layers(frame, false)
+        self.exported_with_layers(frame, false, &[])
     }
 
-    /// `exported`, optionally with the layers hidden by their eye toggle included. Layers
-    /// hidden in this frame only stay out either way.
-    pub fn exported_with_layers(&self, frame: usize, include_hidden: bool) -> Image {
+    /// `exported` with the palette animation of `palette` applied, as exported to GIF.
+    pub fn exported_animated(&self, frame: usize, palette: &[Rgba]) -> Image {
+        self.exported_with_layers(frame, false, palette)
+    }
+
+    /// How palette animation shows `frame`: each colour it changes, mapped to the colour shown instead. The
+    /// frame's own recolours come first, then the colour cycles as they stand when the frame starts.
+    pub fn palette_map(&self, frame: usize, palette: &[Rgba]) -> std::collections::HashMap<Rgba, Rgba> {
+        let mut map = crate::palette::recolour_map(palette, &self.frames[frame].recolours);
+        let start: f64 = self.frames[..frame].iter().map(|f| f.duration as f64).sum();
+        for (from, to) in crate::palette::cycle_map(palette, &self.palette_cycles, start) {
+            map.entry(from).or_insert(to);
+        }
+        map
+    }
+
+    /// `exported`, optionally with the layers hidden by their eye toggle included, and with the palette
+    /// animation of `palette` applied (none for an empty palette). Layers hidden in this frame only stay
+    /// out either way.
+    pub fn exported_with_layers(&self, frame: usize, include_hidden: bool, palette: &[Rgba]) -> Image {
         let mut img = if include_hidden {
             self.composite_layers(frame, |li| !self.frames[frame].hidden.get(li).copied().unwrap_or(false))
         } else {
             self.composite(frame)
         };
+        let map = self.palette_map(frame, palette);
+        if !map.is_empty() {
+            for p in &mut img.px {
+                if let Some(&q) = map.get(p) {
+                    *p = q;
+                }
+            }
+        }
         if let Some(bg) = self.background {
             for p in &mut img.px {
                 *p = over(bg, *p);
@@ -1209,6 +1235,30 @@ mod tests {
         assert_eq!(out.get(0, 0)[3], 255, "an opaque background makes the export opaque");
         assert_ne!(out.get(0, 0), [200, 200, 200, 255]);
         assert_eq!(s.composite(0).get(1, 0), CLEAR, "the editor's composite stays unchanged");
+    }
+
+    #[test]
+    fn palette_animation_shows_in_the_animated_export() {
+        let mut s = Sprite::new(3, 1);
+        let f = s.frames[0].clone();
+        s.insert_frame_after(0, f);
+        let (a, b, c) = ([10, 0, 0, 255], [20, 0, 0, 255], [30, 0, 0, 255]);
+        for fr in 0..2 {
+            s.cel_mut(fr, 0).set(0, 0, a);
+            s.cel_mut(fr, 0).set(1, 0, b);
+            s.cel_mut(fr, 0).set(2, 0, c);
+            s.frames[fr].duration = 100;
+        }
+        let palette = [a, b, c];
+        s.frames[1].recolours = vec![(0, [99, 99, 99, 255])];
+        s.palette_cycles = vec![PaletteCycle { from: 1, to: 2, step_ms: 100 }];
+
+        let first = s.exported_animated(0, &palette);
+        assert_eq!((first.get(0, 0), first.get(1, 0), first.get(2, 0)), (a, b, c), "nothing has moved yet");
+        let second = s.exported_animated(1, &palette);
+        assert_eq!(second.get(0, 0), [99, 99, 99, 255], "the frame's recolour");
+        assert_eq!((second.get(1, 0), second.get(2, 0)), (c, b), "the cycle has taken one step by 100 ms");
+        assert_eq!(s.exported(1).get(0, 0), a, "the plain export keeps the real colours");
     }
 
     #[test]

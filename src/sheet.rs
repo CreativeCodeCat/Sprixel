@@ -127,13 +127,21 @@ struct Piece {
     h: i32,
 }
 
-/// Lays out the selected frames of `sprite` as one sheet. `name` prefixes the frame names.
+/// Lays out the selected frames of `sprite` as one sheet, without palette animation. `name` prefixes the
+/// frame names.
+#[cfg(test)]
 pub fn build(sprite: &Sprite, name: &str, opts: &SheetOptions) -> Sheet {
+    build_with_palette(sprite, &[], name, opts)
+}
+
+/// `build`, with the palette animation of `palette` (per-frame recolours and colour cycles) applied to
+/// each frame.
+pub fn build_with_palette(sprite: &Sprite, palette: &[crate::core::Rgba], name: &str, opts: &SheetOptions) -> Sheet {
     let border = if opts.extrude { 1 } else { 0 };
     let pieces: Vec<Piece> = frame_order(sprite, opts)
         .into_iter()
         .map(|f| {
-            let img = sprite.exported_with_layers(f, opts.include_hidden);
+            let img = sprite.exported_with_layers(f, opts.include_hidden, palette);
             let source = if opts.trim {
                 img.content_bounds().unwrap_or(IRect::new(0, 0, 1, 1))
             } else {

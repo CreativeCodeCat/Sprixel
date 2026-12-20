@@ -538,14 +538,16 @@ pub fn save_png(path: &Path, img: &Image) -> Result<(), String> {
     to_rgba_image(img).save_with_format(path, image::ImageFormat::Png).map_err(|e| e.to_string())
 }
 
-pub fn save_gif(path: &Path, sprite: &Sprite, scale: usize) -> Result<(), String> {
+/// Writes the sprite as an animated GIF, with the palette animation of `palette` (per-frame recolours
+/// and colour cycles) applied to each frame.
+pub fn save_gif(path: &Path, sprite: &Sprite, palette: &[Rgba], scale: usize) -> Result<(), String> {
     use image::codecs::gif::{GifEncoder, Repeat};
     use image::{Delay, Frame as GifFrame};
     let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
     let mut enc = GifEncoder::new_with_speed(file, 10);
     enc.set_repeat(Repeat::Infinite).map_err(|e| e.to_string())?;
     for f in 0..sprite.frames.len() {
-        let mut img = sprite.exported(f);
+        let mut img = sprite.exported_animated(f, palette);
         if scale > 1 {
             img = upscale(&img, scale);
         }
