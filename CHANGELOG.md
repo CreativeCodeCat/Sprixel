@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* add a colour ramp from the primary to the secondary colour ([da2d1d8](https://github.com/Sprixel-Org/Sprixel/commit/da2d1d8))
 * generate a palette from the sprite, and group the palette menu ([2bc4808](https://github.com/Sprixel-Org/Sprixel/commit/2bc4808))
 * group the top menus into submenus ([7e8fdb6](https://github.com/Sprixel-Org/Sprixel/commit/7e8fdb6))
 * reduce the sprite to a set number of colours ([683ca30](https://github.com/Sprixel-Org/Sprixel/commit/683ca30))
