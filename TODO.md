@@ -236,7 +236,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 
 ## 08. Palette management
 
-- [x] Create palette — Palette ▾ › Save as Preset… saves the palette as a new .gpl preset (names must be new)
+- [x] Create palette — Palette ▾ › Import & Export › Save as Preset… saves the palette as a new .gpl preset (names must be new)
 - [x] Delete palette — right-click a saved preset › Delete… (asks first); built-in palettes cannot be deleted
 - [x] Rename palette — right-click a saved preset › Rename…; built-in palettes stay as they are
 - [x] Load palette
@@ -245,9 +245,9 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Export palette — .gpl, .hex
 - [x] Palette presets
 - [~] Palette editor — add, edit, remove and reset colours
-- [x] Palette sorting — Palette ▾ › Sort › Sort by Hue and Sort by Lightness
+- [x] Palette sorting — Palette ▾ › Arrange › Sort by Hue and Sort by Lightness
 - [x] Palette reordering — drag a swatch onto another place in the palette
-- [x] Palette resizing — Palette ▾ › Resize Palette… sets 1–256 swatches; shrinking drops the last ones, growing adds opaque black
+- [x] Palette resizing — Palette ▾ › Arrange › Resize Palette… sets 1–256 swatches; shrinking drops the last ones, growing adds opaque black
 - [x] Copy and paste palette colours — Palette ▾ › Swatch › Copy Colour and Paste Colour
 - [ ] Drag and drop palette colours
 - [x] Palette colour editing
@@ -260,9 +260,9 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [ ] Palette animation
 - [x] Colour ramps — Palette ▾ › Add Colours › Colour Ramp… adds 2–32 steps from the primary to the secondary colour
 - [x] Colour grouping — Palette ▾ › Sections ▸ makes named sections of swatches, saved in the sprite file (format version 15)
-- [ ] Palette history
-- [x] Automatic palette generation — Palette ▾ › Palette from Sprite… picks colours by median cut
-- [x] Extract palette from sprite — Palette ▾ › Palette from Sprite…, or import the colours of a PNG file
+- [x] Palette history — Palette ▾ › History brings back a palette this session replaced (session only, newest 10)
+- [x] Automatic palette generation — Palette ▾ › Import & Export › Palette from Sprite… picks colours by median cut
+- [x] Extract palette from sprite — Palette ▾ › Import & Export › Palette from Sprite…, or import the colours of a PNG file
 - [x] Reduce colours — Sprite › Reduce Colours… (median cut)
 - [x] Indexed palette support (up to 256 colours) — Sprite › Indexed Mode
 

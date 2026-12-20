@@ -2066,18 +2066,27 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
         PopupKind::Palette => vec![
             Item::Submenu { label: "Add Colours", kind: PopupKind::PaletteAddColours },
             Item::Submenu { label: "Swatch", kind: PopupKind::PaletteSwatch },
-            Item::Submenu { label: "Sort", kind: PopupKind::PaletteSort },
+            Item::Submenu { label: "Arrange", kind: PopupKind::PaletteArrange },
             Item::Submenu { label: "Sections", kind: PopupKind::PaletteSections },
+            Item::Submenu { label: "History", kind: PopupKind::PaletteHistory },
             Sep,
-            act("Import Palette…", "", Cmd::PaletteImport, true),
-            act("Export Palette…", "", Cmd::PaletteExport, true),
-            act("Save as Preset…", "", Cmd::PaletteSaveAsPreset, true),
-            act("Palette from Sprite…", "", Cmd::PaletteFromSprite, true),
-            act("Resize Palette…", "", Cmd::PaletteResize, true),
+            Item::Submenu { label: "Import & Export", kind: PopupKind::PaletteFiles },
             chk("Lock Palette", "", Cmd::TogglePaletteLock, app.palette_locked),
             Sep,
             Item::Submenu { label: "Defaults", kind: PopupKind::PaletteDefaults },
         ],
+        PopupKind::PaletteHistory => {
+            if app.palette_history.is_empty() {
+                vec![act("Nothing replaced yet", "", Cmd::PaletteHistory(0), false)]
+            } else {
+                app.palette_history
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .map(|(i, p)| act(&format!("{} colours", p.len()), "", Cmd::PaletteHistory(i), true))
+                    .collect::<Vec<_>>()
+            }
+        }
         PopupKind::PaletteSections => {
             let here = app.section_at(app.palette_sel).is_some();
             vec![
@@ -2103,9 +2112,18 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             Sep,
             act("Remove Colour", "", Cmd::PaletteRemove, app.palette.len() > 1),
         ],
-        PopupKind::PaletteSort => vec![
+        PopupKind::PaletteArrange => vec![
             act("Sort by Hue", "", Cmd::PaletteSort(crate::palette::SortBy::Hue), app.palette.len() > 1),
             act("Sort by Lightness", "", Cmd::PaletteSort(crate::palette::SortBy::Lightness), app.palette.len() > 1),
+            Sep,
+            act("Resize Palette…", "", Cmd::PaletteResize, true),
+        ],
+        PopupKind::PaletteFiles => vec![
+            act("Import Palette…", "", Cmd::PaletteImport, true),
+            act("Palette from Sprite…", "", Cmd::PaletteFromSprite, true),
+            Sep,
+            act("Export Palette…", "", Cmd::PaletteExport, true),
+            act("Save as Preset…", "", Cmd::PaletteSaveAsPreset, true),
         ],
         PopupKind::PaletteDefaults => vec![
             act("Reset Palette", "", Cmd::PaletteReset, true),
@@ -5021,7 +5039,7 @@ mod tests {
         assert!(has("Layer › Align Layer › Align Layer Left"));
         assert!(has("View › Zoom › Zoom In"));
         assert!(has("Window › Layouts › Reset Layout"));
-        assert!(has("Palette › Palette from Sprite…"));
+        assert!(has("Palette › Import & Export › Palette from Sprite…"));
         // A submenu's name is part of the path, so searching for it finds the commands inside.
         let found = search_commands(list, "skew");
         assert!(found.iter().any(|e| e.label == "Sprite › Skew and Shear › Skew Horizontally…"));

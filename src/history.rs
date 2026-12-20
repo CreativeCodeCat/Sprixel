@@ -276,6 +276,30 @@ mod tests {
     }
 
     #[test]
+    fn replaced_palettes_are_kept_in_the_history_and_can_come_back() {
+        let mut app = App::new();
+        let original = app.palette.clone();
+        app.palette_presets = vec![crate::palette::PalettePreset {
+            name: "Two".into(),
+            colours: vec![[9, 9, 9, 255], [8, 8, 8, 255]],
+            path: None,
+        }];
+        app.run(Cmd::PalettePreset(0));
+        assert_eq!(app.palette.len(), 2);
+        assert_eq!(app.palette_history, vec![original.clone()]);
+
+        app.run(Cmd::PaletteHistory(0));
+        assert_eq!(app.palette, original);
+        assert_eq!(app.palette_history.len(), 2, "the palette it replaced is kept too, so it can flip back");
+        app.run(Cmd::Undo);
+        assert_eq!(app.palette.len(), 2, "undo takes the restore back");
+
+        app.run(Cmd::TogglePaletteLock);
+        app.run(Cmd::PaletteHistory(0));
+        assert_eq!(app.palette.len(), 2, "a locked palette does not come back from the history");
+    }
+
+    #[test]
     fn a_palette_from_an_empty_sprite_is_refused() {
         let mut app = App::new();
         let before = app.palette.clone();

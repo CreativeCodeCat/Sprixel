@@ -275,6 +275,8 @@ pub enum Cmd {
     PaletteSectionRemove,
     /// Removes every palette section.
     PaletteSectionClear,
+    /// Brings back the palette at this index in the history.
+    PaletteHistory(usize),
     /// Asks for a new name for the saved palette at this index in the presets.
     PresetRename(usize),
     /// Asks to delete the saved palette at this index in the presets.
@@ -301,6 +303,9 @@ pub fn section_name(raw: &str) -> Result<String, String> {
         Ok(t.to_string())
     }
 }
+
+/// How many replaced palettes the history keeps.
+const PALETTE_HISTORY_MAX: usize = 10;
 
 /// The status shown when a locked palette refuses a change.
 pub const PALETTE_LOCKED_MSG: &str = "The palette is locked (Palette ▾ › Lock Palette unlocks it)";
@@ -460,9 +465,14 @@ pub enum PopupKind {
     /// Changing the selected swatch, under Palette ▾.
     PaletteSwatch,
     /// Sorting the palette, under Palette ▾.
-    PaletteSort,
+    /// Sorting and resizing the palette.
+    PaletteArrange,
+    /// Importing and exporting palettes, and making one from the sprite.
+    PaletteFiles,
     /// The sections of the palette.
     PaletteSections,
+    /// The palettes that were replaced in this session, newest first.
+    PaletteHistory,
     /// Resetting the palette and its defaults, under Palette ▾.
     PaletteDefaults,
     /// The recent files, under File.
@@ -662,6 +672,8 @@ pub struct App {
     pub default_palette: Vec<Rgba>,
     /// While set, commands that would change the palette are refused. Lasts for the session only.
     pub palette_locked: bool,
+    /// Palettes this session replaced, oldest first. Session only: they are not saved with the sprite.
+    pub palette_history: Vec<Vec<Rgba>>,
     pub primary: Rgba,
     pub secondary: Rgba,
     pub palette: Vec<Rgba>,
@@ -861,6 +873,7 @@ impl App {
             palette_presets: Vec::new(),
             default_palette: Vec::new(),
             palette_locked: false,
+            palette_history: Vec::new(),
             primary: DEFAULT_PALETTE[2],
             secondary: CLEAR,
             palette: DEFAULT_PALETTE.to_vec(),
@@ -1115,11 +1128,23 @@ impl App {
         }
         let reps = crate::palette::median_cut(&list, n);
         self.push_undo_with_palette();
+        self.remember_palette();
         self.palette = reps;
         self.doc.palette_sections.clear();
         self.palette_sel = 0;
         self.dirty = true;
         format!("Palette of {} colours from the sprite", self.palette.len())
+    }
+
+    /// Keeps the palette about to be replaced, so it can be brought back from Palette ▾ › History.
+    pub(crate) fn remember_palette(&mut self) {
+        if self.palette.is_empty() || self.palette_history.last() == Some(&self.palette) {
+            return;
+        }
+        self.palette_history.push(self.palette.clone());
+        if self.palette_history.len() > PALETTE_HISTORY_MAX {
+            self.palette_history.remove(0);
+        }
     }
 
     /// Gives the palette exactly `n` swatches. Shrinking drops the colours at the end; growing adds opaque
@@ -1155,6 +1180,7 @@ impl App {
                 *p = [r[0], r[1], r[2], p[3]];
             }
         }
+        self.remember_palette();
         self.palette = reps;
         self.doc.palette_sections.clear();
         self.palette_sel = 0;
@@ -1725,6 +1751,7 @@ impl App {
         match crate::palette::load_palette(&path) {
             Ok(p) => {
                 self.set_status(format!("Imported {} colours", p.len()));
+                self.remember_palette();
                 self.palette = p;
                 self.doc.palette_sections.clear();
                 self.palette_sel = 0;
@@ -1816,6 +1843,7 @@ impl App {
                 | PaletteSectionRename
                 | PaletteSectionRemove
                 | PaletteSectionClear
+                | PaletteHistory(_)
                 | PalettePreset(_)
                 | PaletteImport
                 | PaletteFromSprite
@@ -2708,6 +2736,7 @@ impl App {
             PaletteImport => self.import_palette(),
             PaletteExport => self.export_palette(),
             PaletteReset => {
+                self.remember_palette();
                 self.palette = self.default_colours();
                 self.doc.palette_sections.clear();
                 self.palette_sel = 0;
@@ -2748,8 +2777,9 @@ impl App {
                 self.set_status("The built-in palette is the default again");
             }
             PalettePreset(i) => {
-                if let Some(p) = self.palette_presets.get(i) {
-                    self.palette = p.colours.clone();
+                if let Some(colours) = self.palette_presets.get(i).map(|p| p.colours.clone()) {
+                    self.remember_palette();
+                    self.palette = colours;
                     self.doc.palette_sections.clear();
                     self.palette_sel = 0;
                     self.dirty = true;
@@ -2774,6 +2804,18 @@ impl App {
                     self.set_status("Section removed");
                 }
                 None => self.set_status("There are no sections to remove"),
+            },
+            PaletteHistory(i) => match self.palette_history.get(i).cloned() {
+                None => self.set_status("That palette is no longer in the history"),
+                Some(p) => {
+                    self.push_undo_with_palette();
+                    self.remember_palette();
+                    self.palette = p;
+                    self.palette_sel = 0;
+                    self.doc.palette_sections.clear();
+                    self.dirty = true;
+                    self.set_status(format!("Palette restored: {} colours", self.palette.len()));
+                }
             },
             PaletteSectionClear => {
                 if self.doc.palette_sections.is_empty() {
