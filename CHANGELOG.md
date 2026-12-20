@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :books: Documentation:
 
+* link the website from the README ([45160b9](https://github.com/Sprixel-Org/Sprixel/commit/45160b9))
 * add the 0.4.1 release post with the colour wheel screenshot ([d04ff91](https://github.com/Sprixel-Org/Sprixel/commit/d04ff91))
 
 ### :gear: Meta:
@@ -16,7 +17,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 * point repository links at Sprixel-Org ([466c05c](https://github.com/Sprixel-Org/Sprixel/commit/466c05c))
 
-## [Sprixel 0.4.1](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.1) - (20, December 2026)
+## [v0.4.1](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.1) - (20, December 2026)
 
 ### :sparkles: Enhancements:
 
@@ -57,7 +58,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 * bump to 0.4.1 ([43ed5db](https://github.com/Sprixel-Org/Sprixel/commit/43ed5db))
 
-## [Sprixel 0.4.0](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.0) - (18, December 2026)
+## [v0.4.0](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.0) - (18, December 2026)
 
 ### :sparkles: Enhancements:
 
