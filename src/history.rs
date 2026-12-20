@@ -457,6 +457,21 @@ mod tests {
     }
 
     #[test]
+    fn a_layer_blend_mode_undoes_and_a_folder_refuses_one() {
+        use crate::core::BlendMode;
+        let mut app = App::new();
+        app.run(Cmd::LayerBlend(BlendMode::Screen));
+        assert_eq!(app.doc.layers[0].blend, BlendMode::Screen);
+        app.run(Cmd::Undo);
+        assert_eq!(app.doc.layers[0].blend, BlendMode::Normal);
+        app.doc.insert_layer(1, crate::doc::Layer::folder("F"), None);
+        app.layer = 1;
+        app.run(Cmd::LayerBlend(BlendMode::Multiply));
+        assert_eq!(app.doc.layers[1].blend, BlendMode::Normal);
+        assert_eq!(app.status, "A folder has no pixels to blend");
+    }
+
+    #[test]
     fn a_palette_from_an_empty_sprite_is_refused() {
         let mut app = App::new();
         let before = app.palette.clone();

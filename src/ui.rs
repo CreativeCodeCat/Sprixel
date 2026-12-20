@@ -1931,8 +1931,22 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Merge Down", "Ctrl+E", Cmd::LayerMergeDown, app.layer > 0),
             act("Flatten Image", "", Cmd::LayerFlatten, app.doc.layers.len() > 1),
             Sep,
+            Item::Submenu { label: "Blend Mode", kind: PopupKind::LayerBlend },
             Item::Submenu { label: "Align Layer", kind: PopupKind::LayerAlign },
         ],
+        PopupKind::LayerBlend => {
+            let layer = &app.doc.layers[app.layer];
+            crate::core::BlendMode::ALL
+                .iter()
+                .map(|&m| Item::Act {
+                    label: m.name().into(),
+                    key: "",
+                    cmd: Cmd::LayerBlend(m),
+                    enabled: !layer.folder,
+                    checked: Some(layer.blend == m),
+                })
+                .collect()
+        }
         PopupKind::LayerAlign => vec![
             act("Align Layer Left", "", Cmd::AlignCel(crate::align::Edge::Left), true),
             act("Align Layer Horizontal Centres", "", Cmd::AlignCel(crate::align::Edge::CentreX), true),

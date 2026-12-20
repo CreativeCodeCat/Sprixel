@@ -51,13 +51,21 @@ impl Sprite {
         if at == 0 {
             return;
         }
-        let opacity = self.layers[at].opacity;
+        let (opacity, mode) = (self.layers[at].opacity, self.layers[at].blend);
         for f in &mut self.frames {
             let mut top = f.cels[at].clone();
             for p in &mut top.px {
                 *p = with_opacity(*p, opacity);
             }
-            f.cels[at - 1].stamp(&top, 0, 0);
+            if mode == crate::core::BlendMode::Normal {
+                f.cels[at - 1].stamp(&top, 0, 0);
+            } else {
+                for (d, s) in f.cels[at - 1].px.iter_mut().zip(&top.px) {
+                    if s[3] > 0 {
+                        *d = crate::core::blend(*d, *s, mode);
+                    }
+                }
+            }
         }
         self.remove_layer(at);
     }
@@ -281,6 +289,19 @@ mod tests {
         s.merge_down(1);
         assert_eq!(s.layers.len(), 1);
         assert_eq!(s.cel(0, 0).get(0, 0), [255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn a_blend_mode_changes_how_a_layer_mixes_and_merge_down_keeps_it() {
+        use crate::core::BlendMode;
+        let mut s = Sprite::new(1, 1);
+        s.cel_mut(0, 0).set(0, 0, [200, 100, 50, 255]);
+        s.insert_layer(1, Layer { blend: BlendMode::Multiply, ..Layer::new("Shade") }, None);
+        s.cel_mut(0, 1).set(0, 0, [128, 128, 128, 255]);
+        assert_eq!(s.composite(0).get(0, 0), [100, 50, 25, 255], "multiplying by mid grey halves it");
+        assert_eq!(s.sample(0, 0, 0), s.composite(0).get(0, 0), "thumbnails mix the same way");
+        s.merge_down(1);
+        assert_eq!(s.cel(0, 0).get(0, 0), [100, 50, 25, 255], "merge down bakes the blend in");
     }
 
     #[test]

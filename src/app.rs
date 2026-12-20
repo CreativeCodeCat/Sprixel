@@ -124,6 +124,8 @@ pub enum Cmd {
     LayerDown,
     LayerToggle(usize),
     LayerMergeDown,
+    /// Sets the current layer's blend mode.
+    LayerBlend(crate::core::BlendMode),
     /// Flattens every layer into one, keeping what the visible layers show.
     LayerFlatten,
     LayerSelect(usize),
@@ -512,6 +514,8 @@ pub enum PopupKind {
     SpriteSkew,
     /// Aligning the current layer, under Layer.
     LayerAlign,
+    /// The current layer's blend mode, under Layer.
+    LayerBlend,
     /// Moving between frames, under Frame.
     FrameNavigate,
     /// Zoom levels, under View.
@@ -2376,6 +2380,16 @@ impl App {
                 if let Some(l) = self.doc.layers.get_mut(i) {
                     l.visible = !l.visible;
                     self.dirty = true;
+                }
+            }
+            LayerBlend(mode) => {
+                let li = self.layer;
+                if self.doc.layers[li].folder {
+                    self.set_status("A folder has no pixels to blend");
+                } else if self.doc.layers[li].blend != mode {
+                    self.push_undo();
+                    self.doc.layers[li].blend = mode;
+                    self.set_status(format!("Blend mode: {}", mode.name()));
                 }
             }
             LayerFlatten => {
@@ -4418,6 +4432,7 @@ mod tests {
                 depth: 0,
                 folder: false,
                 collapsed: false,
+                blend: crate::core::BlendMode::Normal,
             },
             None,
         );

@@ -281,7 +281,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Lock layer — the padlock on each layer row; a locked folder locks what is inside it
 - [x] Unlock layer — the same padlock
 - [x] Layer opacity
-- [ ] Layer blend modes
+- [x] Layer blend modes — Layer › Blend Mode: Normal and 14 separable modes; saved in the sprite file (format version 18)
 - [ ] Layer properties
 - [x] Layer groups — Layer › New Folder; drag layers onto a folder to put them inside; Aseprite groups import as folders
 - [x] Nested layer groups — folders can hold folders, as deep as you like
@@ -463,7 +463,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 
 - [x] Native Sprixel format (.sprixel)
 - [x] PNG — import and export
-- [x] Aseprite — import `.ase` and `.aseprite` files: layers, frames, raw, compressed and linked cels, palette and frame durations; group layers are flattened; tilemap layers come in as the pixels their tiles draw; blend modes are not imported
+- [x] Aseprite — import `.ase` and `.aseprite` files: layers, frames, raw, compressed and linked cels, palette and frame durations; group layers are flattened; tilemap layers come in as the pixels their tiles draw; blend modes come in, apart from the four colour-space ones
 - [~] GIF — animated export only
 - [ ] JPEG
 - [ ] BMP
@@ -672,7 +672,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [ ] Clipping masks
 - [ ] Alpha locking
 - [x] Selection masks
-- [ ] Blend modes
+- [x] Blend modes — see Layer blend modes
 - [x] Layer compositing
 - [ ] Frame compositing
 - [ ] Colour indexing

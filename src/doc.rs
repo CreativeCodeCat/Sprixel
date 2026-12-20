@@ -1,7 +1,7 @@
 //! Sprite document: a stack of layers across animation frames. Each
 //! (frame, layer) pair owns one RGBA image ("cel") the size of the sprite.
 
-use crate::core::{over, IRect, Rgba, CLEAR};
+use crate::core::{blend, over, BlendMode, IRect, Rgba, CLEAR};
 use std::ops::Range;
 
 /// The largest sprite, in pixels, that RotSprite rotation handles: it enlarges each cel
@@ -260,6 +260,8 @@ pub struct Layer {
     pub folder: bool,
     /// A collapsed folder's layers are left out of the Layers panel and the timeline.
     pub collapsed: bool,
+    /// How the layer's colours mix with the layers under it. A folder's is not used.
+    pub blend: BlendMode,
 }
 
 impl Layer {
@@ -274,6 +276,7 @@ impl Layer {
             depth: 0,
             folder: false,
             collapsed: false,
+            blend: BlendMode::Normal,
         }
     }
 
@@ -681,9 +684,10 @@ impl Sprite {
                 continue;
             }
             let cel = &self.frames[frame].cels[li];
+            let (opacity, mode) = (self.layer_opacity(li), self.layers[li].blend);
             for (d, s) in out.px.iter_mut().zip(&cel.px) {
                 if s[3] > 0 {
-                    *d = over(*d, with_opacity(*s, self.layer_opacity(li)));
+                    *d = blend(*d, with_opacity(*s, opacity), mode);
                 }
             }
         }
@@ -744,7 +748,7 @@ impl Sprite {
             if self.layer_shown(frame, li) {
                 let s = self.frames[frame].cels[li].get(x, y);
                 if s[3] > 0 {
-                    c = over(c, with_opacity(s, self.layer_opacity(li)));
+                    c = blend(c, with_opacity(s, self.layer_opacity(li)), self.layers[li].blend);
                 }
             }
         }

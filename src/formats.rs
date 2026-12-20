@@ -24,7 +24,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 const MAGIC: &[u8; 4] = b"SPRX";
-const VERSION: u32 = 17;
+const VERSION: u32 = 18;
 const MAX_SIDE: u32 = 8192;
 /// Guides past this count in a file are ignored.
 const MAX_GUIDES: u32 = 4096;
@@ -170,6 +170,11 @@ pub fn save_project(path: &Path, sprite: &Sprite, palette: &[Rgba]) -> Result<()
         }
     }
 
+    // Version 18 adds each layer's blend mode, one byte per layer, bottom first.
+    for l in &sprite.layers {
+        body.push(l.blend as u8);
+    }
+
     let mut out = Vec::new();
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&VERSION.to_le_bytes());
@@ -242,7 +247,18 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
         let onion = version < 9 || r.u8()? != 0;
         let (depth, folder, collapsed) =
             if version >= 13 { (r.u8()?, r.u8()? != 0, r.u8()? != 0) } else { (0, false, false) };
-        layers.push(Layer { name, visible, opacity, locked, mode, onion, depth, folder, collapsed });
+        layers.push(Layer {
+            name,
+            visible,
+            opacity,
+            locked,
+            mode,
+            onion,
+            depth,
+            folder,
+            collapsed,
+            blend: crate::core::BlendMode::Normal,
+        });
     }
     let nf = r.u32()? as usize;
     if nf == 0 || nf > 100_000 {
@@ -435,6 +451,11 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
             }
         }
     }
+    if version >= 18 {
+        for l in &mut layers {
+            l.blend = crate::core::BlendMode::from_u8(r.u8()?).ok_or("A layer has an unknown blend mode")?;
+        }
+    }
     Ok((
         Sprite {
             w,
@@ -573,7 +594,7 @@ fn upscale(img: &Image, s: usize) -> Image {
 /// compressed and linked), frame durations and the palette are imported.
 /// Group layers are flattened: their child layers are kept. Tilemap layers are
 /// imported as their rendered pixels (the tiles, with flips and rotation, drawn
-/// into normal cels). Blend modes are not imported.
+/// into normal cels). Blend modes come in, apart from the four colour-space ones, which become Normal.
 pub fn load_aseprite(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
     let raw = std::fs::read(path).map_err(|e| e.to_string())?;
     parse_aseprite(&raw)
@@ -633,6 +654,8 @@ struct AseLayer {
     background: bool,
     /// The tileset a tilemap layer draws its tiles from.
     tileset: Option<u32>,
+    /// Aseprite's blend mode number.
+    blend: u16,
 }
 
 /// The pixel data of a cel, or the frame whose cel on the same layer it links to.
@@ -744,7 +767,8 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
                     let layer_flags = c.u16()?;
                     let layer_type = c.u16()?;
                     let level = c.u16()?;
-                    c.bytes(2 + 2 + 2)?; // default width and height, blend mode
+                    c.bytes(2 + 2)?; // default width and height
+                    let blend = c.u16()?;
                     let opacity = c.u8()?;
                     c.bytes(3)?;
                     let name = c.string()?;
@@ -757,6 +781,7 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
                         group: layer_type == 1,
                         background: layer_flags & 8 != 0,
                         tileset,
+                        blend,
                     });
                 }
                 0x2005 => cels.push(read_ase_cel(&mut c, bpp)?),
@@ -799,6 +824,7 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
             mode: FrameMode::Independent,
             onion: true,
             depth: l.level.min(255) as u8,
+            blend: crate::core::BlendMode::from_aseprite(l.blend),
             folder: l.group,
             collapsed: false,
         });
@@ -1226,6 +1252,18 @@ mod ase_tests {
     }
 
     #[test]
+    fn aseprite_layer_blend_modes_come_in() {
+        let mut screen = layer("S");
+        screen[16] = 2; // the blend mode word, after the chunk header and five other words
+        let mut hue = layer("H");
+        hue[16] = 12;
+        let (sprite, _) = parse_aseprite(&file(2, 2, 32, 0, &[frame(100, &[layer("N"), screen, hue])])).unwrap();
+        let modes: Vec<_> = sprite.layers.iter().map(|l| l.blend).collect();
+        use crate::core::BlendMode::*;
+        assert_eq!(modes, [Normal, Screen, Normal], "the hue mode has no match, so it is Normal");
+    }
+
+    #[test]
     fn an_aseprite_group_with_zero_opacity_still_shows_its_layers() {
         // Aseprite writes 0 as a group's opacity; the group must not hide what is inside it.
         let mut d = 1u16.to_le_bytes().to_vec(); // visible
@@ -1551,6 +1589,7 @@ mod tests {
                 depth: 0,
                 folder: false,
                 collapsed: false,
+                blend: crate::core::BlendMode::Normal,
             },
             None,
         );
@@ -1586,6 +1625,7 @@ mod tests {
                 depth: 0,
                 folder: false,
                 collapsed: false,
+                blend: crate::core::BlendMode::Normal,
             },
             None,
         );
@@ -1708,6 +1748,7 @@ mod tests {
                 depth: 0,
                 folder: false,
                 collapsed: false,
+                blend: crate::core::BlendMode::Normal,
             },
             None,
         );
@@ -1894,6 +1935,18 @@ mod tests {
     }
 
     #[test]
+    fn layer_blend_modes_are_saved_with_the_sprite() {
+        let mut s = Sprite::new(1, 1);
+        s.insert_layer(1, Layer { blend: crate::core::BlendMode::SoftLight, ..Layer::new("Glow") }, None);
+        let path = std::env::temp_dir().join(format!("sprixel-blend-{}.sprixel", std::process::id()));
+        save_project(&path, &s, &[]).unwrap();
+        let (back, _) = load_project(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(back.layers[0].blend, crate::core::BlendMode::Normal);
+        assert_eq!(back.layers[1].blend, crate::core::BlendMode::SoftLight);
+    }
+
+    #[test]
     fn frame_tags_are_saved_with_the_sprite() {
         let mut s = Sprite::new(1, 1);
         let f = s.frames[0].clone();
@@ -1947,6 +2000,7 @@ mod tests {
             group,
             background: false,
             tileset: None,
+            blend: 0,
         };
         // A group, its two layers, then a top-level layer: the group goes after its layers.
         let layers = vec![layer(0, true), layer(1, false), layer(1, false), layer(0, false)];
