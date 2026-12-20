@@ -71,9 +71,9 @@ impl Sprite {
     }
 
     /// Flattens the sprite into one layer, "Flattened": each frame becomes what its visible layers show
-    /// together. Hidden layers and folders are dropped, and no cel stays linked.
+    /// together. Hidden layers, reference layers and folders are dropped, and no cel stays linked.
     pub fn flatten(&mut self) {
-        let pictures: Vec<Image> = (0..self.frames.len()).map(|f| self.composite(f)).collect();
+        let pictures: Vec<Image> = (0..self.frames.len()).map(|f| self.artwork(f)).collect();
         self.layers = vec![Layer::new("Flattened")];
         for (f, picture) in self.frames.iter_mut().zip(pictures) {
             f.cels = vec![picture];
@@ -148,7 +148,10 @@ impl Sprite {
     /// Whether layer `li` is locked, directly or through a folder. A folder itself has no pixels to
     /// paint, so it counts as locked.
     pub fn layer_locked(&self, li: usize) -> bool {
-        self.layers[li].folder || self.layers[li].locked || self.ancestors(li).iter().any(|&a| self.layers[a].locked)
+        self.layers[li].folder
+            || self.layers[li].locked
+            || self.layers[li].reference
+            || self.ancestors(li).iter().any(|&a| self.layers[a].locked)
     }
 
     /// The opacity of layer `li` with the opacity of every folder it sits in applied.

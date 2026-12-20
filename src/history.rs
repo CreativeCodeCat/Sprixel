@@ -499,6 +499,22 @@ mod tests {
     }
 
     #[test]
+    fn a_reference_layer_refuses_paint_and_merging_and_its_toggle_undoes() {
+        let mut app = App::new();
+        app.doc.insert_layer(1, crate::doc::Layer::new("Ref"), None);
+        app.layer = 1;
+        app.run(Cmd::LayerReferenceToggle);
+        assert!(app.doc.layers[1].reference);
+        assert!(app.layer_blocked());
+        assert_eq!(app.status, "The current layer is a reference layer");
+        app.run(Cmd::LayerMergeDown);
+        assert_eq!(app.doc.layers.len(), 2, "a reference layer is not merged");
+        assert_eq!(app.status, "Reference layers are not merged");
+        app.run(Cmd::Undo);
+        assert!(!app.doc.layers[1].reference, "undo makes it an ordinary layer again");
+    }
+
+    #[test]
     fn a_palette_from_an_empty_sprite_is_refused() {
         let mut app = App::new();
         let before = app.palette.clone();

@@ -24,7 +24,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 const MAGIC: &[u8; 4] = b"SPRX";
-const VERSION: u32 = 18;
+const VERSION: u32 = 19;
 const MAX_SIDE: u32 = 8192;
 /// Guides past this count in a file are ignored.
 const MAX_GUIDES: u32 = 4096;
@@ -175,6 +175,11 @@ pub fn save_project(path: &Path, sprite: &Sprite, palette: &[Rgba]) -> Result<()
         body.push(l.blend as u8);
     }
 
+    // Version 19 adds whether each layer is a reference layer, one byte per layer, bottom first.
+    for l in &sprite.layers {
+        body.push(l.reference as u8);
+    }
+
     let mut out = Vec::new();
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&VERSION.to_le_bytes());
@@ -258,6 +263,7 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
             folder,
             collapsed,
             blend: crate::core::BlendMode::Normal,
+            reference: false,
         });
     }
     let nf = r.u32()? as usize;
@@ -454,6 +460,11 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
     if version >= 18 {
         for l in &mut layers {
             l.blend = crate::core::BlendMode::from_u8(r.u8()?).ok_or("A layer has an unknown blend mode")?;
+        }
+    }
+    if version >= 19 {
+        for l in &mut layers {
+            l.reference = r.u8()? != 0;
         }
     }
     Ok((
@@ -656,6 +667,8 @@ struct AseLayer {
     tileset: Option<u32>,
     /// Aseprite's blend mode number.
     blend: u16,
+    /// Aseprite marks reference layers with flag 64.
+    reference: bool,
 }
 
 /// The pixel data of a cel, or the frame whose cel on the same layer it links to.
@@ -782,6 +795,7 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
                         background: layer_flags & 8 != 0,
                         tileset,
                         blend,
+                        reference: layer_flags & 64 != 0,
                     });
                 }
                 0x2005 => cels.push(read_ase_cel(&mut c, bpp)?),
@@ -825,6 +839,7 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
             onion: true,
             depth: l.level.min(255) as u8,
             blend: crate::core::BlendMode::from_aseprite(l.blend),
+            reference: l.reference && !l.group,
             folder: l.group,
             collapsed: false,
         });
@@ -1252,6 +1267,15 @@ mod ase_tests {
     }
 
     #[test]
+    fn aseprite_reference_layers_come_in() {
+        let mut reference = layer("R");
+        reference[6] |= 64; // flag 64 in the first word after the chunk header
+        let (sprite, _) = parse_aseprite(&file(2, 2, 32, 0, &[frame(100, &[layer("A"), reference])])).unwrap();
+        assert!(!sprite.layers[0].reference);
+        assert!(sprite.layers[1].reference);
+    }
+
+    #[test]
     fn aseprite_layer_blend_modes_come_in() {
         let mut screen = layer("S");
         screen[16] = 2; // the blend mode word, after the chunk header and five other words
@@ -1590,6 +1614,7 @@ mod tests {
                 folder: false,
                 collapsed: false,
                 blend: crate::core::BlendMode::Normal,
+                reference: false,
             },
             None,
         );
@@ -1626,6 +1651,7 @@ mod tests {
                 folder: false,
                 collapsed: false,
                 blend: crate::core::BlendMode::Normal,
+                reference: false,
             },
             None,
         );
@@ -1749,6 +1775,7 @@ mod tests {
                 folder: false,
                 collapsed: false,
                 blend: crate::core::BlendMode::Normal,
+                reference: false,
             },
             None,
         );
@@ -1947,6 +1974,18 @@ mod tests {
     }
 
     #[test]
+    fn reference_layers_are_saved_with_the_sprite() {
+        let mut s = Sprite::new(1, 1);
+        s.insert_layer(1, Layer { reference: true, ..Layer::new("Sketch") }, None);
+        let path = std::env::temp_dir().join(format!("sprixel-reference-{}.sprixel", std::process::id()));
+        save_project(&path, &s, &[]).unwrap();
+        let (back, _) = load_project(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert!(!back.layers[0].reference);
+        assert!(back.layers[1].reference);
+    }
+
+    #[test]
     fn frame_tags_are_saved_with_the_sprite() {
         let mut s = Sprite::new(1, 1);
         let f = s.frames[0].clone();
@@ -2001,6 +2040,7 @@ mod tests {
             background: false,
             tileset: None,
             blend: 0,
+            reference: false,
         };
         // A group, its two layers, then a top-level layer: the group goes after its layers.
         let layers = vec![layer(0, true), layer(1, false), layer(1, false), layer(0, false)];

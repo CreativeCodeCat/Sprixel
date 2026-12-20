@@ -353,7 +353,7 @@ fn thumbnail_mapped(
             let dy = ((y as f32 + 0.5) / sy) as i32;
             let mut p = match layer {
                 Some(l) => doc.cel(frame, l).get(dx, dy),
-                None => doc.sample(frame, dx, dy),
+                None => doc.sample_artwork(frame, dx, dy),
             };
             if let Some(&q) = map.and_then(|m| m.get(&p)) {
                 p = q;
@@ -1926,6 +1926,13 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Layer Properties…", "", Cmd::LayerProperties, true),
             chk("Visible", "", Cmd::LayerToggle(app.layer), app.doc.layers[app.layer].visible),
             chk("Onion Skin", "", Cmd::LayerOnionToggle(app.layer), app.doc.layers[app.layer].onion),
+            Item::Act {
+                label: "Reference Layer".into(),
+                key: "",
+                cmd: Cmd::LayerReferenceToggle,
+                enabled: !app.doc.layers[app.layer].folder,
+                checked: Some(app.doc.layers[app.layer].reference),
+            },
             Sep,
             act("Move Up", "Ctrl+]", Cmd::LayerUp, app.layer + 1 < nl),
             act("Move Down", "Ctrl+[", Cmd::LayerDown, app.layer > 0),
@@ -3058,6 +3065,19 @@ fn layers_panel(app: &mut App, c: &mut Ctx, r: Rect) {
             let pw = c.cv.measure(&pct, FS_SMALL);
             c.cv.text_mid(rr.right() - 10 - pw, rr, &pct, FS_SMALL, if sel { th.text } else { th.dim });
             name_right -= pw + 10;
+        }
+        // Small tags before the padlock: a reference layer, and a blend mode other than Normal.
+        let mut tags: Vec<&str> = Vec::new();
+        if layer.reference {
+            tags.push("REF");
+        }
+        if !folder && layer.blend != crate::core::BlendMode::Normal {
+            tags.push(layer.blend.name());
+        }
+        for tag in tags {
+            let tw = c.cv.measure(tag, FS_SMALL);
+            c.cv.text_mid(name_right - tw, rr, tag, FS_SMALL, if sel { th.text } else { th.dim });
+            name_right -= tw + 8;
         }
         let name_clip = c.cv.push_clip(Rect::new(rr.x, rr.y, name_right - rr.x, rr.h).intersect(&list));
         let name = layer.name.clone();

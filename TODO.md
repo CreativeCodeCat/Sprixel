@@ -287,7 +287,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Nested layer groups — folders can hold folders, as deep as you like
 - [x] Collapse groups — the + / − button on a folder row
 - [x] Expand groups — the same button
-- [ ] Reference layers
+- [x] Reference layers — Layer › Reference Layer: shown on the canvas, left out of exports, thumbnails, onion skin and flattening; saved in the file (format version 19)
 - [ ] Background layers
 - [x] Transparent layers
 - [ ] Tilemap layers
@@ -660,7 +660,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 ## 25. Advanced editing
 
 - [ ] Reference images
-- [ ] Reference layers
+- [x] Reference layers — see section 09
 - [ ] Image tracing
 - [x] Colour sampling
 - [ ] Perspective guides

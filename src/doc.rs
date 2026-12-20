@@ -262,6 +262,9 @@ pub struct Layer {
     pub collapsed: bool,
     /// How the layer's colours mix with the layers under it. A folder's is not used.
     pub blend: BlendMode,
+    /// A reference layer shows on the canvas as a guide, but can't be painted on and is left out of
+    /// exports, thumbnails, the onion skin and flattening.
+    pub reference: bool,
 }
 
 impl Layer {
@@ -277,6 +280,7 @@ impl Layer {
             folder: false,
             collapsed: false,
             blend: BlendMode::Normal,
+            reference: false,
         }
     }
 
@@ -669,7 +673,12 @@ impl Sprite {
 
     /// The layers the onion skin shows for `frame`: the visible ones that are marked for it.
     pub fn onion_composite(&self, frame: usize) -> Image {
-        self.composite_where(frame, |li| self.layers[li].onion)
+        self.composite_where(frame, |li| self.layers[li].onion && !self.layers[li].reference)
+    }
+
+    /// The artwork of `frame`: its visible layers without the reference layers.
+    pub fn artwork(&self, frame: usize) -> Image {
+        self.composite_where(frame, |li| !self.layers[li].reference)
     }
 
     fn composite_where(&self, frame: usize, include: impl Fn(usize) -> bool) -> Image {
@@ -721,9 +730,11 @@ impl Sprite {
     /// out either way.
     pub fn exported_with_layers(&self, frame: usize, include_hidden: bool, palette: &[Rgba]) -> Image {
         let mut img = if include_hidden {
-            self.composite_layers(frame, |li| !self.frames[frame].hidden.get(li).copied().unwrap_or(false))
+            self.composite_layers(frame, |li| {
+                !self.layers[li].reference && !self.frames[frame].hidden.get(li).copied().unwrap_or(false)
+            })
         } else {
-            self.composite(frame)
+            self.artwork(frame)
         };
         let map = self.palette_map(frame, palette);
         if !map.is_empty() {
@@ -743,9 +754,18 @@ impl Sprite {
 
     /// Composited colour of one pixel (for thumbnails and the eyedropper).
     pub fn sample(&self, frame: usize, x: i32, y: i32) -> Rgba {
+        self.sample_where(frame, x, y, true)
+    }
+
+    /// `sample` without the reference layers: the artwork, as thumbnails show it.
+    pub fn sample_artwork(&self, frame: usize, x: i32, y: i32) -> Rgba {
+        self.sample_where(frame, x, y, false)
+    }
+
+    fn sample_where(&self, frame: usize, x: i32, y: i32, references: bool) -> Rgba {
         let mut c = CLEAR;
         for li in 0..self.layers.len() {
-            if self.layer_shown(frame, li) {
+            if self.layer_shown(frame, li) && (references || !self.layers[li].reference) {
                 let s = self.frames[frame].cels[li].get(x, y);
                 if s[3] > 0 {
                     c = blend(c, with_opacity(s, self.layer_opacity(li)), self.layers[li].blend);
@@ -1239,6 +1259,25 @@ mod tests {
         assert_eq!(out.get(0, 0)[3], 255, "an opaque background makes the export opaque");
         assert_ne!(out.get(0, 0), [200, 200, 200, 255]);
         assert_eq!(s.composite(0).get(1, 0), CLEAR, "the editor's composite stays unchanged");
+    }
+
+    #[test]
+    fn a_reference_layer_shows_on_the_canvas_but_not_in_the_artwork() {
+        let mut s = Sprite::new(2, 1);
+        s.cel_mut(0, 0).set(0, 0, [1, 2, 3, 255]);
+        s.insert_layer(1, Layer { reference: true, ..Layer::new("Ref") }, None);
+        s.cel_mut(0, 1).set(1, 0, [9, 9, 9, 255]);
+        assert_eq!(s.composite(0).get(1, 0), [9, 9, 9, 255], "the canvas shows it");
+        assert_eq!(s.sample(0, 1, 0), [9, 9, 9, 255], "the eyedropper can pick from it");
+        assert_eq!(s.artwork(0).get(1, 0)[3], 0);
+        assert_eq!(s.exported(0).get(1, 0)[3], 0, "exports leave it out");
+        assert_eq!(s.exported_with_layers(0, true, &[]).get(1, 0)[3], 0, "even with hidden layers included");
+        assert_eq!(s.onion_composite(0).get(1, 0)[3], 0, "the onion skin leaves it out");
+        assert_eq!(s.sample_artwork(0, 1, 0)[3], 0, "thumbnails leave it out");
+        assert!(s.layer_locked(1), "it can't be painted on");
+        s.flatten();
+        assert_eq!(s.frames[0].cels[0].get(1, 0)[3], 0, "flattening drops it");
+        assert_eq!(s.frames[0].cels[0].get(0, 0), [1, 2, 3, 255]);
     }
 
     #[test]

@@ -135,6 +135,8 @@ pub enum Cmd {
     LayerLockToggle(usize),
     /// Puts a layer in or out of the onion skin.
     LayerOnionToggle(usize),
+    /// Makes the current layer a reference layer, or an ordinary one again.
+    LayerReferenceToggle,
     /// Sets how a layer's frames are continued.
     LayerModeSet(usize, FrameMode),
     /// Selects the frames from the anchor to this one (Shift-click).
@@ -2121,7 +2123,7 @@ impl App {
             }
             ExportPng => {
                 if let Some(p) = self.export_dialog("Export PNG", "", "png") {
-                    let r = formats::save_png(&p, &self.doc.composite(self.frame));
+                    let r = formats::save_png(&p, &self.doc.artwork(self.frame));
                     self.report("Exported", &p, r);
                 }
             }
@@ -2415,7 +2417,11 @@ impl App {
                 // Folders have no pixels, so they are neither merged nor merged into.
                 let folder_involved =
                     self.doc.layers[self.layer].folder || self.layer > 0 && self.doc.layers[self.layer - 1].folder;
-                if self.layer > 0 && !folder_involved {
+                let reference_involved = self.doc.layers[self.layer].reference
+                    || self.layer > 0 && self.doc.layers[self.layer - 1].reference;
+                if reference_involved {
+                    self.set_status("Reference layers are not merged");
+                } else if self.layer > 0 && !folder_involved {
                     self.push_undo();
                     self.doc.merge_down(self.layer);
                     self.layer -= 1;
@@ -2576,6 +2582,21 @@ impl App {
                 if li <= last_layer {
                     self.push_undo();
                     self.doc.layers[li].locked = !self.doc.layers[li].locked;
+                }
+            }
+            LayerReferenceToggle => {
+                let li = self.layer;
+                if self.doc.layers[li].folder {
+                    self.set_status("A folder can't be a reference layer");
+                } else {
+                    self.push_undo();
+                    let on = !self.doc.layers[li].reference;
+                    self.doc.layers[li].reference = on;
+                    self.set_status(if on {
+                        "Reference layer: shown on the canvas, left out of exports"
+                    } else {
+                        "An ordinary layer again"
+                    });
                 }
             }
             LayerOnionToggle(li) => {
@@ -3194,7 +3215,8 @@ impl App {
         }
         let shown = if l.visible { "Visible" } else { "Hidden" };
         let locked = if l.locked { ", locked" } else { "" };
-        out.push(format!("{shown}{locked}"));
+        let reference = if l.reference { ", a reference layer (left out of exports)" } else { "" };
+        out.push(format!("{shown}{locked}{reference}"));
         out
     }
 
@@ -4483,6 +4505,7 @@ mod tests {
                 folder: false,
                 collapsed: false,
                 blend: crate::core::BlendMode::Normal,
+                reference: false,
             },
             None,
         );
