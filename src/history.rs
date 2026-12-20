@@ -113,6 +113,28 @@ mod tests {
     use crate::app::Cmd;
 
     #[test]
+    fn reducing_colours_recolours_the_sprite_and_undoes_in_one_step() {
+        let mut app = App::new();
+        let before = app.palette.clone();
+        let cel = app.doc.cel_mut(0, 0);
+        cel.set(0, 0, [0, 0, 0, 255]);
+        cel.set(1, 0, [5, 5, 5, 255]);
+        cel.set(2, 0, [250, 250, 250, 255]);
+        cel.set(3, 0, [255, 255, 255, 128]);
+        assert_eq!(app.reduce_colours(10), "The sprite already has 4 colours or fewer");
+        assert_eq!(app.palette, before, "nothing changes when there is nothing to reduce");
+        app.reduce_colours(2);
+        assert_eq!(app.palette.len(), 2);
+        assert_eq!(app.cel().get(0, 0), app.cel().get(1, 0), "dark colours share one");
+        assert_ne!(app.cel().get(2, 0), app.cel().get(0, 0));
+        assert_eq!(app.cel().get(3, 0)[3], 128, "partial alpha is kept");
+        app.run(Cmd::Undo);
+        assert_eq!(app.cel().get(0, 0), [0, 0, 0, 255]);
+        assert_eq!(app.cel().get(2, 0), [250, 250, 250, 255]);
+        assert_eq!(app.palette, before);
+    }
+
+    #[test]
     fn replacing_a_swatch_changes_its_pixels_and_undo_and_redo_restore_both() {
         let mut app = App::new();
         let old = app.palette[0];

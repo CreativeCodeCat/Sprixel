@@ -475,6 +475,62 @@ pub fn remember_within(list: &mut Vec<Rgba>, c: Rgba, max: usize) {
     list.truncate(max);
 }
 
+/// Reduces `colours`, each with how many pixels use it, to at most `n` colours by median cut. The colours
+/// are split into boxes, each across the channel where it varies most, until there are `n` boxes. A box
+/// gives the average of its colours, weighted by use. Each colour is opaque in the result.
+pub fn median_cut(colours: &[(Rgba, usize)], n: usize) -> Vec<Rgba> {
+    let mut boxes: Vec<Vec<(Rgba, usize)>> = vec![colours.to_vec()];
+    while boxes.len() < n {
+        // The box, and the channel within it, with the widest spread of values.
+        let widest = boxes
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.len() > 1)
+            .map(|(i, b)| {
+                let spread = |ch: usize| {
+                    let lo = b.iter().map(|(c, _)| c[ch]).min().unwrap_or(0);
+                    let hi = b.iter().map(|(c, _)| c[ch]).max().unwrap_or(0);
+                    (hi - lo, ch)
+                };
+                let (range, ch) = (0..3).map(spread).max().unwrap_or((0, 0));
+                (range, i, ch)
+            })
+            .max();
+        let Some((_, bi, ch)) = widest else { break };
+        let mut b = boxes.swap_remove(bi);
+        b.sort_by_key(|(c, _)| c[ch]);
+        let total: usize = b.iter().map(|(_, w)| w).sum();
+        // Cut where half the uses lie below, keeping at least one colour on each side.
+        let mut acc = 0;
+        let mut cut = 1;
+        for (i, (_, w)) in b.iter().enumerate() {
+            acc += w;
+            if acc * 2 >= total {
+                cut = (i + 1).clamp(1, b.len() - 1);
+                break;
+            }
+        }
+        let high = b.split_off(cut);
+        boxes.push(b);
+        boxes.push(high);
+    }
+    let mut out: Vec<Rgba> = Vec::new();
+    for b in &boxes {
+        let total = b.iter().map(|(_, w)| w).sum::<usize>().max(1);
+        let mut sum = [0usize; 3];
+        for (c, w) in b {
+            for k in 0..3 {
+                sum[k] += c[k] as usize * w;
+            }
+        }
+        let avg = [(sum[0] / total) as u8, (sum[1] / total) as u8, (sum[2] / total) as u8, 255];
+        if !out.contains(&avg) {
+            out.push(avg);
+        }
+    }
+    out
+}
+
 /// The index of the palette colour nearest to `c`, by RGB distance. An exact match wins.
 /// `palette` must not be empty.
 pub fn nearest_index(c: Rgba, palette: &[Rgba]) -> usize {
@@ -505,6 +561,17 @@ pub fn snap_to_palette(px: &mut [Rgba], palette: &[Rgba]) {
 mod tests {
     use super::*;
     use crate::core::CLEAR;
+
+    #[test]
+    fn median_cut_keeps_the_clusters_apart() {
+        let list = [([0, 0, 0, 255], 5), ([10, 10, 10, 255], 5), ([240, 240, 240, 255], 5), ([250, 250, 250, 255], 5)];
+        let out = median_cut(&list, 2);
+        assert_eq!(out.len(), 2);
+        assert!(out.iter().any(|c| c[0] < 20), "{out:?}");
+        assert!(out.iter().any(|c| c[0] > 230), "{out:?}");
+        // With room for every colour, each comes back unchanged.
+        assert_eq!(median_cut(&list, 4).len(), 4);
+    }
 
     #[test]
     fn hsl_known_colours() {

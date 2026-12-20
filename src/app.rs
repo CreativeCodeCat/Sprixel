@@ -54,6 +54,8 @@ pub enum Cmd {
     Desaturate,
     /// Turns every cel of every frame to grey, as one undo step.
     GrayscaleSprite,
+    /// Asks how many colours the sprite should keep, then reduces it to that many.
+    ReduceColours,
     /// Turns the grayscale lock on or off.
     ToggleGrayscaleMode,
     /// Turns indexed colour mode on or off. Turning it on snaps every pixel to the palette.
@@ -307,6 +309,8 @@ pub enum ModalKind {
     RenameTag(usize),
     /// Two hex fields, From and To: exact matches of From become To.
     ReplaceColour,
+    /// The number of colours to reduce the sprite to.
+    ReduceColours,
     NewSprite,
     CanvasSize,
     ResizeSprite,
@@ -921,6 +925,39 @@ impl App {
         } else {
             c
         }
+    }
+
+    /// Reduces the sprite to at most `n` colours, chosen by median cut, and makes them the palette.
+    /// Pixels that are not fully transparent move to the nearest chosen colour, keeping their alpha.
+    /// Returns the status to show.
+    pub(crate) fn reduce_colours(&mut self, n: usize) -> String {
+        self.commit_floating();
+        let mut counts: std::collections::HashMap<Rgba, usize> = std::collections::HashMap::new();
+        for img in self.doc.frames.iter().flat_map(|f| f.cels.iter()) {
+            for p in img.px.iter().filter(|p| p[3] >= 128) {
+                *counts.entry([p[0], p[1], p[2], 255]).or_insert(0) += 1;
+            }
+        }
+        if counts.len() <= n {
+            return format!("The sprite already has {} colours or fewer", counts.len());
+        }
+        // Sorted, so the same sprite always gives the same palette.
+        let mut list: Vec<(Rgba, usize)> = counts.into_iter().collect();
+        list.sort();
+        let reps = crate::palette::median_cut(&list, n);
+        let to_rep: std::collections::HashMap<Rgba, Rgba> =
+            list.iter().map(|&(c, _)| (c, reps[crate::palette::nearest_index(c, &reps)])).collect();
+        self.push_undo_with_palette();
+        for img in self.doc.frames.iter_mut().flat_map(|f| f.cels.iter_mut()) {
+            for p in img.px.iter_mut().filter(|p| p[3] >= 128) {
+                let r = to_rep[&[p[0], p[1], p[2], 255]];
+                *p = [r[0], r[1], r[2], p[3]];
+            }
+        }
+        self.palette = reps;
+        self.palette_sel = 0;
+        self.dirty = true;
+        format!("Reduced to {} colours", self.palette.len())
     }
 
     /// Turns every pixel of every cel to grey, keeping alpha. Returns how many pixels changed; a sprite
@@ -1764,6 +1801,9 @@ impl App {
             GrayscaleSprite => {
                 let n = self.grayscale_sprite();
                 self.set_status(if n == 0 { "Already grey".to_string() } else { format!("Changed {n} pixels") });
+            }
+            ReduceColours => {
+                self.modal = Some(Modal::new(ModalKind::ReduceColours, vec!["16".into()]));
             }
             ReplaceColour => {
                 // From defaults to the secondary colour and To to the primary.
@@ -2680,6 +2720,14 @@ impl App {
                     Ok(())
                 }
                 _ => Err("Use #RRGGBB or #RRGGBBAA for both colours".into()),
+            },
+            ModalKind::ReduceColours => match m.fields[0].trim().parse::<usize>() {
+                Ok(n @ 2..=256) => {
+                    let status = self.reduce_colours(n);
+                    self.set_status(status);
+                    Ok(())
+                }
+                _ => Err("Colours must be 2 to 256".into()),
             },
             ModalKind::Slant { vertical, centred } => {
                 match (m.fields[0].trim().parse::<i32>(), m.fields[1].trim().parse::<u32>()) {
