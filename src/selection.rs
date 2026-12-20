@@ -1388,7 +1388,13 @@ mod turn_tests {
         let mut app = app_with(3, 1);
         app.doc.insert_frame_after(
             0,
-            crate::doc::Frame { duration: 100, cels: vec![Image::new(3, 1)], hidden: Vec::new(), links: Vec::new() },
+            crate::doc::Frame {
+                duration: 100,
+                cels: vec![Image::new(3, 1)],
+                hidden: Vec::new(),
+                links: Vec::new(),
+                recolours: Vec::new(),
+            },
         );
         app.doc.cel_mut(0, 0).set(0, 0, RED);
         app.doc.cel_mut(1, 0).set(0, 0, RED);

@@ -300,7 +300,13 @@ mod tests {
         s.move_block(0..1, 3);
         let names: Vec<_> = s.layers.iter().map(|l| l.name.as_str()).collect();
         assert_eq!(names, ["B", "C", "Layer 1"]);
-        s.frames.push(Frame { duration: 7, cels: vec![Image::new(1, 1); 3], hidden: Vec::new(), links: Vec::new() });
+        s.frames.push(Frame {
+            duration: 7,
+            cels: vec![Image::new(1, 1); 3],
+            hidden: Vec::new(),
+            links: Vec::new(),
+            recolours: Vec::new(),
+        });
         s.move_frame(1, 0);
         assert_eq!(s.frames[0].duration, 7);
     }

@@ -89,6 +89,19 @@ pub fn ramp(a: Rgba, b: Rgba, steps: usize) -> Vec<Rgba> {
 
 /// The colours of a harmony for `c`, keeping its saturation, value and alpha. The base colour itself
 /// is not included.
+/// For palette animation: the colour each recoloured swatch's pixels show on a frame with `recolours`.
+pub fn recolour_map(palette: &[Rgba], recolours: &[(usize, Rgba)]) -> std::collections::HashMap<Rgba, Rgba> {
+    let mut map = std::collections::HashMap::new();
+    for &(i, c) in recolours {
+        if let Some(&from) = palette.get(i) {
+            if from != c {
+                map.entry(from).or_insert(c);
+            }
+        }
+    }
+    map
+}
+
 /// For palette cycling at `t_ms`: the colour each cycled swatch's pixels show instead. Each step, every
 /// colour moves on one swatch along its cycle, and the last wraps round to the first.
 pub fn cycle_map(
@@ -933,6 +946,14 @@ mod tests {
         let mut px = vec![[1, 2, 3, 200]];
         snap_to_palette(&mut px, &[]);
         assert_eq!(px, vec![[1, 2, 3, 200]]);
+    }
+
+    #[test]
+    fn a_frame_recolour_maps_its_swatch_colour() {
+        let pal = vec![[1, 0, 0, 255], [2, 0, 0, 255]];
+        let m = recolour_map(&pal, &[(1, [9, 9, 9, 255]), (5, [7, 7, 7, 255]), (0, [1, 0, 0, 255])]);
+        assert_eq!(m.len(), 1, "a swatch past the end, or set to its own colour, maps nothing");
+        assert_eq!(m[&[2, 0, 0, 255]], [9, 9, 9, 255]);
     }
 
     #[test]

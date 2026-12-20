@@ -261,7 +261,13 @@ mod tests {
             let at = s.frames.len() - 1;
             s.insert_frame_after(
                 at,
-                Frame { duration: 50, cels: vec![Image::new(w, h)], hidden: vec![], links: vec![] },
+                Frame {
+                    duration: 50,
+                    cels: vec![Image::new(w, h)],
+                    hidden: vec![],
+                    links: vec![],
+                    recolours: Vec::new(),
+                },
             );
         }
         s

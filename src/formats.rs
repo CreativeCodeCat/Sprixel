@@ -24,7 +24,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 const MAGIC: &[u8; 4] = b"SPRX";
-const VERSION: u32 = 16;
+const VERSION: u32 = 17;
 const MAX_SIDE: u32 = 8192;
 /// Guides past this count in a file are ignored.
 const MAX_GUIDES: u32 = 4096;
@@ -160,6 +160,16 @@ pub fn save_project(path: &Path, sprite: &Sprite, palette: &[Rgba]) -> Result<()
         put(&mut body, c.step_ms);
     }
 
+    // Version 17 adds each frame's palette recolours: per frame, a count, then each swatch index and colour.
+    for f in &sprite.frames {
+        let list: Vec<_> = f.recolours.iter().filter(|(i, _)| *i < palette.len()).collect();
+        put(&mut body, list.len() as u32);
+        for (i, c) in list {
+            put(&mut body, *i as u32);
+            body.extend_from_slice(c);
+        }
+    }
+
     let mut out = Vec::new();
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&VERSION.to_le_bytes());
@@ -293,7 +303,7 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
                 links[li] = Some(id);
             }
         }
-        frames.push(Frame { duration, cels, hidden, links });
+        frames.push(Frame { duration, cels, hidden, links, recolours: Vec::new() });
     }
     let background = if version >= 3 && r.u8()? != 0 {
         let c = r.bytes(4)?;
@@ -410,6 +420,19 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
                 return Err("A palette cycle is outside the palette".into());
             }
             palette_cycles.push(crate::doc::PaletteCycle { from, to, step_ms });
+        }
+    }
+    if version >= 17 {
+        let plen = palette.as_ref().map_or(0, |p| p.len());
+        for f in &mut frames {
+            for _ in 0..r.u32()? {
+                let i = r.u32()? as usize;
+                let c = r.bytes(4)?;
+                if i >= plen || f.recolours.last().is_some_and(|l: &(usize, Rgba)| i <= l.0) {
+                    return Err("A frame recolours a swatch that is not in the palette".into());
+                }
+                f.recolours.push((i, [c[0], c[1], c[2], c[3]]));
+            }
         }
     }
     Ok((
@@ -830,6 +853,7 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
             cels,
             hidden: Vec::new(),
             links: Vec::new(),
+            recolours: Vec::new(),
         });
     }
     if out_frames.is_empty() {
@@ -838,6 +862,7 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
             cels: (0..out_layers.len()).map(|_| Image::new(w, h)).collect(),
             hidden: Vec::new(),
             links: Vec::new(),
+            recolours: Vec::new(),
         });
     }
     let len = out_frames.len();
@@ -1532,6 +1557,7 @@ mod tests {
             cels: vec![Image::new(3, 2), Image::new(3, 2)],
             hidden: Vec::new(),
             links: Vec::new(),
+            recolours: Vec::new(),
         });
         s.animations = vec![Animation { name: "Idle".into(), len: 1 }, Animation { name: "Walk ✓".into(), len: 1 }];
         let pal = vec![[1, 2, 3, 255]];
@@ -1563,11 +1589,23 @@ mod tests {
         );
         s.insert_frame_after(
             0,
-            Frame { duration: 90, cels: vec![Image::new(2, 2); 2], hidden: Vec::new(), links: Vec::new() },
+            Frame {
+                duration: 90,
+                cels: vec![Image::new(2, 2); 2],
+                hidden: Vec::new(),
+                links: Vec::new(),
+                recolours: Vec::new(),
+            },
         );
         s.insert_frame_after(
             1,
-            Frame { duration: 90, cels: vec![Image::new(2, 2); 2], hidden: Vec::new(), links: Vec::new() },
+            Frame {
+                duration: 90,
+                cels: vec![Image::new(2, 2); 2],
+                hidden: Vec::new(),
+                links: Vec::new(),
+                recolours: Vec::new(),
+            },
         );
         s.animations[0].len = 3;
         s.continue_layer(1, 0..3);
@@ -1586,7 +1624,13 @@ mod tests {
         s.insert_layer(1, Layer::new("Top"), None);
         s.insert_frame_after(
             0,
-            Frame { duration: 90, cels: vec![Image::new(2, 2); 2], hidden: Vec::new(), links: Vec::new() },
+            Frame {
+                duration: 90,
+                cels: vec![Image::new(2, 2); 2],
+                hidden: Vec::new(),
+                links: Vec::new(),
+                recolours: Vec::new(),
+            },
         );
         s.toggle_layer_in_frame(1, 1);
         let path = std::env::temp_dir().join(format!("sprixel-hidden-{}.sprixel", std::process::id()));
@@ -1604,7 +1648,13 @@ mod tests {
         s.insert_layer(1, Layer::new("Top"), None);
         s.insert_frame_after(
             0,
-            Frame { duration: 90, cels: vec![Image::new(2, 2); 2], hidden: Vec::new(), links: Vec::new() },
+            Frame {
+                duration: 90,
+                cels: vec![Image::new(2, 2); 2],
+                hidden: Vec::new(),
+                links: Vec::new(),
+                recolours: Vec::new(),
+            },
         );
         let path = std::env::temp_dir().join(format!("sprixel-v5-{}.sprixel", std::process::id()));
         save_project(&path, &s, &[]).unwrap();
@@ -1680,7 +1730,13 @@ mod tests {
     #[test]
     fn version_4_files_load_as_one_animation() {
         let mut s = Sprite::new(2, 2);
-        s.frames.push(Frame { duration: 90, cels: vec![Image::new(2, 2)], hidden: Vec::new(), links: Vec::new() });
+        s.frames.push(Frame {
+            duration: 90,
+            cels: vec![Image::new(2, 2)],
+            hidden: Vec::new(),
+            links: Vec::new(),
+            recolours: Vec::new(),
+        });
         s.animations[0].len = 2;
         let path = std::env::temp_dir().join(format!("sprixel-v4-{}.sprixel", std::process::id()));
         save_project(&path, &s, &[]).unwrap();
@@ -1817,6 +1873,22 @@ mod tests {
         let (back, _) = load_project(&path).unwrap();
         let _ = std::fs::remove_file(&path);
         assert_eq!(back.palette_cycles, s.palette_cycles);
+    }
+
+    #[test]
+    fn frame_recolours_are_saved_with_their_frames() {
+        let mut s = Sprite::new(1, 1);
+        let f = s.frames[0].clone();
+        s.insert_frame_after(0, f);
+        s.frames[1].recolours = vec![(0, [9, 8, 7, 255]), (2, [1, 1, 1, 128])];
+        s.frames[0].recolours = vec![(5, [0, 0, 0, 255])];
+        let palette = [[1, 2, 3, 255], [4, 5, 6, 255], [7, 8, 9, 255]];
+        let path = std::env::temp_dir().join(format!("sprixel-recolours-{}.sprixel", std::process::id()));
+        save_project(&path, &s, &palette).unwrap();
+        let (back, _) = load_project(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert!(back.frames[0].recolours.is_empty(), "a recolour past the end of the palette is not saved");
+        assert_eq!(back.frames[1].recolours, s.frames[1].recolours);
     }
 
     #[test]

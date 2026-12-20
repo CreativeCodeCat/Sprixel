@@ -90,10 +90,12 @@ impl App {
 
     /// Whether a palette lock refuses restoring `s`: it would change the palette the sprite has now.
     fn refused_by_lock(&self, s: &Snapshot) -> bool {
+        let recolours_differ =
+            || s.doc.frames.iter().map(|f| &f.recolours).ne(self.doc.frames.iter().map(|f| &f.recolours));
         self.palette_locked
-            && s.palette
-                .as_ref()
-                .is_some_and(|p| *p != self.palette || s.doc.palette_sections != self.doc.palette_sections)
+            && s.palette.as_ref().is_some_and(|p| {
+                *p != self.palette || s.doc.palette_sections != self.doc.palette_sections || recolours_differ()
+            })
     }
 
     pub(crate) fn undo(&mut self) {
@@ -356,6 +358,57 @@ mod tests {
         app.run(Cmd::PaletteSort(crate::palette::SortBy::Hue));
         assert_eq!(app.status, "Remove the colour cycles before sorting");
         assert_eq!(app.palette, before);
+    }
+
+    #[test]
+    fn a_frame_recolour_follows_its_swatch_and_undoes() {
+        use crate::app::{Modal, ModalKind};
+        let mut app = App::new();
+        app.palette = (0..4).map(|i| [i as u8 * 10, 0, 0, 255]).collect();
+        app.doc.insert_frame_after(0, app.doc.frames[0].clone());
+        app.frame = 1;
+        app.palette_sel = 2;
+        app.run(Cmd::FrameRecolour);
+        assert!(matches!(app.modal, Some(ref m) if m.kind == ModalKind::FrameRecolour(2) && m.fields[0] == "#140000"));
+        app.modal = Some(Modal::new(ModalKind::FrameRecolour(2), vec!["#FFFFFF".into()]));
+        app.modal_accept(0);
+        assert_eq!(app.doc.frames[1].recolours, vec![(2, [255, 255, 255, 255])]);
+        assert!(app.doc.frames[0].recolours.is_empty(), "only the current frame changes");
+
+        // The recolour moves with its swatch, and goes with it when it is removed.
+        app.run(Cmd::PaletteMove(2, 0));
+        assert_eq!(app.doc.frames[1].recolours, vec![(0, [255, 255, 255, 255])]);
+        app.run(Cmd::PaletteSort(crate::palette::SortBy::Hue));
+        assert_eq!(app.status, "Clear the frame recolours before sorting");
+        app.palette_sel = 0;
+        app.run(Cmd::PaletteRemove);
+        assert!(app.doc.frames[1].recolours.is_empty());
+
+        app.run(Cmd::Undo);
+        assert!(app.doc.frames[1].recolours.is_empty(), "undo goes back to before the recolour");
+    }
+
+    #[test]
+    fn a_frame_recolour_set_to_the_swatch_colour_goes_away_and_the_lock_guards_it() {
+        use crate::app::{Modal, ModalKind};
+        let mut app = App::new();
+        let own = hex_of(app.palette[1]);
+        app.doc.frames[0].recolours = vec![(1, [1, 2, 3, 255])];
+        app.modal = Some(Modal::new(ModalKind::FrameRecolour(1), vec![own]));
+        app.modal_accept(0);
+        assert!(app.doc.frames[0].recolours.is_empty());
+
+        app.run(Cmd::TogglePaletteLock);
+        app.palette_sel = 1;
+        app.run(Cmd::FrameRecolour);
+        assert!(app.modal.is_none(), "a locked palette does not open the dialog");
+        app.run(Cmd::Undo);
+        assert!(app.doc.frames[0].recolours.is_empty(), "undo would bring the recolour back, so it is refused");
+        assert_eq!(app.status, crate::app::PALETTE_LOCKED_MSG);
+    }
+
+    fn hex_of(c: crate::core::Rgba) -> String {
+        crate::palette::hex(c)
     }
 
     #[test]

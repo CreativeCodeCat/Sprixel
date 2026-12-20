@@ -297,6 +297,9 @@ pub struct Frame {
     pub hidden: Vec<bool>,
     /// Per layer, the link group of a linked cel (cels with the same id share one picture). Empty means none.
     pub links: Vec<Option<u32>>,
+    /// Palette animation: swatches whose pixels show another colour on this frame, as (swatch index,
+    /// colour), sorted by index. Only the Preview panel shows them; the pixels don't change.
+    pub recolours: Vec<(usize, Rgba)>,
 }
 
 /// How a layer's frames are continued from one frame (Frames › Continue Frames).
@@ -463,7 +466,7 @@ impl Sprite {
     pub fn add_animation(&mut self, duration: u32) -> usize {
         let name = format!("Animation {}", self.animations.len() + 1);
         let cels = vec![Image::new(self.w, self.h); self.layers.len()];
-        self.frames.push(Frame { duration, cels, hidden: Vec::new(), links: Vec::new() });
+        self.frames.push(Frame { duration, cels, hidden: Vec::new(), links: Vec::new(), recolours: Vec::new() });
         self.animations.push(Animation { name, len: 1 });
         self.frames.len() - 1
     }
@@ -473,7 +476,13 @@ impl Sprite {
             w,
             h,
             layers: vec![Layer::new("Layer 1")],
-            frames: vec![Frame { duration: 100, cels: vec![Image::new(w, h)], hidden: Vec::new(), links: Vec::new() }],
+            frames: vec![Frame {
+                duration: 100,
+                cels: vec![Image::new(w, h)],
+                hidden: Vec::new(),
+                links: Vec::new(),
+                recolours: Vec::new(),
+            }],
             animations: vec![Animation { name: "Animation 1".into(), len: 1 }],
             background: None,
             guides: Vec::new(),
@@ -509,7 +518,13 @@ impl Sprite {
             w,
             h,
             layers: vec![Layer::new("Layer 1")],
-            frames: vec![Frame { duration: 100, cels: vec![img], hidden: Vec::new(), links: Vec::new() }],
+            frames: vec![Frame {
+                duration: 100,
+                cels: vec![img],
+                hidden: Vec::new(),
+                links: Vec::new(),
+                recolours: Vec::new(),
+            }],
             animations: vec![Animation { name: "Animation 1".into(), len: 1 }],
             background: None,
             guides: Vec::new(),
@@ -614,7 +629,7 @@ impl Sprite {
                 }
             }
         }
-        self.insert_frame_after(frame, Frame { duration, cels, hidden: Vec::new(), links })
+        self.insert_frame_after(frame, Frame { duration, cels, hidden: Vec::new(), links, recolours: Vec::new() })
     }
 
     /// Copies the picture of linked cels in frame `from` to the other frames they are linked with.
@@ -919,7 +934,13 @@ mod tests {
         for i in 1..n {
             s.insert_frame_after(
                 i - 1,
-                Frame { duration: 50, cels: vec![Image::new(2, 2)], hidden: Vec::new(), links: Vec::new() },
+                Frame {
+                    duration: 50,
+                    cels: vec![Image::new(2, 2)],
+                    hidden: Vec::new(),
+                    links: Vec::new(),
+                    recolours: Vec::new(),
+                },
             );
         }
         for i in 0..n {
@@ -976,6 +997,7 @@ mod tests {
                 cels: vec![Image::new(2, 2), Image::new(2, 2)],
                 hidden: Vec::new(),
                 links: Vec::new(),
+                recolours: Vec::new(),
             },
         );
         s.cel_mut(1, 0).set(0, 0, [255, 0, 0, 255]);
@@ -1039,7 +1061,13 @@ mod tests {
         let mut s = Sprite::new(2, 2);
         s.insert_frame_after(
             0,
-            Frame { duration: 50, cels: vec![Image::new(2, 2)], hidden: Vec::new(), links: Vec::new() },
+            Frame {
+                duration: 50,
+                cels: vec![Image::new(2, 2)],
+                hidden: Vec::new(),
+                links: Vec::new(),
+                recolours: Vec::new(),
+            },
         );
         let second = s.add_animation(70);
         assert_eq!(second, 2);
@@ -1051,7 +1079,13 @@ mod tests {
         // A frame inserted after the first animation's last frame stays in that animation.
         let idx = s.insert_frame_after(
             1,
-            Frame { duration: 60, cels: vec![Image::new(2, 2)], hidden: Vec::new(), links: Vec::new() },
+            Frame {
+                duration: 60,
+                cels: vec![Image::new(2, 2)],
+                hidden: Vec::new(),
+                links: Vec::new(),
+                recolours: Vec::new(),
+            },
         );
         assert_eq!((idx, s.anim_of(idx)), (2, 0));
         assert_eq!(s.frames[3].duration, 70, "the second animation's frame moved along with it");

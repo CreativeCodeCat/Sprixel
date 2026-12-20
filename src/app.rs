@@ -288,6 +288,10 @@ pub enum Cmd {
     PaletteCycleRemove(usize),
     /// Starts or stops the colour cycles in the Preview panel.
     ToggleCyclesPlaying,
+    /// Asks for the colour the selected swatch shows on the current frame.
+    FrameRecolour,
+    /// Removes the current frame's recolours.
+    FrameRecolourClear,
     /// Asks for a new name for the saved palette at this index in the presets.
     PresetRename(usize),
     /// Asks to delete the saved palette at this index in the presets.
@@ -378,6 +382,8 @@ pub enum ModalKind {
     PaletteSectionRename(usize),
     /// The first and last swatch and the speed of a new colour cycle.
     PaletteCycle,
+    /// The colour the swatch at this index shows on the current frame.
+    FrameRecolour(usize),
     /// The number of steps in a ramp from the primary to the secondary colour.
     PaletteRamp,
     /// The number of swatches the palette should have.
@@ -488,6 +494,8 @@ pub enum PopupKind {
     PaletteHistory,
     /// The palette's colour cycles.
     PaletteCycling,
+    /// The current frame's palette recolours.
+    PaletteFrame,
     /// Resetting the palette and its defaults, under Palette ▾.
     PaletteDefaults,
     /// The recent files, under File.
@@ -1089,6 +1097,13 @@ impl App {
                 s.start += 1;
             }
         }
+        for f in &mut self.doc.frames {
+            for (i, _) in &mut f.recolours {
+                if *i >= at {
+                    *i += 1;
+                }
+            }
+        }
         // A colour inserted inside a cycle joins it; one inserted before it moves it along.
         for c in &mut self.doc.palette_cycles {
             if at <= c.from {
@@ -1115,6 +1130,14 @@ impl App {
                 c.to -= 1;
             }
         }
+        for f in &mut self.doc.frames {
+            f.recolours.retain(|(i, _)| *i != at);
+            for (i, _) in &mut f.recolours {
+                if *i > at {
+                    *i -= 1;
+                }
+            }
+        }
     }
 
     /// Keeps the sections valid for the palette: in order, one start each, none past the end, and the
@@ -1137,12 +1160,18 @@ impl App {
         self.doc.palette_sections = out;
         // A cycle needs two swatches, all inside the palette.
         self.doc.palette_cycles.retain(|c| c.from < c.to && c.to < n);
+        for f in &mut self.doc.frames {
+            f.recolours.retain(|(i, _)| *i < n);
+        }
     }
 
     /// Forgets the sections and colour cycles of a palette that has just been replaced as a whole.
     fn palette_replaced(&mut self) {
         self.doc.palette_sections.clear();
         self.doc.palette_cycles.clear();
+        for f in &mut self.doc.frames {
+            f.recolours.clear();
+        }
     }
 
     /// Adds each of `list` that the palette doesn't have yet, while there is room, and selects the last one
@@ -1912,6 +1941,8 @@ impl App {
                 | PaletteSectionRemove
                 | PaletteSectionClear
                 | PaletteHistory(_)
+                | FrameRecolour
+                | FrameRecolourClear
                 | PalettePreset(_)
                 | PaletteImport
                 | PaletteFromSprite
@@ -2828,14 +2859,30 @@ impl App {
             PaletteMove(from, to) => {
                 let n = self.palette.len();
                 if from != to && from < n && to < n {
+                    // The moved swatch keeps its frame recolours, which removing it would drop.
+                    let carried: Vec<Option<Rgba>> = self
+                        .doc
+                        .frames
+                        .iter()
+                        .map(|f| f.recolours.iter().find(|(i, _)| *i == from).map(|e| e.1))
+                        .collect();
                     let c = self.palette.remove(from);
                     self.sections_removed(from);
                     self.palette.insert(to, c);
                     self.sections_inserted(to);
+                    for (f, kept) in self.doc.frames.iter_mut().zip(carried) {
+                        if let Some(colour) = kept {
+                            f.recolours.push((to, colour));
+                            f.recolours.sort_by_key(|e| e.0);
+                        }
+                    }
                     self.tidy_sections();
                     self.palette_sel = to;
                     self.dirty = true;
                 }
+            }
+            PaletteSort(_) if self.doc.frames.iter().any(|f| !f.recolours.is_empty()) => {
+                self.set_status("Clear the frame recolours before sorting");
             }
             PaletteSort(_) if !self.doc.palette_cycles.is_empty() => {
                 self.set_status("Remove the colour cycles before sorting");
@@ -2892,6 +2939,23 @@ impl App {
                 None => self.set_status("There are no sections to remove"),
             },
             PaletteDropOnCanvas(i, x, y) => self.recolour_from_swatch(i, x, y),
+            FrameRecolour => match self.palette.get(self.palette_sel).copied() {
+                Some(own) => {
+                    let i = self.palette_sel;
+                    let shown = self.doc.frames[self.frame].recolours.iter().find(|e| e.0 == i).map_or(own, |e| e.1);
+                    self.modal = Some(Modal::new(ModalKind::FrameRecolour(i), vec![hex(shown)]));
+                }
+                None => self.set_status("Select a swatch first"),
+            },
+            FrameRecolourClear => {
+                if self.doc.frames[self.frame].recolours.is_empty() {
+                    self.set_status("This frame has no recolours");
+                } else {
+                    self.push_undo_with_palette();
+                    self.doc.frames[self.frame].recolours.clear();
+                    self.set_status(format!("Frame {} uses the palette as it is", self.frame + 1));
+                }
+            }
             PaletteCycleAdd => {
                 let n = self.palette.len();
                 if n < 2 {
@@ -3207,6 +3271,21 @@ impl App {
                         self.set_status(format!("Deleted palette \"{}\"", p.name));
                     }),
                 },
+            },
+            ModalKind::FrameRecolour(i) => match (parse_hex(&m.fields[0]), self.palette.get(i).copied()) {
+                (Some(c), Some(own)) => {
+                    self.push_undo_with_palette();
+                    let f = &mut self.doc.frames[self.frame];
+                    f.recolours.retain(|e| e.0 != i);
+                    if c != own {
+                        f.recolours.push((i, c));
+                        f.recolours.sort_by_key(|e| e.0);
+                    }
+                    self.set_status(format!("Frame {}: swatch {} shows {}", self.frame + 1, i + 1, hex(c)));
+                    Ok(())
+                }
+                (None, _) => Err("Use #RRGGBB or #RRGGBBAA".into()),
+                (_, None) => Err("That swatch is no longer in the palette".into()),
             },
             ModalKind::PaletteCycle => {
                 let n = self.palette.len();
@@ -3896,6 +3975,7 @@ mod tests {
             cels: vec![Image::new(8, 4), Image::new(8, 4)],
             hidden: Vec::new(),
             links: Vec::new(),
+            recolours: Vec::new(),
         });
         let lines = app.sprite_properties();
         assert_eq!(lines[0], "Size: 8 × 4 px");

@@ -1349,9 +1349,15 @@ fn preview_panel(app: &mut App, c: &mut Ctx, r: Rect) {
         let dest = Rect::new(inner.x + (inner.w - w) / 2 + ox, inner.y + (inner.h - h) / 2 + oy, w, h);
         let old = c.cv.push_clip(inner);
         let shown = if app.preview_playing { app.preview_frame.min(app.doc.frames.len() - 1) } else { app.frame };
-        let cycles = (app.cycles_playing && !app.doc.palette_cycles.is_empty())
-            .then(|| crate::palette::cycle_map(&app.palette, &app.doc.palette_cycles, app.cycle_clock));
-        thumbnail_mapped(c, dest, &app.doc, app.pixel_aspect, shown, None, cycles.as_ref());
+        // The frame's own recolours come first, then the colour cycles.
+        let mut map = crate::palette::recolour_map(&app.palette, &app.doc.frames[shown].recolours);
+        if app.cycles_playing {
+            for (from, to) in crate::palette::cycle_map(&app.palette, &app.doc.palette_cycles, app.cycle_clock) {
+                map.entry(from).or_insert(to);
+            }
+        }
+        let map = (!map.is_empty()).then_some(map);
+        thumbnail_mapped(c, dest, &app.doc, app.pixel_aspect, shown, None, map.as_ref());
         c.cv.pop_clip(old);
         c.cv.fill(tag, th.panel);
         c.cv.pixel_text(tag.x + 4, tag.y + 2, &tip_text, 1, th.dim);
@@ -2088,12 +2094,22 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             Item::Submenu { label: "Arrange", kind: PopupKind::PaletteArrange },
             Item::Submenu { label: "Sections", kind: PopupKind::PaletteSections },
             Item::Submenu { label: "Cycling", kind: PopupKind::PaletteCycling },
+            Item::Submenu { label: "Frame Palette", kind: PopupKind::PaletteFrame },
             Item::Submenu { label: "History", kind: PopupKind::PaletteHistory },
             Sep,
             Item::Submenu { label: "Import & Export", kind: PopupKind::PaletteFiles },
             chk("Lock Palette", "", Cmd::TogglePaletteLock, app.palette_locked),
             Sep,
             Item::Submenu { label: "Defaults", kind: PopupKind::PaletteDefaults },
+        ],
+        PopupKind::PaletteFrame => vec![
+            act("Recolour Swatch on This Frame…", "", Cmd::FrameRecolour, app.palette_sel < app.palette.len()),
+            act(
+                "Clear This Frame's Recolours",
+                "",
+                Cmd::FrameRecolourClear,
+                !app.doc.frames[app.frame].recolours.is_empty(),
+            ),
         ],
         PopupKind::PaletteCycling => {
             let mut v = vec![
@@ -3924,6 +3940,13 @@ fn palette_panel(app: &mut App, c: &mut Ctx, r: Rect) {
             c.cv.fill_round(full.inset(-2), 4, th.faint);
         }
         swatch(c, full, colr);
+        // A swatch this frame recolours shows its frame colour in its lower-right corner.
+        if let Some(&(_, fc)) = app.doc.frames[app.frame].recolours.iter().find(|e| e.0 == i) {
+            let m = (s / 2).max(4);
+            let corner = Rect::new(full.right() - m, full.bottom() - m, m, m);
+            c.cv.fill(corner, th.panel);
+            swatch(c, corner.inset(1), fc);
+        }
         c.tip(
             sr,
             &format!(
@@ -4611,6 +4634,9 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         }
         ModalKind::SavePalette => ("Save Palette as Preset", vec!["Name"], vec!["Save", "Cancel"]),
         ModalKind::PaletteSectionNew => ("New Section", vec!["Name"], vec!["Add", "Cancel"]),
+        ModalKind::FrameRecolour(_) => {
+            ("Recolour on This Frame", vec!["Hex (#RRGGBB or #RRGGBBAA)"], vec!["Apply", "Cancel"])
+        }
         ModalKind::PaletteCycle => (
             "Colour Cycle",
             vec!["First swatch", "Last swatch", "Milliseconds per step (10–10000)"],
@@ -4649,6 +4675,10 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
             let name = app.palette_presets.get(*i).map_or("this palette", |p| p.name.as_str());
             vec![format!("Delete the file for “{name}”? This cannot be undone.")]
         }
+        ModalKind::FrameRecolour(_) => vec![
+            "On this frame, the Preview shows this swatch's pixels in the new colour.".into(),
+            "Give it the swatch's own colour again to take the recolour away.".into(),
+        ],
         ModalKind::PaletteCycle => {
             vec!["The colours of these swatches move along by one each step in the Preview panel.".into()]
         }
