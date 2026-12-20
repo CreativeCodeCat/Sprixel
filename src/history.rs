@@ -650,6 +650,25 @@ mod tests {
     }
 
     #[test]
+    fn an_imported_reference_is_a_reference_layer() {
+        let dir = std::env::temp_dir().join(format!("sprixel-import-ref-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = dir.join("Sketch.png");
+        let mut img = crate::doc::Image::new(2, 2);
+        img.set(0, 0, [9, 9, 9, 255]);
+        crate::formats::save_png(&png, &img).unwrap();
+        let mut app = App::new();
+        app.run(Cmd::LayerImportReference);
+        assert!(app.file_dialog.is_some(), "the dialog opens");
+        app.file_dialog = None;
+        app.dialog_done(crate::app::DialogFor::ImportReference, png);
+        assert_eq!(app.doc.layers.len(), 2);
+        assert!(app.doc.layers[1].reference, "the import is a reference layer");
+        assert!(!app.doc.layers[0].reference);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn layers_import_from_png_and_sprixel_files() {
         let dir = std::env::temp_dir().join(format!("sprixel-import-layers-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

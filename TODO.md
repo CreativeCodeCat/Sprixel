@@ -405,6 +405,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [ ] Tilemap transforms
 - [ ] Tilemap export
 - [x] Tilemap import — Aseprite tilemap layers come in as Sprixel tilemaps of their tile size (Sprixel numbers the tiles itself; flipped copies are tiles of their own)
+- [ ] Tileset import — a PNG tile sheet cut into tiles of a chosen size, in one step (Layer › Import & Export), instead of importing a layer and then converting it
 - [ ] Tile atlas generation
 - [ ] Repeating tile patterns
 
@@ -659,7 +660,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 
 ## 25. Advanced editing
 
-- [ ] Reference images
+- [x] Reference images — Layer › Import & Export › Import as Reference…; shown as a reference layer (see section 09)
 - [x] Reference layers — see section 09
 - [ ] Image tracing
 - [x] Colour sampling

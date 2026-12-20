@@ -1958,6 +1958,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
         ],
         PopupKind::LayerFiles => vec![
             act("Import Layers…", "", Cmd::LayerImport, true),
+            act("Import as Reference…", "", Cmd::LayerImportReference, true),
             act("Export Layer as PNG…", "", Cmd::LayerExport, !app.doc.layers[app.layer].folder),
         ],
         PopupKind::LayerType => vec![

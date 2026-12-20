@@ -122,6 +122,8 @@ pub enum Cmd {
     LayerPaste,
     /// Asks for a PNG, .sprixel or Aseprite file and adds its layers above the current one.
     LayerImport,
+    /// Asks for a PNG and adds it above the current layer as a reference layer.
+    LayerImportReference,
     /// Saves the current layer's cel in the current frame as a PNG.
     LayerExport,
     LayerDelete,
@@ -363,6 +365,8 @@ pub enum DialogFor {
     ImportPalette,
     ExportPalette,
     ImportLayers,
+    /// A PNG to add as a reference layer.
+    ImportReference,
     ImportDither,
     ImportBrushTip,
     ExportBrushPresets,
@@ -1790,6 +1794,7 @@ impl App {
                 self.report("Exported palette", &p, r);
             }
             DialogFor::ImportLayers => self.import_layers(&path),
+            DialogFor::ImportReference => self.import_layers_as(&path, true),
             DialogFor::ImportDither => self.import_dither_pattern_from(&path),
             DialogFor::ImportBrushTip => self.import_brush_tip_from(&path),
             DialogFor::ExportBrushPresets => self.export_brush_presets_to(&Self::with_ext(path, "json")),
@@ -1996,6 +2001,11 @@ impl App {
     /// and shrunk to fit if it is bigger than the sprite, in the current frame; or every layer of a
     /// .sprixel or Aseprite file, fitted like pasted layers.
     pub(crate) fn import_layers(&mut self, path: &Path) {
+        self.import_layers_as(path, false);
+    }
+
+    /// `import_layers`, with a PNG's layer made a reference layer when `reference` is set.
+    pub(crate) fn import_layers_as(&mut self, path: &Path, reference: bool) {
         let name = path.file_stem().map_or_else(|| "Imported".to_string(), |s| s.to_string_lossy().into_owned());
         let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
         let mut note = String::new();
@@ -2016,7 +2026,7 @@ impl App {
                 let mut cels = vec![Image::new(w, h); nf];
                 cels[self.frame] = cel;
                 vec![crate::layers::StackedLayer {
-                    layer: Layer::new(name),
+                    layer: Layer { reference, ..Layer::new(name) },
                     cels,
                     hidden: vec![false; nf],
                     links: vec![None; nf],
@@ -2520,6 +2530,12 @@ impl App {
                 folder.depth = depth;
                 self.doc.insert_layer(self.layer + 1, folder, None);
                 self.layer += 1;
+            }
+            LayerImportReference => {
+                let filters: &[(&str, &[&str])] = &[("PNG image", &["png"])];
+                self.ask_file(DialogFor::ImportReference, || {
+                    platform::open_file_dialog("Import as Reference", filters)
+                });
             }
             LayerImport => {
                 let filters: &[(&str, &[&str])] = &[("Images and sprites", &["png", "sprixel", "ase", "aseprite"])];
