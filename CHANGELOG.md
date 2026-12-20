@@ -48,6 +48,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :bug: Bug Fixes:
 
+* the Tile tool's options no longer overlap their hint ([863c831](https://github.com/Sprixel-Org/Sprixel/commit/863c831))
 * file dialogs no longer freeze the window ([21e6f5e](https://github.com/Sprixel-Org/Sprixel/commit/21e6f5e))
 * dropped images land where dropped and fit the sprite ([b6f47f9](https://github.com/Sprixel-Org/Sprixel/commit/b6f47f9))
 * a locked palette also refuses undo and redo that would change it ([d0987f9](https://github.com/Sprixel-Org/Sprixel/commit/d0987f9))
