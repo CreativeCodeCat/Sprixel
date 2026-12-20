@@ -216,8 +216,13 @@ impl App {
     /// Chooses a PNG as the dithering pattern, in place of the Bayer matrix.
     pub(crate) fn import_dither_pattern(&mut self) {
         let filters: &[(&str, &[&str])] = &[("PNG image", &["png"])];
-        let Some(path) = crate::platform::open_file_dialog("Import dither pattern", filters) else { return };
-        match DitherPattern::load_png(&path) {
+        self.ask_file(crate::app::DialogFor::ImportDither, || {
+            crate::platform::open_file_dialog("Import dither pattern", filters)
+        });
+    }
+
+    pub(crate) fn import_dither_pattern_from(&mut self, path: &std::path::Path) {
+        match DitherPattern::load_png(path) {
             Ok(p) => {
                 let (w, h) = (p.w, p.h);
                 self.dither_pattern = Some(p);
@@ -262,8 +267,13 @@ impl App {
     /// Chooses a PNG as the Brush tool's tip, in place of the flat nib.
     pub(crate) fn import_brush_tip(&mut self) {
         let filters: &[(&str, &[&str])] = &[("PNG image", &["png"])];
-        let Some(path) = crate::platform::open_file_dialog("Import brush tip", filters) else { return };
-        match BrushTip::load_png(&path) {
+        self.ask_file(crate::app::DialogFor::ImportBrushTip, || {
+            crate::platform::open_file_dialog("Import brush tip", filters)
+        });
+    }
+
+    pub(crate) fn import_brush_tip_from(&mut self, path: &std::path::Path) {
+        match BrushTip::load_png(path) {
             Ok(tip) => {
                 let (w, h) = (tip.w, tip.h);
                 self.brush_tip = Some(tip);
@@ -280,13 +290,13 @@ impl App {
             return;
         }
         let filters: &[(&str, &[&str])] = &[("Brush presets", &["json"])];
-        let Some(mut path) = crate::platform::save_file_dialog("Export brush presets", filters, "brushes.json") else {
-            return;
-        };
-        if path.extension().is_none_or(|e| e != "json") {
-            path.set_extension("json");
-        }
-        match std::fs::write(&path, presets_to_json(&self.brush_presets)) {
+        self.ask_file(crate::app::DialogFor::ExportBrushPresets, || {
+            crate::platform::save_file_dialog("Export brush presets", filters, "brushes.json")
+        });
+    }
+
+    pub(crate) fn export_brush_presets_to(&mut self, path: &std::path::Path) {
+        match std::fs::write(path, presets_to_json(&self.brush_presets)) {
             Ok(()) => self.set_status(format!("Exported {} brush presets", self.brush_presets.len())),
             Err(e) => self.set_status(format!("Could not export brush presets: {e}")),
         }
@@ -295,8 +305,13 @@ impl App {
     /// Adds the presets in a `.json` file the user picks to the library.
     pub(crate) fn import_brush_presets(&mut self) {
         let filters: &[(&str, &[&str])] = &[("Brush presets", &["json"])];
-        let Some(path) = crate::platform::open_file_dialog("Import brush presets", filters) else { return };
-        let read = std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| presets_from_json(&t));
+        self.ask_file(crate::app::DialogFor::ImportBrushPresets, || {
+            crate::platform::open_file_dialog("Import brush presets", filters)
+        });
+    }
+
+    pub(crate) fn import_brush_presets_from(&mut self, path: &std::path::Path) {
+        let read = std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|t| presets_from_json(&t));
         match read {
             Ok((list, skipped)) => {
                 let mut msg = format!("Imported {} brush presets", list.len());

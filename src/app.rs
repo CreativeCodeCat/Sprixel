@@ -347,6 +347,28 @@ const PALETTE_HISTORY_MAX: usize = 10;
 /// The status shown when a locked palette refuses a change.
 pub const PALETTE_LOCKED_MSG: &str = "The palette is locked (Palette ▾ › Lock Palette unlocks it)";
 
+/// What a file dialog is open for. Its path is dealt with when the dialog closes (see `dialog_done`).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum DialogFor {
+    Open,
+    /// Save As; `then` runs once the sprite is saved (closing a tab or quitting, for example).
+    Save {
+        then: Option<Pending>,
+    },
+    ExportPng,
+    ExportSheet,
+    ExportLayer,
+    /// An animated GIF at this scale.
+    ExportGif(usize),
+    ImportPalette,
+    ExportPalette,
+    ImportLayers,
+    ImportDither,
+    ImportBrushTip,
+    ExportBrushPresets,
+    ImportBrushPresets,
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Pending {
     New,
@@ -731,6 +753,8 @@ pub struct App {
     pub default_palette: Vec<Rgba>,
     /// While set, commands that would change the palette are refused. Lasts for the session only.
     pub palette_locked: bool,
+    /// The file dialog that is open, and what it is for.
+    pub file_dialog: Option<(DialogFor, platform::FileDialog)>,
     /// The tile the Tile tool places.
     pub tile_brush: u32,
     /// The first tile the Tile tool's options bar shows, when the tileset is too long to show whole.
@@ -942,6 +966,7 @@ impl App {
             palette_presets: Vec::new(),
             default_palette: Vec::new(),
             palette_locked: false,
+            file_dialog: None,
             tile_brush: 1,
             tile_strip: 0,
             palette_history: Vec::new(),
@@ -1434,6 +1459,7 @@ impl App {
     // ------------------------------------------------------------ playback
 
     pub fn tick(&mut self, dt_ms: f64) {
+        self.poll_file_dialog();
         self.status_age += dt_ms / 1000.0;
         self.autosave_age += dt_ms / 1000.0;
         let due = self.autosave_secs > 0.0 && self.autosave_age >= self.autosave_secs;
@@ -1690,10 +1716,85 @@ impl App {
             ("PNG image", &["png"]),
             ("Aseprite file", &["ase", "aseprite"]),
         ];
-        let Some(path) = platform::open_file_dialog("Open", filters) else {
-            return;
-        };
-        self.open_path(&path);
+        self.ask_file(DialogFor::Open, || platform::open_file_dialog("Open", filters));
+    }
+
+    /// Opens a file dialog for `purpose`, unless one is open already.
+    pub(crate) fn ask_file(&mut self, purpose: DialogFor, open: impl FnOnce() -> platform::FileDialog) -> bool {
+        if self.file_dialog.is_some() {
+            self.set_status("A file dialog is already open");
+            return false;
+        }
+        self.file_dialog = Some((purpose, open()));
+        true
+    }
+
+    /// Deals with the file dialog once it has closed.
+    pub(crate) fn poll_file_dialog(&mut self) {
+        let Some(result) = self.file_dialog.as_ref().and_then(|(_, d)| d.poll()) else { return };
+        let Some((purpose, _)) = self.file_dialog.take() else { return };
+        if let Some(path) = result {
+            self.dialog_done(purpose, path);
+        }
+    }
+
+    /// `path` with extension `ext`, unless it already has it.
+    fn with_ext(mut path: PathBuf, ext: &str) -> PathBuf {
+        if path.extension().is_none_or(|e| !e.eq_ignore_ascii_case(ext)) {
+            path.set_extension(ext);
+        }
+        path
+    }
+
+    /// Does what a file dialog was opened for, with the file chosen in it.
+    pub(crate) fn dialog_done(&mut self, purpose: DialogFor, path: PathBuf) {
+        match purpose {
+            DialogFor::Open => self.open_path(&path),
+            DialogFor::Save { then } => {
+                if self.save_to(Self::with_ext(path, "sprixel")) {
+                    if let Some(action) = then {
+                        self.proceed(action);
+                    }
+                }
+            }
+            DialogFor::ExportPng => {
+                let p = Self::with_ext(path, "png");
+                let r = formats::save_png(&p, &self.doc.artwork(self.frame));
+                self.report("Exported", &p, r);
+            }
+            DialogFor::ExportSheet => {
+                self.export_sheet_to(&Self::with_ext(path, "png"));
+                if self.modal.as_ref().is_some_and(|m| m.kind == ModalKind::SheetExport) {
+                    self.modal = None;
+                }
+            }
+            DialogFor::ExportLayer => {
+                if !self.doc.layers[self.layer].folder {
+                    let p = Self::with_ext(path, "png");
+                    let r = formats::save_png(&p, self.doc.cel(self.frame, self.layer));
+                    self.report("Exported the layer to", &p, r);
+                }
+            }
+            DialogFor::ExportGif(scale) => {
+                let p = Self::with_ext(path, "gif");
+                let r = formats::save_gif(&p, &self.doc, &self.palette, scale);
+                self.report("Exported GIF", &p, r);
+            }
+            DialogFor::ImportPalette => self.import_palette_from(&path),
+            DialogFor::ExportPalette => {
+                let mut p = path;
+                if p.extension().is_none_or(|e| e != "gpl" && e != "hex") {
+                    p.set_extension("gpl");
+                }
+                let r = crate::palette::save_palette(&p, &self.palette);
+                self.report("Exported palette", &p, r);
+            }
+            DialogFor::ImportLayers => self.import_layers(&path),
+            DialogFor::ImportDither => self.import_dither_pattern_from(&path),
+            DialogFor::ImportBrushTip => self.import_brush_tip_from(&path),
+            DialogFor::ExportBrushPresets => self.export_brush_presets_to(&Self::with_ext(path, "json")),
+            DialogFor::ImportBrushPresets => self.import_brush_presets_from(&path),
+        }
     }
 
     /// Opens a `.sprixel` project or imports a PNG as a new document.
@@ -1752,24 +1853,29 @@ impl App {
         }
     }
 
-    /// Saves to the current project path, asking for one if needed.
-    /// Returns true when the document was written.
-    fn save(&mut self, ask: bool) -> bool {
+    /// Saves to the current project path. With none, or with `ask`, opens a Save As dialog instead and
+    /// returns false: the sprite is saved, and `then` run, once a file is chosen.
+    /// Returns true when the document was written now.
+    fn save(&mut self, ask: bool, then: Option<Pending>) -> bool {
         self.commit_floating();
-        let path = match (&self.path, ask) {
-            (Some(p), false) => p.clone(),
-            _ => {
-                let filters: &[(&str, &[&str])] = &[("Sprixel project", &["sprixel"])];
-                let Some(mut p) = platform::save_file_dialog("Save As", filters, &format!("{}.sprixel", self.name))
-                else {
-                    return false;
-                };
-                if p.extension().is_none_or(|e| !e.eq_ignore_ascii_case("sprixel")) {
-                    p.set_extension("sprixel");
-                }
-                p
+        match (&self.path, ask) {
+            (Some(p), false) => {
+                let p = p.clone();
+                self.save_to(p)
             }
-        };
+            _ => {
+                let name = format!("{}.sprixel", self.name);
+                self.ask_file(DialogFor::Save { then }, || {
+                    platform::save_file_dialog("Save As", &[("Sprixel project", &["sprixel"])], &name)
+                });
+                false
+            }
+        }
+    }
+
+    /// Writes the sprite to `path` and makes it the sprite's file. Returns whether it was written.
+    fn save_to(&mut self, path: PathBuf) -> bool {
+        self.commit_floating();
         match formats::save_project(&path, &self.doc, &self.palette) {
             Ok(()) => {
                 self.name = Self::stem(&path);
@@ -1853,12 +1959,11 @@ impl App {
         self.sheet_cache.as_ref().map(|(_, s)| s)
     }
 
-    /// Asks where to save the sheet and writes the PNG, plus the JSON metadata when asked.
-    /// Returns false when the save dialog was cancelled.
-    pub(crate) fn export_sheet(&mut self) -> bool {
+    /// Writes the sheet to `path` as a PNG, plus the JSON metadata when asked.
+    pub(crate) fn export_sheet_to(&mut self, path: &Path) {
         let opts = self.sheet.clone();
-        let Some(sheet) = self.sheet_preview().cloned() else { return true };
-        let Some(path) = self.export_dialog("Export Sprite Sheet", "-sheet", "png") else { return false };
+        let Some(sheet) = self.sheet_preview().cloned() else { return };
+        let path = path.to_path_buf();
         let image_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let mut r = formats::save_png(&path, &sheet.image);
         if r.is_ok() && opts.json {
@@ -1871,17 +1976,13 @@ impl App {
                 self.set_status(format!("Could not open {}: {e}", path.display()));
             }
         }
-        true
     }
 
-    fn export_dialog(&mut self, title: &str, suffix: &str, ext: &str) -> Option<PathBuf> {
+    /// Opens a save dialog for an export of type `ext`, suggesting the sprite's name with `suffix`.
+    fn export_dialog(&mut self, purpose: DialogFor, title: &str, suffix: &str, ext: &str) -> bool {
         let upper = ext.to_uppercase();
-        let filters: &[(&str, &[&str])] = &[(&upper, &[ext])];
-        let mut p = platform::save_file_dialog(title, filters, &format!("{}{suffix}.{ext}", self.name))?;
-        if p.extension().is_none_or(|e| !e.eq_ignore_ascii_case(ext)) {
-            p.set_extension(ext);
-        }
-        Some(p)
+        let name = format!("{}{suffix}.{ext}", self.name);
+        self.ask_file(purpose, || platform::save_file_dialog(title, &[(&upper, &[ext])], &name))
     }
 
     pub(crate) fn report(&mut self, what: &str, path: &Path, r: Result<(), String>) {
@@ -1942,10 +2043,13 @@ impl App {
     }
 
     pub(crate) fn import_palette(&mut self) {
-        let Some(path) = platform::open_file_dialog("Import Palette", &[("Palettes", &["gpl", "hex", "png"])]) else {
-            return;
-        };
-        match crate::palette::load_palette(&path) {
+        self.ask_file(DialogFor::ImportPalette, || {
+            platform::open_file_dialog("Import Palette", &[("Palettes", &["gpl", "hex", "png"])])
+        });
+    }
+
+    fn import_palette_from(&mut self, path: &Path) {
+        match crate::palette::load_palette(path) {
             Ok(p) => {
                 self.push_undo_with_palette();
                 self.set_status(format!("Imported {} colours", p.len()));
@@ -1961,15 +2065,8 @@ impl App {
 
     pub(crate) fn export_palette(&mut self) {
         let filters: &[(&str, &[&str])] = &[("GIMP palette", &["gpl"]), ("Hex list", &["hex"])];
-        let Some(mut path) = platform::save_file_dialog("Export Palette", filters, &format!("{}.gpl", self.name))
-        else {
-            return;
-        };
-        if path.extension().is_none_or(|e| e != "gpl" && e != "hex") {
-            path.set_extension("gpl");
-        }
-        let r = crate::palette::save_palette(&path, &self.palette);
-        self.report("Exported palette", &path, r);
+        let name = format!("{}.gpl", self.name);
+        self.ask_file(DialogFor::ExportPalette, || platform::save_file_dialog("Export Palette", filters, &name));
     }
 
     /// Runs `action` now, or asks first when there are unsaved changes.
@@ -2206,16 +2303,13 @@ impl App {
                 self.settings_dirty = true;
             }
             Save => {
-                self.save(false);
+                self.save(false, None);
             }
             SaveAs => {
-                self.save(true);
+                self.save(true, None);
             }
             ExportPng => {
-                if let Some(p) = self.export_dialog("Export PNG", "", "png") {
-                    let r = formats::save_png(&p, &self.doc.artwork(self.frame));
-                    self.report("Exported", &p, r);
-                }
+                self.export_dialog(DialogFor::ExportPng, "Export PNG", "", "png");
             }
             ExportSheet => {
                 self.sheet_cache = None;
@@ -2429,19 +2523,14 @@ impl App {
             }
             LayerImport => {
                 let filters: &[(&str, &[&str])] = &[("Images and sprites", &["png", "sprixel", "ase", "aseprite"])];
-                if let Some(path) = platform::open_file_dialog("Import Layers", filters) {
-                    self.import_layers(&path);
-                }
+                self.ask_file(DialogFor::ImportLayers, || platform::open_file_dialog("Import Layers", filters));
             }
             LayerExport => {
                 if self.doc.layers[self.layer].folder {
                     self.set_status("A folder has no pixels to export");
                 } else {
                     let suffix = format!(" {}", self.doc.layers[self.layer].name);
-                    if let Some(p) = self.export_dialog("Export Layer", &suffix, "png") {
-                        let r = formats::save_png(&p, self.doc.cel(self.frame, self.layer));
-                        self.report("Exported the layer to", &p, r);
-                    }
+                    self.export_dialog(DialogFor::ExportLayer, "Export Layer", &suffix, "png");
                 }
             }
             LayerCopy => {
@@ -3803,10 +3892,7 @@ impl App {
             },
             ModalKind::GifScale => match num(&m.fields[0]) {
                 Some(s @ 1..=16) => {
-                    if let Some(p) = self.export_dialog("Export GIF", "", "gif") {
-                        let r = formats::save_gif(&p, &self.doc, &self.palette, s);
-                        self.report("Exported GIF", &p, r);
-                    }
+                    self.export_dialog(DialogFor::ExportGif(s), "Export GIF", "", "gif");
                     Ok(())
                 }
                 _ => Err("Scale must be 1–16".into()),
@@ -3832,7 +3918,8 @@ impl App {
                     // (A closed tab keeps its changes for Reopen Closed.)
                     self.dirty = false;
                 }
-                if choice == 1 || self.save(false) {
+                // Saving may have to ask where first; then the action follows once it is saved.
+                if choice == 1 || self.save(false, Some(action)) {
                     self.proceed(action);
                 }
                 Ok(())
@@ -3924,12 +4011,11 @@ impl App {
                 }
             }
             ModalKind::SheetExport => {
-                if !self.export_sheet() {
-                    // The save dialog was cancelled: keep the options open.
-                    self.modal = Some(m);
-                    return;
-                }
-                Ok(())
+                // The options stay open while the save dialog is up, and close once the sheet is
+                // written; cancelling the dialog leaves them open.
+                self.export_dialog(DialogFor::ExportSheet, "Export Sprite Sheet", "-sheet", "png");
+                self.modal = Some(m);
+                return;
             }
             ModalKind::CommandSearch | ModalKind::Shortcuts | ModalKind::About | ModalKind::OnionSkin => Ok(()),
         };
@@ -4923,6 +5009,59 @@ mod tests {
         assert!(app.dirty, "a reopened tab still has its unsaved changes");
         app.run(Cmd::Undo);
         assert_eq!(app.cel().get(3, 0), CLEAR);
+    }
+
+    #[test]
+    fn saving_before_closing_waits_for_the_file_dialog() {
+        let dir = std::env::temp_dir().join(format!("sprixel-dialog-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = App::new();
+        edit(&mut app, 1);
+        accept_new(&mut app);
+        edit(&mut app, 3);
+        assert_eq!(app.tab_titles().len(), 2);
+
+        // Cancelling the Save As dialog leaves the tab open and unsaved.
+        app.file_dialog = Some((DialogFor::Save { then: Some(Pending::CloseTab) }, platform::FileDialog::closed(None)));
+        app.poll_file_dialog();
+        assert!(app.file_dialog.is_none());
+        assert_eq!(app.tab_titles().len(), 2);
+        assert!(app.dirty);
+
+        // Choosing a file saves the sprite there, then closes the tab.
+        let chosen = dir.join("saved");
+        app.file_dialog =
+            Some((DialogFor::Save { then: Some(Pending::CloseTab) }, platform::FileDialog::closed(Some(chosen))));
+        app.poll_file_dialog();
+        assert!(dir.join("saved.sprixel").exists(), "the extension is added");
+        assert_eq!(app.tab_titles().len(), 1, "the tab closes once it is saved");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_second_file_dialog_waits_for_the_first() {
+        let mut app = App::new();
+        app.file_dialog = Some((DialogFor::Open, platform::FileDialog::closed(None)));
+        app.run(Cmd::ExportPng);
+        assert_eq!(app.status, "A file dialog is already open");
+        assert!(matches!(app.file_dialog, Some((DialogFor::Open, _))));
+    }
+
+    #[test]
+    fn the_sheet_options_stay_open_until_the_sheet_is_written() {
+        let dir = std::env::temp_dir().join(format!("sprixel-sheet-dialog-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = App::new();
+        app.run(Cmd::ExportSheet);
+        assert!(matches!(app.modal, Some(ref m) if m.kind == ModalKind::SheetExport));
+        app.file_dialog = Some((DialogFor::ExportSheet, platform::FileDialog::closed(None)));
+        app.poll_file_dialog();
+        assert!(app.modal.is_some(), "cancelling keeps the options open");
+        app.file_dialog = Some((DialogFor::ExportSheet, platform::FileDialog::closed(Some(dir.join("sheet")))));
+        app.poll_file_dialog();
+        assert!(dir.join("sheet.png").exists());
+        assert!(app.modal.is_none(), "the options close once the sheet is written");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -708,16 +708,82 @@ pub fn run(opts: WindowOptions, program: impl Program) -> Result<(), String> {
     runner.error.map_or(Ok(()), Err)
 }
 
-/// Native "open file" dialog; `filters` are (name, extensions) pairs.
-pub fn open_file_dialog(title: &str, filters: &[(&str, &[&str])]) -> Option<PathBuf> {
-    let mut d = rfd::FileDialog::new().set_title(title);
-    for (name, exts) in filters {
-        d = d.add_filter(*name, exts);
+/// A native file dialog running on a thread of its own. The window keeps drawing and answering the
+/// system while it is open; a dialog that blocked the main thread would make the desktop report the
+/// program as not responding.
+pub struct FileDialog {
+    reply: std::sync::mpsc::Receiver<Option<PathBuf>>,
+}
+
+impl FileDialog {
+    /// None while the dialog is still open; then Some(Some(path)) when a file was chosen, or
+    /// Some(None) when it was cancelled.
+    pub fn poll(&self) -> Option<Option<PathBuf>> {
+        match self.reply.try_recv() {
+            Ok(p) => Some(p),
+            Err(std::sync::mpsc::TryRecvError::Empty) => None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(None),
+        }
     }
-    d.pick_file()
+
+    /// A dialog that has already closed with `path`, for tests.
+    #[cfg(test)]
+    pub fn closed(path: Option<PathBuf>) -> Self {
+        let (tx, reply) = std::sync::mpsc::channel();
+        let _ = tx.send(path);
+        Self { reply }
+    }
+}
+
+/// Native "open file" dialog; `filters` are (name, extensions) pairs.
+pub fn open_file_dialog(title: &str, filters: &[(&str, &[&str])]) -> FileDialog {
+    file_dialog(title, filters, None)
 }
 
 /// Native "save file" dialog, suggesting `file_name`.
+pub fn save_file_dialog(title: &str, filters: &[(&str, &[&str])], file_name: &str) -> FileDialog {
+    file_dialog(title, filters, Some(file_name))
+}
+
+fn file_dialog(title: &str, filters: &[(&str, &[&str])], save_as: Option<&str>) -> FileDialog {
+    let title = title.to_string();
+    let filters: Vec<(String, Vec<String>)> =
+        filters.iter().map(|(n, e)| (n.to_string(), e.iter().map(|x| x.to_string()).collect())).collect();
+    let save_as = save_as.map(str::to_string);
+    let (tx, reply) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut d = rfd::AsyncFileDialog::new().set_title(&title);
+        for (name, exts) in &filters {
+            d = d.add_filter(name, exts);
+        }
+        let picked = match save_as {
+            Some(name) => block_on(d.set_file_name(&name).save_file()),
+            None => block_on(d.pick_file()),
+        };
+        let _ = tx.send(picked.map(|h| h.path().to_path_buf()));
+    });
+    FileDialog { reply }
+}
+
+/// Runs `future` to completion on this thread, sleeping while it waits.
+fn block_on<F: std::future::Future>(future: F) -> F::Output {
+    struct Unpark(std::thread::Thread);
+    impl std::task::Wake for Unpark {
+        fn wake(self: std::sync::Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+    let waker = std::task::Waker::from(std::sync::Arc::new(Unpark(std::thread::current())));
+    let mut cx = std::task::Context::from_waker(&waker);
+    let mut future = std::pin::pin!(future);
+    loop {
+        if let std::task::Poll::Ready(out) = future.as_mut().poll(&mut cx) {
+            return out;
+        }
+        std::thread::park();
+    }
+}
+
 /// Opens a file in the system's default app, without waiting for it.
 pub fn open_with_default_app(path: &std::path::Path) -> Result<(), String> {
     #[cfg(target_os = "windows")]
@@ -739,12 +805,4 @@ pub fn open_with_default_app(path: &std::path::Path) -> Result<(), String> {
         c
     };
     cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
-}
-
-pub fn save_file_dialog(title: &str, filters: &[(&str, &[&str])], file_name: &str) -> Option<PathBuf> {
-    let mut d = rfd::FileDialog::new().set_title(title);
-    for (name, exts) in filters {
-        d = d.add_filter(*name, exts);
-    }
-    d.set_file_name(file_name).save_file()
 }
