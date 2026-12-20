@@ -1762,6 +1762,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Duplicate Sprite", "", Cmd::DuplicateSprite, true),
             act("Sprite Properties…", "", Cmd::SpriteProperties, true),
             act("Background Colour…", "", Cmd::BackgroundColour, true),
+            act("Convert to Grayscale", "", Cmd::GrayscaleSprite, true),
             act("Canvas Size…", "", Cmd::CanvasSize, true),
             act("Resize Sprite…", "", Cmd::ResizeSprite, true),
             act("Crop to Selection", "", Cmd::CropSprite, app.has_selection()),

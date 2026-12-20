@@ -1584,6 +1584,21 @@ mod colour_tests {
     }
 
     #[test]
+    fn grayscale_sprite_greys_every_pixel_and_undoes_in_one_step() {
+        let mut app = app_with(2, 1);
+        app.doc.cel_mut(0, 0).set(0, 0, RED);
+        app.doc.cel_mut(0, 0).set(1, 0, [10, 200, 30, 90]);
+        app.run(Cmd::GrayscaleSprite);
+        let a = app.cel().get(0, 0);
+        assert!(a[0] == a[1] && a[1] == a[2] && a[3] == 255, "{a:?}");
+        assert_eq!(app.cel().get(1, 0)[3], 90, "alpha is kept");
+        app.run(Cmd::GrayscaleSprite);
+        assert_eq!(app.status, "Already grey");
+        app.run(Cmd::Undo);
+        assert_eq!(app.cel().get(0, 0), RED);
+    }
+
+    #[test]
     fn setting_the_primary_colour_logs_it_once_per_colour() {
         let mut app = app_with(1, 1);
         app.set_primary(RED);

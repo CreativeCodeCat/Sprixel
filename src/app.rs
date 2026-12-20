@@ -52,6 +52,8 @@ pub enum Cmd {
     InvertColours,
     /// Turns the colours of the selected pixels to grey by their brightness.
     Desaturate,
+    /// Turns every cel of every frame to grey, as one undo step.
+    GrayscaleSprite,
     /// Opens the dialog that replaces one exact colour with another.
     ReplaceColour,
     /// Opens the dialog that adjusts the colours of the selected pixels by an amount.
@@ -807,6 +809,31 @@ impl App {
 
     pub fn title(&self) -> String {
         format!("{}{} — Sprixel", self.name, if self.dirty { " •" } else { "" })
+    }
+
+    /// Turns every pixel of every cel to grey, keeping alpha. Returns how many pixels changed; a sprite
+    /// that is already grey is left alone, with no undo step.
+    pub(crate) fn grayscale_sprite(&mut self) -> usize {
+        self.commit_floating();
+        let changed: usize = self
+            .doc
+            .frames
+            .iter()
+            .flat_map(|f| f.cels.iter())
+            .map(|img| img.px.iter().filter(|&&p| crate::adjust::desaturate(p) != p).count())
+            .sum();
+        if changed == 0 {
+            return 0;
+        }
+        self.push_undo();
+        for f in &mut self.doc.frames {
+            for img in &mut f.cels {
+                for p in &mut img.px {
+                    *p = crate::adjust::desaturate(*p);
+                }
+            }
+        }
+        changed
     }
 
     /// Makes `c` the primary colour and logs it in the colour history.
@@ -1596,6 +1623,10 @@ impl App {
             }
             InvertColours => self.colours_command(crate::adjust::invert),
             Desaturate => self.colours_command(crate::adjust::desaturate),
+            GrayscaleSprite => {
+                let n = self.grayscale_sprite();
+                self.set_status(if n == 0 { "Already grey".to_string() } else { format!("Changed {n} pixels") });
+            }
             ReplaceColour => {
                 // From defaults to the secondary colour and To to the primary.
                 self.modal = Some(Modal::new(ModalKind::ReplaceColour, vec![hex(self.secondary), hex(self.primary)]));
