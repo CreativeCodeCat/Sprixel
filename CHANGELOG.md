@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* Sprite > Convert to Grayscale, one undo step ([e351587](https://github.com/CreativeCodeCat/Sprixel/commit/e351587))
 * colour history row above the palette ([ba1260f](https://github.com/CreativeCodeCat/Sprixel/commit/ba1260f))
 * Edit > Replace Colour to swap one exact colour for another ([c15e8ea](https://github.com/CreativeCodeCat/Sprixel/commit/c15e8ea))
 * red, green and blue sliders in the colour picker ([ca3e1de](https://github.com/CreativeCodeCat/Sprixel/commit/ca3e1de))
