@@ -25,6 +25,10 @@ All notable changes to this project will be documented in this file. See [conven
 * save grayscale mode with the sprite (format version 12) ([073f47d](https://github.com/Sprixel-Org/Sprixel/commit/073f47d))
 * indexed colour mode and sRGB conversion on import ([dd3a371](https://github.com/Sprixel-Org/Sprixel/commit/dd3a371))
 
+### :bug: Bug Fixes:
+
+* a locked palette also refuses undo and redo that would change it ([d0987f9](https://github.com/Sprixel-Org/Sprixel/commit/d0987f9))
+
 ### :books: Documentation:
 
 * Aseprite tilemap layers are imported as pixels ([2cee35e](https://github.com/Sprixel-Org/Sprixel/commit/2cee35e))
@@ -39,7 +43,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 * point repository links at Sprixel-Org ([466c05c](https://github.com/Sprixel-Org/Sprixel/commit/466c05c))
 
-## [Sprixel 0.4.1](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.1) - (20, December 2026)
+## [v0.4.1](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.1) - (20, December 2026)
 
 ### :sparkles: Enhancements:
 
@@ -80,7 +84,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 * bump to 0.4.1 ([43ed5db](https://github.com/Sprixel-Org/Sprixel/commit/43ed5db))
 
-## [Sprixel 0.4.0](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.0) - (18, December 2026)
+## [v0.4.0](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.0) - (18, December 2026)
 
 ### :sparkles: Enhancements:
 
