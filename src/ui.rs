@@ -1848,6 +1848,10 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Shear Horizontally…", "", Cmd::SlantDialog { vertical: false, centred: true }, true),
             act("Shear Vertically…", "", Cmd::SlantDialog { vertical: true, centred: true }, true),
         ],
+        PopupKind::PresetCtx(i) => {
+            let own = app.palette_presets.get(i).is_some_and(App::is_user_preset);
+            vec![act("Rename…", "", Cmd::PresetRename(i), own), act("Delete…", "", Cmd::PresetDelete(i), own)]
+        }
         PopupKind::TagCtx(i) => vec![
             act("Play Tag", "", Cmd::TagPlay(i), true),
             act("Select Tag Frames", "", Cmd::TagSelect(i), true),
@@ -2215,6 +2219,8 @@ fn draw_preset_list(app: &mut App, c: &mut Ctx, p: Popup) -> Rect {
             app.popup = None;
             app.submenu = None;
             c.cmds.push(Cmd::PalettePreset(i));
+        } else if c.rclick(row) {
+            app.popup = Some(Popup { kind: PopupKind::PresetCtx(i), x: c.inp.mx, y: c.inp.my });
         }
     }
     r
@@ -4496,6 +4502,8 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
             ("Palette from Sprite", vec!["Colours (2–256)"], vec!["Make Palette", "Cancel"])
         }
         ModalKind::SavePalette => ("Save Palette as Preset", vec!["Name"], vec!["Save", "Cancel"]),
+        ModalKind::RenamePreset(_) => ("Rename Palette", vec!["Name"], vec!["Rename", "Cancel"]),
+        ModalKind::DeletePreset(_) => ("Delete Palette", vec![], vec!["Delete", "Cancel"]),
         ModalKind::PaletteResize => ("Resize Palette", vec!["Swatches (1–256)"], vec!["Resize", "Cancel"]),
         ModalKind::PaletteRamp => {
             ("Colour Ramp", vec!["Steps (2–32), from primary to secondary"], vec!["Add", "Cancel"])
@@ -4522,6 +4530,10 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
             format!("Sprixel closed with unsaved changes to {recovery_name}."),
             "Recover them now? Discarding deletes the recovery copy.".into(),
         ],
+        ModalKind::DeletePreset(i) => {
+            let name = app.palette_presets.get(*i).map_or("this palette", |p| p.name.as_str());
+            vec![format!("Delete the file for “{name}”? This cannot be undone.")]
+        }
         ModalKind::CanvasSize => vec!["The artwork stays centred.".into()],
         ModalKind::ResizeSprite => vec!["Every frame and layer is scaled. Pixels stay hard-edged.".into()],
         ModalKind::GridSize => vec!["Stronger lines every this many sprite pixels.".into()],

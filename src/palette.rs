@@ -244,6 +244,8 @@ pub const DEFAULT_PALETTE: [Rgba; 14] = [
 pub struct PalettePreset {
     pub name: String,
     pub colours: Vec<Rgba>,
+    /// The file it was read from, or None for a built-in palette.
+    pub path: Option<PathBuf>,
 }
 
 /// The folders palette presets are read from, in order. The user's own folder comes first,
@@ -283,10 +285,8 @@ pub fn load_presets() -> Vec<PalettePreset> {
     presets
 }
 
-/// Saves `colours` as a new palette preset called `name`: a `.gpl` file in `dir`, named after it. Refuses
-/// a name that is empty, too long or has characters other than letters, digits, spaces, dashes and
-/// underscores, and a name that a preset already has, so no file is ever overwritten.
-pub fn save_preset_in(dir: &Path, name: &str, colours: &[Rgba], existing: &[PalettePreset]) -> Result<PathBuf, String> {
+/// The trimmed name, if it is usable for a palette file and no other palette has it.
+fn check_preset_name<'a>(name: &'a str, existing: &[PalettePreset]) -> Result<&'a str, String> {
     let name = name.trim();
     if name.is_empty() {
         return Err("Give the palette a name".into());
@@ -300,6 +300,57 @@ pub fn save_preset_in(dir: &Path, name: &str, colours: &[Rgba], existing: &[Pale
     if existing.iter().any(|p| p.name.eq_ignore_ascii_case(name)) {
         return Err(format!("A palette called \"{name}\" already exists"));
     }
+    Ok(name)
+}
+
+/// The folder where palettes the user saved are kept.
+pub fn user_palette_dir() -> Option<PathBuf> {
+    crate::settings::data_dir().map(|d| d.join("palettes"))
+}
+
+/// Whether `p` is a file in the palette folder `dir`: only those can be renamed or deleted.
+pub fn is_in_dir(p: &PalettePreset, dir: &Path) -> bool {
+    p.path.as_ref().is_some_and(|f| f.starts_with(dir))
+}
+
+/// Renames a palette the user saved in `dir`, to `new_name`, writing it under the new name. `others` are
+/// the other palettes, whose names it must not take. Returns the new file.
+pub fn rename_preset_in(
+    dir: &Path,
+    p: &PalettePreset,
+    new_name: &str,
+    others: &[PalettePreset],
+) -> Result<PathBuf, String> {
+    if !is_in_dir(p, dir) {
+        return Err("Only palettes you saved can be renamed".into());
+    }
+    let name = check_preset_name(new_name, others)?;
+    let old = p.path.clone().ok_or("The palette has no file")?;
+    let new = dir.join(format!("{name}.gpl"));
+    if new != old && new.exists() {
+        return Err(format!("A file named \"{name}.gpl\" already exists"));
+    }
+    std::fs::write(&new, format_gpl(&p.colours, name)).map_err(|e| e.to_string())?;
+    if new != old {
+        std::fs::remove_file(&old).map_err(|e| e.to_string())?;
+    }
+    Ok(new)
+}
+
+/// Deletes the file of a palette the user saved in `dir`.
+pub fn delete_preset_in(dir: &Path, p: &PalettePreset) -> Result<(), String> {
+    if !is_in_dir(p, dir) {
+        return Err("Only palettes you saved can be deleted".into());
+    }
+    let path = p.path.as_ref().ok_or("The palette has no file")?;
+    std::fs::remove_file(path).map_err(|e| e.to_string())
+}
+
+/// Saves `colours` as a new palette preset called `name`: a `.gpl` file in `dir`, named after it. Refuses
+/// a name that is empty, too long or has characters other than letters, digits, spaces, dashes and
+/// underscores, and a name that a preset already has, so no file is ever overwritten.
+pub fn save_preset_in(dir: &Path, name: &str, colours: &[Rgba], existing: &[PalettePreset]) -> Result<PathBuf, String> {
+    let name = check_preset_name(name, existing)?;
     let path = dir.join(format!("{name}.gpl"));
     if path.exists() {
         return Err(format!("A file named \"{name}.gpl\" already exists"));
@@ -325,7 +376,7 @@ pub fn embedded_presets() -> Vec<PalettePreset> {
             let colours = parse_gpl(text).ok()?;
             let stem = Path::new(file).file_stem().map(|s| s.to_string_lossy().into_owned());
             let name = gpl_name(text).or(stem).unwrap_or_else(|| "Palette".to_string());
-            Some(PalettePreset { name, colours })
+            Some(PalettePreset { name, colours, path: None })
         })
         .collect()
 }
@@ -369,7 +420,7 @@ pub fn read_preset(path: &Path) -> Result<PalettePreset, String> {
     };
     let from_file = path.file_stem().map(|s| s.to_string_lossy().into_owned());
     let name = from_text.or(from_file).unwrap_or_else(|| "Palette".to_string());
-    Ok(PalettePreset { name, colours })
+    Ok(PalettePreset { name, colours, path: Some(path.to_path_buf()) })
 }
 
 /// The `Name:` line of a GIMP palette, if it has one.
@@ -798,7 +849,7 @@ mod tests {
 
     #[test]
     fn palettes_sort_alphabetically_ignoring_case() {
-        let preset = |name: &str| PalettePreset { name: name.to_string(), colours: vec![[0, 0, 0, 255]] };
+        let preset = |name: &str| PalettePreset { name: name.to_string(), colours: vec![[0, 0, 0, 255]], path: None };
         let mut presets = vec![preset("pico-8"), preset("Arctic"), preset("candy"), preset("Blue")];
         sort_by_name(&mut presets);
         let names: Vec<&str> = presets.iter().map(|p| p.name.as_str()).collect();
@@ -876,7 +927,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("sprixel-preset-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let colours = vec![[1, 2, 3, 255], [250, 0, 128, 255]];
-        let existing = vec![PalettePreset { name: "Taken".into(), colours: vec![[0, 0, 0, 255]] }];
+        let existing = vec![PalettePreset { name: "Taken".into(), colours: vec![[0, 0, 0, 255]], path: None }];
         assert!(save_preset_in(&dir, "  ", &colours, &existing).is_err());
         assert!(save_preset_in(&dir, &"x".repeat(41), &colours, &existing).is_err());
         assert!(save_preset_in(&dir, "a/b", &colours, &existing).is_err());
@@ -890,11 +941,41 @@ mod tests {
         assert!(save_preset_in(&dir, "My Palette", &colours, &[]).is_err(), "an existing file is not overwritten");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn a_saved_palette_can_be_renamed_and_deleted_but_no_other_palette_can() {
+        let dir = std::env::temp_dir().join(format!("sprixel-rename-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let colours = vec![[1, 2, 3, 255], [4, 5, 6, 255]];
+        save_preset_in(&dir, "Keep", &colours, &[]).expect("saved");
+        save_preset_in(&dir, "Other", &colours, &[]).expect("saved");
+        let found = load_presets_from(std::slice::from_ref(&dir));
+        let keep = found.iter().find(|p| p.name == "Keep").expect("listed").clone();
+        let others: Vec<PalettePreset> = found.iter().filter(|p| p.name != "Keep").cloned().collect();
+
+        assert!(rename_preset_in(&dir, &keep, "Other", &others).is_err(), "a name in use is refused");
+        assert!(rename_preset_in(&dir, &keep, "a/b", &others).is_err());
+        let built_in = PalettePreset { name: "Built in".into(), colours: colours.clone(), path: None };
+        assert!(rename_preset_in(&dir, &built_in, "Mine", &others).is_err(), "built-in palettes stay as they are");
+        assert!(delete_preset_in(&dir, &built_in).is_err());
+
+        let renamed = rename_preset_in(&dir, &keep, "Renamed", &others).expect("renamed");
+        assert_eq!(renamed, dir.join("Renamed.gpl"));
+        assert!(!dir.join("Keep.gpl").exists(), "the old file is removed");
+        let after = load_presets_from(std::slice::from_ref(&dir));
+        let r = after.iter().find(|p| p.name == "Renamed").expect("listed under the new name");
+        assert_eq!(r.colours, colours);
+
+        delete_preset_in(&dir, r).expect("deleted");
+        assert!(!renamed.exists());
+        assert_eq!(load_presets_from(std::slice::from_ref(&dir)).len(), 1, "only Other is left");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[cfg(test)]
 mod preset_tests {
-    use super::{load_presets_from, sort_colours, PalettePreset, SortBy};
+    use super::{load_presets_from, sort_colours, SortBy};
     use std::path::PathBuf;
 
     #[test]
@@ -934,13 +1015,14 @@ mod preset_tests {
         std::fs::write(a.join("notes.txt"), "ignored").unwrap();
         std::fs::write(a.join("bee.gpl"), "GIMP Palette\nName: Bee\n#\n1 2 3\n4 5 6\n").unwrap();
         std::fs::write(b.join("again.gpl"), "GIMP Palette\nName: Bee\n#\n9 9 9\n").unwrap();
-        let presets = load_presets_from(&[a, b]);
+        let presets: Vec<(String, Vec<[u8; 4]>)> =
+            load_presets_from(&[a, b]).into_iter().map(|p| (p.name, p.colours)).collect();
         std::fs::remove_dir_all(&root).ok();
         assert_eq!(
             presets,
             vec![
-                PalettePreset { name: "Bee".into(), colours: vec![[1, 2, 3, 255], [4, 5, 6, 255]] },
-                PalettePreset { name: "hexes".into(), colours: vec![[255, 0, 0, 255], [0, 255, 0, 255]] },
+                ("Bee".to_string(), vec![[1, 2, 3, 255], [4, 5, 6, 255]]),
+                ("hexes".to_string(), vec![[255, 0, 0, 255], [0, 255, 0, 255]]),
             ],
             "the broken file and the ignored file are skipped, and the second Bee is dropped"
         );

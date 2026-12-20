@@ -267,6 +267,10 @@ pub enum Cmd {
     PalettePreset(usize),
     PaletteImport,
     PaletteExport,
+    /// Asks for a new name for the saved palette at this index in the presets.
+    PresetRename(usize),
+    /// Asks to delete the saved palette at this index in the presets.
+    PresetDelete(usize),
     /// Asks for a name, then saves the palette as a new preset in the user's palette folder.
     PaletteSaveAsPreset,
     /// Locks or unlocks the palette for this session, so its colours cannot be changed.
@@ -325,6 +329,10 @@ pub enum ModalKind {
     PaletteFromSprite,
     /// The name for a palette saved as a preset.
     SavePalette,
+    /// The new name for the saved palette at this index in the presets.
+    RenamePreset(usize),
+    /// Confirms deleting the saved palette at this index in the presets.
+    DeletePreset(usize),
     /// The number of steps in a ramp from the primary to the secondary colour.
     PaletteRamp,
     /// The number of swatches the palette should have.
@@ -477,6 +485,8 @@ pub enum PopupKind {
     FrameCtx,
     /// The menu of frame tag `i`.
     TagCtx(usize),
+    /// The menu of the palette preset at this index.
+    PresetCtx(usize),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1704,6 +1714,11 @@ impl App {
 
     // ------------------------------------------------------------ commands
 
+    /// Whether the palette preset is a file the user saved.
+    pub fn is_user_preset(p: &crate::palette::PalettePreset) -> bool {
+        crate::palette::user_palette_dir().is_some_and(|d| crate::palette::is_in_dir(p, &d))
+    }
+
     /// Whether a command would change the palette (or the colours of the sprite that come from it).
     fn changes_palette(cmd: &Cmd) -> bool {
         use Cmd::*;
@@ -2647,6 +2662,18 @@ impl App {
                     self.dirty = true;
                 }
             }
+            PresetRename(i) => match self.palette_presets.get(i) {
+                Some(p) if Self::is_user_preset(p) => {
+                    self.modal = Some(Modal::new(ModalKind::RenamePreset(i), vec![p.name.clone()]));
+                }
+                _ => self.set_status("Only palettes you saved can be renamed"),
+            },
+            PresetDelete(i) => match self.palette_presets.get(i) {
+                Some(p) if Self::is_user_preset(p) => {
+                    self.modal = Some(Modal::new(ModalKind::DeletePreset(i), vec![]));
+                }
+                _ => self.set_status("Only palettes you saved can be deleted"),
+            },
             PaletteSaveAsPreset => {
                 self.modal = Some(Modal::new(ModalKind::SavePalette, vec!["My palette".into()]));
             }
@@ -2877,6 +2904,35 @@ impl App {
                     Ok(())
                 }
                 _ => Err("Swatches must be 1 to 256".into()),
+            },
+            ModalKind::RenamePreset(i) => match self.palette_presets.get(i).cloned() {
+                None => Err("That palette is no longer listed".into()),
+                Some(p) => match crate::palette::user_palette_dir() {
+                    None => Err("There is no folder for palettes".into()),
+                    Some(dir) => {
+                        let others: Vec<_> = self
+                            .palette_presets
+                            .iter()
+                            .enumerate()
+                            .filter(|(j, _)| *j != i)
+                            .map(|(_, q)| q.clone())
+                            .collect();
+                        crate::palette::rename_preset_in(&dir, &p, &m.fields[0], &others).map(|_| {
+                            self.palette_presets = crate::palette::load_presets();
+                            self.set_status(format!("Renamed palette to \"{}\"", m.fields[0].trim()));
+                        })
+                    }
+                },
+            },
+            ModalKind::DeletePreset(i) => match self.palette_presets.get(i).cloned() {
+                None => Err("That palette is no longer listed".into()),
+                Some(p) => match crate::palette::user_palette_dir() {
+                    None => Err("There is no folder for palettes".into()),
+                    Some(dir) => crate::palette::delete_preset_in(&dir, &p).map(|_| {
+                        self.palette_presets = crate::palette::load_presets();
+                        self.set_status(format!("Deleted palette \"{}\"", p.name));
+                    }),
+                },
             },
             ModalKind::SavePalette => match crate::settings::data_dir().map(|d| d.join("palettes")) {
                 None => Err("There is no folder to save palettes in".into()),
@@ -4044,8 +4100,8 @@ mod tests {
     fn palette_presets_replace_the_palette() {
         let mut app = App::new();
         app.palette_presets = vec![
-            PalettePreset { name: "One".into(), colours: vec![[1, 2, 3, 255]] },
-            PalettePreset { name: "Two".into(), colours: vec![[9, 9, 9, 255], [8, 8, 8, 255]] },
+            PalettePreset { name: "One".into(), colours: vec![[1, 2, 3, 255]], path: None },
+            PalettePreset { name: "Two".into(), colours: vec![[9, 9, 9, 255], [8, 8, 8, 255]], path: None },
         ];
         app.run(Cmd::PalettePreset(1));
         assert_eq!(app.palette, vec![[9, 9, 9, 255], [8, 8, 8, 255]]);
