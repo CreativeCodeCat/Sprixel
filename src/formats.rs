@@ -1018,7 +1018,7 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
         .map(|(name, from, to)| Tag { name, from, to })
         .collect();
     let animations = vec![Animation { name: "Animation 1".into(), len }];
-    let sprite = Sprite {
+    let mut sprite = Sprite {
         w,
         h,
         layers: out_layers,
@@ -1034,6 +1034,15 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
         palette_cycles: Vec::new(),
         tileset: None,
     };
+    // Tilemap layers come in as the pixels their tiles draw, then become Sprixel tilemaps of their
+    // tileset's tile size, so painting one copy of a tile changes the rest. A sprite has one tile size,
+    // so a tilemap whose tiles are another size stays as pixels.
+    for (i, l) in layers.iter().enumerate() {
+        let (Some(li), Some(set)) = (map[i], l.tileset.and_then(|id| tilesets.iter().find(|t| t.id == id))) else {
+            continue;
+        };
+        let _ = sprite.make_tilemap(li, set.tile_w, set.tile_h);
+    }
     Ok((sprite, palette))
 }
 
@@ -1545,6 +1554,12 @@ mod ase_tests {
         // Tile 0 and a tile past the end of the tileset are empty.
         assert_eq!(cel.get(6, 0), CLEAR);
         assert_eq!(cel.get(8, 0), CLEAR);
+        // The layer is a Sprixel tilemap of 2 × 2 tiles; the flipped and turned copies are tiles of
+        // their own.
+        assert!(sprite.layers[0].tilemap);
+        let ts = sprite.tileset.as_ref().unwrap();
+        assert_eq!((ts.w, ts.h, ts.tiles.len()), (2, 2, 4));
+        assert_eq!(sprite.grid(0, 0), Some(&vec![1, 2, 3, 0, 0]));
     }
 
     #[test]

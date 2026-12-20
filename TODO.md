@@ -290,7 +290,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Reference layers — Layer › Reference Layer: shown on the canvas, left out of exports, thumbnails, onion skin and flattening; saved in the file (format version 19)
 - [x] Background layers — Layer › Background Layer: opaque, kept at the bottom, erasing leaves the secondary colour; saved in the file (format version 20)
 - [x] Transparent layers
-- [x] Tilemap layers — Layer › Convert to Tilemap…; the Tile tool places tiles; painting one copy of a tile changes every copy; saved in the file (format version 21). Aseprite tilemaps still come in as pixels
+- [x] Tilemap layers — Layer › Convert to Tilemap…; the Tile tool places tiles; painting one copy of a tile changes every copy; saved in the file (format version 21); Aseprite tilemaps come in as tilemaps
 - [x] Layer visibility control
 - [x] Layer selection
 - [x] Layer duplication across frames
@@ -404,7 +404,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [ ] Tilemap selection
 - [ ] Tilemap transforms
 - [ ] Tilemap export
-- [~] Tilemap import — Aseprite tilemap layers come in as the pixels their tiles draw; the tilemap layers themselves are not kept
+- [x] Tilemap import — Aseprite tilemap layers come in as Sprixel tilemaps of their tile size (Sprixel numbers the tiles itself; flipped copies are tiles of their own)
 - [ ] Tile atlas generation
 - [ ] Repeating tile patterns
 
@@ -463,7 +463,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 
 - [x] Native Sprixel format (.sprixel)
 - [x] PNG — import and export
-- [x] Aseprite — import `.ase` and `.aseprite` files: layers, frames, raw, compressed and linked cels, palette and frame durations; group layers are flattened; tilemap layers come in as the pixels their tiles draw; blend modes come in, apart from the four colour-space ones
+- [x] Aseprite — import `.ase` and `.aseprite` files: layers, frames, raw, compressed and linked cels, palette and frame durations; group layers are flattened; tilemap layers come in as tilemaps; blend modes come in, apart from the four colour-space ones
 - [~] GIF — animated export only
 - [ ] JPEG
 - [ ] BMP
