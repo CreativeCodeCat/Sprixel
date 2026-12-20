@@ -2794,7 +2794,8 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
         }
         Tool::Tile => match &app.doc.tileset {
             None => {
-                c.cv.text_mid(x, r, "Make a tilemap layer first: Layer › Convert to Tilemap…", FS_SMALL, th.dim);
+                let note = "Make a tilemap layer first: Layer › Convert to Tilemap…";
+                x += c.cv.text_mid(x, r, note, FS_SMALL, th.dim) + 24;
             }
             Some(ts) => {
                 // Each tile as a small square; the chosen one outlined. Tile 0 is the empty tile. A
