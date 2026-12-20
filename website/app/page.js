@@ -66,7 +66,7 @@ export default function Home() {
         <h1>Pixel art and animation, in Rust</h1>
         <p>Draw sprites, layer them, animate them and export them. Sprixel is free software under GPL-3.0.</p>
         <div className="buttons">
-          <a className="button" href="https://github.com/CreativeCodeCat/Sprixel#run">Get started</a>
+          <a className="button" href="https://github.com/Sprixel-Org/Sprixel#run">Get started</a>
           <Link className="button ghost" href="/blog/">Read the blog</Link>
         </div>
       </section>
@@ -86,7 +86,7 @@ export default function Home() {
 
       <h2>Build it</h2>
       <p>You need Rust 1.88 or later. Then:</p>
-      <pre><code>{`git clone https://github.com/CreativeCodeCat/Sprixel
+      <pre><code>{`git clone https://github.com/Sprixel-Org/Sprixel
 cd Sprixel
 cargo run --release`}</code></pre>
     </>

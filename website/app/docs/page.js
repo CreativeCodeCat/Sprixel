@@ -759,8 +759,8 @@ sprixel --screenshot out.png art.sprixel`}</code>
       </p>
       <p>
         The full README is on{' '}
-        <a href="https://github.com/CreativeCodeCat/Sprixel/blob/main/README.md">GitHub</a>. Report problems and
-        request features on the <a href="https://github.com/CreativeCodeCat/Sprixel/issues">issue tracker</a>.
+        <a href="https://github.com/Sprixel-Org/Sprixel/blob/main/README.md">GitHub</a>. Report problems and
+        request features on the <a href="https://github.com/Sprixel-Org/Sprixel/issues">issue tracker</a>.
       </p>
       <p>
         <a className="button ghost small" href={withBase('/')}>

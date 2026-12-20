@@ -13,7 +13,7 @@ export default function Header() {
         <Link href="/changelog/">Changelog</Link>
         <Link href="/docs/">Docs</Link>
         <Link href="/blog/">Blog</Link>
-        <a href="https://github.com/CreativeCodeCat/Sprixel">GitHub</a>
+        <a href="https://github.com/Sprixel-Org/Sprixel">GitHub</a>
       </nav>
     </header>
   );

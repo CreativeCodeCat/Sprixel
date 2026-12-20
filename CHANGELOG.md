@@ -2,83 +2,83 @@
 
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
-## [v0.4.1 → Unreleased](https://github.com/CreativeCodeCat/Sprixel/tree/main) - In Development
+## [v0.4.1 → Unreleased](https://github.com/Sprixel-Org/Sprixel/tree/main) - In Development
 
 ### :books: Documentation:
 
-* add the 0.4.1 release post with the colour wheel screenshot ([d04ff91](https://github.com/CreativeCodeCat/Sprixel/commit/d04ff91))
+* add the 0.4.1 release post with the colour wheel screenshot ([d04ff91](https://github.com/Sprixel-Org/Sprixel/commit/d04ff91))
 
 ### :gear: Meta:
 
-* bump to 0.4.2 ([26830d4](https://github.com/CreativeCodeCat/Sprixel/commit/26830d4))
+* bump to 0.4.2 ([26830d4](https://github.com/Sprixel-Org/Sprixel/commit/26830d4))
 
-## [Sprixel 0.4.1](https://github.com/CreativeCodeCat/Sprixel/tree/v0.4.1) - (20, December 2026)
+## [Sprixel 0.4.1](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.1) - (20, December 2026)
 
 ### :sparkles: Enhancements:
 
-* save colour profile names in .sprixel (format version 10) ([e885174](https://github.com/CreativeCodeCat/Sprixel/commit/e885174))
-* show the colour profile name of an imported PNG in Sprite Properties ([98a4293](https://github.com/CreativeCodeCat/Sprixel/commit/98a4293))
-* keep settings in settings.lua, a grouped and sorted Lua table ([daaa6af](https://github.com/CreativeCodeCat/Sprixel/commit/daaa6af))
-* Sprite > Grayscale Mode turns new colours grey for the session ([ae79ad9](https://github.com/CreativeCodeCat/Sprixel/commit/ae79ad9))
-* Sprite > Convert to Grayscale, one undo step ([e351587](https://github.com/CreativeCodeCat/Sprixel/commit/e351587))
-* colour history row above the palette ([ba1260f](https://github.com/CreativeCodeCat/Sprixel/commit/ba1260f))
-* Edit > Replace Colour to swap one exact colour for another ([c15e8ea](https://github.com/CreativeCodeCat/Sprixel/commit/c15e8ea))
-* red, green and blue sliders in the colour picker ([ca3e1de](https://github.com/CreativeCodeCat/Sprixel/commit/ca3e1de))
-* colour wheel mode for the colour picker ([7ff424c](https://github.com/CreativeCodeCat/Sprixel/commit/7ff424c))
-* show the time of day on blog posts ([04e08c9](https://github.com/CreativeCodeCat/Sprixel/commit/04e08c9))
-* HSL mode for the colour picker square ([239af60](https://github.com/CreativeCodeCat/Sprixel/commit/239af60))
-* recent colours row above the palette ([cd32383](https://github.com/CreativeCodeCat/Sprixel/commit/cd32383))
-* Add complementary, analogous and triadic colours to the palette ([521e46d](https://github.com/CreativeCodeCat/Sprixel/commit/521e46d))
-* Colour adjustments for the selection: invert, desaturate, brightness, contrast, hue, saturation, gamma ([85e5040](https://github.com/CreativeCodeCat/Sprixel/commit/85e5040))
-* Tidy the site footer into one row ([71663a1](https://github.com/CreativeCodeCat/Sprixel/commit/71663a1))
-* Drag handles for Free Transform and Perspective ([2243089](https://github.com/CreativeCodeCat/Sprixel/commit/2243089))
-* Reserve scrollbar space so the header does not shift between pages ([e5c7ae9](https://github.com/CreativeCodeCat/Sprixel/commit/e5c7ae9))
-* Match the downloads and changelog width to the home page ([e8b0fd7](https://github.com/CreativeCodeCat/Sprixel/commit/e8b0fd7))
-* transformations for selections, perspective, smooth scaling and flip scope ([e6bd845](https://github.com/CreativeCodeCat/Sprixel/commit/e6bd845))
+* save colour profile names in .sprixel (format version 10) ([e885174](https://github.com/Sprixel-Org/Sprixel/commit/e885174))
+* show the colour profile name of an imported PNG in Sprite Properties ([98a4293](https://github.com/Sprixel-Org/Sprixel/commit/98a4293))
+* keep settings in settings.lua, a grouped and sorted Lua table ([daaa6af](https://github.com/Sprixel-Org/Sprixel/commit/daaa6af))
+* Sprite > Grayscale Mode turns new colours grey for the session ([ae79ad9](https://github.com/Sprixel-Org/Sprixel/commit/ae79ad9))
+* Sprite > Convert to Grayscale, one undo step ([e351587](https://github.com/Sprixel-Org/Sprixel/commit/e351587))
+* colour history row above the palette ([ba1260f](https://github.com/Sprixel-Org/Sprixel/commit/ba1260f))
+* Edit > Replace Colour to swap one exact colour for another ([c15e8ea](https://github.com/Sprixel-Org/Sprixel/commit/c15e8ea))
+* red, green and blue sliders in the colour picker ([ca3e1de](https://github.com/Sprixel-Org/Sprixel/commit/ca3e1de))
+* colour wheel mode for the colour picker ([7ff424c](https://github.com/Sprixel-Org/Sprixel/commit/7ff424c))
+* show the time of day on blog posts ([04e08c9](https://github.com/Sprixel-Org/Sprixel/commit/04e08c9))
+* HSL mode for the colour picker square ([239af60](https://github.com/Sprixel-Org/Sprixel/commit/239af60))
+* recent colours row above the palette ([cd32383](https://github.com/Sprixel-Org/Sprixel/commit/cd32383))
+* Add complementary, analogous and triadic colours to the palette ([521e46d](https://github.com/Sprixel-Org/Sprixel/commit/521e46d))
+* Colour adjustments for the selection: invert, desaturate, brightness, contrast, hue, saturation, gamma ([85e5040](https://github.com/Sprixel-Org/Sprixel/commit/85e5040))
+* Tidy the site footer into one row ([71663a1](https://github.com/Sprixel-Org/Sprixel/commit/71663a1))
+* Drag handles for Free Transform and Perspective ([2243089](https://github.com/Sprixel-Org/Sprixel/commit/2243089))
+* Reserve scrollbar space so the header does not shift between pages ([e5c7ae9](https://github.com/Sprixel-Org/Sprixel/commit/e5c7ae9))
+* Match the downloads and changelog width to the home page ([e8b0fd7](https://github.com/Sprixel-Org/Sprixel/commit/e8b0fd7))
+* transformations for selections, perspective, smooth scaling and flip scope ([e6bd845](https://github.com/Sprixel-Org/Sprixel/commit/e6bd845))
 
 ### :bug: Bug Fixes:
 
-* Serve the website from the root of its custom domain ([f581785](https://github.com/CreativeCodeCat/Sprixel/commit/f581785))
-* Keep the footer at the bottom of the window on short pages ([2dc9ce0](https://github.com/CreativeCodeCat/Sprixel/commit/2dc9ce0))
+* Serve the website from the root of its custom domain ([f581785](https://github.com/Sprixel-Org/Sprixel/commit/f581785))
+* Keep the footer at the bottom of the window on short pages ([2dc9ce0](https://github.com/Sprixel-Org/Sprixel/commit/2dc9ce0))
 
 ### :books: Documentation:
 
-* add posts for the 0.3.0 and 0.4.0 releases; quote blog post times ([0a91cb4](https://github.com/CreativeCodeCat/Sprixel/commit/0a91cb4))
-* bring README up to date with the current features and file format ([e91287f](https://github.com/CreativeCodeCat/Sprixel/commit/e91287f))
-* Add changelog and download pages to the website ([d54ce70](https://github.com/CreativeCodeCat/Sprixel/commit/d54ce70))
-* Add the documentation and FAQ pages to the website ([850f7db](https://github.com/CreativeCodeCat/Sprixel/commit/850f7db))
-* Refresh home page screenshots with the ghost sample ([46dc9a9](https://github.com/CreativeCodeCat/Sprixel/commit/46dc9a9))
+* add posts for the 0.3.0 and 0.4.0 releases; quote blog post times ([0a91cb4](https://github.com/Sprixel-Org/Sprixel/commit/0a91cb4))
+* bring README up to date with the current features and file format ([e91287f](https://github.com/Sprixel-Org/Sprixel/commit/e91287f))
+* Add changelog and download pages to the website ([d54ce70](https://github.com/Sprixel-Org/Sprixel/commit/d54ce70))
+* Add the documentation and FAQ pages to the website ([850f7db](https://github.com/Sprixel-Org/Sprixel/commit/850f7db))
+* Refresh home page screenshots with the ghost sample ([46dc9a9](https://github.com/Sprixel-Org/Sprixel/commit/46dc9a9))
 
 ### :gear: Meta:
 
-* bump to 0.4.1 ([43ed5db](https://github.com/CreativeCodeCat/Sprixel/commit/43ed5db))
+* bump to 0.4.1 ([43ed5db](https://github.com/Sprixel-Org/Sprixel/commit/43ed5db))
 
-## [Sprixel 0.4.0](https://github.com/CreativeCodeCat/Sprixel/tree/v0.4.0) - (18, December 2026)
+## [Sprixel 0.4.0](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.0) - (18, December 2026)
 
 ### :sparkles: Enhancements:
 
-* add the Luap palette as a built-in preset ([4c9d877](https://github.com/CreativeCodeCat/Sprixel/commit/4c9d877))
-* list palette presets alphabetically ([240d958](https://github.com/CreativeCodeCat/Sprixel/commit/240d958))
-* feather and scale selections ([e02810c](https://github.com/CreativeCodeCat/Sprixel/commit/e02810c))
-* elliptical, lasso and magic wand selections, and selection editing ([9ff4cfa](https://github.com/CreativeCodeCat/Sprixel/commit/9ff4cfa))
-* pixel alignment, ramp shading, pixel aspect and skew/shear ([b5e8cfe](https://github.com/CreativeCodeCat/Sprixel/commit/b5e8cfe))
-* select a pixel cluster with a click on the Select tool ([bc59f19](https://github.com/CreativeCodeCat/Sprixel/commit/bc59f19))
-* select the contour of the artwork and clip drawing to it ([bfa0840](https://github.com/CreativeCodeCat/Sprixel/commit/bfa0840))
-* sprite sheet export with layouts, trimming, borders and JSON metadata ([83235c3](https://github.com/CreativeCodeCat/Sprixel/commit/83235c3))
-* import Aseprite tilemap layers as their drawn pixels ([38fb710](https://github.com/CreativeCodeCat/Sprixel/commit/38fb710))
-* let the Preview zoom reach 1500% ([d82b899](https://github.com/CreativeCodeCat/Sprixel/commit/d82b899))
-* rotate sprites by any angle with a smoothed method ([5f41c23](https://github.com/CreativeCodeCat/Sprixel/commit/5f41c23))
+* add the Luap palette as a built-in preset ([4c9d877](https://github.com/Sprixel-Org/Sprixel/commit/4c9d877))
+* list palette presets alphabetically ([240d958](https://github.com/Sprixel-Org/Sprixel/commit/240d958))
+* feather and scale selections ([e02810c](https://github.com/Sprixel-Org/Sprixel/commit/e02810c))
+* elliptical, lasso and magic wand selections, and selection editing ([9ff4cfa](https://github.com/Sprixel-Org/Sprixel/commit/9ff4cfa))
+* pixel alignment, ramp shading, pixel aspect and skew/shear ([b5e8cfe](https://github.com/Sprixel-Org/Sprixel/commit/b5e8cfe))
+* select a pixel cluster with a click on the Select tool ([bc59f19](https://github.com/Sprixel-Org/Sprixel/commit/bc59f19))
+* select the contour of the artwork and clip drawing to it ([bfa0840](https://github.com/Sprixel-Org/Sprixel/commit/bfa0840))
+* sprite sheet export with layouts, trimming, borders and JSON metadata ([83235c3](https://github.com/Sprixel-Org/Sprixel/commit/83235c3))
+* import Aseprite tilemap layers as their drawn pixels ([38fb710](https://github.com/Sprixel-Org/Sprixel/commit/38fb710))
+* let the Preview zoom reach 1500% ([d82b899](https://github.com/Sprixel-Org/Sprixel/commit/d82b899))
+* rotate sprites by any angle with a smoothed method ([5f41c23](https://github.com/Sprixel-Org/Sprixel/commit/5f41c23))
 
 ### :books: Documentation:
 
-* tick pixel snapping in section 04 of the TODO ([fb6789c](https://github.com/CreativeCodeCat/Sprixel/commit/fb6789c))
-* document rotation by angle and tick RotSprite in the TODO ([d0fe6d7](https://github.com/CreativeCodeCat/Sprixel/commit/d0fe6d7))
-* tick automatic outlines in the feature list ([d1704c4](https://github.com/CreativeCodeCat/Sprixel/commit/d1704c4))
+* tick pixel snapping in section 04 of the TODO ([fb6789c](https://github.com/Sprixel-Org/Sprixel/commit/fb6789c))
+* document rotation by angle and tick RotSprite in the TODO ([d0fe6d7](https://github.com/Sprixel-Org/Sprixel/commit/d0fe6d7))
+* tick automatic outlines in the feature list ([d1704c4](https://github.com/Sprixel-Org/Sprixel/commit/d1704c4))
 
 ### :gear: Meta:
 
-* embed the bundled palettes and hide the console on Windows ([f33db05](https://github.com/CreativeCodeCat/Sprixel/commit/f33db05))
-* bump to 0.4.0 ([1dec92a](https://github.com/CreativeCodeCat/Sprixel/commit/1dec92a))
+* embed the bundled palettes and hide the console on Windows ([f33db05](https://github.com/Sprixel-Org/Sprixel/commit/f33db05))
+* bump to 0.4.0 ([1dec92a](https://github.com/Sprixel-Org/Sprixel/commit/1dec92a))
 
 ---
 > Generated by Creative Code Cat

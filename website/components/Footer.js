@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { withBase } from '../lib/site';
 
-const REPO = 'https://github.com/CreativeCodeCat/Sprixel';
+const REPO = 'https://github.com/Sprixel-Org/Sprixel';
 
 // One row: the brand on the left, the main links on the right, then the licence line.
 export default function Footer() {

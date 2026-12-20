@@ -2,7 +2,7 @@ import { marked } from 'marked';
 
 // Releases come from the public GitHub API when the site is built. If that fails
 // (for example, offline), the pages show no releases and link to GitHub instead.
-const REPO = 'CreativeCodeCat/Sprixel';
+const REPO = 'Sprixel-Org/Sprixel';
 export const RELEASES_URL = `https://github.com/${REPO}/releases`;
 
 // Which kind of download an asset is, from its file name.

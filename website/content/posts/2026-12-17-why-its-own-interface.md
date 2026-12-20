@@ -16,6 +16,6 @@ That choice has a few consequences.
 - **One look everywhere.** The same code draws the editor on Linux, macOS and Windows, so there are no per-platform widget differences to chase.
 - **Fewer dependencies.** Sprixel needs a window library and a way to show a buffer, and nothing for widgets or fonts. The built-in pixel font is used for all text.
 
-The cost is real. Sprixel has to handle things a toolkit normally does for you: hit-testing, focus, keyboard navigation, accessibility and text input are all written by hand. Some of that is still on the list. The feature list in [TODO.md](https://github.com/CreativeCodeCat/Sprixel/blob/main/TODO.md) tracks what is done and what is not.
+The cost is real. Sprixel has to handle things a toolkit normally does for you: hit-testing, focus, keyboard navigation, accessibility and text input are all written by hand. Some of that is still on the list. The feature list in [TODO.md](https://github.com/Sprixel-Org/Sprixel/blob/main/TODO.md) tracks what is done and what is not.
 
 So far the trade has been worth it. The interface is small, quick to draw, and it looks the same wherever you run it.
