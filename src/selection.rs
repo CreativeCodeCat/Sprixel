@@ -1664,3 +1664,67 @@ mod colour_tests {
         assert!(c[1] > 0 && c[1] < 255, "half way between red and inverted red, got {c:?}");
     }
 }
+
+#[cfg(test)]
+mod indexed_tests {
+    use super::*;
+    use crate::app::Cmd;
+    use crate::core::CLEAR;
+    use crate::doc::Sprite;
+
+    fn app_with(w: usize, h: usize) -> App {
+        let mut app = App::new();
+        app.doc = Sprite::new(w, h);
+        app
+    }
+
+    #[test]
+    fn turning_indexed_mode_on_snaps_the_sprite_and_undoes_in_one_step() {
+        let mut app = app_with(3, 1);
+        app.palette = vec![[0, 0, 0, 255], [255, 255, 255, 255]];
+        app.doc.cel_mut(0, 0).set(0, 0, [200, 200, 200, 255]);
+        app.doc.cel_mut(0, 0).set(1, 0, [30, 30, 30, 255]);
+        app.doc.cel_mut(0, 0).set(2, 0, [30, 30, 30, 40]);
+        app.run(Cmd::ToggleIndexed);
+        assert!(app.doc.indexed);
+        assert_eq!(app.cel().get(0, 0), [255, 255, 255, 255]);
+        assert_eq!(app.cel().get(1, 0), [0, 0, 0, 255]);
+        assert_eq!(app.cel().get(2, 0), CLEAR);
+        app.run(Cmd::Undo);
+        assert_eq!(app.cel().get(0, 0), [200, 200, 200, 255]);
+    }
+
+    #[test]
+    fn indexed_mode_needs_a_palette_of_256_colours_or_fewer() {
+        let mut app = app_with(1, 1);
+        app.palette = (0..257).map(|i| [i as u8, 0, 0, 255]).collect();
+        app.run(Cmd::ToggleIndexed);
+        assert!(!app.doc.indexed);
+        assert!(app.status.contains("256"), "{}", app.status);
+        app.palette.truncate(256);
+        app.run(Cmd::ToggleIndexed);
+        assert!(app.doc.indexed);
+    }
+
+    #[test]
+    fn colours_picked_in_an_indexed_sprite_come_from_the_palette() {
+        let mut app = app_with(1, 1);
+        app.palette = vec![[0, 0, 0, 255], [255, 255, 255, 255]];
+        app.doc.indexed = true;
+        app.set_primary([250, 240, 200, 255]);
+        assert_eq!(app.primary, [255, 255, 255, 255]);
+        app.set_secondary([20, 10, 0, 255]);
+        assert_eq!(app.secondary, [0, 0, 0, 255]);
+    }
+
+    #[test]
+    fn finished_edits_are_snapped_to_the_palette_of_an_indexed_sprite() {
+        let mut app = app_with(1, 1);
+        app.palette = vec![[0, 0, 0, 255], [255, 255, 255, 255]];
+        app.doc.indexed = true;
+        app.doc.cel_mut(0, 0).set(0, 0, [90, 90, 90, 255]);
+        app.snap_due = true;
+        app.end_frame();
+        assert_eq!(app.cel().get(0, 0), [0, 0, 0, 255]);
+    }
+}

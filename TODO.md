@@ -207,7 +207,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Colour picker
 - [x] RGB colour mode
 - [x] RGBA colour mode
-- [ ] Indexed colour mode
+- [x] Indexed colour mode — Sprite › Indexed Mode, up to 256 palette colours; saved as one palette index per pixel (version 11)
 - [~] Grayscale mode — Sprite › Convert to Grayscale, and Sprite › Grayscale Mode, which turns new colours grey for this session (not saved with the file)
 - [x] Alpha channel
 - [x] Alpha transparency
@@ -218,7 +218,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] HSL colour selection
 - [x] Colour history
 - [x] Recent colours
-- [ ] Colour harmonies
+- [x] Colour harmonies
 - [x] Complementary colours — Palette ▾ › Add Complementary Colour
 - [x] Analogous colours — Palette ▾ › Add Analogous Colours
 - [x] Triadic colours — Palette ▾ › Add Triadic Colours
@@ -231,8 +231,8 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Invert colours — Edit › Invert Colours
 - [x] Desaturate — Edit › Desaturate
 - [x] Replace colour — Edit › Replace Colour… and the Colour replace tool
-- [~] Colour profile support — a PNG's embedded profile name is read on import, shown in Sprite Properties and saved in .sprixel (version 10); pixels are not converted
-- [ ] Colour profile conversion
+- [x] Colour profile support — a PNG's embedded profile is converted to sRGB on import when it is an RGB matrix/curve profile; the name of any profile that can't be converted is shown in Sprite Properties and saved in .sprixel (version 10)
+- [x] Colour profile conversion — RGB matrix/curve profiles (sRGB, Display P3, Adobe RGB and similar) are converted to sRGB on import; lookup-table, grey and CMYK profiles are not
 
 ## 08. Palette management
 

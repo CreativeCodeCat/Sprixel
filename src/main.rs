@@ -16,6 +16,7 @@ mod fonts;
 mod formats;
 mod handles;
 mod history;
+mod icc;
 mod icons;
 mod layers;
 mod palette;

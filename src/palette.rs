@@ -7,7 +7,8 @@
 //! - `.hex` (Lospec): one `RRGGBB` (or `RRGGBBAA`) per line, `#` optional.
 //! - `.png` (import only): the image's distinct opaque colours, in reading order.
 
-use crate::core::Rgba;
+use crate::core::{Rgba, CLEAR};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// HSV with hue in degrees (0..360) and saturation/value in 0..=1.
@@ -434,9 +435,36 @@ pub fn remember_within(list: &mut Vec<Rgba>, c: Rgba, max: usize) {
     list.truncate(max);
 }
 
+/// The index of the palette colour nearest to `c`, by RGB distance. An exact match wins.
+/// `palette` must not be empty.
+pub fn nearest_index(c: Rgba, palette: &[Rgba]) -> usize {
+    let dist = |q: &Rgba| (0..3).map(|i| (q[i] as i32 - c[i] as i32).pow(2)).sum::<i32>();
+    palette.iter().enumerate().min_by_key(|(_, q)| dist(q)).map(|(i, _)| i).unwrap_or(0)
+}
+
+/// Snaps `px` to `palette` for an indexed sprite: semi-transparent pixels become clear, and every
+/// other pixel becomes the nearest opaque palette colour. Does nothing with an empty palette.
+pub fn snap_to_palette(px: &mut [Rgba], palette: &[Rgba]) {
+    if palette.is_empty() {
+        return;
+    }
+    let mut seen: HashMap<Rgba, Rgba> = HashMap::new();
+    for p in px.iter_mut() {
+        *p = *seen.entry(*p).or_insert_with(|| {
+            if p[3] < 128 {
+                CLEAR
+            } else {
+                let q = palette[nearest_index(*p, palette)];
+                [q[0], q[1], q[2], 255]
+            }
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::CLEAR;
 
     #[test]
     fn hsl_known_colours() {
@@ -639,6 +667,29 @@ mod tests {
     fn gpl_skips_metadata() {
         let text = "GIMP Palette\nName: Test\nColumns: 4\n# comment\n255   0   0\tRed\n  0 255   0\n";
         assert_eq!(parse_gpl(text).unwrap(), vec![[255, 0, 0, 255], [0, 255, 0, 255]]);
+    }
+
+    #[test]
+    fn snapping_picks_the_nearest_palette_colour() {
+        let pal = [[0, 0, 0, 255], [255, 255, 255, 255], [255, 0, 0, 255]];
+        let mut px = vec![[250, 10, 10, 255], [120, 120, 120, 255], [9, 9, 9, 0], [200, 200, 200, 100]];
+        snap_to_palette(&mut px, &pal);
+        // Semi-transparent pixels (alpha under 128) become clear, and the rest become opaque palette colours.
+        assert_eq!(px, vec![[255, 0, 0, 255], [0, 0, 0, 255], CLEAR, CLEAR]);
+    }
+
+    #[test]
+    fn an_exact_palette_colour_stays_itself() {
+        let pal = [[10, 20, 30, 255], [11, 20, 30, 255]];
+        assert_eq!(nearest_index([11, 20, 30, 255], &pal), 1);
+        assert_eq!(nearest_index([10, 20, 30, 255], &pal), 0);
+    }
+
+    #[test]
+    fn an_empty_palette_leaves_pixels_alone() {
+        let mut px = vec![[1, 2, 3, 200]];
+        snap_to_palette(&mut px, &[]);
+        assert_eq!(px, vec![[1, 2, 3, 200]]);
     }
 }
 

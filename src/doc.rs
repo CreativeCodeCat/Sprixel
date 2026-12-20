@@ -323,9 +323,12 @@ pub struct Sprite {
     pub background: Option<Rgba>,
     /// Guide lines shown on the canvas. They are not saved in the file.
     pub guides: Vec<Guide>,
-    /// The name of the colour profile the pixels came with, if an import had one. The pixels are not
-    /// converted from it.
+    /// The name of a colour profile the pixels are still in, because an import could not convert them
+    /// to sRGB. None once the pixels are sRGB.
     pub colour_profile: Option<String>,
+    /// An indexed sprite keeps its colours to the palette: every pixel is a palette colour or clear.
+    /// The palette is kept up to date when edits finish, and saved as one index per pixel.
+    pub indexed: bool,
 }
 
 impl Sprite {
@@ -391,6 +394,7 @@ impl Sprite {
             background: None,
             guides: Vec::new(),
             colour_profile: None,
+            indexed: false,
         }
     }
 
@@ -422,6 +426,7 @@ impl Sprite {
             background: None,
             guides: Vec::new(),
             colour_profile: None,
+            indexed: false,
         }
     }
 

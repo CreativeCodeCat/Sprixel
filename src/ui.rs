@@ -1764,6 +1764,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Background Colour…", "", Cmd::BackgroundColour, true),
             act("Convert to Grayscale", "", Cmd::GrayscaleSprite, true),
             chk("Grayscale Mode", "", Cmd::ToggleGrayscaleMode, app.grayscale_mode),
+            chk("Indexed Mode", "", Cmd::ToggleIndexed, app.doc.indexed),
             act("Canvas Size…", "", Cmd::CanvasSize, true),
             act("Resize Sprite…", "", Cmd::ResizeSprite, true),
             act("Crop to Selection", "", Cmd::CropSprite, app.has_selection()),

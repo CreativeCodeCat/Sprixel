@@ -24,18 +24,23 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 const MAGIC: &[u8; 4] = b"SPRX";
-const VERSION: u32 = 10;
+const VERSION: u32 = 11;
 const MAX_SIDE: u32 = 8192;
 /// Guides past this count in a file are ignored.
 const MAX_GUIDES: u32 = 4096;
 /// The longest colour profile name kept in a file, in bytes.
 const MAX_PROFILE_NAME: usize = 4096;
+/// The most colours an indexed sprite can have.
+pub const MAX_INDEXED: usize = 256;
 
 pub fn save_project(path: &Path, sprite: &Sprite, palette: &[Rgba]) -> Result<(), String> {
     let mut body = Vec::new();
     let put = |b: &mut Vec<u8>, v: u32| b.extend_from_slice(&v.to_le_bytes());
+    // An indexed sprite needs a palette of up to 65535 colours; without one it is saved as RGBA.
+    let indexed = sprite.indexed && !palette.is_empty() && palette.len() <= MAX_INDEXED;
     put(&mut body, sprite.w as u32);
     put(&mut body, sprite.h as u32);
+    body.push(indexed as u8);
     put(&mut body, sprite.layers.len() as u32);
     for l in &sprite.layers {
         body.push(l.visible as u8);
@@ -54,8 +59,16 @@ pub fn save_project(path: &Path, sprite: &Sprite, palette: &[Rgba]) -> Result<()
     for f in &sprite.frames {
         put(&mut body, f.duration);
         for cel in &f.cels {
-            for p in &cel.px {
-                body.extend_from_slice(p);
+            if indexed {
+                // Each pixel is 0 for clear, or one more than the index of its palette colour.
+                for p in &cel.px {
+                    let i = if p[3] < 128 { 0 } else { crate::palette::nearest_index(*p, palette) as u16 + 1 };
+                    body.extend_from_slice(&i.to_le_bytes());
+                }
+            } else {
+                for p in &cel.px {
+                    body.extend_from_slice(p);
+                }
             }
         }
         let hidden: Vec<u32> =
@@ -159,6 +172,8 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
     if w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE {
         return Err("Invalid sprite size".into());
     }
+    // Version 11 adds the indexed flag; earlier files are RGBA.
+    let indexed = version >= 11 && r.u8()? != 0;
     let nl = r.u32()? as usize;
     if nl == 0 || nl > 4096 {
         return Err("Invalid layer count".into());
@@ -189,13 +204,21 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
     }
     let (w, h) = (w as usize, h as usize);
     let mut frames = Vec::with_capacity(nf.min(1024));
+    let mut raw_cels: Vec<Vec<u16>> = Vec::new();
     for _ in 0..nf {
         let duration = r.u32()?.clamp(1, 60_000);
         let mut cels = Vec::with_capacity(nl);
         for _ in 0..nl {
-            let data = r.bytes(w * h * 4)?;
-            let px = data.as_chunks::<4>().0.to_vec();
-            cels.push(Image { w, h, px });
+            if indexed {
+                // Resolved to colours once the palette has been read, below.
+                let data = r.bytes(w * h * 2)?;
+                raw_cels.push(data.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect());
+                cels.push(Image { w, h, px: Vec::new() });
+            } else {
+                let data = r.bytes(w * h * 4)?;
+                let px = data.as_chunks::<4>().0.to_vec();
+                cels.push(Image { w, h, px });
+            }
         }
         // Empty means every layer is shown, as it is in files before version 6.
         let mut hidden = Vec::new();
@@ -261,6 +284,22 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
         }
         _ => None,
     };
+    if indexed {
+        let pal = palette.as_deref().ok_or("An indexed sprite has no palette")?;
+        let mut raw = raw_cels.into_iter();
+        for f in frames.iter_mut() {
+            for cel in f.cels.iter_mut() {
+                let idx = raw.next().ok_or("Missing cel data")?;
+                cel.px = idx
+                    .into_iter()
+                    .map(|i| match i {
+                        0 => Ok(CLEAR),
+                        i => pal.get(i as usize - 1).copied().ok_or("Invalid palette index in a cel"),
+                    })
+                    .collect::<Result<_, _>>()?;
+            }
+        }
+    }
     let animations = if version >= 5 {
         let n = r.u32()? as usize;
         if n == 0 || n > nf {
@@ -298,16 +337,25 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
     } else {
         None
     };
-    Ok((Sprite { w, h, layers, frames, animations, background, guides, colour_profile }, palette))
+    Ok((Sprite { w, h, layers, frames, animations, background, guides, colour_profile, indexed }, palette))
 }
 
 pub fn load_png(path: &Path) -> Result<Image, String> {
-    load_png_profiled(path).map(|(img, _)| img)
+    load_png_profiled(path).map(|import| import.image)
 }
 
-/// Reads a PNG, and the name of its embedded colour profile if it has one. The pixels are not
-/// converted from the profile.
-pub fn load_png_profiled(path: &Path) -> Result<(Image, Option<String>), String> {
+/// A PNG as imported: its pixels, and what happened to its embedded colour profile.
+pub struct PngImport {
+    pub image: Image,
+    /// The name of a profile the pixels are still in, because it could not be converted to sRGB.
+    pub profile: Option<String>,
+    /// The name of the profile the pixels were converted from to sRGB.
+    pub converted_from: Option<String>,
+}
+
+/// Reads a PNG. Its embedded colour profile is converted to sRGB when it is a kind `icc` can
+/// handle; otherwise the pixels are kept and the profile's name is returned.
+pub fn load_png_profiled(path: &Path) -> Result<PngImport, String> {
     use image::ImageDecoder;
     let reader = image::ImageReader::open(path).map_err(|e| e.to_string())?;
     let reader = reader.with_guessed_format().map_err(|e| e.to_string())?;
@@ -318,9 +366,18 @@ pub fn load_png_profiled(path: &Path) -> Result<(Image, Option<String>), String>
     if w > MAX_SIDE || h > MAX_SIDE {
         return Err(format!("Image is too large ({w} × {h})"));
     }
-    let px = img.pixels().map(|p| p.0).collect();
-    let name = profile.map(|p| icc_description(&p).unwrap_or_else(|| "embedded profile".into()));
-    Ok((Image { w: w as usize, h: h as usize, px }, name))
+    let mut px: Vec<Rgba> = img.pixels().map(|p| p.0).collect();
+    let (mut name, mut converted_from) = (None, None);
+    if let Some(icc) = profile {
+        let described = icc_description(&icc).unwrap_or_else(|| "embedded profile".into());
+        if crate::icc::convert(&icc, &mut px) {
+            converted_from = Some(described);
+        } else {
+            name = Some(described);
+        }
+    }
+    let image = Image { w: w as usize, h: h as usize, px };
+    Ok(PngImport { image, profile: name, converted_from })
 }
 
 /// The description text of an ICC profile, such as "sRGB IEC61966-2.1". Reads the 'desc' tag of
@@ -689,6 +746,7 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
         background: None,
         guides: Vec::new(),
         colour_profile: None,
+        indexed: false,
     };
     Ok((sprite, palette))
 }
@@ -1132,6 +1190,11 @@ mod ase_tests {
 mod tests {
     use super::*;
 
+    /// Takes the indexed flag out of a version 11 body, which versions 10 and older don't have.
+    fn without_indexed_flag(body: &[u8]) -> Vec<u8> {
+        [&body[..8], &body[9..]].concat()
+    }
+
     /// Takes the layer mode byte and the linked-cel lists out of a version 8 body, which version 7 and older don't have.
     /// The test sprites have no linked cels, so each frame's list is a zero count.
     fn without_v8_fields(body: &[u8]) -> Vec<u8> {
@@ -1183,6 +1246,7 @@ mod tests {
         let raw = std::fs::read(&path).unwrap();
         let mut body = Vec::new();
         flate2::read::ZlibDecoder::new(&raw[8..]).read_to_end(&mut body).unwrap();
+        let body = without_indexed_flag(&body);
         let u32_at = |i: usize| u32::from_le_bytes(body[i..i + 4].try_into().unwrap()) as usize;
         let nl = u32_at(8);
         let mut out = body[..12].to_vec();
@@ -1328,7 +1392,7 @@ mod tests {
         let raw = std::fs::read(&path).unwrap();
         let mut body = Vec::new();
         flate2::read::ZlibDecoder::new(&raw[8..]).read_to_end(&mut body).unwrap();
-        let body = without_lock_bytes(&without_v8_fields(&body));
+        let body = without_lock_bytes(&without_v8_fields(&without_indexed_flag(&body)));
         let u32_at = |i: usize| u32::from_le_bytes(body[i..i + 4].try_into().unwrap()) as usize;
         let (w, h, nl) = (u32_at(0), u32_at(4), u32_at(8));
         let mut pos = 12;
@@ -1378,7 +1442,7 @@ mod tests {
         let raw = std::fs::read(&path).unwrap();
         let mut body = Vec::new();
         flate2::read::ZlibDecoder::new(&raw[8..]).read_to_end(&mut body).unwrap();
-        let out = without_lock_bytes(&without_v8_fields(&body));
+        let out = without_lock_bytes(&without_v8_fields(&without_indexed_flag(&body)));
         let mut bytes = MAGIC.to_vec();
         bytes.extend_from_slice(&6u32.to_le_bytes());
         let mut z = flate2::write::ZlibEncoder::new(bytes, flate2::Compression::default());
@@ -1401,7 +1465,7 @@ mod tests {
         let raw = std::fs::read(&path).unwrap();
         let mut body = Vec::new();
         flate2::read::ZlibDecoder::new(&raw[8..]).read_to_end(&mut body).unwrap();
-        let mut body = without_lock_bytes(&without_v8_fields(&body));
+        let mut body = without_lock_bytes(&without_v8_fields(&without_indexed_flag(&body)));
         let trailer = 4 + 4 + "Animation 1".len() + 4;
         body.truncate(body.len() - trailer);
         let mut out = MAGIC.to_vec();
@@ -1468,5 +1532,34 @@ mod tests {
         assert_eq!(s.layers[0].opacity, 255);
         assert_eq!(s.cel(0, 0).get(0, 0), [9, 8, 7, 255]);
         assert_eq!(pal, None);
+    }
+
+    #[test]
+    fn an_indexed_sprite_round_trips_through_its_palette() {
+        let palette = vec![[10, 20, 30, 255], [200, 100, 50, 255]];
+        let mut s = Sprite::new(3, 2);
+        s.indexed = true;
+        let px = vec![[10, 20, 30, 255], CLEAR, [200, 100, 50, 255], [10, 20, 30, 255], [200, 100, 50, 255], CLEAR];
+        s.frames[0].cels[0].px = px.clone();
+        let path = std::env::temp_dir().join(format!("sprixel-indexed-{}.sprixel", std::process::id()));
+        save_project(&path, &s, &palette).unwrap();
+        let (back, pal) = load_project(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert!(back.indexed);
+        assert_eq!(pal, Some(palette));
+        assert_eq!(back.frames[0].cels[0].px, px);
+    }
+
+    #[test]
+    fn an_indexed_sprite_with_no_palette_is_saved_as_rgba() {
+        let mut s = Sprite::new(2, 1);
+        s.indexed = true;
+        s.frames[0].cels[0].px = vec![[1, 2, 3, 255], [4, 5, 6, 128]];
+        let path = std::env::temp_dir().join(format!("sprixel-indexed-empty-{}.sprixel", std::process::id()));
+        save_project(&path, &s, &[]).unwrap();
+        let (back, _) = load_project(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert!(!back.indexed, "nothing to index with");
+        assert_eq!(back.frames[0].cels[0].px, vec![[1, 2, 3, 255], [4, 5, 6, 128]]);
     }
 }

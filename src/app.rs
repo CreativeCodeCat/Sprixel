@@ -56,6 +56,8 @@ pub enum Cmd {
     GrayscaleSprite,
     /// Turns the grayscale lock on or off.
     ToggleGrayscaleMode,
+    /// Turns indexed colour mode on or off. Turning it on snaps every pixel to the palette.
+    ToggleIndexed,
     /// Opens the dialog that replaces one exact colour with another.
     ReplaceColour,
     /// Opens the dialog that adjusts the colours of the selected pixels by an amount.
@@ -528,6 +530,9 @@ pub struct App {
     pub colour_history: Vec<Rgba>,
     /// Grayscale lock: new colours are turned to grey. Session only, not saved with the file.
     pub grayscale_mode: bool,
+    /// Set by a command or the end of a drag: an indexed sprite is snapped to its palette when this is
+    /// set and no drag is running.
+    pub snap_due: bool,
     pub zoom: f32,
     /// Display only: how many screen pixels wide each pixel is, relative to its height (1, 2 or 3).
     /// Never changes the saved pixels.
@@ -715,6 +720,7 @@ impl App {
             recent_colours: Vec::new(),
             colour_history: Vec::new(),
             grayscale_mode: false,
+            snap_due: false,
             zoom: 8.0,
             pixel_aspect: 1,
             ui_scale: 1.0,
@@ -818,7 +824,50 @@ impl App {
 
     /// Makes `c` the secondary colour.
     pub fn set_secondary(&mut self, c: Rgba) {
-        self.secondary = self.locked(c);
+        self.secondary = self.indexed_colour(self.locked(c));
+    }
+
+    /// Turns indexed mode on or off. Turning it on needs a palette of 256 colours or fewer, and snaps
+    /// the whole sprite to the palette as one undo step. Turning it off keeps the colours as they are.
+    pub(crate) fn toggle_indexed(&mut self) {
+        self.commit_floating();
+        if self.doc.indexed {
+            self.doc.indexed = false;
+            self.dirty = true;
+            self.set_status("Indexed mode off");
+            return;
+        }
+        let n = self.palette.len();
+        if n == 0 || n > crate::formats::MAX_INDEXED {
+            self.set_status(format!("Indexed mode needs a palette of 1 to 256 colours (this one has {n})"));
+            return;
+        }
+        self.push_undo();
+        self.doc.indexed = true;
+        self.snap_document();
+        self.dirty = true;
+        self.set_status(format!("Indexed mode on: {n} palette colours"));
+    }
+
+    /// Snaps every cel of an indexed sprite to the palette. Does nothing for other sprites.
+    pub(crate) fn snap_document(&mut self) {
+        if !self.doc.indexed {
+            return;
+        }
+        for f in &mut self.doc.frames {
+            for img in &mut f.cels {
+                crate::palette::snap_to_palette(&mut img.px, &self.palette);
+            }
+        }
+    }
+
+    /// The colour to use for `c`: in an indexed sprite, the nearest palette colour.
+    fn indexed_colour(&self, c: Rgba) -> Rgba {
+        if !self.doc.indexed || c[3] < 128 || self.palette.is_empty() {
+            return c;
+        }
+        let q = self.palette[crate::palette::nearest_index(c, &self.palette)];
+        [q[0], q[1], q[2], 255]
     }
 
     /// `c`, turned to grey while the grayscale lock is on.
@@ -857,7 +906,7 @@ impl App {
 
     /// Makes `c` the primary colour and logs it in the colour history.
     pub fn set_primary(&mut self, c: Rgba) {
-        let c = self.locked(c);
+        let c = self.indexed_colour(self.locked(c));
         self.primary = c;
         crate::palette::remember_within(&mut self.colour_history, c, crate::palette::HISTORY_MAX);
     }
@@ -1203,10 +1252,12 @@ impl App {
         // Imported files (PNG, Aseprite) have no .sprixel path yet, so Save asks where to put one.
         let is_import = is_png || ext("ase") || ext("aseprite");
         let mut profile = None;
+        let mut converted_from = None;
         let result = if is_png {
-            formats::load_png_profiled(&path).map(|(img, name)| {
-                profile = name;
-                (Sprite::from_image(img), None)
+            formats::load_png_profiled(&path).map(|import| {
+                profile = import.profile;
+                converted_from = import.converted_from;
+                (Sprite::from_image(import.image), None)
             })
         } else if is_import {
             formats::load_aseprite(&path)
@@ -1234,7 +1285,10 @@ impl App {
                 }
                 self.add_recent(&path);
                 self.file = Some(path.clone());
-                self.set_status(format!("Opened {}", path.display()));
+                match converted_from {
+                    Some(from) => self.set_status(format!("Opened {}, converted from {from} to sRGB", path.display())),
+                    None => self.set_status(format!("Opened {}", path.display())),
+                }
             }
             Err(e) => self.set_status(format!("Could not open {}: {e}", path.display())),
         }
@@ -1453,6 +1507,7 @@ impl App {
 
     pub fn run(&mut self, cmd: Cmd) {
         use Cmd::*;
+        self.snap_due = true;
         // A polygon in progress is completed before anything that would change
         // which picture it is drawn on, or the tool.
         if self.polygon.is_some() && matches!(cmd, SetTool(_) | Undo | Redo | LayerSelect(_) | FrameSelect(_)) {
@@ -1650,6 +1705,7 @@ impl App {
             }
             InvertColours => self.colours_command(crate::adjust::invert),
             Desaturate => self.colours_command(crate::adjust::desaturate),
+            ToggleIndexed => self.toggle_indexed(),
             ToggleGrayscaleMode => {
                 self.grayscale_mode = !self.grayscale_mode;
                 self.primary = self.locked(self.primary);
@@ -2227,6 +2283,14 @@ impl App {
     /// current frame to the other frames they are linked with, before the user can move to another frame.
     pub fn end_frame(&mut self) {
         self.doc.sync_links(self.frame);
+        // Strokes and filters can leave colours off the palette of an indexed sprite. Snap them once
+        // the drag has ended, rather than on every frame of it.
+        if self.drag.is_some() {
+            self.snap_due = true;
+        } else if self.snap_due {
+            self.snap_due = false;
+            self.snap_document();
+        }
     }
 
     /// The frames selected in the Frames panel: from the anchor to the current frame, inclusive.
@@ -2333,7 +2397,11 @@ impl App {
             format!("Layers: {}{hidden}", self.doc.layers.len()),
             format!("Frames: {}", self.doc.frames.len()),
             format!("Duration: {total} ms"),
-            "Colour: RGBA, 8 bits per channel".into(),
+            if self.doc.indexed {
+                format!("Colour: indexed, {} palette colours", self.palette.len())
+            } else {
+                "Colour: RGBA, 8 bits per channel".into()
+            },
             match &self.doc.colour_profile {
                 Some(name) => format!("Colour profile: {name} (pixels not converted)"),
                 None => "Colour profile: none".into(),
