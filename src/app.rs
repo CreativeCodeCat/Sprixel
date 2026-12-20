@@ -243,6 +243,8 @@ pub enum Cmd {
     PaletteAdd,
     /// Adds the colours of a harmony for the primary colour to the palette.
     PaletteHarmony(crate::palette::Harmony),
+    /// Asks how many steps to put in a ramp from the primary to the secondary colour.
+    PaletteRamp,
     PaletteRemove,
     /// Copies the selected palette colour to the palette clipboard.
     PaletteCopy,
@@ -315,6 +317,8 @@ pub enum ModalKind {
     ReduceColours,
     /// The number of colours to take from the sprite into the palette.
     PaletteFromSprite,
+    /// The number of steps in a ramp from the primary to the secondary colour.
+    PaletteRamp,
     NewSprite,
     CanvasSize,
     ResizeSprite,
@@ -985,6 +989,25 @@ impl App {
         let mut list: Vec<(Rgba, usize)> = counts.into_iter().collect();
         list.sort();
         list
+    }
+
+    /// Adds each of `list` that the palette doesn't have yet, while there is room, and selects the last one
+    /// added. Sets the status to say what happened.
+    fn add_palette_colours(&mut self, list: impl IntoIterator<Item = Rgba>) {
+        let mut added = 0;
+        for c in list {
+            if self.palette.len() < 256 && !self.palette.contains(&c) {
+                self.palette.push(c);
+                added += 1;
+            }
+        }
+        if added > 0 {
+            self.palette_sel = self.palette.len() - 1;
+            self.dirty = true;
+            self.set_status(format!("Added {added} colours"));
+        } else {
+            self.set_status("Nothing new to add (the palette is full or already has these)");
+        }
     }
 
     /// Makes the palette `n` colours chosen by median cut from the sprite's colours. The pixels stay as
@@ -2442,20 +2465,11 @@ impl App {
                 }
             }
             PaletteHarmony(kind) => {
-                let mut added = 0;
-                for c in crate::palette::harmony(self.primary, kind) {
-                    if self.palette.len() < 256 && !self.palette.contains(&c) {
-                        self.palette.push(c);
-                        added += 1;
-                    }
-                }
-                if added > 0 {
-                    self.palette_sel = self.palette.len() - 1;
-                    self.dirty = true;
-                    self.set_status(format!("Added {added} colours"));
-                } else {
-                    self.set_status("Nothing new to add (the palette is full or already has these)");
-                }
+                let list = crate::palette::harmony(self.primary, kind);
+                self.add_palette_colours(list);
+            }
+            PaletteRamp => {
+                self.modal = Some(Modal::new(ModalKind::PaletteRamp, vec!["5".into()]));
             }
             PaletteRemove => {
                 if self.palette.len() > 1 && self.palette_sel < self.palette.len() {
@@ -2791,6 +2805,14 @@ impl App {
                     Ok(())
                 }
                 _ => Err("Use #RRGGBB or #RRGGBBAA for both colours".into()),
+            },
+            ModalKind::PaletteRamp => match m.fields[0].trim().parse::<usize>() {
+                Ok(n @ 2..=32) => {
+                    let list = crate::palette::ramp(self.primary, self.secondary, n);
+                    self.add_palette_colours(list);
+                    Ok(())
+                }
+                _ => Err("Steps must be 2 to 32".into()),
             },
             ModalKind::PaletteFromSprite => match m.fields[0].trim().parse::<usize>() {
                 Ok(n @ 2..=256) => {

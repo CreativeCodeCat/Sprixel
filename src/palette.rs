@@ -69,6 +69,24 @@ pub enum Harmony {
     Triadic,
 }
 
+/// `steps` colours from `a` to `b`, both ends included, each channel (alpha too) mixed evenly in RGBA.
+/// A ramp of fewer than two steps is just `a`.
+pub fn ramp(a: Rgba, b: Rgba, steps: usize) -> Vec<Rgba> {
+    if steps < 2 {
+        return vec![a].into_iter().take(steps).collect();
+    }
+    (0..steps)
+        .map(|i| {
+            let t = i as f32 / (steps - 1) as f32;
+            let mut c = [0u8; 4];
+            for (k, v) in c.iter_mut().enumerate() {
+                *v = (a[k] as f32 + (b[k] as f32 - a[k] as f32) * t).round() as u8;
+            }
+            c
+        })
+        .collect()
+}
+
 /// The colours of a harmony for `c`, keeping its saturation, value and alpha. The base colour itself
 /// is not included.
 pub fn harmony(c: Rgba, kind: Harmony) -> Vec<Rgba> {
@@ -814,6 +832,17 @@ mod tests {
         let mut px = vec![[1, 2, 3, 200]];
         snap_to_palette(&mut px, &[]);
         assert_eq!(px, vec![[1, 2, 3, 200]]);
+    }
+
+    #[test]
+    fn a_ramp_runs_from_one_colour_to_the_other_in_even_steps() {
+        assert_eq!(
+            ramp([0, 0, 0, 255], [255, 255, 255, 255], 3),
+            vec![[0, 0, 0, 255], [128, 128, 128, 255], [255, 255, 255, 255]]
+        );
+        assert_eq!(ramp([0, 0, 0, 0], [0, 0, 0, 255], 2), vec![[0, 0, 0, 0], [0, 0, 0, 255]]);
+        assert_eq!(ramp([9, 9, 9, 255], [1, 2, 3, 255], 1), vec![[9, 9, 9, 255]]);
+        assert!(ramp([9, 9, 9, 255], [1, 2, 3, 255], 0).is_empty());
     }
 }
 

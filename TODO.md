@@ -258,7 +258,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [ ] Palette locking
 - [ ] Palette cycling
 - [ ] Palette animation
-- [ ] Colour ramps
+- [x] Colour ramps — Palette ▾ › Add Colours › Colour Ramp… adds 2–32 steps from the primary to the secondary colour
 - [ ] Colour grouping
 - [ ] Palette history
 - [x] Automatic palette generation — Palette ▾ › Palette from Sprite… picks colours by median cut

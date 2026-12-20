@@ -211,4 +211,23 @@ mod tests {
         app.run(Cmd::Redo);
         assert_eq!(app.doc.layers.len(), 2);
     }
+
+    #[test]
+    fn a_colour_ramp_adds_only_new_colours_and_selects_the_last() {
+        let mut app = App::new();
+        app.palette = vec![[9, 9, 9, 255]];
+        app.primary = [0, 0, 0, 255];
+        app.secondary = [255, 255, 255, 255];
+        app.run(Cmd::PaletteRamp);
+        assert!(app.modal.is_some(), "the ramp asks for its steps first");
+        app.modal_accept(0);
+        assert_eq!(app.palette.len(), 6, "the five new steps are added after the existing colour");
+        assert_eq!(app.palette[1], [0, 0, 0, 255]);
+        assert_eq!(app.palette_sel, app.palette.len() - 1);
+        assert_eq!(app.palette[5], [255, 255, 255, 255]);
+
+        app.run(Cmd::PaletteRamp);
+        app.modal_accept(0);
+        assert_eq!(app.palette.len(), 6, "a second ramp adds nothing that is already there");
+    }
 }

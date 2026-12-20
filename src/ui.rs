@@ -2042,6 +2042,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Add Complementary Colour", "", Cmd::PaletteHarmony(crate::palette::Harmony::Complementary), true),
             act("Add Analogous Colours", "", Cmd::PaletteHarmony(crate::palette::Harmony::Analogous), true),
             act("Add Triadic Colours", "", Cmd::PaletteHarmony(crate::palette::Harmony::Triadic), true),
+            act("Colour Ramp…", "", Cmd::PaletteRamp, true),
         ],
         PopupKind::PaletteSwatch => vec![
             act("Edit Colour…", "", Cmd::PaletteEdit, true),
@@ -4490,6 +4491,9 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::ReduceColours => ("Reduce Colours", vec!["Colours (2–256)"], vec!["Reduce", "Cancel"]),
         ModalKind::PaletteFromSprite => {
             ("Palette from Sprite", vec!["Colours (2–256)"], vec!["Make Palette", "Cancel"])
+        }
+        ModalKind::PaletteRamp => {
+            ("Colour Ramp", vec!["Steps (2–32), from primary to secondary"], vec!["Add", "Cancel"])
         }
         ModalKind::EditColor(_) => ("Edit Colour", vec!["Hex (#RRGGBB or #RRGGBBAA)"], vec!["Apply", "Cancel"]),
         ModalKind::GifScale => ("Export Animated GIF", vec!["Scale (1–16×)"], vec!["Export…", "Cancel"]),
