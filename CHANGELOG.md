@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* rename and delete palettes you saved ([a569fea](https://github.com/Sprixel-Org/Sprixel/commit/a569fea))
 * save the current palette as a named preset ([20f4d60](https://github.com/Sprixel-Org/Sprixel/commit/20f4d60))
 * lock the palette so its colours cannot be changed ([8131a6b](https://github.com/Sprixel-Org/Sprixel/commit/8131a6b))
 * make palette swatches about two-thirds of their old size ([3d5f538](https://github.com/Sprixel-Org/Sprixel/commit/3d5f538))
@@ -38,7 +39,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 * point repository links at Sprixel-Org ([466c05c](https://github.com/Sprixel-Org/Sprixel/commit/466c05c))
 
-## [v0.4.1](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.1) - (20, December 2026)
+## [Sprixel 0.4.1](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.1) - (20, December 2026)
 
 ### :sparkles: Enhancements:
 
@@ -79,7 +80,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 * bump to 0.4.1 ([43ed5db](https://github.com/Sprixel-Org/Sprixel/commit/43ed5db))
 
-## [v0.4.0](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.0) - (18, December 2026)
+## [Sprixel 0.4.0](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.0) - (18, December 2026)
 
 ### :sparkles: Enhancements:
 
