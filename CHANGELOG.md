@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* undo every palette edit ([046afc6](https://github.com/Sprixel-Org/Sprixel/commit/046afc6))
 * recolour palette swatches per frame ([3c7266d](https://github.com/Sprixel-Org/Sprixel/commit/3c7266d))
 * cycle palette colours in the preview ([76cd7a2](https://github.com/Sprixel-Org/Sprixel/commit/76cd7a2))
 * flatten the image into one layer ([a5083c5](https://github.com/Sprixel-Org/Sprixel/commit/a5083c5))
