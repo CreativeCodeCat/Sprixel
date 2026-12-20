@@ -1934,6 +1934,8 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("New Layer", "Ctrl+Shift+N", Cmd::LayerNew, true),
             act("New Folder", "", Cmd::LayerNewFolder, true),
             act("Duplicate Layer", "Ctrl+J", Cmd::LayerDuplicate, true),
+            act("Copy Layer", "", Cmd::LayerCopy, true),
+            act("Paste Layer", "", Cmd::LayerPaste, app.layer_clip.is_some()),
             act("Delete Layer", "", Cmd::LayerDelete, nl > 1),
             Sep,
             act("Rename…", "F2", Cmd::LayerRename, true),

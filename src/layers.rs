@@ -76,6 +76,37 @@ impl Sprite {
         self.remove_layer(at);
     }
 
+    /// Pastes copied layers (from this sprite or another) at `at`, with the outermost at `depth`, and
+    /// returns the index of the top one. Each cel keeps its top-left corner and is cropped or padded to
+    /// this sprite's size; frames past the copy's last get empty cels, and extra ones are dropped. The
+    /// copies are plain layers: not linked, not tilemaps, and not the background.
+    pub fn paste_layers(&mut self, at: usize, depth: u8, mut items: Vec<StackedLayer>) -> usize {
+        let base = items.iter().map(|i| i.layer.depth).min().unwrap_or(0);
+        let (w, h, nf) = (self.w, self.h, self.frames.len());
+        for it in &mut items {
+            it.layer.depth = it.layer.depth - base + depth;
+            it.layer.tilemap = false;
+            it.layer.background = false;
+            it.cels = (0..nf)
+                .map(|f| match it.cels.get(f) {
+                    Some(c) if (c.w, c.h) == (w, h) => c.clone(),
+                    Some(c) => {
+                        let mut fitted = Image::new(w, h);
+                        fitted.stamp(c, 0, 0);
+                        fitted
+                    }
+                    None => Image::new(w, h),
+                })
+                .collect();
+            it.hidden.resize(nf, false);
+            it.links = vec![None; nf];
+            it.grids = vec![None; nf];
+        }
+        let len = items.len();
+        self.put_layers(at, items);
+        at + len - 1
+    }
+
     /// Keeps the background flag where it belongs: only on the bottom layer, and never on a folder.
     pub fn tidy_background(&mut self) {
         for (li, l) in self.layers.iter_mut().enumerate() {
@@ -220,7 +251,7 @@ impl Sprite {
         out
     }
 
-    fn copy_layers(&self, range: Range<usize>) -> Vec<StackedLayer> {
+    pub fn copy_layers(&self, range: Range<usize>) -> Vec<StackedLayer> {
         range
             .map(|li| StackedLayer {
                 layer: self.layers[li].clone(),
@@ -354,6 +385,27 @@ mod tests {
         assert_eq!(s.sample(0, 0, 0), s.composite(0).get(0, 0), "thumbnails mix the same way");
         s.merge_down(1);
         assert_eq!(s.cel(0, 0).get(0, 0), [100, 50, 25, 255], "merge down bakes the blend in");
+    }
+
+    #[test]
+    fn pasted_layers_fit_a_sprite_of_another_size_and_length() {
+        let mut from = Sprite::new(3, 1);
+        from.cel_mut(0, 0).set(2, 0, [1, 2, 3, 255]);
+        let f = from.frames[0].clone();
+        from.insert_frame_after(0, f);
+        from.cel_mut(1, 0).set(0, 0, [4, 5, 6, 255]);
+        let copied = from.copy_layers(0..1);
+
+        let mut to = Sprite::new(2, 2);
+        let f = to.frames[0].clone();
+        to.insert_frame_after(0, f.clone());
+        to.insert_frame_after(1, f);
+        let top = to.paste_layers(1, 0, copied);
+        assert_eq!(top, 1);
+        assert_eq!(to.layers.len(), 2);
+        assert_eq!(to.cel(1, 1).get(0, 0), [4, 5, 6, 255], "the cel keeps its top-left corner");
+        assert_eq!((to.cel(0, 1).w, to.cel(0, 1).h), (2, 2), "and takes this sprite's size");
+        assert!(to.cel(2, 1).content_bounds().is_none(), "a frame the copy didn't have is empty");
     }
 
     #[test]

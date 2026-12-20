@@ -634,6 +634,22 @@ mod tests {
     }
 
     #[test]
+    fn a_copied_layer_pastes_above_the_current_one_and_undoes() {
+        let mut app = App::new();
+        app.doc.cel_mut(0, 0).set(0, 0, [7, 7, 7, 255]);
+        app.run(Cmd::LayerPaste);
+        assert_eq!(app.status, "Copy a layer first (Layer › Copy Layer)");
+        app.run(Cmd::LayerCopy);
+        app.doc.cel_mut(0, 0).set(0, 0, [1, 1, 1, 255]);
+        app.run(Cmd::LayerPaste);
+        assert_eq!(app.doc.layers.len(), 2);
+        assert_eq!(app.layer, 1, "the copy is above, and selected");
+        assert_eq!(app.cel().get(0, 0), [7, 7, 7, 255], "it is the layer as it was copied");
+        app.run(Cmd::Undo);
+        assert_eq!(app.doc.layers.len(), 1);
+    }
+
+    #[test]
     fn a_palette_from_an_empty_sprite_is_refused() {
         let mut app = App::new();
         let before = app.palette.clone();

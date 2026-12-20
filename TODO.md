@@ -294,7 +294,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Layer visibility control
 - [x] Layer selection
 - [x] Layer duplication across frames
-- [ ] Copy layer
+- [x] Copy layer — Layer › Copy Layer and Paste Layer, across tabs; cels keep their top-left corner in a sprite of another size
 - [ ] Drag and drop layers in the layers panel
 - [ ] Layer import/export
 - [x] Layer thumbnails

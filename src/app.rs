@@ -116,6 +116,10 @@ pub enum Cmd {
     /// Adds a folder above the current layer, at its depth.
     LayerNewFolder,
     LayerDuplicate,
+    /// Copies the current layer (a folder with everything inside it) to the layer clipboard.
+    LayerCopy,
+    /// Pastes the layer clipboard above the current layer, in this sprite or another tab.
+    LayerPaste,
     LayerDelete,
     /// Opens or closes a folder's list of layers.
     LayerCollapse(usize),
@@ -723,6 +727,8 @@ pub struct App {
     pub palette_sel: usize,
     /// The colour the palette's Copy Colour command took, for Paste Colour.
     pub palette_clip: Option<Rgba>,
+    /// Layers copied with Layer › Copy Layer, kept across tabs.
+    pub layer_clip: Option<Vec<crate::layers::StackedLayer>>,
     /// A swatch being dragged to a new place in the palette.
     pub palette_drag: Option<PaletteDrag>,
     /// Colours recently painted with, newest first. Not saved with the document.
@@ -925,6 +931,7 @@ impl App {
             palette: DEFAULT_PALETTE.to_vec(),
             palette_sel: 2,
             palette_clip: None,
+            layer_clip: None,
             palette_drag: None,
             recent_colours: Vec::new(),
             colour_history: Vec::new(),
@@ -2349,6 +2356,28 @@ impl App {
                 self.doc.insert_layer(self.layer + 1, folder, None);
                 self.layer += 1;
             }
+            LayerCopy => {
+                let block = self.doc.block(self.layer);
+                let n = block.len();
+                self.layer_clip = Some(self.doc.copy_layers(block));
+                let name = &self.doc.layers[self.layer].name;
+                self.set_status(if n > 1 {
+                    format!("Copied the folder “{name}” and the {} layers in it", n - 1)
+                } else {
+                    format!("Copied the layer “{name}”")
+                });
+            }
+            LayerPaste => match self.layer_clip.clone() {
+                None => self.set_status("Copy a layer first (Layer › Copy Layer)"),
+                Some(items) => {
+                    self.push_undo();
+                    let at = self.doc.block(self.layer).end;
+                    let depth = self.doc.layers[self.layer].depth;
+                    let n = items.len();
+                    self.layer = self.doc.paste_layers(at, depth, items);
+                    self.set_status(if n > 1 { format!("Pasted {n} layers") } else { "Pasted the layer".into() });
+                }
+            },
             LayerDuplicate => {
                 self.push_undo();
                 let block = self.doc.block(self.layer);
