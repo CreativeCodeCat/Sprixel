@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* layer folders, with timeline eyes coloured by cel content ([afeb364](https://github.com/Sprixel-Org/Sprixel/commit/afeb364))
 * reorder palette colours by dragging them ([038f07c](https://github.com/Sprixel-Org/Sprixel/commit/038f07c))
 * sort the palette by hue or lightness ([90a1945](https://github.com/Sprixel-Org/Sprixel/commit/90a1945))
 * save grayscale mode with the sprite (format version 12) ([073f47d](https://github.com/Sprixel-Org/Sprixel/commit/073f47d))
