@@ -677,7 +677,7 @@ struct Layout {
 const PAL_COLS: i32 = 8;
 const PAL_GAP: i32 = 5;
 /// Swatch size when the palette is docked in the bottom row.
-const BOTTOM_SWATCH: i32 = 18;
+const BOTTOM_SWATCH: i32 = 12;
 const RIGHT_W: i32 = 272;
 const RIGHT_MIN: i32 = 220;
 const RIGHT_MAX: i32 = 560;
@@ -717,7 +717,7 @@ fn palette_grid(bottom: bool, panel_w: i32) -> (i32, i32) {
 }
 
 /// Largest a palette swatch gets, however wide its panel is.
-const SWATCH_MAX: i32 = 30;
+const SWATCH_MAX: i32 = 20;
 /// Fewest swatch rows the palette can be dragged to show, however few colours it holds.
 const PAL_ROWS_MIN: i32 = 6;
 
@@ -4834,9 +4834,9 @@ mod tests {
     }
 
     #[test]
-    fn palette_swatches_are_capped_at_30_pixels() {
+    fn palette_swatches_are_capped_at_20_pixels() {
         assert_eq!(palette_grid(false, 1000).0, SWATCH_MAX);
-        assert!(palette_grid(false, RIGHT_W).0 < SWATCH_MAX, "a narrow side column keeps its width-based size");
+        assert!(palette_grid(false, 200).0 < SWATCH_MAX, "a narrow side column keeps its width-based size");
         let (s, cols) = palette_grid(false, 560);
         assert!(cols > PAL_COLS && s <= SWATCH_MAX, "a wide side column fits more swatches instead of bigger ones");
         assert_eq!(palette_grid(true, 500).0, BOTTOM_SWATCH);
