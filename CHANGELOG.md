@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* frame tags can play forwards, backwards or ping-pong ([f7e2941](https://github.com/Sprixel-Org/Sprixel/commit/f7e2941))
 * import a PNG as a reference layer ([d80d4ca](https://github.com/Sprixel-Org/Sprixel/commit/d80d4ca))
 * Aseprite tilemaps come in as tilemaps ([a734789](https://github.com/Sprixel-Org/Sprixel/commit/a734789))
 * scroll a long tileset, and remove unused tiles ([61b3bde](https://github.com/Sprixel-Org/Sprixel/commit/61b3bde))
