@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* scroll a long tileset, and remove unused tiles ([61b3bde](https://github.com/Sprixel-Org/Sprixel/commit/61b3bde))
 * drop files on the window under Wayland ([5337d80](https://github.com/Sprixel-Org/Sprixel/commit/5337d80))
 * import and export layers, and drop files on the window ([35b1846](https://github.com/Sprixel-Org/Sprixel/commit/35b1846))
 * group more of the top menus into submenus ([82a193d](https://github.com/Sprixel-Org/Sprixel/commit/82a193d))
