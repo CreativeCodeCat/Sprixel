@@ -429,6 +429,18 @@ impl Picker {
         self.set(c);
     }
 
+    /// Sets one of the seven sliders from a position `t` in 0..=1 along its bar: red, green and blue as
+    /// 0–255, hue as 0–359.9 degrees, saturation and value as 0–1, and alpha as 0–255.
+    pub fn set_slider(&mut self, k: usize, t: f32) {
+        match k {
+            0..=2 => self.set_channel(k, (t * 255.0).round() as u8),
+            3 => self.h = t * 359.9,
+            4 => self.s = t,
+            5 => self.v = t,
+            _ => self.a = (t * 255.0).round() as u8,
+        }
+    }
+
     /// Follows a colour typed into the hex field, keeping the hue for greys.
     pub fn set(&mut self, c: Rgba) {
         if c == self.rgba() {
@@ -553,6 +565,23 @@ mod tests {
         pk.set_square(0.5, 0.5);
         assert_eq!(pk.s, 0.0);
         assert_eq!(pk.h, h);
+    }
+
+    #[test]
+    fn every_slider_sets_its_own_value() {
+        let mut pk = Picker::new([255, 0, 0, 255]);
+        pk.set_slider(4, 0.0); // saturation to zero: white
+        assert_eq!(pk.rgba(), [255, 255, 255, 255]);
+        pk.set_slider(5, 0.0); // value to zero: black
+        assert_eq!(pk.rgba(), [0, 0, 0, 255]);
+        pk.set_slider(5, 1.0);
+        pk.set_slider(4, 1.0);
+        pk.set_slider(3, 1.0 / 3.0); // hue a third of the way round: green
+        assert_eq!(pk.rgba(), [0, 255, 0, 255]);
+        pk.set_slider(6, 0.5);
+        assert_eq!(pk.a, 128);
+        pk.set_slider(0, 0.0);
+        assert_eq!(pk.rgba()[0], 0);
     }
 
     #[test]
