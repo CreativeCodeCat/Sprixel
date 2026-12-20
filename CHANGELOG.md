@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* bring back replaced palettes, and group the palette menu ([7884b85](https://github.com/Sprixel-Org/Sprixel/commit/7884b85))
 * group palette swatches into named sections ([bfeee69](https://github.com/Sprixel-Org/Sprixel/commit/bfeee69))
 * rename and delete palettes you saved ([a569fea](https://github.com/Sprixel-Org/Sprixel/commit/a569fea))
 * save the current palette as a named preset ([20f4d60](https://github.com/Sprixel-Org/Sprixel/commit/20f4d60))
