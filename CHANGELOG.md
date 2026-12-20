@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* cycle palette colours in the preview ([76cd7a2](https://github.com/Sprixel-Org/Sprixel/commit/76cd7a2))
 * flatten the image into one layer ([a5083c5](https://github.com/Sprixel-Org/Sprixel/commit/a5083c5))
 * drop a palette swatch on the canvas to recolour ([a4a5eb4](https://github.com/Sprixel-Org/Sprixel/commit/a4a5eb4))
 * bring back replaced palettes, and group the palette menu ([7884b85](https://github.com/Sprixel-Org/Sprixel/commit/7884b85))
@@ -47,7 +48,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 * point repository links at Sprixel-Org ([466c05c](https://github.com/Sprixel-Org/Sprixel/commit/466c05c))
 
-## [Sprixel 0.4.1](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.1) - (20, December 2026)
+## [v0.4.1](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.1) - (20, December 2026)
 
 ### :sparkles: Enhancements:
 
@@ -88,7 +89,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 * bump to 0.4.1 ([43ed5db](https://github.com/Sprixel-Org/Sprixel/commit/43ed5db))
 
-## [Sprixel 0.4.0](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.0) - (18, December 2026)
+## [v0.4.0](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.0) - (18, December 2026)
 
 ### :sparkles: Enhancements:
 
