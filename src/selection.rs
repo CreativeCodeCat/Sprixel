@@ -1728,3 +1728,22 @@ mod indexed_tests {
         assert_eq!(app.cel().get(0, 0), [0, 0, 0, 255]);
     }
 }
+
+#[cfg(test)]
+mod palette_move_tests {
+    use super::*;
+    use crate::app::Cmd;
+
+    #[test]
+    fn moving_a_palette_colour_shifts_the_ones_between() {
+        let mut app = App::new();
+        app.palette = vec![[1, 0, 0, 255], [2, 0, 0, 255], [3, 0, 0, 255], [4, 0, 0, 255]];
+        app.run(Cmd::PaletteMove(0, 2));
+        assert_eq!(app.palette, vec![[2, 0, 0, 255], [3, 0, 0, 255], [1, 0, 0, 255], [4, 0, 0, 255]]);
+        app.run(Cmd::PaletteMove(3, 0));
+        assert_eq!(app.palette, vec![[4, 0, 0, 255], [2, 0, 0, 255], [3, 0, 0, 255], [1, 0, 0, 255]]);
+        app.run(Cmd::PaletteMove(1, 1));
+        app.run(Cmd::PaletteMove(9, 0));
+        assert_eq!(app.palette.len(), 4, "out-of-range moves are ignored");
+    }
+}

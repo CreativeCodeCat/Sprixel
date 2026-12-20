@@ -1,7 +1,7 @@
 //! Immediate-mode UI: lays out and draws every frame, and turns mouse input
 //! into commands (queued in `Ctx::cmds`) or direct state changes.
 
-use crate::app::{App, Cmd, ModalKind, Popup, PopupKind, Reorder, TransformScope};
+use crate::app::{App, Cmd, ModalKind, PaletteDrag, Popup, PopupKind, Reorder, TransformScope};
 use crate::canvas::{canvas_view, zoom_label, ZOOM_LEVELS};
 use crate::core::{rgba_to_u32, Rect, Rgba};
 use crate::doc::{FrameMode, Image, Sprite};
@@ -3551,6 +3551,7 @@ fn palette_panel(app: &mut App, c: &mut Ctx, r: Rect) {
     swatch_row(app, c, &recent[..recent.len().min(cols as usize)], "Recent", (x0, y0), s, area);
     swatch_row(app, c, &history[..history.len().min(cols as usize)], "History", (x0, y0 + recent_h), s, area);
     let y0 = y0 + recent_h + history_h;
+    track_palette_drag(app, c, (x0, y0), s, cols, area);
     for i in 0..=app.palette.len() {
         let col = i as i32 % cols;
         let row = i as i32 / cols;
@@ -3584,12 +3585,42 @@ fn palette_panel(app: &mut App, c: &mut Ctx, r: Rect) {
             app.palette_sel = i;
             if c.inp.double {
                 c.cmds.push(Cmd::PaletteEdit);
+            } else {
+                app.palette_drag = Some(PaletteDrag { from: i, target: i, start: (c.inp.mx, c.inp.my), active: false });
             }
         } else if c.rclick(sr) {
             app.set_secondary(colr);
         }
     }
     c.cv.pop_clip(old);
+}
+
+/// Follows a swatch held down in the palette. Once the pointer has moved, the swatch follows it:
+/// releasing over another swatch moves the colour there. `origin` is the top-left of the grid.
+fn track_palette_drag(app: &mut App, c: &mut Ctx, origin: (i32, i32), s: i32, cols: i32, area: Rect) {
+    let Some(mut d) = app.palette_drag else { return };
+    if c.inp.down[0] {
+        if (c.inp.mx - d.start.0).abs() + (c.inp.my - d.start.1).abs() > 4 {
+            d.active = true;
+        }
+        if d.active {
+            c.cursor = CursorStyle::ClosedHand;
+            if area.contains(c.inp.mx, c.inp.my) {
+                let col = (c.inp.mx - origin.0).div_euclid(s + PAL_GAP);
+                let row = (c.inp.my - origin.1).div_euclid(s + PAL_GAP);
+                let i = row * cols + col;
+                if (0..app.palette.len() as i32).contains(&i) {
+                    d.target = i as usize;
+                }
+            }
+        }
+        app.palette_drag = Some(d);
+    } else {
+        if d.active && d.target != d.from {
+            c.cmds.push(Cmd::PaletteMove(d.from, d.target));
+        }
+        app.palette_drag = None;
+    }
 }
 
 // ------------------------------------------------------------------ status

@@ -230,6 +230,8 @@ pub enum Cmd {
     PaletteRemove,
     PaletteEdit,
     PaletteReset,
+    /// Moves the palette colour at the first index to the second index.
+    PaletteMove(usize, usize),
     /// Sorts the palette by hue or by lightness.
     PaletteSort(crate::palette::SortBy),
     SetDefaultPalette,
@@ -408,6 +410,16 @@ pub struct Reorder {
     pub active: bool,
 }
 
+/// A palette swatch held down, possibly dragged to another place in the palette.
+#[derive(Clone, Copy, Debug)]
+pub struct PaletteDrag {
+    pub from: usize,
+    pub target: usize,
+    pub start: (i32, i32),
+    /// Becomes true once the pointer has moved far enough to count as a drag.
+    pub active: bool,
+}
+
 #[derive(Clone, Default)]
 pub struct PanelState {
     pub layout: WorkspaceLayout,
@@ -526,6 +538,8 @@ pub struct App {
     pub secondary: Rgba,
     pub palette: Vec<Rgba>,
     pub palette_sel: usize,
+    /// A swatch being dragged to a new place in the palette.
+    pub palette_drag: Option<PaletteDrag>,
     /// Colours recently painted with, newest first. Not saved with the document.
     pub recent_colours: Vec<Rgba>,
     /// Colours set as the primary colour, newest first. Not saved with the document.
@@ -718,6 +732,7 @@ impl App {
             secondary: CLEAR,
             palette: DEFAULT_PALETTE.to_vec(),
             palette_sel: 2,
+            palette_drag: None,
             recent_colours: Vec::new(),
             colour_history: Vec::new(),
             snap_due: false,
@@ -2244,6 +2259,15 @@ impl App {
                 self.palette = self.default_colours();
                 self.palette_sel = 0;
                 self.dirty = true;
+            }
+            PaletteMove(from, to) => {
+                let n = self.palette.len();
+                if from != to && from < n && to < n {
+                    let c = self.palette.remove(from);
+                    self.palette.insert(to, c);
+                    self.palette_sel = to;
+                    self.dirty = true;
+                }
             }
             PaletteSort(by) => {
                 crate::palette::sort_colours(&mut self.palette, by);
