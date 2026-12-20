@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :books: Documentation:
 
+* Aseprite tilemap layers are imported as pixels ([2cee35e](https://github.com/Sprixel-Org/Sprixel/commit/2cee35e))
 * link the website from the README ([45160b9](https://github.com/Sprixel-Org/Sprixel/commit/45160b9))
 * add the 0.4.1 release post with the colour wheel screenshot ([d04ff91](https://github.com/Sprixel-Org/Sprixel/commit/d04ff91))
 
