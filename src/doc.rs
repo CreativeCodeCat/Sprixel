@@ -328,6 +328,14 @@ pub struct Tag {
     pub to: usize,
 }
 
+/// A named run of palette swatches: from `start` up to the next section's start, or the end. A section
+/// with an empty name has no heading. When there are any sections, the first starts at 0.
+#[derive(Clone, PartialEq, Debug)]
+pub struct PaletteSection {
+    pub name: String,
+    pub start: usize,
+}
+
 /// A guide line at a sprite pixel position: the row (horizontal) or column (vertical) it sits on.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Guide {
@@ -357,6 +365,8 @@ pub struct Sprite {
     pub grayscale: bool,
     /// The frame tags, in the order they were made. They may overlap.
     pub tags: Vec<Tag>,
+    /// The sections of the palette, in order. They are kept with the sprite, so undo restores them too.
+    pub palette_sections: Vec<PaletteSection>,
 }
 
 impl Sprite {
@@ -456,6 +466,7 @@ impl Sprite {
             indexed: false,
             grayscale: false,
             tags: Vec::new(),
+            palette_sections: Vec::new(),
         }
     }
 
@@ -490,6 +501,7 @@ impl Sprite {
             indexed: false,
             grayscale: false,
             tags: Vec::new(),
+            palette_sections: Vec::new(),
         }
     }
 

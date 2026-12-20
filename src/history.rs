@@ -64,6 +64,8 @@ impl App {
         self.layer = s.layer.min(self.doc.layers.len() - 1);
         self.frame = s.frame.min(self.doc.frames.len() - 1);
         self.selection = s.selection;
+        // A plain palette edit is not undone, so the sections may no longer fit the palette.
+        self.tidy_sections();
     }
 
     /// Records the current state before an edit.
@@ -88,7 +90,10 @@ impl App {
 
     /// Whether a palette lock refuses restoring `s`: it would change the palette the sprite has now.
     fn refused_by_lock(&self, s: &Snapshot) -> bool {
-        self.palette_locked && s.palette.as_ref().is_some_and(|p| *p != self.palette)
+        self.palette_locked
+            && s.palette
+                .as_ref()
+                .is_some_and(|p| *p != self.palette || s.doc.palette_sections != self.doc.palette_sections)
     }
 
     pub(crate) fn undo(&mut self) {
@@ -209,6 +214,65 @@ mod tests {
         app.run(Cmd::TogglePaletteLock);
         app.run(Cmd::Undo);
         assert_eq!(app.palette, before, "unlocked, the palette undo goes through");
+    }
+
+    fn section(name: &str, start: usize) -> crate::doc::PaletteSection {
+        crate::doc::PaletteSection { name: name.into(), start }
+    }
+
+    #[test]
+    fn palette_sections_start_at_the_selected_swatch_and_follow_their_swatches() {
+        let mut app = App::new();
+        app.palette = (0..6).map(|i| [i as u8 * 10, 0, 0, 255]).collect();
+        app.palette_sel = 2;
+        app.modal = Some(crate::app::Modal::new(crate::app::ModalKind::PaletteSectionNew, vec!["Skin".into()]));
+        app.modal_accept(0);
+        assert_eq!(app.doc.palette_sections, vec![section("", 0), section("Skin", 2)]);
+
+        app.palette_sel = 2;
+        app.modal = Some(crate::app::Modal::new(crate::app::ModalKind::PaletteSectionNew, vec!["Again".into()]));
+        app.modal_accept(0);
+        assert_eq!(app.doc.palette_sections.len(), 2, "a second section cannot start at the same swatch");
+
+        // Removing a swatch before the section moves the section up with it.
+        app.palette_sel = 0;
+        app.run(Cmd::PaletteRemove);
+        assert_eq!(app.palette.len(), 5);
+        assert_eq!(app.doc.palette_sections, vec![section("", 0), section("Skin", 1)]);
+
+        // Removing the section keeps its swatches, which join the one before it.
+        app.palette_sel = 3;
+        app.run(Cmd::PaletteSectionRemove);
+        assert_eq!(app.doc.palette_sections, vec![section("", 0)]);
+    }
+
+    #[test]
+    fn sorting_is_refused_while_there_are_sections_and_undo_restores_them() {
+        let mut app = App::new();
+        let before = app.palette.clone();
+        app.palette_sel = 1;
+        app.modal = Some(crate::app::Modal::new(crate::app::ModalKind::PaletteSectionNew, vec!["Trim".into()]));
+        app.modal_accept(0);
+        app.run(Cmd::PaletteSort(crate::palette::SortBy::Hue));
+        assert_eq!(app.status, "Remove the palette sections before sorting");
+        assert_eq!(app.palette, before, "sorting changes nothing");
+
+        app.run(Cmd::Undo);
+        assert!(app.doc.palette_sections.is_empty(), "undo takes the section back out");
+        assert_eq!(app.palette, before);
+    }
+
+    #[test]
+    fn a_locked_palette_refuses_undo_that_would_change_its_sections() {
+        let mut app = App::new();
+        app.palette_sel = 1;
+        app.modal = Some(crate::app::Modal::new(crate::app::ModalKind::PaletteSectionNew, vec!["Trim".into()]));
+        app.modal_accept(0);
+        assert_eq!(app.doc.palette_sections.len(), 2);
+        app.run(Cmd::TogglePaletteLock);
+        app.run(Cmd::Undo);
+        assert_eq!(app.doc.palette_sections.len(), 2, "the locked palette keeps its sections");
+        assert_eq!(app.status, crate::app::PALETTE_LOCKED_MSG);
     }
 
     #[test]

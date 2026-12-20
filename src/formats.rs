@@ -24,7 +24,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 const MAGIC: &[u8; 4] = b"SPRX";
-const VERSION: u32 = 14;
+const VERSION: u32 = 15;
 const MAX_SIDE: u32 = 8192;
 /// Guides past this count in a file are ignored.
 const MAX_GUIDES: u32 = 4096;
@@ -140,6 +140,15 @@ pub fn save_project(path: &Path, sprite: &Sprite, palette: &[Rgba]) -> Result<()
         body.extend_from_slice(t.name.as_bytes());
         put(&mut body, t.from as u32);
         put(&mut body, t.to as u32);
+    }
+
+    // Version 15 adds the palette sections: each one's name, then the swatch it starts at.
+    let sections: Vec<_> = sprite.palette_sections.iter().filter(|s| s.start < palette.len()).collect();
+    put(&mut body, sections.len() as u32);
+    for s in sections {
+        put(&mut body, s.name.len() as u32);
+        body.extend_from_slice(s.name.as_bytes());
+        put(&mut body, s.start as u32);
     }
 
     let mut out = Vec::new();
@@ -368,8 +377,35 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
             tags.push(Tag { name, from, to });
         }
     }
+    let mut palette_sections: Vec<crate::doc::PaletteSection> = Vec::new();
+    if version >= 15 {
+        let plen = palette.as_ref().map_or(0, |p| p.len());
+        for _ in 0..r.u32()? {
+            let n = r.u32()? as usize;
+            let name = String::from_utf8_lossy(r.bytes(n)?).into_owned();
+            let start = r.u32()? as usize;
+            let first_ok = !palette_sections.is_empty() || start == 0;
+            if start >= plen || !first_ok || palette_sections.last().is_some_and(|l| start <= l.start) {
+                return Err("A palette section is outside the palette".into());
+            }
+            palette_sections.push(crate::doc::PaletteSection { name, start });
+        }
+    }
     Ok((
-        Sprite { w, h, layers, frames, animations, background, guides, colour_profile, indexed, grayscale, tags },
+        Sprite {
+            w,
+            h,
+            layers,
+            frames,
+            animations,
+            background,
+            guides,
+            colour_profile,
+            indexed,
+            grayscale,
+            tags,
+            palette_sections,
+        },
         palette,
     ))
 }
@@ -802,6 +838,7 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
         indexed: false,
         grayscale: false,
         tags,
+        palette_sections: Vec::new(),
     };
     Ok((sprite, palette))
 }
@@ -1724,6 +1761,27 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         assert!(!back.indexed, "nothing to index with");
         assert_eq!(back.frames[0].cels[0].px, vec![[1, 2, 3, 255], [4, 5, 6, 128]]);
+    }
+
+    #[test]
+    fn palette_sections_are_saved_with_the_sprite_and_dropped_past_the_palette() {
+        let mut s = Sprite::new(1, 1);
+        s.palette_sections = vec![
+            crate::doc::PaletteSection { name: String::new(), start: 0 },
+            crate::doc::PaletteSection { name: "Skin".into(), start: 2 },
+        ];
+        let palette = [[1, 2, 3, 255], [4, 5, 6, 255], [7, 8, 9, 255], [10, 11, 12, 255]];
+        let path = std::env::temp_dir().join(format!("sprixel-sections-{}.sprixel", std::process::id()));
+        save_project(&path, &s, &palette).unwrap();
+        let (back, _) = load_project(&path).unwrap();
+        assert_eq!(back.palette_sections, s.palette_sections);
+
+        // A section past the end of the palette is not written, so the file still loads.
+        s.palette_sections.push(crate::doc::PaletteSection { name: "Gone".into(), start: 7 });
+        save_project(&path, &s, &palette).unwrap();
+        let (back, _) = load_project(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(back.palette_sections.len(), 2);
     }
 
     #[test]

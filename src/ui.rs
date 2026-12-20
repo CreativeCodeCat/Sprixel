@@ -716,6 +716,39 @@ fn palette_grid(bottom: bool, panel_w: i32) -> (i32, i32) {
     }
 }
 
+/// Where each swatch sits in the palette grid, with headings. A section starts a new row, and a named
+/// section takes a row of its own for its heading. Returns the cell (row, column) of every swatch and then
+/// of the add button after the last one, the headings as (row, name), and the rows the grid needs.
+/// The grid of a palette: each swatch's cell, the headings, and the rows needed (see `palette_slots`).
+type PaletteLayout = (Vec<(i32, i32)>, Vec<(i32, String)>, i32);
+
+fn palette_slots(len: usize, cols: i32, sections: &[crate::doc::PaletteSection]) -> PaletteLayout {
+    let cols = cols.max(1);
+    let (mut row, mut col) = (0, 0);
+    let mut slots = Vec::with_capacity(len + 1);
+    let mut heads = Vec::new();
+    for i in 0..=len {
+        if let Some(sec) = sections.iter().find(|s| s.start == i) {
+            if col != 0 {
+                row += 1;
+                col = 0;
+            }
+            if !sec.name.is_empty() {
+                heads.push((row, sec.name.clone()));
+                row += 1;
+            }
+        }
+        slots.push((row, col));
+        col += 1;
+        if col == cols {
+            col = 0;
+            row += 1;
+        }
+    }
+    let rows = if col == 0 { row } else { row + 1 };
+    (slots, heads, rows)
+}
+
 /// Largest a palette swatch gets, however wide its panel is.
 const SWATCH_MAX: i32 = 20;
 /// Fewest swatch rows the palette can be dragged to show, however few colours it holds.
@@ -841,7 +874,7 @@ fn stack_panels(
         .collect();
     let ps = &ps[..];
     let (s, cols) = palette_grid(false, col.w);
-    let rows = (app.palette.len() as i32 + 1 + cols - 1) / cols;
+    let rows = palette_slots(app.palette.len(), cols, &app.doc.palette_sections).2;
     let pal_fit = HEAD + 10 + rows * (s + PAL_GAP) + 6;
     let pal_min = (HEAD + 10 + s + PAL_GAP + 6).min(pal_fit);
     // The palette can be dragged taller than its colours need, so there is room to add more.
@@ -2034,6 +2067,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             Item::Submenu { label: "Add Colours", kind: PopupKind::PaletteAddColours },
             Item::Submenu { label: "Swatch", kind: PopupKind::PaletteSwatch },
             Item::Submenu { label: "Sort", kind: PopupKind::PaletteSort },
+            Item::Submenu { label: "Sections", kind: PopupKind::PaletteSections },
             Sep,
             act("Import Palette…", "", Cmd::PaletteImport, true),
             act("Export Palette…", "", Cmd::PaletteExport, true),
@@ -2044,6 +2078,16 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             Sep,
             Item::Submenu { label: "Defaults", kind: PopupKind::PaletteDefaults },
         ],
+        PopupKind::PaletteSections => {
+            let here = app.section_at(app.palette_sel).is_some();
+            vec![
+                act("New Section Here…", "", Cmd::PaletteSectionNew, app.palette_sel < app.palette.len()),
+                act("Rename Section…", "", Cmd::PaletteSectionRename, here),
+                act("Remove Section", "", Cmd::PaletteSectionRemove, here),
+                Sep,
+                act("Clear Sections", "", Cmd::PaletteSectionClear, !app.doc.palette_sections.is_empty()),
+            ]
+        }
         PopupKind::PaletteAddColours => vec![
             act("Add Primary Colour", "", Cmd::PaletteAdd, true),
             act("Add Complementary Colour", "", Cmd::PaletteHarmony(crate::palette::Harmony::Complementary), true),
@@ -3784,7 +3828,7 @@ fn palette_panel(app: &mut App, c: &mut Ctx, r: Rect) {
     let (s, cols) = palette_grid(bottom, r.w);
     // The swatches scroll when the panel is shorter than they need.
     let area = Rect::new(r.x + 1, r.y + HEAD, r.w - 2, r.h - HEAD - 1);
-    let rows = (app.palette.len() as i32 + 1 + cols - 1) / cols;
+    let (slots, heads, rows) = palette_slots(app.palette.len(), cols, &app.doc.palette_sections);
     // The recent and history rows, when there are any, sit above the grid and take one row each.
     let recent = app.recent_colours.clone();
     let history = app.colour_history.clone();
@@ -3799,10 +3843,11 @@ fn palette_panel(app: &mut App, c: &mut Ctx, r: Rect) {
     swatch_row(app, c, &recent[..recent.len().min(cols as usize)], "Recent", (x0, y0), s, area);
     swatch_row(app, c, &history[..history.len().min(cols as usize)], "History", (x0, y0 + recent_h), s, area);
     let y0 = y0 + recent_h + history_h;
-    track_palette_drag(app, c, (x0, y0), s, cols, area);
-    for i in 0..=app.palette.len() {
-        let col = i as i32 % cols;
-        let row = i as i32 / cols;
+    track_palette_drag(app, c, (x0, y0), s, &slots, area);
+    for (row, name) in &heads {
+        c.cv.text_mid(x0, Rect::new(x0, y0 + row * (s + PAL_GAP), r.w, s), name, FS, th.dim);
+    }
+    for (i, &(row, col)) in slots.iter().enumerate() {
         let full = Rect::new(x0 + col * (s + PAL_GAP), y0 + row * (s + PAL_GAP), s, s);
         let sr = full.intersect(&area);
         if sr.is_empty() {
@@ -3845,7 +3890,7 @@ fn palette_panel(app: &mut App, c: &mut Ctx, r: Rect) {
 
 /// Follows a swatch held down in the palette. Once the pointer has moved, the swatch follows it:
 /// releasing over another swatch moves the colour there. `origin` is the top-left of the grid.
-fn track_palette_drag(app: &mut App, c: &mut Ctx, origin: (i32, i32), s: i32, cols: i32, area: Rect) {
+fn track_palette_drag(app: &mut App, c: &mut Ctx, origin: (i32, i32), s: i32, slots: &[(i32, i32)], area: Rect) {
     let Some(mut d) = app.palette_drag else { return };
     if c.inp.down[0] {
         if (c.inp.mx - d.start.0).abs() + (c.inp.my - d.start.1).abs() > 4 {
@@ -3856,9 +3901,8 @@ fn track_palette_drag(app: &mut App, c: &mut Ctx, origin: (i32, i32), s: i32, co
             if area.contains(c.inp.mx, c.inp.my) {
                 let col = (c.inp.mx - origin.0).div_euclid(s + PAL_GAP);
                 let row = (c.inp.my - origin.1).div_euclid(s + PAL_GAP);
-                let i = row * cols + col;
-                if (0..app.palette.len() as i32).contains(&i) {
-                    d.target = i as usize;
+                if let Some(i) = slots[..app.palette.len()].iter().position(|&p| p == (row, col)) {
+                    d.target = i;
                 }
             }
         }
@@ -4502,6 +4546,8 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
             ("Palette from Sprite", vec!["Colours (2–256)"], vec!["Make Palette", "Cancel"])
         }
         ModalKind::SavePalette => ("Save Palette as Preset", vec!["Name"], vec!["Save", "Cancel"]),
+        ModalKind::PaletteSectionNew => ("New Section", vec!["Name"], vec!["Add", "Cancel"]),
+        ModalKind::PaletteSectionRename(_) => ("Rename Section", vec!["Name"], vec!["Rename", "Cancel"]),
         ModalKind::RenamePreset(_) => ("Rename Palette", vec!["Name"], vec!["Rename", "Cancel"]),
         ModalKind::DeletePreset(_) => ("Delete Palette", vec![], vec!["Delete", "Cancel"]),
         ModalKind::PaletteResize => ("Resize Palette", vec!["Swatches (1–256)"], vec!["Resize", "Cancel"]),
@@ -4846,6 +4892,25 @@ mod tests {
         assert_eq!(WorkspaceLayout::parse(&app.panels.layout.to_text()), Some(app.panels.layout));
         app.run(Cmd::TogglePanelVisible(PanelKind::Frames));
         assert!(Layout::new(&app, 1280, 820).rect_of(PanelKind::Frames).is_some(), "showing it again brings it back");
+    }
+
+    #[test]
+    fn palette_sections_put_a_heading_row_before_each_named_section() {
+        let plain = palette_slots(5, 4, &[]);
+        assert_eq!(plain.0, vec![(0, 0), (0, 1), (0, 2), (0, 3), (1, 0), (1, 1)], "the add button comes last");
+        assert!(plain.1.is_empty());
+        assert_eq!(plain.2, 2);
+
+        let secs = [
+            crate::doc::PaletteSection { name: String::new(), start: 0 },
+            crate::doc::PaletteSection { name: "Skin".into(), start: 2 },
+        ];
+        let (slots, heads, rows) = palette_slots(5, 4, &secs);
+        assert_eq!(slots[..2], [(0, 0), (0, 1)], "the unnamed section has no heading");
+        assert_eq!(heads, vec![(1, "Skin".to_string())]);
+        assert_eq!(slots[2], (2, 0), "the named section starts on the row under its heading");
+        assert_eq!(slots[5], (2, 3), "the add button follows the last swatch");
+        assert_eq!(rows, 3);
     }
 
     #[test]

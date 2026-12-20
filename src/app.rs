@@ -267,6 +267,14 @@ pub enum Cmd {
     PalettePreset(usize),
     PaletteImport,
     PaletteExport,
+    /// Asks for the name of a new palette section that starts at the selected swatch.
+    PaletteSectionNew,
+    /// Asks for a new name for the section that holds the selected swatch.
+    PaletteSectionRename,
+    /// Removes the section that holds the selected swatch, so its colours join the section before it.
+    PaletteSectionRemove,
+    /// Removes every palette section.
+    PaletteSectionClear,
     /// Asks for a new name for the saved palette at this index in the presets.
     PresetRename(usize),
     /// Asks to delete the saved palette at this index in the presets.
@@ -280,6 +288,18 @@ pub enum Cmd {
     ClearRecent,
     LayerMove(usize, usize),
     FrameMove(usize, usize),
+}
+
+/// A section name: trimmed, not empty, and at most 40 characters.
+pub fn section_name(raw: &str) -> Result<String, String> {
+    let t = raw.trim();
+    if t.is_empty() {
+        Err("Give the section a name".into())
+    } else if t.chars().count() > 40 {
+        Err("Section names are at most 40 characters".into())
+    } else {
+        Ok(t.to_string())
+    }
 }
 
 /// The status shown when a locked palette refuses a change.
@@ -336,6 +356,10 @@ pub enum ModalKind {
     RenamePreset(usize),
     /// Confirms deleting the saved palette at this index in the presets.
     DeletePreset(usize),
+    /// The name for a new palette section.
+    PaletteSectionNew,
+    /// The new name for the palette section at this index.
+    PaletteSectionRename(usize),
     /// The number of steps in a ramp from the primary to the secondary colour.
     PaletteRamp,
     /// The number of swatches the palette should have.
@@ -437,6 +461,8 @@ pub enum PopupKind {
     PaletteSwatch,
     /// Sorting the palette, under Palette ▾.
     PaletteSort,
+    /// The sections of the palette.
+    PaletteSections,
     /// Resetting the palette and its defaults, under Palette ▾.
     PaletteDefaults,
     /// The recent files, under File.
@@ -1017,6 +1043,49 @@ impl App {
         list
     }
 
+    /// The index of the section that holds swatch `i`, if the palette has sections.
+    pub(crate) fn section_at(&self, i: usize) -> Option<usize> {
+        self.doc.palette_sections.iter().rposition(|s| s.start <= i)
+    }
+
+    /// Moves the section starts after a swatch inserted at `at`. Call `tidy_sections` once the change is done.
+    pub(crate) fn sections_inserted(&mut self, at: usize) {
+        for s in &mut self.doc.palette_sections {
+            if s.start > at {
+                s.start += 1;
+            }
+        }
+    }
+
+    /// Moves the section starts after a swatch removed at `at`. Call `tidy_sections` once the change is done.
+    pub(crate) fn sections_removed(&mut self, at: usize) {
+        for s in &mut self.doc.palette_sections {
+            if s.start > at {
+                s.start -= 1;
+            }
+        }
+    }
+
+    /// Keeps the sections valid for the palette: in order, one start each, none past the end, and the
+    /// first at 0. When two start at the same swatch, the later one keeps it.
+    pub(crate) fn tidy_sections(&mut self) {
+        let n = self.palette.len();
+        let mut secs = std::mem::take(&mut self.doc.palette_sections);
+        secs.retain(|s| s.start < n);
+        secs.sort_by_key(|s| s.start);
+        let mut out: Vec<crate::doc::PaletteSection> = Vec::new();
+        for s in secs {
+            if out.last().is_some_and(|l| l.start == s.start) {
+                out.pop();
+            }
+            out.push(s);
+        }
+        if let Some(first) = out.first_mut() {
+            first.start = 0;
+        }
+        self.doc.palette_sections = out;
+    }
+
     /// Adds each of `list` that the palette doesn't have yet, while there is room, and selects the last one
     /// added. Sets the status to say what happened.
     fn add_palette_colours(&mut self, list: impl IntoIterator<Item = Rgba>) {
@@ -1047,6 +1116,7 @@ impl App {
         let reps = crate::palette::median_cut(&list, n);
         self.push_undo_with_palette();
         self.palette = reps;
+        self.doc.palette_sections.clear();
         self.palette_sel = 0;
         self.dirty = true;
         format!("Palette of {} colours from the sprite", self.palette.len())
@@ -1060,6 +1130,7 @@ impl App {
         }
         self.push_undo_with_palette();
         self.palette.resize(n, [0, 0, 0, 255]);
+        self.tidy_sections();
         self.palette_sel = self.palette_sel.min(n - 1);
         self.dirty = true;
         format!("Palette now has {n} colours")
@@ -1085,6 +1156,7 @@ impl App {
             }
         }
         self.palette = reps;
+        self.doc.palette_sections.clear();
         self.palette_sel = 0;
         self.dirty = true;
         format!("Reduced to {} colours", self.palette.len())
@@ -1494,6 +1566,7 @@ impl App {
                 if let Some(p) = palette {
                     self.palette = p;
                     self.palette_sel = 0;
+                    self.tidy_sections();
                 }
                 self.add_recent(&path);
                 self.file = Some(path.clone());
@@ -1653,6 +1726,7 @@ impl App {
             Ok(p) => {
                 self.set_status(format!("Imported {} colours", p.len()));
                 self.palette = p;
+                self.doc.palette_sections.clear();
                 self.palette_sel = 0;
                 self.dirty = true;
             }
@@ -1738,6 +1812,10 @@ impl App {
                 | PaletteReset
                 | PaletteMove(..)
                 | PaletteSort(_)
+                | PaletteSectionNew
+                | PaletteSectionRename
+                | PaletteSectionRemove
+                | PaletteSectionClear
                 | PalettePreset(_)
                 | PaletteImport
                 | PaletteFromSprite
@@ -2549,6 +2627,8 @@ impl App {
             PaletteRemove => {
                 if self.palette.len() > 1 && self.palette_sel < self.palette.len() {
                     self.palette.remove(self.palette_sel);
+                    self.sections_removed(self.palette_sel);
+                    self.tidy_sections();
                     self.palette_sel = self.palette_sel.min(self.palette.len() - 1);
                     self.dirty = true;
                 }
@@ -2607,6 +2687,8 @@ impl App {
                             self.palette.len()
                         };
                         self.palette.insert(at, c);
+                        self.sections_inserted(at);
+                        self.tidy_sections();
                         self.palette_sel = at;
                         self.dirty = true;
                     } else {
@@ -2627,6 +2709,7 @@ impl App {
             PaletteExport => self.export_palette(),
             PaletteReset => {
                 self.palette = self.default_colours();
+                self.doc.palette_sections.clear();
                 self.palette_sel = 0;
                 self.dirty = true;
             }
@@ -2634,10 +2717,16 @@ impl App {
                 let n = self.palette.len();
                 if from != to && from < n && to < n {
                     let c = self.palette.remove(from);
+                    self.sections_removed(from);
                     self.palette.insert(to, c);
+                    self.sections_inserted(to);
+                    self.tidy_sections();
                     self.palette_sel = to;
                     self.dirty = true;
                 }
+            }
+            PaletteSort(_) if !self.doc.palette_sections.is_empty() => {
+                self.set_status("Remove the palette sections before sorting");
             }
             PaletteSort(by) => {
                 crate::palette::sort_colours(&mut self.palette, by);
@@ -2661,8 +2750,39 @@ impl App {
             PalettePreset(i) => {
                 if let Some(p) = self.palette_presets.get(i) {
                     self.palette = p.colours.clone();
+                    self.doc.palette_sections.clear();
                     self.palette_sel = 0;
                     self.dirty = true;
+                }
+            }
+            PaletteSectionNew => {
+                self.modal = Some(Modal::new(ModalKind::PaletteSectionNew, vec!["Section".into()]));
+            }
+            PaletteSectionRename => match self.section_at(self.palette_sel) {
+                Some(k) => {
+                    let name = self.doc.palette_sections[k].name.clone();
+                    self.modal = Some(Modal::new(ModalKind::PaletteSectionRename(k), vec![name]));
+                }
+                None => self.set_status("There are no sections to rename yet"),
+            },
+            PaletteSectionRemove => match self.section_at(self.palette_sel) {
+                Some(k) => {
+                    self.push_undo_with_palette();
+                    self.doc.palette_sections.remove(k);
+                    self.tidy_sections();
+                    self.dirty = true;
+                    self.set_status("Section removed");
+                }
+                None => self.set_status("There are no sections to remove"),
+            },
+            PaletteSectionClear => {
+                if self.doc.palette_sections.is_empty() {
+                    self.set_status("There are no sections to remove");
+                } else {
+                    self.push_undo_with_palette();
+                    self.doc.palette_sections.clear();
+                    self.dirty = true;
+                    self.set_status("Sections removed");
                 }
             }
             PresetRename(i) => match self.palette_presets.get(i) {
@@ -2936,6 +3056,41 @@ impl App {
                         self.set_status(format!("Deleted palette \"{}\"", p.name));
                     }),
                 },
+            },
+            ModalKind::PaletteSectionNew => match section_name(&m.fields[0]) {
+                Err(e) => Err(e),
+                Ok(name) => {
+                    let at = self.palette_sel;
+                    if at >= self.palette.len() {
+                        Err("Select a swatch to start the section at".into())
+                    } else if self.doc.palette_sections.iter().any(|s| s.start == at) {
+                        Err("A section already starts at this swatch".into())
+                    } else {
+                        self.push_undo_with_palette();
+                        if self.doc.palette_sections.is_empty() && at > 0 {
+                            self.doc
+                                .palette_sections
+                                .push(crate::doc::PaletteSection { name: String::new(), start: 0 });
+                        }
+                        self.doc.palette_sections.push(crate::doc::PaletteSection { name: name.clone(), start: at });
+                        self.tidy_sections();
+                        self.dirty = true;
+                        self.set_status(format!("Added section \"{name}\""));
+                        Ok(())
+                    }
+                }
+            },
+            ModalKind::PaletteSectionRename(k) => match section_name(&m.fields[0]) {
+                Err(e) => Err(e),
+                Ok(name) => {
+                    if k < self.doc.palette_sections.len() {
+                        self.push_undo_with_palette();
+                        self.doc.palette_sections[k].name = name.clone();
+                        self.dirty = true;
+                        self.set_status(format!("Renamed section to \"{name}\""));
+                    }
+                    Ok(())
+                }
             },
             ModalKind::SavePalette => match crate::settings::data_dir().map(|d| d.join("palettes")) {
                 None => Err("There is no folder to save palettes in".into()),
