@@ -208,7 +208,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] RGB colour mode
 - [x] RGBA colour mode
 - [x] Indexed colour mode — Sprite › Indexed Mode, up to 256 palette colours; saved as one palette index per pixel (version 11)
-- [~] Grayscale mode — Sprite › Convert to Grayscale, and Sprite › Grayscale Mode, which turns new colours grey for this session (not saved with the file)
+- [x] Grayscale mode — Sprite › Convert to Grayscale, and Sprite › Grayscale Mode, which turns new colours grey; the mode is saved with the sprite (version 12)
 - [x] Alpha channel
 - [x] Alpha transparency
 - [x] Colour wheel

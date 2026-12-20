@@ -529,7 +529,6 @@ pub struct App {
     /// Colours set as the primary colour, newest first. Not saved with the document.
     pub colour_history: Vec<Rgba>,
     /// Grayscale lock: new colours are turned to grey. Session only, not saved with the file.
-    pub grayscale_mode: bool,
     /// Set by a command or the end of a drag: an indexed sprite is snapped to its palette when this is
     /// set and no drag is running.
     pub snap_due: bool,
@@ -719,7 +718,6 @@ impl App {
             palette_sel: 2,
             recent_colours: Vec::new(),
             colour_history: Vec::new(),
-            grayscale_mode: false,
             snap_due: false,
             zoom: 8.0,
             pixel_aspect: 1,
@@ -872,7 +870,7 @@ impl App {
 
     /// `c`, turned to grey while the grayscale lock is on.
     pub(crate) fn locked(&self, c: Rgba) -> Rgba {
-        if self.grayscale_mode {
+        if self.doc.grayscale {
             crate::adjust::desaturate(c)
         } else {
             c
@@ -1707,10 +1705,10 @@ impl App {
             Desaturate => self.colours_command(crate::adjust::desaturate),
             ToggleIndexed => self.toggle_indexed(),
             ToggleGrayscaleMode => {
-                self.grayscale_mode = !self.grayscale_mode;
+                self.doc.grayscale = !self.doc.grayscale;
                 self.primary = self.locked(self.primary);
                 self.secondary = self.locked(self.secondary);
-                self.set_status(if self.grayscale_mode {
+                self.set_status(if self.doc.grayscale {
                     "Grayscale mode on: new colours are grey"
                 } else {
                     "Grayscale mode off"

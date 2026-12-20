@@ -24,7 +24,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 const MAGIC: &[u8; 4] = b"SPRX";
-const VERSION: u32 = 11;
+const VERSION: u32 = 12;
 const MAX_SIDE: u32 = 8192;
 /// Guides past this count in a file are ignored.
 const MAX_GUIDES: u32 = 4096;
@@ -125,6 +125,9 @@ pub fn save_project(path: &Path, sprite: &Sprite, palette: &[Rgba]) -> Result<()
         }
         None => body.push(0),
     }
+
+    // Version 12 adds the grayscale mode flag, after the colour profile.
+    body.push(sprite.grayscale as u8);
 
     let mut out = Vec::new();
     out.extend_from_slice(MAGIC);
@@ -337,7 +340,8 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
     } else {
         None
     };
-    Ok((Sprite { w, h, layers, frames, animations, background, guides, colour_profile, indexed }, palette))
+    let grayscale = version >= 12 && r.u8()? != 0;
+    Ok((Sprite { w, h, layers, frames, animations, background, guides, colour_profile, indexed, grayscale }, palette))
 }
 
 pub fn load_png(path: &Path) -> Result<Image, String> {
@@ -747,6 +751,7 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
         guides: Vec::new(),
         colour_profile: None,
         indexed: false,
+        grayscale: false,
     };
     Ok((sprite, palette))
 }
@@ -1561,5 +1566,17 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         assert!(!back.indexed, "nothing to index with");
         assert_eq!(back.frames[0].cels[0].px, vec![[1, 2, 3, 255], [4, 5, 6, 128]]);
+    }
+
+    #[test]
+    fn grayscale_mode_is_saved_with_the_sprite() {
+        let mut s = Sprite::new(1, 1);
+        s.grayscale = true;
+        let path = std::env::temp_dir().join(format!("sprixel-grey-{}.sprixel", std::process::id()));
+        save_project(&path, &s, &[]).unwrap();
+        let (back, _) = load_project(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert!(back.grayscale);
+        assert!(!Sprite::new(1, 1).grayscale);
     }
 }

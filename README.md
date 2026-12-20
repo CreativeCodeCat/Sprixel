@@ -58,7 +58,7 @@ Website: [sprixel.org](https://sprixel.org/)
   - Rotate by any angle (Sprite › Rotate by Angle…, smoothed RotSprite-style, sprites up to 256 × 256 pixels in total).
   - Skew and shear by whole pixels (Sprite › Skew or Shear, horizontal or vertical; the canvas grows to fit, and no pixels are blended).
   - Change the canvas size, resize the whole sprite (every frame and layer), crop to the selection, or trim transparent pixels from the edges.
-  - Sprite Properties shows the size, layers, frames, duration and background. A background colour (Sprite › Background Colour) sits behind the artwork in the editor and in exports. Sprite › Convert to Grayscale turns every cel of every frame to grey by brightness, as one undo step; alpha is kept. Sprite › Grayscale Mode turns each colour you choose grey as you choose it (primary, secondary, picker, eyedropper and swatches), for this session only; the file does not record it.
+  - Sprite Properties shows the size, layers, frames, duration and background. A background colour (Sprite › Background Colour) sits behind the artwork in the editor and in exports. Sprite › Convert to Grayscale turns every cel of every frame to grey by brightness, as one undo step; alpha is kept. Sprite › Grayscale Mode turns each colour you choose grey as you choose it (primary, secondary, picker, eyedropper and swatches), and the mode is saved with the sprite.
 - **View:**
   - Zoom from 0.25× to 64× (mouse wheel zooms at the pointer), fit to window, and pan.
   - View › Pixel Aspect shows pixels 1:1, 2:1 or 3:1 (wide) in the editor and previews, for display only: the pixels in a file are never changed, and the setting is not saved in the file.
@@ -234,13 +234,13 @@ A theme file with a mistake is skipped, and Sprixel prints the problem and its l
 A `.sprixel` file has three parts:
 
 1. The magic `SPRX`.
-2. A little-endian `u32` version (currently 11).
+2. A little-endian `u32` version (currently 12).
 3. A zlib stream holding the sprite size, the layers, the frames, the background colour (version 3 and later), the guides (version 4 and later), the palette, and the animations (version 5 and later: each name and frame count, in order).
-   - Each layer stores its visibility, opacity and name. Version 7 and later add the locked state, version 8 adds the frame mode, and version 9 adds whether the layer appears in the onion skin. Version 10 adds the name of the colour profile the pixels came with, if an import had one. Version 11 adds an indexed flag after the size: in an indexed sprite each cel pixel is a `u16`, 0 for clear or one more than the index of its colour in the palette, instead of four RGBA bytes.
+   - Each layer stores its visibility, opacity and name. Version 7 and later add the locked state, version 8 adds the frame mode, and version 9 adds whether the layer appears in the onion skin. Version 10 adds the name of the colour profile the pixels came with, if an import had one. Version 11 adds an indexed flag after the size: in an indexed sprite each cel pixel is a `u16`, 0 for clear or one more than the index of its colour in the palette, instead of four RGBA bytes. Version 12 adds the grayscale mode flag after the colour profile.
    - Each frame has its duration, then one raw RGBA cel per layer, bottom layer first, then the layers hidden in that frame (version 6 and later), then its linked cels (version 8 and later: each layer and link group).
    - Version 4 files load as one animation, and version 5 files with every layer shown in every frame.
 
-Older files still open: version 1 has no layer opacity, version 2 no background colour, version 3 no guides, version 4 no animations, version 5 no per-frame hidden layers, version 6 no locked layers, version 7 no frame modes or linked cels, version 8 no per-layer onion skin choice, version 9 no colour profile name, and version 10 no indexed sprites. [src/formats.rs](src/formats.rs) has the exact layout.
+Older files still open: version 1 has no layer opacity, version 2 no background colour, version 3 no guides, version 4 no animations, version 5 no per-frame hidden layers, version 6 no locked layers, version 7 no frame modes or linked cels, version 8 no per-layer onion skin choice, version 9 no colour profile name, version 10 no indexed sprites, and version 11 no grayscale mode. [src/formats.rs](src/formats.rs) has the exact layout.
 
 ## Architecture
 

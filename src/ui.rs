@@ -1763,7 +1763,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Sprite Properties…", "", Cmd::SpriteProperties, true),
             act("Background Colour…", "", Cmd::BackgroundColour, true),
             act("Convert to Grayscale", "", Cmd::GrayscaleSprite, true),
-            chk("Grayscale Mode", "", Cmd::ToggleGrayscaleMode, app.grayscale_mode),
+            chk("Grayscale Mode", "", Cmd::ToggleGrayscaleMode, app.doc.grayscale),
             chk("Indexed Mode", "", Cmd::ToggleIndexed, app.doc.indexed),
             act("Canvas Size…", "", Cmd::CanvasSize, true),
             act("Resize Sprite…", "", Cmd::ResizeSprite, true),

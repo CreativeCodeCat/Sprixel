@@ -329,6 +329,8 @@ pub struct Sprite {
     /// An indexed sprite keeps its colours to the palette: every pixel is a palette colour or clear.
     /// The palette is kept up to date when edits finish, and saved as one index per pixel.
     pub indexed: bool,
+    /// Grayscale mode: colours picked while it is on are turned grey. It is saved with the sprite.
+    pub grayscale: bool,
 }
 
 impl Sprite {
@@ -395,6 +397,7 @@ impl Sprite {
             guides: Vec::new(),
             colour_profile: None,
             indexed: false,
+            grayscale: false,
         }
     }
 
@@ -427,6 +430,7 @@ impl Sprite {
             guides: Vec::new(),
             colour_profile: None,
             indexed: false,
+            grayscale: false,
         }
     }
 
