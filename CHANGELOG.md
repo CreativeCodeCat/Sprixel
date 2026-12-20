@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* import and export layers, and drop files on the window ([35b1846](https://github.com/Sprixel-Org/Sprixel/commit/35b1846))
 * group more of the top menus into submenus ([82a193d](https://github.com/Sprixel-Org/Sprixel/commit/82a193d))
 * copy and paste layers ([66dcb32](https://github.com/Sprixel-Org/Sprixel/commit/66dcb32))
 * Tile tool for painting tilemap layers ([30f9903](https://github.com/Sprixel-Org/Sprixel/commit/30f9903))
