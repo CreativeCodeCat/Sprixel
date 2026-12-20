@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
+## [v0.4.1 → Unreleased](https://github.com/CreativeCodeCat/Sprixel/tree/main) - In Development
+
+### :books: Documentation:
+
+* add the 0.4.1 release post with the colour wheel screenshot ([d04ff91](https://github.com/CreativeCodeCat/Sprixel/commit/d04ff91))
+
+### :gear: Meta:
+
+* bump to 0.4.2 ([26830d4](https://github.com/CreativeCodeCat/Sprixel/commit/26830d4))
+
 ## [Sprixel 0.4.1](https://github.com/CreativeCodeCat/Sprixel/tree/v0.4.1) - (20, December 2026)
 
 ### :sparkles: Enhancements:
