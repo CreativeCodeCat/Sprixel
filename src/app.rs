@@ -245,6 +245,8 @@ pub enum Cmd {
     PaletteHarmony(crate::palette::Harmony),
     /// Asks how many steps to put in a ramp from the primary to the secondary colour.
     PaletteRamp,
+    /// Asks how many swatches the palette should have.
+    PaletteResize,
     PaletteRemove,
     /// Copies the selected palette colour to the palette clipboard.
     PaletteCopy,
@@ -319,6 +321,8 @@ pub enum ModalKind {
     PaletteFromSprite,
     /// The number of steps in a ramp from the primary to the secondary colour.
     PaletteRamp,
+    /// The number of swatches the palette should have.
+    PaletteResize,
     NewSprite,
     CanvasSize,
     ResizeSprite,
@@ -1024,6 +1028,19 @@ impl App {
         self.palette_sel = 0;
         self.dirty = true;
         format!("Palette of {} colours from the sprite", self.palette.len())
+    }
+
+    /// Gives the palette exactly `n` swatches. Shrinking drops the colours at the end; growing adds opaque
+    /// black. The pixels do not change. Undoes in one step. Returns the status to show.
+    pub(crate) fn palette_resize(&mut self, n: usize) -> String {
+        if n == self.palette.len() {
+            return format!("The palette already has {n} colours");
+        }
+        self.push_undo_with_palette();
+        self.palette.resize(n, [0, 0, 0, 255]);
+        self.palette_sel = self.palette_sel.min(n - 1);
+        self.dirty = true;
+        format!("Palette now has {n} colours")
     }
 
     /// Reduces the sprite to at most `n` colours, chosen by median cut, and makes them the palette.
@@ -2471,6 +2488,10 @@ impl App {
             PaletteRamp => {
                 self.modal = Some(Modal::new(ModalKind::PaletteRamp, vec!["5".into()]));
             }
+            PaletteResize => {
+                let n = self.palette.len().to_string();
+                self.modal = Some(Modal::new(ModalKind::PaletteResize, vec![n]));
+            }
             PaletteRemove => {
                 if self.palette.len() > 1 && self.palette_sel < self.palette.len() {
                     self.palette.remove(self.palette_sel);
@@ -2805,6 +2826,14 @@ impl App {
                     Ok(())
                 }
                 _ => Err("Use #RRGGBB or #RRGGBBAA for both colours".into()),
+            },
+            ModalKind::PaletteResize => match m.fields[0].trim().parse::<usize>() {
+                Ok(n @ 1..=256) => {
+                    let status = self.palette_resize(n);
+                    self.set_status(status);
+                    Ok(())
+                }
+                _ => Err("Swatches must be 1 to 256".into()),
             },
             ModalKind::PaletteRamp => match m.fields[0].trim().parse::<usize>() {
                 Ok(n @ 2..=32) => {

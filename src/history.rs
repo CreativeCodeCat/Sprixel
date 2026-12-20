@@ -129,6 +129,26 @@ mod tests {
     }
 
     #[test]
+    fn resizing_the_palette_keeps_the_pixels_and_undoes() {
+        let mut app = App::new();
+        let before = app.palette.clone();
+        app.palette_sel = before.len() - 1;
+        app.doc.cel_mut(0, 0).set(0, 0, [1, 2, 3, 255]);
+        assert_eq!(app.palette_resize(before.len()), format!("The palette already has {} colours", before.len()));
+        app.palette_resize(3);
+        assert_eq!(app.palette.len(), 3);
+        assert_eq!(app.palette_sel, 2, "the selection stays in range");
+        app.palette_resize(5);
+        assert_eq!(app.palette[..3], before[..3]);
+        assert_eq!(app.palette[4], [0, 0, 0, 255], "new swatches are opaque black");
+        assert_eq!(app.cel().get(0, 0), [1, 2, 3, 255], "the pixels are not changed");
+        app.run(Cmd::Undo);
+        assert_eq!(app.palette.len(), 3);
+        app.run(Cmd::Undo);
+        assert_eq!(app.palette, before);
+    }
+
+    #[test]
     fn a_palette_from_an_empty_sprite_is_refused() {
         let mut app = App::new();
         let before = app.palette.clone();

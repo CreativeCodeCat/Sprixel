@@ -2034,6 +2034,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Import Palette…", "", Cmd::PaletteImport, true),
             act("Export Palette…", "", Cmd::PaletteExport, true),
             act("Palette from Sprite…", "", Cmd::PaletteFromSprite, true),
+            act("Resize Palette…", "", Cmd::PaletteResize, true),
             Sep,
             Item::Submenu { label: "Defaults", kind: PopupKind::PaletteDefaults },
         ],
@@ -4492,6 +4493,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::PaletteFromSprite => {
             ("Palette from Sprite", vec!["Colours (2–256)"], vec!["Make Palette", "Cancel"])
         }
+        ModalKind::PaletteResize => ("Resize Palette", vec!["Swatches (1–256)"], vec!["Resize", "Cancel"]),
         ModalKind::PaletteRamp => {
             ("Colour Ramp", vec!["Steps (2–32), from primary to secondary"], vec!["Add", "Cancel"])
         }

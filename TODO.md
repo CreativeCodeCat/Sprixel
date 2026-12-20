@@ -247,7 +247,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [~] Palette editor — add, edit, remove and reset colours
 - [x] Palette sorting — Palette ▾ › Sort › Sort by Hue and Sort by Lightness
 - [x] Palette reordering — drag a swatch onto another place in the palette
-- [ ] Palette resizing
+- [x] Palette resizing — Palette ▾ › Resize Palette… sets 1–256 swatches; shrinking drops the last ones, growing adds opaque black
 - [x] Copy and paste palette colours — Palette ▾ › Swatch › Copy Colour and Paste Colour
 - [ ] Drag and drop palette colours
 - [x] Palette colour editing
