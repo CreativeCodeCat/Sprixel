@@ -1479,6 +1479,10 @@ pub fn draw(app: &mut App, c: &mut Ctx) {
     if modal {
         modal_dialog(app, c);
     }
+    // Files dropped anywhere but the Layers panel open in tabs of their own.
+    for path in std::mem::take(&mut c.inp.dropped) {
+        app.open_path(&path);
+    }
 }
 
 fn tooltip(c: &mut Ctx, text: &str, mx: i32, my: i32) {
@@ -1950,6 +1954,11 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             Item::Submenu { label: "Arrange", kind: PopupKind::LayerArrange },
             Item::Submenu { label: "Blend Mode", kind: PopupKind::LayerBlend },
             Item::Submenu { label: "Align Layer", kind: PopupKind::LayerAlign },
+            Item::Submenu { label: "Import & Export", kind: PopupKind::LayerFiles },
+        ],
+        PopupKind::LayerFiles => vec![
+            act("Import Layers…", "", Cmd::LayerImport, true),
+            act("Export Layer as PNG…", "", Cmd::LayerExport, !app.doc.layers[app.layer].folder),
         ],
         PopupKind::LayerType => vec![
             Item::Act {
@@ -3032,6 +3041,12 @@ fn panel_header_ext(
 
 fn layers_panel(app: &mut App, c: &mut Ctx, r: Rect) {
     let th = c.th;
+    // Image and sprite files dropped on the panel come in as layers.
+    if !c.inp.dropped.is_empty() && r.contains(c.inp.mx, c.inp.my) {
+        for path in std::mem::take(&mut c.inp.dropped) {
+            app.import_layers(&path);
+        }
+    }
     let collapsed = app.panels.layout.layers_collapsed;
     let (h, b, _) = panel_header(
         c,

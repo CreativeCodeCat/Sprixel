@@ -650,6 +650,34 @@ mod tests {
     }
 
     #[test]
+    fn layers_import_from_png_and_sprixel_files() {
+        let dir = std::env::temp_dir().join(format!("sprixel-import-layers-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut img = crate::doc::Image::new(2, 2);
+        img.set(1, 1, [3, 4, 5, 255]);
+        let png = dir.join("Leaf.png");
+        crate::formats::save_png(&png, &img).unwrap();
+        let mut two = crate::doc::Sprite::new(2, 2);
+        two.insert_layer(1, crate::doc::Layer::new("Top"), None);
+        let project = dir.join("two.sprixel");
+        crate::formats::save_project(&project, &two, &[]).unwrap();
+
+        let mut app = App::new();
+        app.import_layers(&png);
+        assert_eq!(app.doc.layers.len(), 2);
+        assert_eq!(app.doc.layers[1].name, "Leaf");
+        assert_eq!(app.cel().get(1, 1), [3, 4, 5, 255]);
+        app.import_layers(&project);
+        assert_eq!(app.doc.layers.len(), 4, "every layer of the project comes in");
+        assert_eq!(app.doc.layers[3].name, "Top");
+        app.run(Cmd::Undo);
+        assert_eq!(app.doc.layers.len(), 2, "each import is one undo step");
+        app.import_layers(&dir.join("notes.txt"));
+        assert!(app.status.starts_with("Could not import layers"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_palette_from_an_empty_sprite_is_refused() {
         let mut app = App::new();
         let before = app.palette.clone();

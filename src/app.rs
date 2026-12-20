@@ -120,6 +120,10 @@ pub enum Cmd {
     LayerCopy,
     /// Pastes the layer clipboard above the current layer, in this sprite or another tab.
     LayerPaste,
+    /// Asks for a PNG, .sprixel or Aseprite file and adds its layers above the current one.
+    LayerImport,
+    /// Saves the current layer's cel in the current frame as a PNG.
+    LayerExport,
     LayerDelete,
     /// Opens or closes a folder's list of layers.
     LayerCollapse(usize),
@@ -538,6 +542,8 @@ pub enum PopupKind {
     LayerArrange,
     /// The export commands, under File.
     FileExport,
+    /// Importing and exporting layers, under Layer.
+    LayerFiles,
     /// Split view, transparency and the onion skin, under View.
     ViewShow,
     /// The open tabs, under Window.
@@ -1880,6 +1886,43 @@ impl App {
         }
     }
 
+    /// Adds the layers of a file above the current layer: a PNG as one layer holding the image in the
+    /// current frame, or every layer of a .sprixel or Aseprite file, fitted like pasted layers.
+    pub(crate) fn import_layers(&mut self, path: &Path) {
+        let name = path.file_stem().map_or_else(|| "Imported".to_string(), |s| s.to_string_lossy().into_owned());
+        let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+        let items: Result<Vec<crate::layers::StackedLayer>, String> = match ext.as_str() {
+            "png" => formats::load_png(path).map(|img| {
+                let nf = self.doc.frames.len();
+                let mut cels = vec![Image::new(img.w, img.h); nf];
+                cels[self.frame] = img;
+                vec![crate::layers::StackedLayer {
+                    layer: Layer::new(name),
+                    cels,
+                    hidden: vec![false; nf],
+                    links: vec![None; nf],
+                    grids: vec![None; nf],
+                }]
+            }),
+            "sprixel" => formats::load_project(path).map(|(s, _)| s.copy_layers(0..s.layers.len())),
+            "ase" | "aseprite" => formats::load_aseprite(path).map(|(s, _)| s.copy_layers(0..s.layers.len())),
+            _ => Err("layers come from PNG, .sprixel and Aseprite files".into()),
+        };
+        match items {
+            Ok(items) if !items.is_empty() => {
+                self.push_undo();
+                let at = self.doc.block(self.layer).end;
+                let depth = self.doc.layers[self.layer].depth;
+                let n = items.len();
+                self.layer = self.doc.paste_layers(at, depth, items);
+                let s = if n == 1 { "" } else { "s" };
+                self.set_status(format!("Imported {n} layer{s} from {}", path.display()));
+            }
+            Ok(_) => self.set_status("That file has no layers"),
+            Err(e) => self.set_status(format!("Could not import layers: {e}")),
+        }
+    }
+
     pub(crate) fn import_palette(&mut self) {
         let Some(path) = platform::open_file_dialog("Import Palette", &[("Palettes", &["gpl", "hex", "png"])]) else {
             return;
@@ -2365,6 +2408,23 @@ impl App {
                 folder.depth = depth;
                 self.doc.insert_layer(self.layer + 1, folder, None);
                 self.layer += 1;
+            }
+            LayerImport => {
+                let filters: &[(&str, &[&str])] = &[("Images and sprites", &["png", "sprixel", "ase", "aseprite"])];
+                if let Some(path) = platform::open_file_dialog("Import Layers", filters) {
+                    self.import_layers(&path);
+                }
+            }
+            LayerExport => {
+                if self.doc.layers[self.layer].folder {
+                    self.set_status("A folder has no pixels to export");
+                } else {
+                    let suffix = format!(" {}", self.doc.layers[self.layer].name);
+                    if let Some(p) = self.export_dialog("Export Layer", &suffix, "png") {
+                        let r = formats::save_png(&p, self.doc.cel(self.frame, self.layer));
+                        self.report("Exported the layer to", &p, r);
+                    }
+                }
             }
             LayerCopy => {
                 let block = self.doc.block(self.layer);

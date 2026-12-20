@@ -46,6 +46,8 @@ pub struct Input {
     pub space: bool,
     /// Set once a widget has claimed this frame's mouse press.
     pub used: bool,
+    /// Files dropped on the window since the last frame.
+    pub dropped: Vec<std::path::PathBuf>,
 }
 
 impl Input {
@@ -357,6 +359,7 @@ struct Gathered {
     held: HashSet<Key>,
     mods: ModifiersState,
     last_click: Option<(f64, i32, i32)>,
+    dropped: Vec<std::path::PathBuf>,
 }
 
 impl Gathered {
@@ -364,6 +367,7 @@ impl Gathered {
         match event {
             WindowEvent::CursorMoved { position, .. } => self.mouse = (position.x as i32, position.y as i32),
             WindowEvent::CursorLeft { .. } => self.mouse = (-1, -1),
+            WindowEvent::DroppedFile(path) => self.dropped.push(path),
             WindowEvent::MouseInput { state, button, .. } => {
                 let i = match button {
                     MouseButton::Left => 0,
@@ -445,6 +449,7 @@ impl Gathered {
             alt: self.mods.alt_key(),
             space: self.held.contains(&Key::Space),
             used: false,
+            dropped: std::mem::take(&mut self.dropped),
         }
     }
 }
