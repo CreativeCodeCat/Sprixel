@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* make palette swatches about two-thirds of their old size ([3d5f538](https://github.com/Sprixel-Org/Sprixel/commit/3d5f538))
 * resize the palette to a chosen number of swatches ([4bcf212](https://github.com/Sprixel-Org/Sprixel/commit/4bcf212))
 * add a colour ramp from the primary to the secondary colour ([da2d1d8](https://github.com/Sprixel-Org/Sprixel/commit/da2d1d8))
 * generate a palette from the sprite, and group the palette menu ([2bc4808](https://github.com/Sprixel-Org/Sprixel/commit/2bc4808))
