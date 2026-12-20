@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* Sprite > Grayscale Mode turns new colours grey for the session ([ae79ad9](https://github.com/CreativeCodeCat/Sprixel/commit/ae79ad9))
 * Sprite > Convert to Grayscale, one undo step ([e351587](https://github.com/CreativeCodeCat/Sprixel/commit/e351587))
 * colour history row above the palette ([ba1260f](https://github.com/CreativeCodeCat/Sprixel/commit/ba1260f))
 * Edit > Replace Colour to swap one exact colour for another ([c15e8ea](https://github.com/CreativeCodeCat/Sprixel/commit/c15e8ea))
