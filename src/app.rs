@@ -56,6 +56,8 @@ pub enum Cmd {
     GrayscaleSprite,
     /// Asks how many colours the sprite should keep, then reduces it to that many.
     ReduceColours,
+    /// Asks how many colours to take from the sprite into the palette.
+    PaletteFromSprite,
     /// Turns the grayscale lock on or off.
     ToggleGrayscaleMode,
     /// Turns indexed colour mode on or off. Turning it on snaps every pixel to the palette.
@@ -311,6 +313,8 @@ pub enum ModalKind {
     ReplaceColour,
     /// The number of colours to reduce the sprite to.
     ReduceColours,
+    /// The number of colours to take from the sprite into the palette.
+    PaletteFromSprite,
     NewSprite,
     CanvasSize,
     ResizeSprite,
@@ -402,6 +406,14 @@ pub enum PopupKind {
     Menu(usize),
     /// The Panels submenu of the View menu.
     Panels,
+    /// Adding colours to the palette, under Palette ▾.
+    PaletteAddColours,
+    /// Changing the selected swatch, under Palette ▾.
+    PaletteSwatch,
+    /// Sorting the palette, under Palette ▾.
+    PaletteSort,
+    /// Resetting the palette and its defaults, under Palette ▾.
+    PaletteDefaults,
     /// The recent files, under File.
     Recent,
     /// The selection commands, under Edit.
@@ -961,23 +973,45 @@ impl App {
         }
     }
 
-    /// Reduces the sprite to at most `n` colours, chosen by median cut, and makes them the palette.
-    /// Pixels that are not fully transparent move to the nearest chosen colour, keeping their alpha.
-    /// Returns the status to show.
-    pub(crate) fn reduce_colours(&mut self, n: usize) -> String {
-        self.commit_floating();
+    /// The opaque colours of the sprite, each with how many pixels use it, sorted so that the same sprite
+    /// always gives the same list.
+    fn sprite_colours(&self) -> Vec<(Rgba, usize)> {
         let mut counts: std::collections::HashMap<Rgba, usize> = std::collections::HashMap::new();
         for img in self.doc.frames.iter().flat_map(|f| f.cels.iter()) {
             for p in img.px.iter().filter(|p| p[3] >= 128) {
                 *counts.entry([p[0], p[1], p[2], 255]).or_insert(0) += 1;
             }
         }
-        if counts.len() <= n {
-            return format!("The sprite already has {} colours or fewer", counts.len());
-        }
-        // Sorted, so the same sprite always gives the same palette.
         let mut list: Vec<(Rgba, usize)> = counts.into_iter().collect();
         list.sort();
+        list
+    }
+
+    /// Makes the palette `n` colours chosen by median cut from the sprite's colours. The pixels stay as
+    /// they are, so this is one undo step for the palette alone. Returns the status to show.
+    pub(crate) fn palette_from_sprite(&mut self, n: usize) -> String {
+        self.commit_floating();
+        let list = self.sprite_colours();
+        if list.is_empty() {
+            return "The sprite has no pixels to take colours from".into();
+        }
+        let reps = crate::palette::median_cut(&list, n);
+        self.push_undo_with_palette();
+        self.palette = reps;
+        self.palette_sel = 0;
+        self.dirty = true;
+        format!("Palette of {} colours from the sprite", self.palette.len())
+    }
+
+    /// Reduces the sprite to at most `n` colours, chosen by median cut, and makes them the palette.
+    /// Pixels that are not fully transparent move to the nearest chosen colour, keeping their alpha.
+    /// Returns the status to show.
+    pub(crate) fn reduce_colours(&mut self, n: usize) -> String {
+        self.commit_floating();
+        let list = self.sprite_colours();
+        if list.len() <= n {
+            return format!("The sprite already has {} colours or fewer", list.len());
+        }
         let reps = crate::palette::median_cut(&list, n);
         let to_rep: std::collections::HashMap<Rgba, Rgba> =
             list.iter().map(|&(c, _)| (c, reps[crate::palette::nearest_index(c, &reps)])).collect();
@@ -1838,6 +1872,9 @@ impl App {
             }
             ReduceColours => {
                 self.modal = Some(Modal::new(ModalKind::ReduceColours, vec!["16".into()]));
+            }
+            PaletteFromSprite => {
+                self.modal = Some(Modal::new(ModalKind::PaletteFromSprite, vec!["16".into()]));
             }
             ReplaceColour => {
                 // From defaults to the secondary colour and To to the primary.
@@ -2754,6 +2791,14 @@ impl App {
                     Ok(())
                 }
                 _ => Err("Use #RRGGBB or #RRGGBBAA for both colours".into()),
+            },
+            ModalKind::PaletteFromSprite => match m.fields[0].trim().parse::<usize>() {
+                Ok(n @ 2..=256) => {
+                    let status = self.palette_from_sprite(n);
+                    self.set_status(status);
+                    Ok(())
+                }
+                _ => Err("Colours must be 2 to 256".into()),
             },
             ModalKind::ReduceColours => match m.fields[0].trim().parse::<usize>() {
                 Ok(n @ 2..=256) => {

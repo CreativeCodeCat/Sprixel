@@ -219,9 +219,9 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Colour history
 - [x] Recent colours
 - [x] Colour harmonies
-- [x] Complementary colours — Palette ▾ › Add Complementary Colour
-- [x] Analogous colours — Palette ▾ › Add Analogous Colours
-- [x] Triadic colours — Palette ▾ › Add Triadic Colours
+- [x] Complementary colours — Palette ▾ › Add Colours › Add Complementary Colour
+- [x] Analogous colours — Palette ▾ › Add Colours › Add Analogous Colours
+- [x] Triadic colours — Palette ▾ › Add Colours › Add Triadic Colours
 - [x] Colour adjustment — Edit › Brightness…, Contrast…, Hue…, Saturation… and Gamma…, on the selected pixels
 - [x] Brightness adjustment — Edit › Brightness…
 - [x] Contrast adjustment — Edit › Contrast…
@@ -245,14 +245,14 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Export palette — .gpl, .hex
 - [x] Palette presets
 - [~] Palette editor — add, edit, remove and reset colours
-- [x] Palette sorting — Palette ▾ › Sort by Hue and Sort by Lightness
+- [x] Palette sorting — Palette ▾ › Sort › Sort by Hue and Sort by Lightness
 - [x] Palette reordering — drag a swatch onto another place in the palette
 - [ ] Palette resizing
-- [x] Copy and paste palette colours — Palette ▾ › Copy Colour and Paste Colour
+- [x] Copy and paste palette colours — Palette ▾ › Swatch › Copy Colour and Paste Colour
 - [ ] Drag and drop palette colours
 - [x] Palette colour editing
 - [x] Palette editor sliders — RGB, HSV, hex and alpha
-- [x] Palette colour replacement — Palette ▾ › Replace Swatch with Primary recolours the sprite's pixels to match
+- [x] Palette colour replacement — Palette ▾ › Swatch › Replace Swatch with Primary recolours the sprite's pixels to match
 - [x] Palette transparency
 - [ ] Palette entry alpha values
 - [ ] Palette locking
@@ -261,8 +261,8 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [ ] Colour ramps
 - [ ] Colour grouping
 - [ ] Palette history
-- [ ] Automatic palette generation
-- [~] Extract palette from sprite — colours can be imported from a PNG file
+- [x] Automatic palette generation — Palette ▾ › Palette from Sprite… picks colours by median cut
+- [x] Extract palette from sprite — Palette ▾ › Palette from Sprite…, or import the colours of a PNG file
 - [x] Reduce colours — Sprite › Reduce Colours… (median cut)
 - [x] Indexed palette support (up to 256 colours) — Sprite › Indexed Mode
 

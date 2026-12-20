@@ -113,6 +113,30 @@ mod tests {
     use crate::app::Cmd;
 
     #[test]
+    fn a_palette_from_the_sprite_leaves_the_pixels_alone_and_undoes() {
+        let mut app = App::new();
+        let before = app.palette.clone();
+        let cel = app.doc.cel_mut(0, 0);
+        cel.set(0, 0, [0, 0, 0, 255]);
+        cel.set(1, 0, [250, 250, 250, 255]);
+        cel.set(2, 0, [250, 0, 0, 255]);
+        app.palette_from_sprite(2);
+        assert_eq!(app.palette.len(), 2);
+        assert_eq!(app.cel().get(0, 0), [0, 0, 0, 255], "the pixels are not changed");
+        assert_eq!(app.cel().get(2, 0), [250, 0, 0, 255]);
+        app.run(Cmd::Undo);
+        assert_eq!(app.palette, before);
+    }
+
+    #[test]
+    fn a_palette_from_an_empty_sprite_is_refused() {
+        let mut app = App::new();
+        let before = app.palette.clone();
+        assert_eq!(app.palette_from_sprite(4), "The sprite has no pixels to take colours from");
+        assert_eq!(app.palette, before);
+    }
+
+    #[test]
     fn reducing_colours_recolours_the_sprite_and_undoes_in_one_step() {
         let mut app = App::new();
         let before = app.palette.clone();

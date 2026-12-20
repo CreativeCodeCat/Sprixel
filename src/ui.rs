@@ -2027,21 +2027,36 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             v
         }
         PopupKind::Palette => vec![
+            Item::Submenu { label: "Add Colours", kind: PopupKind::PaletteAddColours },
+            Item::Submenu { label: "Swatch", kind: PopupKind::PaletteSwatch },
+            Item::Submenu { label: "Sort", kind: PopupKind::PaletteSort },
+            Sep,
+            act("Import Palette…", "", Cmd::PaletteImport, true),
+            act("Export Palette…", "", Cmd::PaletteExport, true),
+            act("Palette from Sprite…", "", Cmd::PaletteFromSprite, true),
+            Sep,
+            Item::Submenu { label: "Defaults", kind: PopupKind::PaletteDefaults },
+        ],
+        PopupKind::PaletteAddColours => vec![
             act("Add Primary Colour", "", Cmd::PaletteAdd, true),
             act("Add Complementary Colour", "", Cmd::PaletteHarmony(crate::palette::Harmony::Complementary), true),
             act("Add Analogous Colours", "", Cmd::PaletteHarmony(crate::palette::Harmony::Analogous), true),
             act("Add Triadic Colours", "", Cmd::PaletteHarmony(crate::palette::Harmony::Triadic), true),
+        ],
+        PopupKind::PaletteSwatch => vec![
             act("Edit Colour…", "", Cmd::PaletteEdit, true),
-            act("Remove Colour", "", Cmd::PaletteRemove, app.palette.len() > 1),
             act("Copy Colour", "", Cmd::PaletteCopy, app.palette_sel < app.palette.len()),
             act("Paste Colour", "", Cmd::PalettePaste, app.palette_clip.is_some() && app.palette.len() < 256),
             act("Replace Swatch with Primary", "", Cmd::PaletteReplace, app.palette_sel < app.palette.len()),
             Sep,
-            act("Import Palette…", "", Cmd::PaletteImport, true),
-            act("Export Palette…", "", Cmd::PaletteExport, true),
-            act("Reset Palette", "", Cmd::PaletteReset, true),
+            act("Remove Colour", "", Cmd::PaletteRemove, app.palette.len() > 1),
+        ],
+        PopupKind::PaletteSort => vec![
             act("Sort by Hue", "", Cmd::PaletteSort(crate::palette::SortBy::Hue), app.palette.len() > 1),
             act("Sort by Lightness", "", Cmd::PaletteSort(crate::palette::SortBy::Lightness), app.palette.len() > 1),
+        ],
+        PopupKind::PaletteDefaults => vec![
+            act("Reset Palette", "", Cmd::PaletteReset, true),
             Sep,
             act("Set as Default Palette", "", Cmd::SetDefaultPalette, true),
             act("Use Built-in Default", "", Cmd::ResetDefaultPalette, !app.default_palette.is_empty()),
@@ -4227,11 +4242,7 @@ fn command_list(app: &App) -> Vec<Entry> {
     for (i, menu) in MENUS.iter().enumerate() {
         push_menu_entries(app, PopupKind::Menu(i), menu, &mut v);
     }
-    for item in menu_items(app, PopupKind::Palette) {
-        if let Item::Act { label, key, cmd, enabled, .. } = item {
-            v.push(Entry { label: format!("Palette › {label}"), key, cmd, enabled });
-        }
-    }
+    push_menu_entries(app, PopupKind::Palette, "Palette", &mut v);
     for t in Tool::ALL {
         let name = t.label().split(" (").next().unwrap_or("");
         let key = t.key();
@@ -4477,6 +4488,9 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::RenameTag(_) => ("Rename Tag", vec!["Name"], vec!["Rename", "Cancel"]),
         ModalKind::Duration => ("Frame Duration", vec!["Duration (ms)"], vec!["Apply", "Cancel"]),
         ModalKind::ReduceColours => ("Reduce Colours", vec!["Colours (2–256)"], vec!["Reduce", "Cancel"]),
+        ModalKind::PaletteFromSprite => {
+            ("Palette from Sprite", vec!["Colours (2–256)"], vec!["Make Palette", "Cancel"])
+        }
         ModalKind::EditColor(_) => ("Edit Colour", vec!["Hex (#RRGGBB or #RRGGBBAA)"], vec!["Apply", "Cancel"]),
         ModalKind::GifScale => ("Export Animated GIF", vec!["Scale (1–16×)"], vec!["Export…", "Cancel"]),
         ModalKind::Confirm(_) => ("Unsaved Changes", vec![], vec!["Save", "Don't Save", "Cancel"]),
@@ -4921,6 +4935,7 @@ mod tests {
         assert!(has("Layer › Align Layer › Align Layer Left"));
         assert!(has("View › Zoom › Zoom In"));
         assert!(has("Window › Layouts › Reset Layout"));
+        assert!(has("Palette › Palette from Sprite…"));
         // A submenu's name is part of the path, so searching for it finds the commands inside.
         let found = search_commands(list, "skew");
         assert!(found.iter().any(|e| e.label == "Sprite › Skew and Shear › Skew Horizontally…"));
@@ -4990,9 +5005,11 @@ mod home_layout_tests {
     }
 
     #[test]
-    fn the_palette_menu_has_no_presets_submenu() {
+    fn the_palette_menu_leaves_the_presets_to_their_own_button() {
         let app = App::new();
-        assert!(menu_items(&app, PopupKind::Palette).iter().all(|i| !matches!(i, Item::Submenu { .. })));
+        let items = menu_items(&app, PopupKind::Palette);
+        assert!(items.iter().all(|i| !matches!(i, Item::Submenu { kind: PopupKind::PalettePresets, .. })));
+        assert!(items.iter().any(|i| matches!(i, Item::Submenu { .. })), "the palette menu has submenus");
     }
 
     #[test]
