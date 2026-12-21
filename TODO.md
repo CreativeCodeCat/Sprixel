@@ -328,16 +328,16 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [~] Separate preview window — the Preview panel is docked or floated; it isn't a separate window yet
 - [x] Onion skinning
 - [x] Previous frame ghost
-- [ ] Next frame ghost
-- [ ] Onion skin opacity
+- [x] Next frame ghost
+- [x] Onion skin opacity
 - [ ] Onion skin colour
-- [ ] Onion skin range
+- [x] Onion skin range — Frames before and Frames after in the Onion Skin dialog, up to 5 frames each side
 - [ ] Onion skin opacity step
 - [ ] Onion skin loop through tag frames
 - [ ] Onion skin current layer only
 - [ ] Onion skin behind or in front of sprite
 - [ ] Onion skin merge frames mode
-- [ ] Onion skin reset to defaults
+- [x] Onion skin reset to defaults — Reset in the Onion Skin dialog puts one frame each side back at 50%
 - [ ] Onion skin modes
 - [ ] Red/blue onion skin
 - [x] Frame tags — Frame › Add Tag from Selection; tags may overlap and are shown in rows above the frames

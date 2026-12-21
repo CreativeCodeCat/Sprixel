@@ -248,6 +248,8 @@ pub enum Cmd {
     ToggleOnion,
     AdjustOnionBefore(i32),
     AdjustOnionAfter(i32),
+    /// Puts the onion skin settings back to their first values: one frame each side, at 50%.
+    OnionReset,
     Shortcuts,
     About,
     SetTool(Tool),
@@ -2260,6 +2262,7 @@ impl App {
                 | ToggleOnion
                 | AdjustOnionBefore(_)
                 | AdjustOnionAfter(_)
+                | OnionReset
                 | Undo
                 | Redo
                 | Copy
@@ -3170,6 +3173,11 @@ impl App {
             AdjustOnionBefore(d) => {
                 self.onion_before = (self.onion_before + d).clamp(0, ONION_MAX);
                 self.settings_dirty = true;
+            }
+            OnionReset => {
+                self.onion_before = 1;
+                self.onion_after = 1;
+                self.onion_opacity = 50;
             }
             AdjustOnionAfter(d) => {
                 self.onion_after = (self.onion_after + d).clamp(0, ONION_MAX);
@@ -5004,6 +5012,16 @@ mod tests {
         assert_eq!(app.frame_range(), 0..2);
         app.run(Cmd::FramePrev);
         assert_eq!(app.frame_range(), app.frame..app.frame + 1);
+    }
+
+    #[test]
+    fn the_onion_skin_resets_to_its_first_values() {
+        let mut app = App::new();
+        app.onion_before = 3;
+        app.onion_after = 0;
+        app.onion_opacity = 20;
+        app.run(Cmd::OnionReset);
+        assert_eq!((app.onion_before, app.onion_after, app.onion_opacity), (1, 1, 50));
     }
 
     #[test]

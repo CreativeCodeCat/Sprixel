@@ -3446,6 +3446,10 @@ fn onion_dialog(app: &mut App, c: &mut Ctx) {
         th.dim,
     );
     let bw = c.cv.measure("Done", FS) + 32;
+    let rw = c.cv.measure("Reset", FS) + 32;
+    if text_button(c, Rect::new(left, r.bottom() - 50, rw, 32), "Reset", false) {
+        c.cmds.push(Cmd::OnionReset);
+    }
     if text_button(c, Rect::new(r.right() - 20 - bw, r.bottom() - 50, bw, 32), "Done", true) {
         app.modal = None;
     }
