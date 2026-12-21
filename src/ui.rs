@@ -5433,7 +5433,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::Confirm(_) => ("Unsaved Changes", vec![], vec!["Save", "Don't Save", "Cancel"]),
         ModalKind::Recover => ("Recover Unsaved Work", vec![], vec!["Recover", "Discard"]),
         ModalKind::Preferences => {
-            ("Preferences", vec!["Autosave every (seconds, 0 = off)", "Undo steps kept"], vec!["Done"])
+            ("Preferences", vec!["Autosave every (seconds, 0 = off)", "Undo steps kept (0 = unlimited)"], vec!["Done"])
         }
         ModalKind::SaveLayout => ("Save Layout", vec!["Layout name"], vec!["Save", "Cancel"]),
         // Drawn by `command_search` instead.

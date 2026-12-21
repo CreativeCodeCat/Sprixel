@@ -90,7 +90,10 @@ impl App {
         self.redo.clear();
         self.undo.push(s);
         let mut total: usize = self.undo.iter().map(Snapshot::bytes).sum();
-        while self.undo.len() > self.undo_limit || (total > MAX_UNDO_BYTES && self.undo.len() > 1) {
+        // A limit of 0 keeps as many steps as the memory limit allows.
+        while (self.undo_limit > 0 && self.undo.len() > self.undo_limit)
+            || (total > MAX_UNDO_BYTES && self.undo.len() > 1)
+        {
             total -= self.undo.remove(0).bytes();
         }
         self.dirty = true;
@@ -1134,6 +1137,16 @@ mod tests {
         app.palette_sel = usize::MAX;
         app.run(Cmd::PaletteReplace);
         assert_eq!(app.palette, before, "no swatch selected is refused");
+    }
+
+    #[test]
+    fn an_undo_limit_of_zero_keeps_steps_until_the_memory_limit() {
+        let mut app = App::new();
+        app.undo_limit = 0;
+        for _ in 0..300 {
+            app.push_undo();
+        }
+        assert_eq!(app.undo.len(), 300);
     }
 
     #[test]

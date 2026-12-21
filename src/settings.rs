@@ -413,7 +413,7 @@ impl Settings {
                 }
                 "undo_steps" => {
                     if let Ok(n) = v.parse::<usize>() {
-                        s.undo_limit = n.clamp(1, 1000);
+                        s.undo_limit = n.clamp(0, 1000);
                     }
                 }
                 "restore_session" => s.restore_session = flag,

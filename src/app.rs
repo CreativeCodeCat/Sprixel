@@ -5370,13 +5370,13 @@ impl App {
                 Ok(())
             }
             ModalKind::Preferences => match (num(&m.fields[0]), num(&m.fields[1])) {
-                (Some(secs @ 0..=3600), Some(steps @ 1..=1000)) => {
+                (Some(secs @ 0..=3600), Some(steps @ 0..=1000)) => {
                     self.autosave_secs = secs as f64;
                     self.undo_limit = steps;
                     self.settings_dirty = true;
                     Ok(())
                 }
-                _ => Err("Autosave must be 0–3600 seconds and undo 1–1000 steps".into()),
+                _ => Err("Autosave must be 0–3600 seconds and undo 0–1000 steps (0 is unlimited)".into()),
             },
             ModalKind::SaveLayout => {
                 let name = m.fields[0].trim().to_string();

@@ -518,7 +518,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 
 - [x] Undo
 - [x] Redo
-- [ ] Unlimited undo history
+- [x] Unlimited undo history
 - [x] Configurable history limit
 - [ ] Non-linear undo
 - [ ] Operation history
@@ -528,8 +528,8 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Undo transformations
 - [x] Undo layer changes
 - [x] Undo frame changes
-- [ ] Undo palette changes
-- [ ] Undo effects
+- [x] Undo palette changes
+- [x] Undo effects
 - [ ] Transaction-based editing
 
 ## 18. Text and typography
