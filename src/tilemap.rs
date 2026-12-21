@@ -4,6 +4,7 @@
 //! tilemap layer, which tile every cell of the grid shows. Edits to the current frame are found by
 //! comparing its cells with their tiles, and carried into the tileset and every other copy of the tile.
 
+use crate::core::Rgba;
 use crate::doc::{Image, Sprite, Tileset};
 
 /// Largest tile side, in pixels.
@@ -145,6 +146,37 @@ impl Sprite {
         let (x0, y0) = self.cell_origin(k);
         paste(&mut self.frames[frame].cels[li], x0, y0, &tile);
         Some(k)
+    }
+
+    /// Copies tile `t` into the cell under `p` on an ordinary layer `li` in `frame`. Unlike `place_tile`
+    /// the cell is only pixels: no grid, and the copy does not follow the tile when it is edited. On a
+    /// background layer (`blank` is its secondary colour) transparent pixels take that colour instead, so
+    /// the layer stays opaque. Returns the cell, or None when there is nothing to copy.
+    pub fn stamp_tile(&mut self, frame: usize, li: usize, p: (i32, i32), t: u32, blank: Option<Rgba>) -> Option<usize> {
+        let k = self.cell_at(p)?;
+        let tile = self.tileset.as_ref()?.tiles.get(t as usize)?.clone();
+        let (x0, y0) = self.cell_origin(k);
+        let cel = self.frames.get_mut(frame)?.cels.get_mut(li)?;
+        for y in 0..tile.h {
+            for x in 0..tile.w {
+                let c = tile.get(x as i32, y as i32);
+                let c = match blank {
+                    Some(b) if c[3] == 0 => b,
+                    _ => c,
+                };
+                cel.set((x0 + x) as i32, (y0 + y) as i32, c);
+            }
+        }
+        Some(k)
+    }
+
+    /// The tile whose pixels equal the cell under `p` on an ordinary layer `li` in `frame`, if one does.
+    pub fn tile_matching(&self, frame: usize, li: usize, p: (i32, i32)) -> Option<u32> {
+        let k = self.cell_at(p)?;
+        let ts = self.tileset.as_ref()?;
+        let (x0, y0) = self.cell_origin(k);
+        let cell = cut(self.frames.get(frame)?.cels.get(li)?, x0, y0, ts.w, ts.h);
+        ts.tiles.iter().position(|t| *t == cell).map(|i| i as u32)
     }
 
     /// Drops the tiles no cell uses, in any frame or tilemap layer, and renumbers the grids to match. The
@@ -377,6 +409,35 @@ mod tests {
         assert_eq!(s.place_tile(0, 0, (9, 9), 1), None, "off the sprite");
         assert_eq!(s.place_tile(0, 0, (0, 0), 7), None, "no such tile");
         assert!(!s.sync_tile_edits(0), "a placed tile is not an edit to carry");
+    }
+
+    #[test]
+    fn stamping_copies_a_tile_without_a_grid() {
+        let mut s = twin_blocks();
+        s.make_tilemap(0, 2, 2).unwrap();
+        s.insert_layer(1, Layer::new("Plain"), None);
+        assert_eq!(s.stamp_tile(0, 1, (2, 0), 1, None), Some(1));
+        assert_eq!(s.cel(0, 1).get(3, 1), [200, 0, 0, 255], "the tile's pixels are copied");
+        assert!(s.grid(0, 1).is_none(), "an ordinary layer keeps no grid");
+        assert!(!s.layers[1].tilemap);
+        assert_eq!(s.stamp_tile(0, 1, (2, 0), 0, None), Some(1));
+        assert_eq!(s.cel(0, 1).get(3, 1)[3], 0, "the empty tile clears the cell");
+        assert_eq!(s.stamp_tile(0, 1, (2, 0), 0, Some([5, 6, 7, 255])), Some(1));
+        assert_eq!(s.cel(0, 1).get(2, 0), [5, 6, 7, 255], "a background's empty tile takes the colour");
+        assert_eq!(s.stamp_tile(0, 1, (9, 9), 1, None), None, "off the sprite");
+        assert_eq!(s.stamp_tile(0, 1, (0, 0), 7, None), None, "no such tile");
+    }
+
+    #[test]
+    fn alt_picks_the_tile_an_ordinary_cell_matches() {
+        let mut s = twin_blocks();
+        s.make_tilemap(0, 2, 2).unwrap();
+        s.insert_layer(1, Layer::new("Plain"), None);
+        s.stamp_tile(0, 1, (2, 0), 1, None);
+        assert_eq!(s.tile_matching(0, 1, (3, 1)), Some(1));
+        assert_eq!(s.tile_matching(0, 1, (0, 0)), Some(0), "an empty cell matches the empty tile");
+        s.cel_mut(0, 1).set(0, 0, [9, 9, 9, 255]);
+        assert_eq!(s.tile_matching(0, 1, (0, 0)), None, "a cell that matches no tile");
     }
 
     #[test]

@@ -630,7 +630,9 @@ mod tests {
         app.doc.insert_layer(1, crate::doc::Layer::new("Plain"), None);
         app.layer = 1;
         app.canvas_press(0, (0, 0), (0, 0), &inp);
-        assert!(app.status.starts_with("Tiles go on a tilemap layer"));
+        app.drag = None;
+        assert!(!app.doc.layers[1].tilemap, "an ordinary layer gets a copy, not a tilemap");
+        assert_eq!(app.doc.cel(0, 1).get(0, 0), app.doc.tileset.as_ref().unwrap().tiles[1].get(0, 0));
     }
 
     #[test]
@@ -711,6 +713,34 @@ mod tests {
         app.import_layers(&dir.join("notes.txt"));
         assert!(app.status.starts_with("Could not import layers"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_tile_tool_copies_tiles_onto_an_ordinary_layer() {
+        use crate::tools::Tool;
+        let mut app = App::new();
+        app.doc = crate::doc::Sprite::new(4, 2);
+        app.doc.cel_mut(0, 0).set(0, 0, [9, 9, 9, 255]);
+        app.doc.make_tilemap(0, 2, 2).unwrap();
+        app.doc.insert_layer(1, crate::doc::Layer::new("Plain"), None);
+        app.layer = 1;
+        app.tool = Tool::Tile;
+        let inp = crate::platform::Input::default();
+        let alt = crate::platform::Input { alt: true, ..Default::default() };
+
+        app.canvas_press(0, (0, 0), (0, 0), &alt);
+        assert_eq!(app.tile_brush, 0, "the empty cell matches the empty tile");
+        app.canvas_press(0, (0, 0), (0, 0), &inp);
+        app.drag = None;
+        app.tile_brush = 1;
+        app.canvas_press(0, (3, 1), (0, 0), &inp);
+        app.drag = None;
+        assert_eq!(app.doc.cel(0, 1).get(2, 0), [9, 9, 9, 255], "the tile is copied into its cell");
+        assert!(app.doc.grid(0, 1).is_none(), "no grid: the copy is not a tile");
+        assert!(!app.doc.layers[1].tilemap);
+        app.run(Cmd::Undo);
+        assert_eq!(app.doc.cel(0, 1).get(2, 0), [0, 0, 0, 0], "one undo removes the copy");
+        assert_eq!(app.doc.grid(0, 0), Some(&vec![1, 0]), "the tilemap is left alone");
     }
 
     #[test]

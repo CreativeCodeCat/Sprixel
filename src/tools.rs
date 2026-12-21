@@ -776,14 +776,25 @@ impl App {
     /// The Tile tool pressed at `p`: places the chosen tile (the empty tile with the right button), or
     /// with Alt, picks the tile under the pointer.
     fn tile_press(&mut self, p: (i32, i32), button: usize, pick: bool) {
-        if !self.doc.layers[self.layer].tilemap {
-            self.set_status("Tiles go on a tilemap layer: Layer › Convert to Tilemap… makes one");
+        if self.doc.tileset.is_none() {
+            self.set_status("Make a tilemap layer first: Layer › Convert to Tilemap… makes one");
             return;
         }
         if pick {
-            if let Some(t) = self.doc.tile_at(self.frame, self.layer, p) {
-                self.tile_brush = t;
-                self.set_status(format!("Tile {t}"));
+            let found = if self.doc.layers[self.layer].tilemap {
+                self.doc.tile_at(self.frame, self.layer, p)
+            } else {
+                self.doc.tile_matching(self.frame, self.layer, p)
+            };
+            match found {
+                Some(t) => {
+                    self.tile_brush = t;
+                    self.set_status(format!("Tile {t}"));
+                }
+                None if !self.doc.layers[self.layer].tilemap => {
+                    self.set_status("No tile matches that cell's pixels");
+                }
+                None => {}
             }
             return;
         }
@@ -792,8 +803,19 @@ impl App {
         }
         self.push_undo();
         let t = if button == 0 { self.tile_brush } else { 0 };
-        self.doc.place_tile(self.frame, self.layer, p, t);
+        self.place_tile_here(p, t);
         self.drag = Some(Drag::Tiles { button });
+    }
+
+    /// Puts tile `t` in the cell under `p`: on a tilemap layer the cell follows the tile, and on an
+    /// ordinary layer the tile's pixels are copied in.
+    fn place_tile_here(&mut self, p: (i32, i32), t: u32) {
+        if self.doc.layers[self.layer].tilemap {
+            self.doc.place_tile(self.frame, self.layer, p, t);
+        } else {
+            let blank = self.doc.layers[self.layer].background.then_some(self.secondary);
+            self.doc.stamp_tile(self.frame, self.layer, p, t, blank);
+        }
     }
 
     /// Mouse button pressed over the canvas. `button`: 0 left, 1 right, 2 middle.
@@ -1092,7 +1114,7 @@ impl App {
         match &mut drag {
             Drag::Tiles { button } => {
                 let t = if *button == 0 { self.tile_brush } else { 0 };
-                self.doc.place_tile(self.frame, self.layer, p, t);
+                self.place_tile_here(p, t);
             }
             Drag::Paint { color, last, trail, base, .. } => {
                 if *last != p {
