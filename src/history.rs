@@ -78,6 +78,14 @@ impl App {
         self.push_snapshot(self.snapshot_with_palette());
     }
 
+    /// Drops the newest undo step when it left the slices as they are, so a slice step that changed nothing
+    /// is not left in the undo history.
+    pub(crate) fn drop_undo_if_no_slice_change(&mut self) {
+        if self.undo.last().is_some_and(|s| s.doc.slices == self.doc.slices) {
+            self.undo.pop();
+        }
+    }
+
     pub(crate) fn push_snapshot(&mut self, s: Snapshot) {
         self.redo.clear();
         self.undo.push(s);

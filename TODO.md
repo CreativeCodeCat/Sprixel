@@ -428,20 +428,20 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 
 ### Slices
 
-- [ ] Create slice
-- [ ] Delete slice
-- [ ] Rename slice
-- [ ] Move slice
-- [ ] Resize slice
-- [ ] Slice boundaries
-- [ ] Slice metadata
-- [ ] Slice pivot points
-- [ ] Slice centre points
-- [ ] Slice export
-- [ ] Slice import
-- [ ] Multiple slices
-- [ ] Slice selection
-- [ ] Slice properties
+- [x] Create slice
+- [x] Delete slice
+- [x] Rename slice
+- [x] Move slice
+- [x] Resize slice
+- [x] Slice boundaries
+- [x] Slice metadata
+- [x] Slice pivot points
+- [x] Slice centre points
+- [x] Slice export
+- [x] Slice import
+- [x] Multiple slices
+- [x] Slice selection
+- [x] Slice properties
 
 ### Sprite sheets
 
@@ -457,8 +457,8 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Frame ordering — forward or reverse
 - [x] Layer selection — visible layers, or hidden ones included
 - [x] Tag selection — every frame, or one animation
-- [ ] Texture atlas generation
-- [ ] Pack several animations into one texture atlas
+- [x] Texture atlas generation
+- [x] Pack several animations into one texture atlas
 - [x] JSON metadata export — frame rectangles, source rectangles and durations
 - [x] Sprite sheet preview
 - [x] Sprite sheet export dialog — sheet type, visible layers, frame range, save path

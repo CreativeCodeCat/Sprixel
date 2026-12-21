@@ -24,7 +24,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 const MAGIC: &[u8; 4] = b"SPRX";
-const VERSION: u32 = 25;
+const VERSION: u32 = 26;
 const MAX_SIDE: u32 = 8192;
 /// Guides past this count in a file are ignored.
 const MAX_GUIDES: u32 = 4096;
@@ -249,6 +249,25 @@ pub fn save_project(path: &Path, sprite: &Sprite, palette: &[Rgba]) -> Result<()
         put(&mut body, p.name.len() as u32);
         body.extend_from_slice(p.name.as_bytes());
         body.push(p.solid as u8);
+    }
+    // Version 26: the slices, as a count, then each slice's name, rectangle and optional pivot and centre points.
+    put(&mut body, sprite.slices.len() as u32);
+    for sl in &sprite.slices {
+        put(&mut body, sl.name.len() as u32);
+        body.extend_from_slice(sl.name.as_bytes());
+        for v in [sl.rect.x, sl.rect.y, sl.rect.w, sl.rect.h] {
+            put(&mut body, v as u32);
+        }
+        for p in [sl.pivot, sl.centre] {
+            match p {
+                Some((x, y)) => {
+                    body.push(1);
+                    put(&mut body, x as u32);
+                    put(&mut body, y as u32);
+                }
+                None => body.push(0),
+            }
+        }
     }
 
     let mut out = Vec::new();
@@ -644,6 +663,33 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
             }
         }
     }
+    // Version 26: the slices. Each must lie on the sprite, and its points within it.
+    let mut slices = Vec::new();
+    if version >= 26 {
+        for _ in 0..r.u32()? {
+            let len = r.u32()? as usize;
+            let name =
+                String::from_utf8(r.bytes(len)?.to_vec()).map_err(|_| "A slice's name is not text".to_string())?;
+            let rect = crate::core::IRect::new(r.u32()? as i32, r.u32()? as i32, r.u32()? as i32, r.u32()? as i32);
+            let mut points = [None, None];
+            for p in &mut points {
+                if r.u8()? != 0 {
+                    *p = Some((r.u32()? as i32, r.u32()? as i32));
+                }
+            }
+            let [pivot, centre] = points;
+            let inside = rect.w > 0
+                && rect.h > 0
+                && rect.x >= 0
+                && rect.y >= 0
+                && rect.x + rect.w <= w as i32
+                && rect.y + rect.h <= h as i32;
+            if !inside || !points_within(&[pivot, centre], rect) {
+                return Err("A slice is outside the sprite".into());
+            }
+            slices.push(crate::doc::Slice { name, rect, pivot, centre });
+        }
+    }
     Ok((
         Sprite {
             w,
@@ -660,6 +706,7 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
             palette_sections,
             palette_cycles,
             tileset,
+            slices,
         },
         palette,
     ))
@@ -751,6 +798,77 @@ fn to_rgba_image(img: &Image) -> image::RgbaImage {
 
 pub fn save_png(path: &Path, img: &Image) -> Result<(), String> {
     to_rgba_image(img).save_with_format(path, image::ImageFormat::Png).map_err(|e| e.to_string())
+}
+
+/// Whether each present point lies within `rect`'s own size, edges included.
+fn points_within(points: &[Option<(i32, i32)>], rect: crate::core::IRect) -> bool {
+    points.iter().flatten().all(|p| (0..=rect.w).contains(&p.0) && (0..=rect.h).contains(&p.1))
+}
+
+/// The slices as JSON: a list of names, rectangles and pivot and centre points (null when not set). Points are
+/// relative to each slice's top-left corner.
+pub fn slices_json(slices: &[crate::doc::Slice]) -> String {
+    let point = |p: Option<(i32, i32)>| match p {
+        Some((x, y)) => serde_json::json!({ "x": x, "y": y }),
+        None => serde_json::Value::Null,
+    };
+    let list: Vec<serde_json::Value> = slices
+        .iter()
+        .map(|s| {
+            serde_json::json!({
+                "name": s.name,
+                "x": s.rect.x,
+                "y": s.rect.y,
+                "w": s.rect.w,
+                "h": s.rect.h,
+                "pivot": point(s.pivot),
+                "centre": point(s.centre),
+            })
+        })
+        .collect();
+    serde_json::to_string_pretty(&serde_json::json!({ "slices": list })).unwrap_or_default()
+}
+
+/// Reads slices written by `slices_json` for a sprite of `w` by `h`. Each needs a name and a size, must lie on
+/// the sprite, and its points must lie within it. Errors name the slice that is wrong.
+pub fn slices_from_json(text: &str, w: usize, h: usize) -> Result<Vec<crate::doc::Slice>, String> {
+    use serde_json::Value;
+    let v: Value = serde_json::from_str(text).map_err(|e| format!("Not a slice file: {e}"))?;
+    let list = v.get("slices").and_then(Value::as_array).ok_or("The file has no \"slices\" list")?;
+    let int = |o: &Value, key: &str, n: usize| -> Result<i32, String> {
+        o.get(key)
+            .and_then(Value::as_i64)
+            .and_then(|v| i32::try_from(v).ok())
+            .ok_or_else(|| format!("Slice {n} has no whole number \"{key}\""))
+    };
+    let point = |o: &Value, n: usize| -> Result<Option<(i32, i32)>, String> {
+        match o {
+            Value::Null => Ok(None),
+            p => Ok(Some((int(p, "x", n)?, int(p, "y", n)?))),
+        }
+    };
+    let mut out = Vec::new();
+    for (i, item) in list.iter().enumerate() {
+        let n = i + 1;
+        let name = item.get("name").and_then(Value::as_str).unwrap_or("");
+        let name = crate::doc::clean_slice_name(name).map_err(|_| format!("Slice {n} has no name"))?;
+        let rect =
+            crate::core::IRect::new(int(item, "x", n)?, int(item, "y", n)?, int(item, "w", n)?, int(item, "h", n)?);
+        if rect.w <= 0 || rect.h <= 0 {
+            return Err(format!("Slice {n} needs a width and a height"));
+        }
+        let inside = rect.x >= 0 && rect.y >= 0 && rect.x + rect.w <= w as i32 && rect.y + rect.h <= h as i32;
+        if !inside {
+            return Err(format!("Slice {n} is outside the sprite"));
+        }
+        let pivot = point(item.get("pivot").unwrap_or(&Value::Null), n)?;
+        let centre = point(item.get("centre").unwrap_or(&Value::Null), n)?;
+        if !points_within(&[pivot, centre], rect) {
+            return Err(format!("Slice {n}'s pivot or centre is outside the slice"));
+        }
+        out.push(crate::doc::Slice { name, rect, pivot, centre });
+    }
+    Ok(out)
 }
 
 /// Writes the tileset as a PNG atlas at `png`, and the tilemap layers as JSON next to it: each tile's size,
@@ -1174,6 +1292,7 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
         palette_sections: Vec::new(),
         palette_cycles: Vec::new(),
         tileset: None,
+        slices: Vec::new(),
     };
     // Tilemap layers come in as the pixels their tiles draw, then become Sprixel tilemaps of their
     // tileset's tile size, so painting one copy of a tile changes the rest. A sprite has one tile size,
@@ -2406,6 +2525,57 @@ mod tests {
         let (back, _) = load_project(&path).unwrap();
         let _ = std::fs::remove_file(&path);
         assert_eq!(back.tileset.unwrap().props.get(&1), Some(&ground));
+    }
+
+    #[test]
+    fn slices_are_saved_with_the_sprite() {
+        use crate::core::IRect;
+        let mut s = Sprite::new(8, 8);
+        s.add_slice(IRect::new(1, 2, 4, 3)).unwrap();
+        s.set_slice(0, IRect::new(1, 2, 4, 3), Some((0, 3)), Some((2, 1))).unwrap();
+        s.add_slice(IRect::new(0, 0, 8, 8)).unwrap();
+        s.rename_slice(1, "frame").unwrap();
+        let path = std::env::temp_dir().join(format!("sprixel-slices-{}.sprixel", std::process::id()));
+        save_project(&path, &s, &[]).unwrap();
+        let (back, _) = load_project(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(back.slices, s.slices);
+    }
+
+    #[test]
+    fn version_25_files_load_without_slices() {
+        let s = Sprite::new(4, 2);
+        let path = std::env::temp_dir().join(format!("sprixel-v25-{}.sprixel", std::process::id()));
+        save_project(&path, &s, &[]).unwrap();
+        // A version 25 file ends after the tile properties: the slice count written by version 26 is not there.
+        let mut raw = std::fs::read(&path).unwrap();
+        raw[4..8].copy_from_slice(&25u32.to_le_bytes());
+        std::fs::write(&path, &raw).unwrap();
+        let (back, _) = load_project(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert!(back.slices.is_empty());
+    }
+
+    #[test]
+    fn slices_export_and_import_as_json() {
+        use crate::core::IRect;
+        use crate::doc::Slice;
+        let list = vec![
+            Slice { name: "body".into(), rect: IRect::new(0, 0, 4, 4), pivot: Some((2, 4)), centre: None },
+            Slice { name: "eye".into(), rect: IRect::new(2, 1, 2, 1), pivot: None, centre: Some((1, 0)) },
+        ];
+        let text = slices_json(&list);
+        assert_eq!(slices_from_json(&text, 8, 8).unwrap(), list);
+        // A slice off a smaller sprite, a missing name, an empty size and a pivot outside are each refused,
+        // and the message names the slice.
+        let off = slices_from_json(&text, 3, 3).unwrap_err();
+        assert!(off.contains("Slice 1 is outside the sprite"), "{off}");
+        let bad = |t: &str| slices_from_json(t, 8, 8).unwrap_err();
+        assert!(bad(r#"{"slices":[{"name":"","x":0,"y":0,"w":2,"h":2}]}"#).contains("no name"));
+        assert!(bad(r#"{"slices":[{"name":"a","x":0,"y":0,"w":0,"h":2}]}"#).contains("width and a height"));
+        assert!(bad(r#"{"slices":[{"name":"a","x":0,"y":0,"w":2,"h":2,"pivot":{"x":5,"y":0}}]}"#).contains("pivot"));
+        assert!(bad("not json").contains("Not a slice file"));
+        assert!(bad("{}").contains("no \"slices\" list"));
     }
 
     #[test]

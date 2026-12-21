@@ -3,7 +3,7 @@
 
 use crate::app::App;
 use crate::core::{IRect, Rgba, CLEAR};
-use crate::doc::Image;
+use crate::doc::{rect_between, Image};
 use crate::icons::Icon;
 use crate::platform::Input;
 use crate::selection::SelectKind;
@@ -45,12 +45,14 @@ pub enum Tool {
     Dither,
     /// Places the chosen tile in the cells of a tilemap layer.
     Tile,
+    /// Draws, selects, moves and resizes slices.
+    Slice,
 }
 
 impl Tool {
     /// The tool column: one button per set. A set with more than one tool shows
     /// the tool last used from it, and a side menu lists the rest.
-    pub const GROUPS: [&'static [Tool]; 12] = [
+    pub const GROUPS: [&'static [Tool]; 13] = [
         &[Tool::Select, Tool::EllipseSelect, Tool::Lasso, Tool::PolygonLasso, Tool::MagicWand],
         &[Tool::Pencil, Tool::Brush, Tool::Spray, Tool::Airbrush, Tool::Tile],
         &[Tool::Eraser],
@@ -63,6 +65,7 @@ impl Tool {
         &[Tool::Polygon, Tool::Freehand],
         &[Tool::Blur, Tool::Jumble, Tool::Smudge, Tool::Shading, Tool::Outline],
         &[Tool::Text],
+        &[Tool::Slice],
     ];
     /// Records `current` as the tool last used from its set, so that set's button shows it.
     pub fn remember(shown: &mut [Tool], current: Tool) {
@@ -75,7 +78,7 @@ impl Tool {
         }
     }
     /// Every tool, in the order of `GROUPS`.
-    pub const ALL: [Tool; 34] = [
+    pub const ALL: [Tool; 35] = [
         Tool::Select,
         Tool::EllipseSelect,
         Tool::Lasso,
@@ -110,6 +113,7 @@ impl Tool {
         Tool::Shading,
         Tool::Outline,
         Tool::Text,
+        Tool::Slice,
     ];
     /// The single-key shortcut that selects this tool.
     pub fn key(self) -> &'static str {
@@ -119,6 +123,7 @@ impl Tool {
             Tool::Brush => "",
             Tool::Dither => "",
             Tool::Tile => "",
+            Tool::Slice => "",
             Tool::Eraser => "E",
             Tool::Fill => "G",
             Tool::Picker => "I",
@@ -157,6 +162,7 @@ impl Tool {
             Tool::Brush => Icon::Brush,
             Tool::Dither => Icon::Dither,
             Tool::Tile => Icon::Tile,
+            Tool::Slice => Icon::Slice,
             Tool::Eraser => Icon::Eraser,
             Tool::Fill => Icon::Fill,
             Tool::Picker => Icon::Picker,
@@ -195,6 +201,7 @@ impl Tool {
             Tool::Brush => "Brush",
             Tool::Dither => "Dither",
             Tool::Tile => "Tile",
+            Tool::Slice => "Slice",
             Tool::Eraser => "Eraser (E)",
             Tool::Fill => "Fill (G)",
             Tool::Picker => "Eyedropper (I)",
@@ -229,6 +236,16 @@ pub enum ShapeKind {
     Line,
     Rect,
     Ellipse,
+}
+
+/// The state of a drag with the Slice tool.
+pub enum SliceDrag {
+    /// A new slice from `start` to the pointer at `end`.
+    New { start: (i32, i32), end: (i32, i32) },
+    /// The slice at `index`, moved by the pointer's distance from `last`.
+    Move { index: usize, last: (i32, i32) },
+    /// The slice at `index`, resized from its corner opposite `anchor`.
+    Resize { index: usize, anchor: (i32, i32) },
 }
 
 pub enum Drag {
@@ -270,6 +287,8 @@ pub enum Drag {
     Tiles {
         button: usize,
     },
+    /// A slice being drawn, moved or resized.
+    Slice(SliceDrag),
     Pick {
         secondary: bool,
         button: usize,
@@ -374,6 +393,7 @@ impl Drag {
             | Drag::Smudge { button, .. }
             | Drag::Shade { button, .. }
             | Drag::Replace { button, .. } => *button,
+            Drag::Slice(_) => 0,
         }
     }
 }
@@ -852,6 +872,7 @@ impl App {
         };
         match tool {
             Tool::Tile => self.tile_press(p, button, inp.alt),
+            Tool::Slice => self.slice_press(p, button, inp.double),
             Tool::Pencil | Tool::Eraser => {
                 if self.layer_blocked() {
                     return;
@@ -1116,6 +1137,7 @@ impl App {
                 let t = if *button == 0 { self.tile_brush } else { 0 };
                 self.place_tile_here(p, t);
             }
+            Drag::Slice(d) => self.slice_drag(d, p),
             Drag::Paint { color, last, trail, base, .. } => {
                 if *last != p {
                     let pts = line_points(*last, p);
@@ -1980,7 +2002,65 @@ impl App {
                 self.set_status("Colour picked");
             }
         }
+        if let Some(Drag::Slice(SliceDrag::New { start, end })) = self.drag {
+            self.slice_sel = self.doc.add_slice(rect_between(start, end));
+        }
+        if matches!(self.drag, Some(Drag::Slice(_))) {
+            // A slice step that changed nothing leaves no undo step behind.
+            self.drop_undo_if_no_slice_change();
+        }
         self.drag = None;
+    }
+
+    /// Slice tool press. A corner of the selected slice resizes it; a slice under the pointer is selected
+    /// and dragged, and a double-click opens its properties; anywhere else starts a new slice.
+    fn slice_press(&mut self, p: (i32, i32), button: usize, double: bool) {
+        if button != 0 {
+            return;
+        }
+        // The corner handle is a few screen pixels across, so a small slice's middle is not mistaken for it.
+        let tol = ((3.0 / self.zoom).ceil() as i32).max(1);
+        if let Some(i) = self.slice_selected() {
+            let r = self.doc.slices[i].rect;
+            let (cx, cy) = (r.x + r.w, r.y + r.h);
+            if (p.0 - cx).abs() <= tol && (p.1 - cy).abs() <= tol {
+                self.push_undo();
+                self.drag = Some(Drag::Slice(SliceDrag::Resize { index: i, anchor: (r.x, r.y) }));
+                return;
+            }
+        }
+        match self.doc.slice_at(p) {
+            Some(i) => {
+                self.slice_sel = Some(i);
+                if double {
+                    self.open_slice_properties(i);
+                } else {
+                    self.push_undo();
+                    self.drag = Some(Drag::Slice(SliceDrag::Move { index: i, last: p }));
+                }
+            }
+            None => {
+                self.slice_sel = None;
+                self.push_undo();
+                self.drag = Some(Drag::Slice(SliceDrag::New { start: p, end: p }));
+            }
+        }
+    }
+
+    /// Moves the pointer of a slice drag to `p`.
+    fn slice_drag(&mut self, d: &mut SliceDrag, p: (i32, i32)) {
+        let (w, h) = (self.doc.w as i32, self.doc.h as i32);
+        let p = (p.0.clamp(0, w), p.1.clamp(0, h));
+        match d {
+            SliceDrag::New { end, .. } => *end = p,
+            SliceDrag::Move { index, last } => {
+                self.doc.move_slice(*index, p.0 - last.0, p.1 - last.1);
+                *last = p;
+            }
+            SliceDrag::Resize { index, anchor } => {
+                self.doc.resize_slice(*index, rect_between(*anchor, p));
+            }
+        }
     }
 }
 
@@ -1991,6 +2071,62 @@ mod tests {
 
     fn input() -> Input {
         Input::default()
+    }
+
+    #[test]
+    fn the_slice_tool_draws_moves_and_resizes_a_slice() {
+        let mut app = App::new();
+        app.tool = Tool::Slice;
+        app.zoom = 1.0;
+        app.canvas_press(0, (2, 2), (0, 0), &input());
+        app.canvas_drag((8, 6), (0, 0), false);
+        app.canvas_release();
+        assert_eq!(app.doc.slices.len(), 1);
+        assert_eq!(app.doc.slices[0].rect, IRect::new(2, 2, 6, 4));
+        assert_eq!(app.slice_selected(), Some(0));
+        // Drag from inside to move it right and down.
+        app.canvas_press(0, (4, 3), (0, 0), &input());
+        app.canvas_drag((6, 4), (0, 0), false);
+        app.canvas_release();
+        assert_eq!(app.doc.slices[0].rect, IRect::new(4, 3, 6, 4));
+        // Drag from the bottom-right corner to resize it.
+        app.canvas_press(0, (10, 7), (0, 0), &input());
+        app.canvas_drag((12, 9), (0, 0), false);
+        app.canvas_release();
+        assert_eq!(app.doc.slices[0].rect, IRect::new(4, 3, 8, 6));
+        assert_eq!(app.doc.slices.len(), 1, "a corner press resizes rather than starting another slice");
+    }
+
+    #[test]
+    fn a_slice_step_that_changes_nothing_leaves_no_undo_step() {
+        let mut app = App::new();
+        app.tool = Tool::Slice;
+        app.zoom = 1.0;
+        app.canvas_press(0, (2, 2), (0, 0), &input());
+        app.canvas_drag((8, 6), (0, 0), false);
+        app.canvas_release();
+        let steps = app.undo.len();
+        // A press on the empty sprite with no drag makes no slice and no undo step.
+        app.canvas_press(0, (20, 20), (0, 0), &input());
+        app.canvas_release();
+        assert_eq!(app.undo.len(), steps);
+        // A click on a slice selects it, and leaves nothing to undo either.
+        app.canvas_press(0, (3, 3), (0, 0), &input());
+        app.canvas_release();
+        assert_eq!(app.undo.len(), steps);
+        assert_eq!(app.slice_selected(), Some(0));
+    }
+
+    #[test]
+    fn a_double_click_on_a_slice_opens_its_properties() {
+        let mut app = App::new();
+        app.tool = Tool::Slice;
+        app.zoom = 1.0;
+        app.doc.add_slice(IRect::new(1, 1, 3, 3));
+        let mut inp = input();
+        inp.double = true;
+        app.canvas_press(0, (2, 2), (0, 0), &inp);
+        assert!(matches!(app.modal, Some(ref m) if m.kind == crate::app::ModalKind::SliceProperties(0)));
     }
 
     #[test]

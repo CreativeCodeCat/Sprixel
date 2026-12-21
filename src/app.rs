@@ -18,6 +18,18 @@ pub const MAX_SIDE: usize = 2048;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Cmd {
+    /// Writes the slices as JSON.
+    ExportSlices,
+    /// Adds the slices of a JSON file written by ExportSlices.
+    ImportSlices,
+    /// Writes a texture atlas of every slice in every frame, as a PNG with JSON beside it.
+    ExportAtlas,
+    /// Opens the properties of the selected slice.
+    SliceProperties,
+    /// Deletes the selected slice.
+    SliceDelete,
+    /// Makes a slice of the pixel selection's bounds.
+    SliceFromSelection,
     New,
     Open,
     Save,
@@ -442,6 +454,9 @@ pub enum DialogFor {
     ImportTileset,
     /// The tileset as a PNG atlas, and the tilemap layers as JSON.
     ExportTilemap,
+    ExportSlices,
+    ImportSlices,
+    ExportAtlas,
     /// A PNG to add as a reference layer.
     ImportReference,
     ImportDither,
@@ -491,6 +506,8 @@ pub enum ModalKind {
     TilesetSize,
     /// The name and solid flag of tile `.0`.
     TileProperties(u32),
+    /// The properties of slice `i`: name, rectangle, pivot and centre.
+    SliceProperties(usize),
     /// The name, and the first and last frame, of frame tag `i`.
     TagProperties(usize),
     /// The opacity of the selected cels, and the move of the current cel, in pixels.
@@ -581,6 +598,32 @@ pub enum ModalKind {
     About,
 }
 
+/// The values of the slice properties dialog: name, rectangle, pivot and centre. A blank pivot or centre is
+/// not set; each present point needs both its X and Y.
+/// A slice's name, rectangle, pivot and centre, as the properties dialog gives them.
+type SliceValues = (String, IRect, Option<(i32, i32)>, Option<(i32, i32)>);
+
+fn slice_fields(fields: &[String]) -> Result<SliceValues, String> {
+    let whole = |k: usize| {
+        fields[k]
+            .trim()
+            .parse::<i32>()
+            .ok()
+            .filter(|v| *v >= 0)
+            .ok_or_else(|| "Position and size must be whole numbers, not negative".to_string())
+    };
+    let point = |a: usize, b: usize| -> Result<Option<(i32, i32)>, String> {
+        match (fields[a].trim().is_empty(), fields[b].trim().is_empty()) {
+            (true, true) => Ok(None),
+            (false, false) => Ok(Some((whole(a)?, whole(b)?))),
+            _ => Err("A pivot or centre needs both its X and Y".into()),
+        }
+    };
+    let name = crate::doc::clean_slice_name(&fields[0])?;
+    let rect = IRect::new(whole(1)?, whole(2)?, whole(3)?, whole(4)?);
+    Ok((name, rect, point(5, 6)?, point(7, 8)?))
+}
+
 pub struct Modal {
     pub kind: ModalKind,
     pub fields: Vec<String>,
@@ -615,6 +658,7 @@ impl Modal {
                 | ModalKind::GifScale
                 | ModalKind::TilesetSize
                 | ModalKind::TileProperties(_)
+                | ModalKind::SliceProperties(_)
                 | ModalKind::Preferences
                 | ModalKind::AdjustColours(_)
         )
@@ -958,6 +1002,8 @@ pub struct App {
     pub palette_drag: Option<PaletteDrag>,
     /// The sheet of tiles waiting for its tile size, after Import Tileset.
     pub tileset_sheet: Option<Image>,
+    /// The slice the Slice tool has selected, by its index in the sprite's slices.
+    pub slice_sel: Option<usize>,
     /// Colours recently painted with, newest first. Not saved with the document.
     pub recent_colours: Vec<Rgba>,
     /// Colours set as the primary colour, newest first. Not saved with the document.
@@ -1193,6 +1239,7 @@ impl App {
             cel_clip: None,
             palette_drag: None,
             tileset_sheet: None,
+            slice_sel: None,
             recent_colours: Vec::new(),
             colour_history: Vec::new(),
             snap_due: false,
@@ -2024,6 +2071,13 @@ impl App {
                 let r = formats::export_tilemaps(&p, &self.doc).map(|_| ());
                 self.report("Exported the tilemap to", &p, r);
             }
+            DialogFor::ExportSlices => {
+                let p = Self::with_ext(path, "json");
+                let r = std::fs::write(&p, formats::slices_json(&self.doc.slices)).map_err(|e| e.to_string());
+                self.report("Exported the slices to", &p, r);
+            }
+            DialogFor::ImportSlices => self.import_slices(&path),
+            DialogFor::ExportAtlas => self.export_atlas_to(&Self::with_ext(path, "png")),
             DialogFor::ImportReference => self.import_layers_as(&path, true),
             DialogFor::ImportDither => self.import_dither_pattern_from(&path),
             DialogFor::ImportBrushTip => self.import_brush_tip_from(&path),
@@ -2195,6 +2249,70 @@ impl App {
     }
 
     /// Writes the sheet to `path` as a PNG, plus the JSON metadata when asked.
+    /// The selected slice, if it is still there.
+    pub fn slice_selected(&self) -> Option<usize> {
+        self.slice_sel.filter(|&i| i < self.doc.slices.len())
+    }
+
+    /// Opens the properties dialog of slice `i`.
+    pub fn open_slice_properties(&mut self, i: usize) {
+        let Some(s) = self.doc.slices.get(i) else { return };
+        let point =
+            |p: Option<(i32, i32)>| p.map_or((String::new(), String::new()), |(x, y)| (x.to_string(), y.to_string()));
+        let (px, py) = point(s.pivot);
+        let (cx, cy) = point(s.centre);
+        let fields = vec![
+            s.name.clone(),
+            s.rect.x.to_string(),
+            s.rect.y.to_string(),
+            s.rect.w.to_string(),
+            s.rect.h.to_string(),
+            px,
+            py,
+            cx,
+            cy,
+        ];
+        self.modal = Some(Modal::new(ModalKind::SliceProperties(i), fields));
+    }
+
+    /// Adds the slices of a JSON file written by Export Slices. Nothing changes if the file is wrong.
+    pub(crate) fn import_slices(&mut self, path: &Path) {
+        let text = match std::fs::read_to_string(path) {
+            Ok(t) => t,
+            Err(e) => {
+                self.set_status(format!("Could not read the slices: {e}"));
+                return;
+            }
+        };
+        match formats::slices_from_json(&text, self.doc.w, self.doc.h) {
+            Err(e) => self.set_status(format!("Could not import the slices: {e}")),
+            Ok(list) if list.is_empty() => self.set_status("The file has no slices"),
+            Ok(list) => {
+                self.push_undo();
+                let n = list.len();
+                self.doc.slices.extend(list);
+                self.slice_sel = Some(self.doc.slices.len() - 1);
+                let s = if n == 1 { "" } else { "s" };
+                self.set_status(format!("Imported {n} slice{s}"));
+            }
+        }
+    }
+
+    /// Writes the texture atlas of the slices as a PNG, with its JSON beside it.
+    pub(crate) fn export_atlas_to(&mut self, path: &Path) {
+        let Some(sheet) = sheet::atlas(&self.doc) else {
+            self.set_status("Make some slices first: the Slice tool draws them");
+            return;
+        };
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let mut r = formats::save_png(path, &sheet.image);
+        if r.is_ok() {
+            r = std::fs::write(path.with_extension("json"), sheet::atlas_metadata(&sheet, &name))
+                .map_err(|e| e.to_string());
+        }
+        self.report("Exported the texture atlas to", path, r);
+    }
+
     pub(crate) fn export_sheet_to(&mut self, path: &Path) {
         let opts = self.sheet.clone();
         let Some(sheet) = self.sheet_preview().cloned() else { return };
@@ -2613,6 +2731,45 @@ impl App {
             ExportPng => {
                 self.export_dialog(DialogFor::ExportPng, "Export PNG", "", "png");
             }
+            ExportSlices => {
+                self.export_dialog(DialogFor::ExportSlices, "Export Slices", "-slices", "json");
+            }
+            ImportSlices => {
+                let filters: &[(&str, &[&str])] = &[("Slices", &["json"])];
+                self.ask_file(DialogFor::ImportSlices, || platform::open_file_dialog("Import Slices", filters));
+            }
+            ExportAtlas => {
+                self.export_dialog(DialogFor::ExportAtlas, "Export Texture Atlas", "-atlas", "png");
+            }
+            SliceProperties => match self.slice_selected() {
+                Some(i) => self.open_slice_properties(i),
+                None => self.set_status("Select a slice first: the Slice tool selects one"),
+            },
+            SliceDelete => match self.slice_selected() {
+                Some(i) => {
+                    self.push_undo();
+                    self.doc.remove_slice(i);
+                    self.slice_sel = None;
+                    self.set_status("Deleted the slice");
+                }
+                None => self.set_status("Select a slice first: the Slice tool selects one"),
+            },
+            SliceFromSelection => match self.selection {
+                Some(r) => {
+                    self.push_undo();
+                    match self.doc.add_slice(r) {
+                        Some(i) => {
+                            self.slice_sel = Some(i);
+                            self.set_status(format!("Made {}", self.doc.slices[i].name));
+                        }
+                        None => {
+                            self.undo.pop();
+                            self.set_status("The selection is off the sprite");
+                        }
+                    }
+                }
+                None => self.set_status("Select an area first"),
+            },
             ExportSheet => {
                 self.sheet_cache = None;
                 self.modal = Some(Modal::new(ModalKind::SheetExport, Vec::new()));
@@ -4574,6 +4731,22 @@ impl App {
                     self.doc.set_tile_props(t, props)
                 })
             }
+            ModalKind::SliceProperties(i) => slice_fields(&m.fields).and_then(|(name, rect, pivot, centre)| {
+                let same = self
+                    .doc
+                    .slices
+                    .get(i)
+                    .is_none_or(|s| s.name == name && s.rect == rect && s.pivot == pivot && s.centre == centre);
+                if same {
+                    return Ok(());
+                }
+                self.push_undo();
+                let r = self.doc.set_slice(i, rect, pivot, centre).and_then(|()| self.doc.rename_slice(i, &name));
+                if r.is_err() {
+                    self.undo.pop();
+                }
+                r
+            }),
             ModalKind::TilesetSize => match (num(&m.fields[0]), num(&m.fields[1])) {
                 (Some(tw @ 1..=256), Some(th @ 1..=256)) => match self.tileset_sheet.take() {
                     None => Err("Choose a tile sheet first".into()),
@@ -5295,6 +5468,76 @@ mod tests {
         app.run(Cmd::AlignCel(crate::align::Edge::CentreX));
         assert_eq!(app.doc.cel(0, 1).get(0, 0), [1, 2, 3, 255], "nothing moved");
         assert_eq!(app.doc.cel(0, 1).get(7, 0), [1, 2, 3, 255]);
+    }
+
+    #[test]
+    fn the_slice_dialog_sets_the_slice_and_keeps_it_open_on_a_bad_value() {
+        let mut app = App::new();
+        app.doc.add_slice(IRect::new(0, 0, 4, 4));
+        app.slice_sel = Some(0);
+        app.run(Cmd::SliceProperties);
+        assert!(matches!(app.modal, Some(ref m) if m.kind == ModalKind::SliceProperties(0)));
+        let fields = |pivot: (&str, &str)| {
+            vec![
+                "hero".into(),
+                "1".into(),
+                "1".into(),
+                "5".into(),
+                "5".into(),
+                pivot.0.into(),
+                pivot.1.into(),
+                "".into(),
+                "".into(),
+            ]
+        };
+        app.modal.as_mut().unwrap().fields = fields(("2", ""));
+        app.modal_accept(0);
+        assert!(app.modal.is_some(), "a pivot with no Y keeps the dialog open");
+        assert_eq!(app.doc.slices[0].name, "Slice 1", "nothing changed");
+        app.modal.as_mut().unwrap().fields = fields(("2", "3"));
+        app.modal_accept(0);
+        assert!(app.modal.is_none());
+        let s = &app.doc.slices[0];
+        assert_eq!((s.name.as_str(), s.rect, s.pivot, s.centre), ("hero", IRect::new(1, 1, 5, 5), Some((2, 3)), None));
+        app.run(Cmd::Undo);
+        assert_eq!(app.doc.slices[0].name, "Slice 1", "the change is one undo step");
+    }
+
+    #[test]
+    fn slices_can_be_made_from_the_selection_and_deleted() {
+        let mut app = App::new();
+        app.selection = Some(IRect::new(2, 2, 4, 4));
+        app.run(Cmd::SliceFromSelection);
+        assert_eq!(app.doc.slices.len(), 1);
+        assert_eq!(app.slice_selected(), Some(0));
+        app.run(Cmd::SliceDelete);
+        assert!(app.doc.slices.is_empty());
+        assert_eq!(app.slice_selected(), None);
+        app.run(Cmd::Undo);
+        assert_eq!(app.doc.slices.len(), 1, "deleting a slice can be undone");
+    }
+
+    #[test]
+    fn slice_files_import_and_the_atlas_exports_beside_each_other() {
+        use crate::core::IRect;
+        use crate::doc::Slice;
+        let dir = std::env::temp_dir().join(format!("sprixel-slice-files-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = App::new();
+        let bad = dir.join("bad.json");
+        std::fs::write(&bad, r#"{"slices":[{"name":"a","x":0,"y":0,"w":0,"h":1}]}"#).unwrap();
+        app.import_slices(&bad);
+        assert!(app.doc.slices.is_empty(), "a wrong file adds nothing");
+        assert!(app.status.starts_with("Could not import the slices"), "{}", app.status);
+        let list = vec![Slice { name: "body".into(), rect: IRect::new(0, 0, 4, 4), pivot: Some((2, 4)), centre: None }];
+        let good = dir.join("good.json");
+        std::fs::write(&good, formats::slices_json(&list)).unwrap();
+        app.import_slices(&good);
+        assert_eq!(app.doc.slices, list);
+        assert_eq!(app.slice_selected(), Some(0));
+        app.export_atlas_to(&dir.join("atlas.png"));
+        assert!(dir.join("atlas.png").exists() && dir.join("atlas.json").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

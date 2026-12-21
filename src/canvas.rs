@@ -150,6 +150,7 @@ fn canvas_pane(app: &mut App, c: &mut Ctx, area: Rect, inactive: bool) {
     draw_sprite(app, c, view_p);
     draw_tiling(app, c, view_p);
     draw_tile_preview(app, c, view_p, content);
+    draw_slices(app, c, view_p);
     c.cv.pop_clip(old);
     if rulers {
         draw_rulers(app, c, view, content);
@@ -218,6 +219,63 @@ fn canvas_pane(app: &mut App, c: &mut Ctx, area: Rect, inactive: bool) {
         _ => CursorStyle::Crosshair,
     };
     c.cursor_in(content, style, app.drag.is_some());
+}
+
+/// The slices: each one's outline, its name, its pivot (a cross) and its centre (a dot). The selected slice is
+/// drawn in the accent colour with a handle at its bottom-right corner. A slice being drawn shows as it is
+/// dragged out.
+fn draw_slices(app: &App, c: &mut Ctx, view: Rect) {
+    let th = c.th;
+    let (ox, oy) = app.origin();
+    let sx = |d: i32| ox + (d as f32 * app.pixel_scale_x()).floor() as i32;
+    let sy = |d: i32| oy + (d as f32 * app.zoom).floor() as i32;
+    let selected = app.slice_selected();
+    let mut shown: Vec<(&crate::doc::Slice, bool)> =
+        app.doc.slices.iter().enumerate().map(|(i, s)| (s, Some(i) == selected)).collect();
+    let draft = match &app.drag {
+        Some(crate::tools::Drag::Slice(crate::tools::SliceDrag::New { start, end })) => Some(crate::doc::Slice {
+            name: String::new(),
+            rect: crate::doc::rect_between(*start, *end),
+            pivot: None,
+            centre: None,
+        }),
+        _ => None,
+    };
+    if let Some(d) = &draft {
+        shown.push((d, true));
+    }
+    for (s, is_sel) in shown {
+        let r = s.rect;
+        let (l, t, rt, b) = (sx(r.x), sy(r.y), sx(r.x + r.w), sy(r.y + r.h));
+        // Every slice is in the accent colour so it reads on the checkerboard; the selected one is thicker.
+        let (colour, alpha) = (th.accent, if is_sel { 255 } else { 190 });
+        let thick = if is_sel { 2 } else { 1 };
+        let edges = [
+            Rect::new(l, t, rt - l, thick),
+            Rect::new(l, b - thick, rt - l, thick),
+            Rect::new(l, t, thick, b - t),
+            Rect::new(rt - thick, t, thick, b - t),
+        ];
+        for e in edges {
+            c.cv.blend_fill_p(e.intersect(&view), colour, alpha);
+        }
+        if !s.name.is_empty() {
+            let label = Rect::new(l + 3, t + 2, (rt - l - 6).max(1), 14);
+            c.cv.text_mid(l + 3, label, &s.name, 12, colour);
+        }
+        if let Some((px, py)) = s.pivot {
+            let (cx, cy) = (sx(r.x + px), sy(r.y + py));
+            c.cv.blend_fill_p(Rect::new(cx - 4, cy, 9, 1).intersect(&view), th.accent, 255);
+            c.cv.blend_fill_p(Rect::new(cx, cy - 4, 1, 9).intersect(&view), th.accent, 255);
+        }
+        if let Some((px, py)) = s.centre {
+            let (cx, cy) = (sx(r.x + px), sy(r.y + py));
+            c.cv.blend_fill_p(Rect::new(cx - 1, cy - 1, 3, 3).intersect(&view), th.accent, 255);
+        }
+        if is_sel && draft.is_none() {
+            c.cv.blend_fill_p(Rect::new(rt - 4, b - 4, 7, 7).intersect(&view), th.accent, 255);
+        }
+    }
 }
 
 /// With the Tile tool, the tile a click would place, drawn faintly in the cell under the pointer, with the

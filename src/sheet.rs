@@ -222,6 +222,69 @@ fn pack(pieces: &[Piece], gap: i32) -> (Vec<(i32, i32)>, i32, i32) {
     (at, used_w, used_h)
 }
 
+/// A texture atlas: every slice of the sprite cut from every frame of every animation, packed into one image.
+/// Each piece is named for its animation, slice and frame number. None when the sprite has no slices.
+pub fn atlas(sprite: &Sprite) -> Option<Sheet> {
+    if sprite.slices.is_empty() {
+        return None;
+    }
+    let mut pieces = Vec::new();
+    let mut names = Vec::new();
+    for f in 0..sprite.frames.len() {
+        let art = sprite.artwork(f);
+        let anim = &sprite.animations[sprite.anim_of(f)].name;
+        for s in &sprite.slices {
+            let pixels = art.crop(s.rect);
+            names.push((format!("{anim}/{}/{}", s.name, f + 1), f));
+            let (w, h) = (pixels.w as i32, pixels.h as i32);
+            pieces.push(Piece { frame: f, pixels, source: s.rect, w, h });
+        }
+    }
+    let (at, width, height) = pack(&pieces, 0);
+    let mut image = Image::new(width.max(1) as usize, height.max(1) as usize);
+    let mut frames = Vec::with_capacity(pieces.len());
+    for ((piece, (x0, y0)), (name, f)) in pieces.iter().zip(at).zip(names) {
+        for y in 0..piece.h {
+            for x in 0..piece.w {
+                image.set(x0 + x, y0 + y, piece.pixels.get(x, y));
+            }
+        }
+        let rect = IRect::new(x0, y0, piece.w, piece.h);
+        frames.push(SheetFrame { frame: f, name, rect, source: piece.source, duration: sprite.frames[f].duration });
+    }
+    Some(Sheet { image, frames })
+}
+
+/// The JSON for a texture atlas saved as `image_name`: each piece's name, rectangle in the image, rectangle
+/// in the sprite, and duration.
+pub fn atlas_metadata(sheet: &Sheet, image_name: &str) -> String {
+    let frames: Vec<serde_json::Value> = sheet
+        .frames
+        .iter()
+        .map(|f| {
+            serde_json::json!({
+                "name": f.name,
+                "x": f.rect.x,
+                "y": f.rect.y,
+                "w": f.rect.w,
+                "h": f.rect.h,
+                "sourceX": f.source.x,
+                "sourceY": f.source.y,
+                "sourceW": f.source.w,
+                "sourceH": f.source.h,
+                "duration": f.duration,
+            })
+        })
+        .collect();
+    let doc = serde_json::json!({
+        "image": image_name,
+        "width": sheet.image.w,
+        "height": sheet.image.h,
+        "frames": frames,
+    });
+    serde_json::to_string_pretty(&doc).unwrap_or_default()
+}
+
 /// The JSON metadata for a sheet saved as `image_name`: its size and each frame's rectangle,
 /// source rectangle and duration in milliseconds.
 pub fn metadata(sheet: &Sheet, sprite: &Sprite, opts: &SheetOptions, image_name: &str) -> String {
@@ -281,6 +344,35 @@ mod tests {
             );
         }
         s
+    }
+
+    #[test]
+    fn the_atlas_packs_every_slice_of_every_frame() {
+        use crate::core::IRect;
+        let mut s = Sprite::new(4, 2);
+        s.frames.push(s.frames[0].clone());
+        s.animations[0].len = 2;
+        s.add_slice(IRect::new(0, 0, 2, 2)).unwrap();
+        s.add_slice(IRect::new(2, 0, 2, 2)).unwrap();
+        s.rename_slice(1, "right").unwrap();
+        let made = atlas(&s).expect("slices make an atlas");
+        assert_eq!(made.frames.len(), 4, "two slices in each of two frames");
+        assert!(made.frames.iter().any(|f| f.name == "Animation 1/right/2"));
+        // Each piece is inside the image and no two overlap.
+        for (i, a) in made.frames.iter().enumerate() {
+            let r = a.rect;
+            assert!(r.x >= 0 && r.y >= 0 && r.x + r.w <= made.image.w as i32 && r.y + r.h <= made.image.h as i32);
+            for b in &made.frames[i + 1..] {
+                let q = b.rect;
+                let apart = r.x + r.w <= q.x || q.x + q.w <= r.x || r.y + r.h <= q.y || q.y + q.h <= r.y;
+                assert!(apart, "{:?} and {:?} overlap", a.name, b.name);
+            }
+        }
+        let json = atlas_metadata(&made, "atlas.png");
+        assert!(json.contains("\"image\": \"atlas.png\""));
+        assert!(json.contains("Animation 1/Slice 1/1"));
+        s.slices.clear();
+        assert!(atlas(&s).is_none(), "no slices, no atlas");
     }
 
     #[test]

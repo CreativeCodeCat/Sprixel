@@ -528,6 +528,40 @@ pub struct Sprite {
     pub palette_cycles: Vec<PaletteCycle>,
     /// The tiles the tilemap layers use. None when no layer is a tilemap.
     pub tileset: Option<Tileset>,
+    /// The slices: named rectangles of the sprite, in the order they were made. Later ones are on top.
+    pub slices: Vec<Slice>,
+}
+
+/// A named rectangle of the sprite: a slice. Its pivot and centre points are relative to its top-left corner
+/// and may sit anywhere inside it, edges included.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Slice {
+    pub name: String,
+    pub rect: IRect,
+    pub pivot: Option<(i32, i32)>,
+    pub centre: Option<(i32, i32)>,
+}
+
+/// The longest name a slice can have, in characters.
+pub const SLICE_NAME_MAX: usize = 64;
+
+/// A slice name with the spaces at its ends removed, which must not be empty and is cut to `SLICE_NAME_MAX`.
+pub fn clean_slice_name(name: &str) -> Result<String, String> {
+    let name: String = name.trim().chars().take(SLICE_NAME_MAX).collect();
+    if name.is_empty() {
+        return Err("A slice needs a name".into());
+    }
+    Ok(name)
+}
+
+/// The rectangle with two corners `a` and `b`, in either order.
+pub fn rect_between(a: (i32, i32), b: (i32, i32)) -> IRect {
+    IRect::new(a.0.min(b.0), a.1.min(b.1), (a.0 - b.0).abs(), (a.1 - b.1).abs())
+}
+
+/// Whether a point relative to a rectangle of `w` by `h` lies within it, edges included.
+fn within(p: (i32, i32), w: i32, h: i32) -> bool {
+    (0..=w).contains(&p.0) && (0..=h).contains(&p.1)
 }
 
 impl Sprite {
@@ -652,6 +686,7 @@ impl Sprite {
             palette_sections: Vec::new(),
             palette_cycles: Vec::new(),
             tileset: None,
+            slices: Vec::new(),
         }
     }
 
@@ -697,6 +732,7 @@ impl Sprite {
             palette_sections: Vec::new(),
             palette_cycles: Vec::new(),
             tileset: None,
+            slices: Vec::new(),
         }
     }
 
@@ -1146,6 +1182,103 @@ impl Image {
     }
 }
 
+impl Sprite {
+    /// `r` cut down to the sprite; None when none of it is on the sprite.
+    pub fn clip_to_sprite(&self, r: IRect) -> Option<IRect> {
+        let x0 = r.x.max(0);
+        let y0 = r.y.max(0);
+        let x1 = (r.x + r.w).min(self.w as i32);
+        let y1 = (r.y + r.h).min(self.h as i32);
+        (x1 > x0 && y1 > y0).then(|| IRect::new(x0, y0, x1 - x0, y1 - y0))
+    }
+
+    /// Adds a slice covering `r`, cut to the sprite, with the first free "Slice" name. Returns its index, or
+    /// None when none of `r` is on the sprite.
+    pub fn add_slice(&mut self, r: IRect) -> Option<usize> {
+        let rect = self.clip_to_sprite(r)?;
+        let mut n = self.slices.len() + 1;
+        let name = loop {
+            let name = format!("Slice {n}");
+            if !self.slices.iter().any(|s| s.name == name) {
+                break name;
+            }
+            n += 1;
+        };
+        self.slices.push(Slice { name, rect, pivot: None, centre: None });
+        Some(self.slices.len() - 1)
+    }
+
+    /// Deletes slice `i`, if there is one.
+    pub fn remove_slice(&mut self, i: usize) {
+        if i < self.slices.len() {
+            self.slices.remove(i);
+        }
+    }
+
+    /// Renames slice `i`; see `clean_slice_name` for what a name may be.
+    pub fn rename_slice(&mut self, i: usize, name: &str) -> Result<(), String> {
+        let name = clean_slice_name(name)?;
+        let s = self.slices.get_mut(i).ok_or("There is no such slice")?;
+        s.name = name;
+        Ok(())
+    }
+
+    /// Sets slice `i` to `rect`, which must have a size and lie on the sprite, with its points, which must lie
+    /// within it.
+    pub fn set_slice(
+        &mut self,
+        i: usize,
+        rect: IRect,
+        pivot: Option<(i32, i32)>,
+        centre: Option<(i32, i32)>,
+    ) -> Result<(), String> {
+        if rect.w <= 0 || rect.h <= 0 {
+            return Err("A slice needs a width and a height".into());
+        }
+        if self.clip_to_sprite(rect) != Some(rect) {
+            return Err("The slice is outside the sprite".into());
+        }
+        for (what, p) in [("pivot", pivot), ("centre", centre)] {
+            if p.is_some_and(|p| !within(p, rect.w, rect.h)) {
+                return Err(format!("The {what} is outside the slice"));
+            }
+        }
+        let s = self.slices.get_mut(i).ok_or("There is no such slice")?;
+        s.rect = rect;
+        s.pivot = pivot;
+        s.centre = centre;
+        Ok(())
+    }
+
+    /// Resizes slice `i` to `r`, cut to the sprite. Its points stay where they were, moved in if the slice
+    /// shrank past them.
+    pub fn resize_slice(&mut self, i: usize, r: IRect) {
+        let Some(rect) = self.clip_to_sprite(r) else { return };
+        let Some(s) = self.slices.get_mut(i) else { return };
+        let clamp = |p: (i32, i32)| (p.0.clamp(0, rect.w), p.1.clamp(0, rect.h));
+        s.pivot = s.pivot.map(clamp);
+        s.centre = s.centre.map(clamp);
+        s.rect = rect;
+    }
+
+    /// Moves slice `i` by (`dx`, `dy`), keeping it on the sprite.
+    pub fn move_slice(&mut self, i: usize, dx: i32, dy: i32) {
+        let Some(s) = self.slices.get_mut(i) else { return };
+        let r = s.rect;
+        let x = (r.x + dx).clamp(0, (self.w as i32 - r.w).max(0));
+        let y = (r.y + dy).clamp(0, (self.h as i32 - r.h).max(0));
+        s.rect = IRect::new(x, y, r.w, r.h);
+    }
+
+    /// The topmost slice under `p`, if any.
+    pub fn slice_at(&self, p: (i32, i32)) -> Option<usize> {
+        self.slices.iter().rposition(|s| {
+            let r = s.rect;
+            p.0 >= r.x && p.0 < r.x + r.w && p.1 >= r.y && p.1 < r.y + r.h
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1171,6 +1304,62 @@ mod tests {
             s.cel_mut(i, 0).set(0, 0, [i as u8 + 1, 0, 0, 255]);
         }
         s
+    }
+
+    #[test]
+    fn slices_are_cut_to_the_sprite_and_named_in_turn() {
+        let mut s = Sprite::new(8, 8);
+        let i = s.add_slice(IRect::new(-2, -2, 6, 6)).unwrap();
+        assert_eq!(s.slices[i].rect, IRect::new(0, 0, 4, 4), "the part off the sprite is cut away");
+        assert_eq!(s.slices[i].name, "Slice 1");
+        let j = s.add_slice(IRect::new(4, 4, 4, 4)).unwrap();
+        assert_eq!(s.slices[j].name, "Slice 2");
+        assert!(s.add_slice(IRect::new(20, 20, 4, 4)).is_none(), "a slice off the sprite is refused");
+    }
+
+    #[test]
+    fn the_topmost_slice_is_the_one_under_the_pointer() {
+        let mut s = Sprite::new(8, 8);
+        s.add_slice(IRect::new(0, 0, 6, 6));
+        s.add_slice(IRect::new(2, 2, 4, 4));
+        assert_eq!(s.slice_at((3, 3)), Some(1), "the later slice is on top");
+        assert_eq!(s.slice_at((0, 0)), Some(0));
+        assert_eq!(s.slice_at((7, 7)), None, "the far edge is outside a slice");
+    }
+
+    #[test]
+    fn a_moved_slice_stays_on_the_sprite_and_keeps_its_size() {
+        let mut s = Sprite::new(8, 8);
+        s.add_slice(IRect::new(2, 2, 3, 3));
+        s.move_slice(0, 10, -10);
+        assert_eq!(s.slices[0].rect, IRect::new(5, 0, 3, 3));
+        s.move_slice(0, -20, 0);
+        assert_eq!(s.slices[0].rect, IRect::new(0, 0, 3, 3));
+    }
+
+    #[test]
+    fn a_resized_slice_moves_its_points_in_and_set_slice_checks_them() {
+        let mut s = Sprite::new(8, 8);
+        s.add_slice(IRect::new(0, 0, 6, 6));
+        s.set_slice(0, IRect::new(0, 0, 6, 6), Some((5, 5)), Some((1, 1))).unwrap();
+        s.resize_slice(0, IRect::new(0, 0, 3, 3));
+        assert_eq!(s.slices[0].pivot, Some((3, 3)), "the pivot moves in with the edge");
+        assert_eq!(s.slices[0].centre, Some((1, 1)));
+        assert!(s.set_slice(0, IRect::new(0, 0, 3, 3), Some((4, 0)), None).is_err(), "a pivot outside is refused");
+        assert!(s.set_slice(0, IRect::new(6, 6, 4, 4), None, None).is_err(), "a slice off the sprite is refused");
+        assert!(s.set_slice(0, IRect::new(0, 0, 0, 2), None, None).is_err(), "an empty slice is refused");
+        assert_eq!(s.slices[0].rect, IRect::new(0, 0, 3, 3), "a refused change changes nothing");
+    }
+
+    #[test]
+    fn a_slice_needs_a_name_and_keeps_at_most_its_limit() {
+        let mut s = Sprite::new(8, 8);
+        s.add_slice(IRect::new(0, 0, 2, 2));
+        assert!(s.rename_slice(0, "   ").is_err());
+        s.rename_slice(0, "  hero  ").unwrap();
+        assert_eq!(s.slices[0].name, "hero");
+        s.rename_slice(0, &"x".repeat(100)).unwrap();
+        assert_eq!(s.slices[0].name.chars().count(), SLICE_NAME_MAX);
     }
 
     #[test]

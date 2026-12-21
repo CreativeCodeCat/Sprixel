@@ -46,6 +46,8 @@ pub enum Icon {
     Text,
     /// A two by two grid: the Tile tool.
     Tile,
+    /// A rectangle with a handle at its corner: the Slice tool.
+    Slice,
     Move,
     Hand,
     Layers,
@@ -364,6 +366,13 @@ fn ops(icon: Icon) -> (Vec<Op>, bool, bool) {
             paint(Seg((14.0, 2.0), (14.0, 14.0), 1.2)),
             paint(Seg((8.0, 2.0), (8.0, 14.0), 1.2)),
             paint(Seg((2.0, 8.0), (14.0, 8.0), 1.2)),
+        ],
+        Icon::Slice => vec![
+            paint(Seg((2.0, 3.0), (14.0, 3.0), 1.2)),
+            paint(Seg((2.0, 12.0), (14.0, 12.0), 1.2)),
+            paint(Seg((2.0, 3.0), (2.0, 12.0), 1.2)),
+            paint(Seg((14.0, 3.0), (14.0, 12.0), 1.2)),
+            paint(Circle((14.0, 12.0), 1.8)),
         ],
         Icon::Presets => vec![
             paint(Circle((3.0, 4.0), 1.3)),

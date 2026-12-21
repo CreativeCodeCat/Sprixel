@@ -1947,6 +1947,7 @@ fn file_menu_rest(app: &App) -> Vec<Item> {
         act("Reopen Closed", "Ctrl+Shift+T", Cmd::ReopenClosed, app.has_closed_tabs()),
         Item::Sep,
         Item::Submenu { label: "Export", kind: PopupKind::FileExport },
+        act("Import Slices…", "", Cmd::ImportSlices, true),
         Item::Sep,
         act("Quit", "Ctrl+Q", Cmd::Quit, true),
     ]
@@ -2019,6 +2020,8 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Export PNG…", "Ctrl+Shift+E", Cmd::ExportPng, true),
             act("Export Sprite Sheet…", "", Cmd::ExportSheet, true),
             act("Export Animated GIF…", "", Cmd::ExportGif, true),
+            act("Export Slices…", "", Cmd::ExportSlices, true),
+            act("Export Texture Atlas…", "", Cmd::ExportAtlas, true),
         ],
         PopupKind::EditTransform => vec![
             act("Flip Selection Horizontally", "", Cmd::FlipSelectionH, app.has_selection()),
@@ -3089,6 +3092,22 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
             }
             x += 130 + 22;
         }
+        Tool::Slice => {
+            let buttons = [
+                ("Properties…", Cmd::SliceProperties, "Edit the selected slice's name, size, pivot and centre"),
+                ("From Selection", Cmd::SliceFromSelection, "Make a slice of the pixel selection's bounds"),
+                ("Delete", Cmd::SliceDelete, "Delete the selected slice"),
+            ];
+            for (label, cmd, tip) in buttons {
+                let b = Rect::new(x, r.y + 7, 116, r.h - 14);
+                c.tip(b, tip);
+                if text_button(c, b, label, false) {
+                    c.cmds.push(cmd);
+                }
+                x += 116 + 6;
+            }
+            x += 16;
+        }
         Tool::Tile => {
             let note = match &app.doc.tileset {
                 None => "Make a tilemap layer first: Layer › Convert to Tilemap…",
@@ -3159,6 +3178,7 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
         }
         Tool::Text => Some("Click, then type  ·  Enter places the text  ·  Esc cancels"),
         Tool::Tile => Some("Click or drag to place the tile  ·  Right-click empties a cell  ·  Alt+click picks a cell's tile"),
+        Tool::Slice => Some("Drag to draw a slice  ·  drag inside to move it  ·  drag its corner to resize  ·  double-click to edit"),
         Tool::Polygon => {
             Some("Click to add points  ·  click the first point, double-click or Enter to close  ·  Esc cancels")
         }
@@ -5297,6 +5317,11 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::GifScale => ("Export Animated GIF", vec!["Scale (1–16×)"], vec!["Export…", "Cancel"]),
         ModalKind::TilesetSize => ("Import Tileset", vec!["Tile width", "Tile height"], vec!["Import", "Cancel"]),
         ModalKind::TileProperties(_) => ("Tile Properties", vec!["Name", "Solid (yes or no)"], vec!["Set", "Cancel"]),
+        ModalKind::SliceProperties(_) => (
+            "Slice Properties",
+            vec!["Name", "X", "Y", "Width", "Height", "Pivot X", "Pivot Y", "Centre X", "Centre Y"],
+            vec!["Set", "Cancel"],
+        ),
         ModalKind::Confirm(_) => ("Unsaved Changes", vec![], vec!["Save", "Don't Save", "Cancel"]),
         ModalKind::Recover => ("Recover Unsaved Work", vec![], vec!["Recover", "Discard"]),
         ModalKind::Preferences => {
