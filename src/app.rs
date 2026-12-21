@@ -4,7 +4,6 @@
 use crate::core::{IRect, Rect, Rgba, CLEAR};
 use crate::doc::{Frame, FrameMode, Guide, Image, Layer, Sprite};
 use crate::formats;
-use crate::history::Snapshot;
 use crate::palette::{hex, parse_hex, PalettePreset, Picker, DEFAULT_PALETTE};
 use crate::platform::{self, Input, Key, WindowRequest};
 use crate::selection::{Floating, SelOp};
@@ -93,6 +92,8 @@ pub enum Cmd {
     PipelineClear,
     /// Opens the dialog that lists the effect pipeline's steps.
     PipelineShow,
+    /// Goes to a state in the undo history, on this branch or another.
+    HistoryGoto(usize),
     /// Adds a filter to the current layer's effects, which are drawn over every frame of the layer.
     LayerEffectAdd(crate::effects::Filter),
     /// Removes the last of the current layer's effects.
@@ -921,6 +922,8 @@ pub enum PopupKind {
     EditPipeline,
     /// Filters drawn over the current layer, under Layer.
     LayerEffects,
+    /// The undo history, under Edit: every state, on every branch.
+    EditHistory,
     /// Grayscale and indexed modes, under Sprite.
     SpriteColourMode,
     /// The canvas and crop commands, under Sprite.
@@ -1118,8 +1121,7 @@ pub struct Document {
     pub(crate) preview_acc: f64,
     pub(crate) selection: Option<IRect>,
     pub(crate) floating: Option<Floating>,
-    pub(crate) undo: Vec<Snapshot>,
-    pub(crate) redo: Vec<Snapshot>,
+    pub(crate) history: crate::history::History,
     pub(crate) placed_texts: Vec<crate::tools::PlacedText>,
     pub(crate) last_paint: Option<(i32, i32)>,
     pub(crate) path: Option<PathBuf>,
@@ -1326,8 +1328,7 @@ pub struct App {
     /// The effect pipeline: filters run in this order by Run.
     pub(crate) pipeline: Vec<crate::effects::Filter>,
     pub(crate) clipboard: Option<(Image, i32, i32)>,
-    pub(crate) undo: Vec<Snapshot>,
-    pub(crate) redo: Vec<Snapshot>,
+    pub(crate) history: crate::history::History,
     pub drag: Option<Drag>,
     pub(crate) last_paint: Option<(i32, i32)>,
     pub path: Option<PathBuf>,
@@ -1394,6 +1395,8 @@ pub struct App {
     pub autosave_secs: f64,
     /// Most undo steps kept.
     pub undo_limit: usize,
+    /// The name the next undo step gets in the history list: the command, dialog or tool that is running.
+    pub(crate) step_label: &'static str,
     /// Reopen the last file at startup.
     pub restore_session: bool,
     /// File the current document was opened from or last saved to.
@@ -1526,8 +1529,7 @@ impl App {
             preview: None,
             pipeline: Vec::new(),
             clipboard: None,
-            undo: Vec::new(),
-            redo: Vec::new(),
+            history: Default::default(),
             drag: None,
             last_paint: None,
             path: None,
@@ -1568,6 +1570,7 @@ impl App {
             theme: "Dark".into(),
             autosave_secs: 30.0,
             undo_limit: 200,
+            step_label: "Edit",
             restore_session: true,
             file: None,
             saved_layouts: Vec::new(),
@@ -2077,8 +2080,7 @@ impl App {
             preview_acc: std::mem::take(&mut self.preview_acc),
             selection: self.selection.take(),
             floating: self.floating.take(),
-            undo: std::mem::take(&mut self.undo),
-            redo: std::mem::take(&mut self.redo),
+            history: std::mem::take(&mut self.history),
             placed_texts: std::mem::take(&mut self.placed_texts),
             last_paint: self.last_paint.take(),
             path: self.path.take(),
@@ -2113,8 +2115,7 @@ impl App {
         self.play_acc = d.play_acc;
         self.selection = d.selection;
         self.floating = d.floating;
-        self.undo = d.undo;
-        self.redo = d.redo;
+        self.history = d.history;
         self.placed_texts = d.placed_texts;
         self.last_paint = d.last_paint;
         self.path = d.path;
@@ -2178,7 +2179,7 @@ impl App {
 
     /// An untouched blank document, which a newly opened one replaces.
     fn pristine(&self) -> bool {
-        self.file.is_none() && self.path.is_none() && !self.dirty && self.undo.is_empty() && self.redo.is_empty()
+        self.file.is_none() && self.path.is_none() && !self.dirty && self.history.is_untouched()
     }
 
     /// Makes room for a new document: a new tab after the current one, or
@@ -2245,8 +2246,7 @@ impl App {
         self.frame = 0;
         self.selection = None;
         self.floating = None;
-        self.undo.clear();
-        self.redo.clear();
+        self.history = Default::default();
         self.placed_texts.clear();
         self.drag = None;
         self.last_paint = None;
@@ -2829,7 +2829,7 @@ impl App {
             Ok(()) => self.set_status("Moved the selected cells"),
             Err(e) => {
                 // Nothing changed, so the step pushed for it is dropped again.
-                self.undo.pop();
+                self.discard_undo_step();
                 self.set_status(e);
             }
         }
@@ -2968,7 +2968,9 @@ impl App {
     }
 
     pub fn run(&mut self, cmd: Cmd) {
+        self.step_label = crate::history::step_name(cmd);
         self.run_command(cmd);
+        self.step_label = "Edit";
         self.refresh_preview();
     }
 
@@ -3194,7 +3196,7 @@ impl App {
                             self.set_status(format!("Made {}", self.doc.slices[i].name));
                         }
                         None => {
-                            self.undo.pop();
+                            self.discard_undo_step();
                             self.set_status("The selection is off the sprite");
                         }
                     }
@@ -3267,6 +3269,7 @@ impl App {
                 self.set_status("Cleared the pipeline");
             }
             PipelineShow => self.modal = Some(Modal::new(ModalKind::Pipeline, vec![])),
+            HistoryGoto(node) => self.go_to_state(node, "Went to a step in the history"),
             LayerEffectAdd(filter) => {
                 if let Some(msg) = self.layer_effects_unavailable() {
                     self.set_status(msg);
@@ -4885,6 +4888,7 @@ impl App {
 
     pub fn modal_accept(&mut self, choice: usize) {
         let Some(mut m) = self.modal.take() else { return };
+        self.step_label = crate::history::dialog_step_name(&m.kind);
         let num = |s: &str| s.trim().parse::<usize>().ok();
         let result: Result<(), String> = match m.kind.clone() {
             ModalKind::NewSprite | ModalKind::CanvasSize => match (num(&m.fields[0]), num(&m.fields[1])) {
@@ -4925,7 +4929,7 @@ impl App {
                             Ok(())
                         }
                         Err(e) => {
-                            self.undo.pop();
+                            self.discard_undo_step();
                             Err(e)
                         }
                     }
@@ -5309,7 +5313,7 @@ impl App {
                 self.push_undo();
                 let r = self.doc.set_slice(i, rect, pivot, centre).and_then(|()| self.doc.rename_slice(i, &name));
                 if r.is_err() {
-                    self.undo.pop();
+                    self.discard_undo_step();
                 }
                 r
             }),
@@ -6313,11 +6317,11 @@ mod tests {
         app.guide_press(true, (0, 3));
         app.guide_release();
         assert_eq!(app.doc.guides, vec![Guide::Horizontal(3)]);
-        let undo_before = app.undo.len();
+        let undo_before = app.undo_steps();
         // A click near the guide grabs it; releasing without moving records nothing.
         app.guide_press(true, (0, 4));
         app.guide_release();
-        assert_eq!(app.undo.len(), undo_before);
+        assert_eq!(app.undo_steps(), undo_before);
         assert_eq!(app.doc.guides.len(), 1);
         app.guide_press(true, (0, 4));
         app.guide_move((0, 6));

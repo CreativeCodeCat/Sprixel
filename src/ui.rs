@@ -2016,6 +2016,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             Item::Submenu { label: "Transform Selection", kind: PopupKind::EditTransform },
             Item::Submenu { label: "Colours", kind: PopupKind::EditColours },
             Item::Submenu { label: "Filters", kind: PopupKind::EditFilters },
+            Item::Submenu { label: "History", kind: PopupKind::EditHistory },
             Sep,
             act("Preferences…", "Ctrl+,", Cmd::Preferences, true),
         ],
@@ -2083,6 +2084,31 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
                 act("Remove Last Step", "", Cmd::PipelineRemoveLast, !empty),
                 act("Clear Pipeline", "", Cmd::PipelineClear, !empty),
             ]);
+            items
+        }
+        PopupKind::EditHistory => {
+            const SHOWN: usize = 30;
+            // Newest first, as the list grows downwards from the step just made.
+            let mut items = Vec::new();
+            for e in app.history.entries(SHOWN).into_iter().rev() {
+                // The current state is marked, and states on a branch that was left are set in further.
+                let mark = if e.current {
+                    "● "
+                } else if e.off_path {
+                    "  ↳ "
+                } else {
+                    "  "
+                };
+                let indent = " ".repeat(e.depth.min(12));
+                items.push(act(&format!("{mark}{indent}{}", e.label), "", Cmd::HistoryGoto(e.node), !e.current));
+            }
+            let hidden = app.history.hidden_entries(SHOWN);
+            if hidden > 0 {
+                items.push(act(&format!("({hidden} older steps)"), "", Cmd::HistoryGoto(usize::MAX), false));
+            }
+            if items.is_empty() {
+                items.push(act("No steps yet", "", Cmd::HistoryGoto(usize::MAX), false));
+            }
             items
         }
         PopupKind::LayerEffects => {

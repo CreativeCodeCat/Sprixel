@@ -1,6 +1,8 @@
-//! Undo and redo, as snapshots of the whole document.
+//! Undo and redo, as snapshots of the whole document. The steps form a tree: undoing and then editing
+//! starts a new branch, and the branch that was left stays in the history, so any state can be gone back to
+//! from Edit › History. Each step has a short name for that list.
 
-use crate::app::App;
+use crate::app::{App, Cmd, ModalKind};
 use crate::core::{IRect, Rgba};
 use crate::doc::Sprite;
 
@@ -20,15 +22,230 @@ impl Snapshot {
     fn bytes(&self) -> usize {
         self.doc.w * self.doc.h * 4 * self.doc.layers.len() * self.doc.frames.len()
     }
+
+    fn same_state(&self, other: &Snapshot) -> bool {
+        self.layer == other.layer
+            && self.frame == other.frame
+            && self.selection == other.selection
+            && self.palette == other.palette
+            && self.doc == other.doc
+    }
+}
+
+/// One state in the history tree.
+#[derive(Clone)]
+struct Node {
+    parent: Option<usize>,
+    children: Vec<usize>,
+    /// The child that redo goes to: the branch most recently left or made.
+    active: Option<usize>,
+    /// The short name of the step that led to this state.
+    label: &'static str,
+    /// Whether that step changed the palette, so undoing or redoing it moves the palette too.
+    with_palette: bool,
+    /// The state after the step, palette included. `None` once the node has been pruned.
+    snap: Option<Snapshot>,
+}
+
+/// The undo history of one document: a tree of states, the state the document is in, and a step that
+/// has begun but whose result is not recorded yet.
+#[derive(Clone, Default)]
+pub(crate) struct History {
+    /// Every node made this session. Pruned nodes stay as empty entries, so indices never change.
+    nodes: Vec<Node>,
+    root: Option<usize>,
+    cursor: usize,
+    /// A step that has begun: its name and whether it changes the palette. Its result is taken when the next
+    /// step begins, or before an undo, a redo or a jump.
+    pending: Option<(&'static str, bool)>,
+}
+
+/// One row of the history list: a state, its step's name, how deep it is in the tree, and whether the
+/// document is in it now.
+pub(crate) struct HistoryEntry {
+    pub node: usize,
+    pub label: &'static str,
+    pub depth: usize,
+    pub current: bool,
+    /// Whether this state is on a branch that was left: not the current state or one it came from.
+    pub off_path: bool,
+}
+
+impl History {
+    fn alive(&self, i: usize) -> bool {
+        self.nodes.get(i).is_some_and(|n| n.snap.is_some())
+    }
+
+    fn parent(&self, i: usize) -> Option<usize> {
+        self.nodes.get(i).and_then(|n| n.parent)
+    }
+
+    fn depth(&self, mut i: usize) -> usize {
+        let mut d = 0;
+        while let Some(p) = self.parent(i) {
+            d += 1;
+            i = p;
+        }
+        d
+    }
+
+    /// How many steps undo can go back: the depth of the current state, and the step that has begun.
+    pub(crate) fn steps(&self) -> usize {
+        match self.root {
+            Some(_) => self.depth(self.cursor) + self.pending.is_some() as usize,
+            None => 0,
+        }
+    }
+
+    fn bytes(&self) -> usize {
+        self.nodes.iter().filter_map(|n| n.snap.as_ref()).map(Snapshot::bytes).sum()
+    }
+
+    /// Whether nothing was ever recorded.
+    pub(crate) fn is_untouched(&self) -> bool {
+        self.root.is_none() && self.pending.is_none()
+    }
+
+    /// The current state and the ones it came from, back to the oldest kept.
+    fn path(&self) -> Vec<usize> {
+        let mut out = vec![self.cursor];
+        let mut i = self.cursor;
+        while let Some(p) = self.parent(i) {
+            out.push(p);
+            i = p;
+        }
+        out
+    }
+
+    fn add_root(&mut self, snap: Snapshot) {
+        self.nodes.push(Node {
+            parent: None,
+            children: Vec::new(),
+            active: None,
+            label: "Open",
+            with_palette: false,
+            snap: Some(snap),
+        });
+        self.root = Some(self.nodes.len() - 1);
+        self.cursor = self.nodes.len() - 1;
+    }
+
+    fn add_child(&mut self, label: &'static str, with_palette: bool, snap: Snapshot) {
+        let i = self.nodes.len();
+        self.nodes.push(Node {
+            parent: Some(self.cursor),
+            children: Vec::new(),
+            active: None,
+            label,
+            with_palette,
+            snap: Some(snap),
+        });
+        let parent = &mut self.nodes[self.cursor];
+        parent.children.push(i);
+        parent.active = Some(i);
+        self.cursor = i;
+    }
+
+    /// Empties node `i` and every node below it.
+    fn free_below(&mut self, i: usize) {
+        let mut stack = vec![i];
+        while let Some(n) = stack.pop() {
+            if let Some(node) = self.nodes.get_mut(n) {
+                stack.append(&mut node.children);
+                node.snap = None;
+                node.parent = None;
+                node.active = None;
+            }
+        }
+    }
+
+    /// Drops the oldest state, and the branches that grew from it, so its child on the way to the current state
+    /// becomes the oldest. Refused when the current state is the oldest.
+    fn drop_root(&mut self) -> bool {
+        let Some(root) = self.root else { return false };
+        if root == self.cursor {
+            return false;
+        }
+        let path = self.path();
+        let Some(&next) = path.iter().find(|&&n| self.parent(n) == Some(root)) else { return false };
+        let others: Vec<usize> = self.nodes[root].children.iter().copied().filter(|&c| c != next).collect();
+        for c in others {
+            self.free_below(c);
+        }
+        let old = &mut self.nodes[root];
+        old.children.clear();
+        old.snap = None;
+        old.active = None;
+        self.nodes[next].parent = None;
+        self.root = Some(next);
+        true
+    }
+
+    /// Drops the oldest state at the end of a branch that was left, to free memory.
+    fn drop_oldest_branch_end(&mut self) -> bool {
+        let path = self.path();
+        let found = (0..self.nodes.len()).find(|&i| {
+            self.alive(i)
+                && Some(i) != self.root
+                && !path.contains(&i)
+                && self.nodes[i].children.iter().all(|&c| !self.alive(c))
+        });
+        let Some(i) = found else { return false };
+        if let Some(p) = self.parent(i) {
+            let parent = &mut self.nodes[p];
+            parent.children.retain(|&c| c != i);
+            if parent.active == Some(i) {
+                parent.active = parent.children.last().copied();
+            }
+        }
+        self.free_below(i);
+        true
+    }
+
+    /// The rows of the history list, oldest first: at most `limit` of the newest states. A step that has begun
+    /// is the last row and the current one; its node is `usize::MAX`, since it is not recorded yet.
+    pub(crate) fn entries(&self, limit: usize) -> Vec<HistoryEntry> {
+        let path = self.path();
+        let alive: Vec<usize> = (0..self.nodes.len()).filter(|&i| self.alive(i)).collect();
+        let mut rows: Vec<HistoryEntry> = alive
+            .iter()
+            .map(|&i| HistoryEntry {
+                node: i,
+                label: self.nodes[i].label,
+                depth: self.depth(i),
+                current: i == self.cursor && self.pending.is_none(),
+                off_path: !path.contains(&i),
+            })
+            .collect();
+        if let (Some((label, _)), Some(_)) = (self.pending, self.root) {
+            let depth = self.depth(self.cursor) + 1;
+            rows.push(HistoryEntry { node: usize::MAX, label, depth, current: true, off_path: false });
+        }
+        let skip = rows.len().saturating_sub(limit);
+        rows.split_off(skip)
+    }
+
+    /// How many rows of the history list `entries` leaves out.
+    pub(crate) fn hidden_entries(&self, limit: usize) -> usize {
+        let rows = (0..self.nodes.len()).filter(|&i| self.alive(i)).count() + self.pending.is_some() as usize;
+        rows.saturating_sub(limit)
+    }
 }
 
 impl App {
     pub fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
+        self.history.pending.is_some() || self.history.parent(self.history.cursor).is_some()
     }
 
     pub fn can_redo(&self) -> bool {
-        !self.redo.is_empty()
+        self.history.pending.is_none()
+            && self.history.nodes.get(self.history.cursor).and_then(|n| n.active).is_some_and(|c| self.history.alive(c))
+    }
+
+    /// How many steps undo can go back.
+    #[cfg(test)]
+    pub(crate) fn undo_steps(&self) -> usize {
+        self.history.steps()
     }
 
     pub(crate) fn snapshot(&self) -> Snapshot {
@@ -41,22 +258,14 @@ impl App {
         }
     }
 
-    /// Like `snapshot`, but the palette is kept too. Use it for a step that changes the palette.
+    /// Like `snapshot`, but the palette is kept too.
     pub(crate) fn snapshot_with_palette(&self) -> Snapshot {
         Snapshot { palette: Some(self.palette.clone()), ..self.snapshot() }
     }
 
-    /// The current state, with the palette kept if `like` kept one, so undoing and redoing it restores it too.
-    fn snapshot_like(&self, like: &Snapshot) -> Snapshot {
-        if like.palette.is_some() {
-            self.snapshot_with_palette()
-        } else {
-            self.snapshot()
-        }
-    }
-
-    pub(crate) fn restore(&mut self, s: Snapshot) {
-        if let Some(p) = s.palette {
+    /// Puts the document in state `s`. The palette is only taken from it when `with_palette` is set.
+    fn restore_state(&mut self, s: Snapshot, with_palette: bool) {
+        if let (true, Some(p)) = (with_palette, s.palette) {
             self.palette = p;
             self.palette_sel = self.palette_sel.min(self.palette.len().saturating_sub(1));
         }
@@ -70,36 +279,88 @@ impl App {
 
     /// Records the current state before an edit.
     pub fn push_undo(&mut self) {
-        self.push_snapshot(self.snapshot());
+        self.push_step(false);
     }
 
     /// Records the current state, palette included, before an edit that changes both.
     pub fn push_undo_with_palette(&mut self) {
-        self.push_snapshot(self.snapshot_with_palette());
+        self.push_step(true);
     }
 
-    /// Drops the newest undo step when it left the slices as they are, so a slice step that changed nothing
-    /// is not left in the undo history.
-    pub(crate) fn drop_undo_if_no_slice_change(&mut self) {
-        if self.undo.last().is_some_and(|s| s.doc.slices == self.doc.slices) {
-            self.undo.pop();
+    /// Begins a step named after the command or tool that is running. The state now is the one undo goes back
+    /// to; the state after is taken when the next step begins, or before an undo, a redo or a jump.
+    fn push_step(&mut self, with_palette: bool) {
+        self.commit_pending();
+        if self.history.root.is_none() {
+            let start = self.snapshot_with_palette();
+            self.history.add_root(start);
         }
-    }
-
-    pub(crate) fn push_snapshot(&mut self, s: Snapshot) {
-        self.redo.clear();
-        self.undo.push(s);
-        let mut total: usize = self.undo.iter().map(Snapshot::bytes).sum();
-        // A limit of 0 keeps as many steps as the memory limit allows.
-        while (self.undo_limit > 0 && self.undo.len() > self.undo_limit)
-            || (total > MAX_UNDO_BYTES && self.undo.len() > 1)
-        {
-            total -= self.undo.remove(0).bytes();
-        }
+        self.history.pending = Some((self.step_label, with_palette));
         self.dirty = true;
+        self.prune_history();
     }
 
-    /// Whether a palette lock refuses restoring `s`: it would change the palette the sprite has now.
+    /// Forgets the step that has just begun, for an edit that turned out to change nothing.
+    pub(crate) fn discard_undo_step(&mut self) {
+        self.history.pending = None;
+    }
+
+    /// Records a step after its edit is made, from `before`, the state taken before the edit: for an edit that
+    /// only finds out afterwards whether it changed anything. The edit must leave the palette alone.
+    pub(crate) fn push_snapshot(&mut self, before: Snapshot) {
+        let before = Snapshot { palette: Some(self.palette.clone()), ..before };
+        // The step that was running ended in the state before this edit.
+        self.commit_pending_as(before.clone());
+        if self.history.root.is_none() {
+            self.history.add_root(before);
+        }
+        self.history.pending = Some((self.step_label, false));
+        self.dirty = true;
+        self.prune_history();
+    }
+
+    /// Records the result of the step that has begun, if it changed anything.
+    fn commit_pending(&mut self) {
+        if self.history.pending.is_some() {
+            let after = self.snapshot_with_palette();
+            self.commit_pending_as(after);
+        }
+    }
+
+    /// Records `after` as the result of the step that has begun, unless it is the state the step began in.
+    fn commit_pending_as(&mut self, after: Snapshot) {
+        let Some((label, with_palette)) = self.history.pending.take() else { return };
+        let cursor = self.history.cursor;
+        if self.history.nodes.get(cursor).and_then(|n| n.snap.as_ref()).is_some_and(|s| s.same_state(&after)) {
+            return;
+        }
+        self.history.add_child(label, with_palette, after);
+        self.prune_history();
+    }
+
+    /// Keeps the history within the undo step limit (0 for none) and the memory limit.
+    fn prune_history(&mut self) {
+        loop {
+            let steps = self.history.steps();
+            let over_steps = self.undo_limit > 0 && steps > self.undo_limit;
+            let over_bytes = self.history.bytes() > MAX_UNDO_BYTES && steps > 1;
+            if !(over_steps || over_bytes) || !self.history.drop_root() {
+                break;
+            }
+        }
+        while self.history.bytes() > MAX_UNDO_BYTES && self.history.drop_oldest_branch_end() {}
+    }
+
+    /// Drops the step that has just begun when it left the slices as they are, so a slice step that changed
+    /// nothing is not left in the undo history.
+    pub(crate) fn drop_undo_if_no_slice_change(&mut self) {
+        let before = self.history.nodes.get(self.history.cursor).and_then(|n| n.snap.as_ref());
+        if self.history.pending.is_some() && before.is_some_and(|s| s.doc.slices == self.doc.slices) {
+            self.history.pending = None;
+        }
+    }
+
+    /// Whether a palette lock refuses going to `s`: it would change the palette the sprite has now.
     fn refused_by_lock(&self, s: &Snapshot) -> bool {
         let recolours_differ =
             || s.doc.frames.iter().map(|f| &f.recolours).ne(self.doc.frames.iter().map(|f| &f.recolours));
@@ -110,31 +371,195 @@ impl App {
     }
 
     pub(crate) fn undo(&mut self) {
-        if self.undo.last().is_some_and(|s| self.refused_by_lock(s)) {
-            self.set_status(crate::app::PALETTE_LOCKED_MSG);
-            return;
-        }
-        self.floating = None;
-        if let Some(s) = self.undo.pop() {
-            self.redo.push(self.snapshot_like(&s));
-            self.restore(s);
-            self.dirty = true;
-            self.set_status("Undo");
+        self.commit_pending();
+        if let Some(p) = self.history.parent(self.history.cursor) {
+            self.go_to_state(p, "Undo");
         }
     }
 
     pub(crate) fn redo(&mut self) {
-        if self.redo.last().is_some_and(|s| self.refused_by_lock(s)) {
+        self.commit_pending();
+        let next = self.history.nodes.get(self.history.cursor).and_then(|n| n.active);
+        if let Some(c) = next.filter(|&c| self.history.alive(c)) {
+            self.go_to_state(c, "Redo");
+        }
+    }
+
+    /// Goes to any state in the history, on this branch or another: the steps between are undone back to
+    /// where the branches meet, then redone forward to `target`.
+    pub(crate) fn go_to_state(&mut self, target: usize, status: &str) {
+        self.commit_pending();
+        let h = &self.history;
+        if target == h.cursor || !h.alive(target) {
+            return;
+        }
+        let mut to_target = vec![target];
+        let mut i = target;
+        while let Some(p) = h.parent(i) {
+            to_target.push(p);
+            i = p;
+        }
+        let mut up = Vec::new();
+        let mut meet = h.cursor;
+        while !to_target.contains(&meet) {
+            up.push(meet);
+            match h.parent(meet) {
+                Some(p) => meet = p,
+                None => return,
+            }
+        }
+        let down: Vec<usize> = to_target.iter().copied().take_while(|&n| n != meet).collect();
+        let with_palette = up.iter().chain(&down).any(|&n| h.nodes[n].with_palette);
+        let Some(snap) = h.nodes[target].snap.clone() else { return };
+        if with_palette && self.refused_by_lock(&snap) {
             self.set_status(crate::app::PALETTE_LOCKED_MSG);
             return;
         }
-        self.floating = None;
-        if let Some(s) = self.redo.pop() {
-            self.undo.push(self.snapshot_like(&s));
-            self.restore(s);
-            self.dirty = true;
-            self.set_status("Redo");
+        // Redo from each state passed through goes the way this jump went.
+        for &n in up.iter().chain(&down) {
+            if let Some(p) = self.history.parent(n) {
+                self.history.nodes[p].active = Some(n);
+            }
         }
+        self.history.cursor = target;
+        self.floating = None;
+        self.restore_state(snap, with_palette);
+        self.dirty = true;
+        self.set_status(status);
+    }
+}
+
+/// The short name of the step a command makes, for the history list. Commands that change nothing in the
+/// document are never recorded, so they need no name.
+pub(crate) fn step_name(cmd: Cmd) -> &'static str {
+    use Cmd::*;
+    match cmd {
+        Cut => "Cut",
+        Paste => "Paste",
+        Delete => "Delete",
+        FillSelection => "Fill Selection",
+        StrokeSelection => "Stroke Selection",
+        AlignSelectionToGrid => "Align to Grid",
+        AlignCel(_) => "Align Layer",
+        InvertColours => "Invert Colours",
+        Desaturate => "Desaturate",
+        Sharpen => "Sharpen",
+        Blur => "Blur",
+        Outline => "Outline",
+        DropShadow => "Drop Shadow",
+        Glow => "Glow",
+        GradientMap => "Gradient Map",
+        PipelineRun => "Run Pipeline",
+        LayerEffectAdd(_) => "Add Layer Effect",
+        LayerEffectRemoveLast => "Remove Layer Effect",
+        LayerEffectClear => "Clear Layer Effects",
+        LayerEffectApply => "Apply Layer Effects",
+        GrayscaleSprite => "Convert to Grayscale",
+        ToggleIndexed => "Indexed Mode",
+        ToggleGrayscaleMode => "Grayscale Mode",
+        FlipSelectionH | FlipSelectionV => "Flip Selection",
+        RotateSelectionCw | RotateSelectionHalf | RotateSelectionCcw => "Turn Selection",
+        SelectionToNewLayer => "Selection to New Layer",
+        CropSprite => "Crop",
+        TrimSprite => "Trim",
+        ClearCanvas => "Clear",
+        FlipH | FlipV => "Flip Sprite",
+        RotateCw | RotateCcw => "Turn Sprite",
+        LayerNew | LayerNewOutside => "New Layer",
+        LayerNewFolder => "New Folder",
+        LayerDuplicate => "Duplicate Layer",
+        LayerPaste => "Paste Layer",
+        LayerImport => "Import Layers",
+        LayerImportReference => "Import Reference",
+        LayerImportTileset => "Import Tileset",
+        TileFill => "Fill Tiles",
+        TilemapFlipX | TilemapFlipY => "Flip Cells",
+        TilemapTurn => "Turn Cells",
+        LayerDelete => "Delete Layer",
+        LayerUp | LayerDown | LayerDrop(..) => "Move Layer",
+        LayerToggle(_) => "Show or Hide Layer",
+        FrameLayerToggle(..) => "Show or Hide Cel",
+        LayerLockToggle(_) => "Lock Layer",
+        LayerMergeDown => "Merge Down",
+        LayerBlend(_) => "Blend Mode",
+        LayerFlatten => "Flatten Image",
+        LayerReferenceToggle => "Reference Layer",
+        LayerBackgroundToggle => "Background Layer",
+        LayerToTilemap => "Convert to Tilemap",
+        LayerToPixels => "Convert to Pixels",
+        RemoveUnusedTiles => "Remove Unused Tiles",
+        TileFlipX | TileFlipY => "Flip Tile",
+        TileRotate => "Turn Tile",
+        LayerModeSet(..) => "Frame Mode",
+        ContinueFrames => "Continue Frames",
+        FrameNew => "New Frame",
+        FrameDuplicate => "Duplicate Frame",
+        FramePaste => "Paste Frames",
+        FrameReverse => "Reverse Frames",
+        FrameDelete => "Delete Frame",
+        FrameMove(..) => "Move Frame",
+        SetDuration(_) => "Frame Duration",
+        CelLink => "Link Cels",
+        CelUnlink => "Unlink Cels",
+        CelPaste => "Paste Cels",
+        CelDuplicate => "Duplicate Cel",
+        CelDelete => "Delete Cel",
+        CelMoveLater | CelMoveEarlier => "Move Cel",
+        AnimationSplit => "Split Animation",
+        AnimationJoin => "Join Animations",
+        TagAdd => "New Tag",
+        TagDelete(_) => "Delete Tag",
+        TagColour(..) => "Tag Colour",
+        SetTagDirection(..) => "Tag Direction",
+        ClearGuides => "Clear Guides",
+        SliceDelete => "Delete Slice",
+        SliceFromSelection => "New Slice",
+        ImportSlices => "Import Slices",
+        ImportSequence => "Import Sequence",
+        PaletteAdd => "Add Colour",
+        PaletteHarmony(_) => "Add Colours",
+        PaletteRemove => "Remove Colour",
+        PalettePaste => "Paste Colours",
+        PaletteReset => "Reset Palette",
+        PaletteDropOnCanvas(..) => "Recolour",
+        PaletteMove(..) => "Move Colour",
+        PaletteSort(_) => "Sort Palette",
+        PalettePreset(_) => "Load Palette",
+        PaletteImport => "Import Palette",
+        PaletteSectionRemove => "Remove Section",
+        PaletteSectionClear => "Clear Sections",
+        PaletteHistory(_) => "Restore Palette",
+        PaletteCycleRemove(_) => "Remove Cycle",
+        FrameRecolourClear => "Clear Recolours",
+        Nudge(..) => "Move",
+        _ => "Edit",
+    }
+}
+
+/// The short name of the step a dialog makes when it is applied.
+pub(crate) fn dialog_step_name(kind: &ModalKind) -> &'static str {
+    use crate::adjust::Kind;
+    match kind {
+        ModalKind::AdjustColours(Kind::Brightness) => "Brightness",
+        ModalKind::AdjustColours(Kind::Contrast) => "Contrast",
+        ModalKind::AdjustColours(Kind::Hue) => "Hue",
+        ModalKind::AdjustColours(Kind::Saturation) => "Saturation",
+        ModalKind::AdjustColours(Kind::Gamma) => "Gamma",
+        ModalKind::AdjustColours(Kind::Posterize) => "Posterize",
+        ModalKind::Noise => "Noise",
+        ModalKind::Dither => "Dither",
+        ModalKind::Pixelate => "Pixelate",
+        ModalKind::Convolve => "Custom Kernel",
+        ModalKind::ColourBalance => "Colour Balance",
+        ModalKind::ReplaceColour => "Replace Colour",
+        ModalKind::Pipeline => "Run Pipeline",
+        ModalKind::CanvasSize => "Canvas Size",
+        ModalKind::ResizeSprite => "Resize Sprite",
+        ModalKind::RotateAngle => "Rotate",
+        ModalKind::FeatherSelection => "Feather Selection",
+        ModalKind::PaletteResize => "Resize Palette",
+        ModalKind::CelProperties => "Cel Properties",
+        _ => "Edit",
     }
 }
 
@@ -1139,14 +1564,84 @@ mod tests {
         assert_eq!(app.palette, before, "no swatch selected is refused");
     }
 
+    fn step(app: &mut App, label: &'static str, x: i32, colour: Rgba) {
+        app.step_label = label;
+        app.push_undo();
+        app.doc.cel_mut(0, 0).set(x, 0, colour);
+    }
+
+    #[test]
+    fn undoing_then_editing_keeps_the_old_branch_to_go_back_to() {
+        let (red, green, blue) = ([255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]);
+        let mut app = App::new();
+        step(&mut app, "A", 0, red);
+        step(&mut app, "B", 1, green);
+        app.undo();
+        assert_eq!(app.cel().get(1, 0)[3], 0);
+        step(&mut app, "C", 2, blue);
+        let rows = app.history.entries(30);
+        let b = rows.iter().find(|e| e.label == "B").expect("the left branch is kept");
+        assert!(b.off_path, "B is on a branch that was left");
+        assert!(rows.last().is_some_and(|e| e.label == "C" && e.current), "the newest step is the current row");
+        app.go_to_state(b.node, "History");
+        assert_eq!(app.cel().get(1, 0), green, "going to B brings its pixels back");
+        assert_eq!(app.cel().get(2, 0)[3], 0, "and leaves C's out");
+        assert_eq!(app.cel().get(0, 0), red, "A, which both branches share, stays");
+        app.undo();
+        app.redo();
+        assert_eq!(app.cel().get(1, 0), green, "redo follows the branch most recently gone down");
+        let c = app.history.entries(30).into_iter().find(|e| e.label == "C").unwrap();
+        app.go_to_state(c.node, "History");
+        assert_eq!((app.cel().get(1, 0)[3], app.cel().get(2, 0)), (0, blue), "and back to C");
+    }
+
+    #[test]
+    fn an_edit_that_changes_nothing_records_no_step() {
+        let mut app = App::new();
+        step(&mut app, "A", 0, [1, 2, 3, 255]);
+        app.push_undo();
+        app.push_undo();
+        assert_eq!(app.history.entries(30).iter().filter(|e| e.label != "Open").count(), 2, "A, and the step begun");
+        app.undo();
+        assert_eq!(app.cel().get(0, 0)[3], 0, "one undo goes back past A, with no empty steps in the way");
+    }
+
+    #[test]
+    fn steps_are_named_after_the_command_or_dialog() {
+        use crate::app::{Modal, ModalKind};
+        let mut app = App::new();
+        app.doc.cel_mut(0, 0).set(1, 1, [255, 255, 255, 255]);
+        app.run(Cmd::Blur);
+        assert_eq!(app.history.entries(30).last().map(|e| e.label), Some("Blur"));
+        app.modal = Some(Modal::new(ModalKind::Pixelate, vec!["2".into()]));
+        app.modal_accept(0);
+        assert_eq!(app.history.entries(30).last().map(|e| e.label), Some("Pixelate"));
+    }
+
+    #[test]
+    fn freeing_memory_drops_the_end_of_a_branch_that_was_left_first() {
+        let mut app = App::new();
+        step(&mut app, "A", 0, [1, 1, 1, 255]);
+        step(&mut app, "B", 1, [2, 2, 2, 255]);
+        app.undo();
+        step(&mut app, "C", 2, [3, 3, 3, 255]);
+        app.commit_pending();
+        assert!(app.history.drop_oldest_branch_end());
+        let rows = app.history.entries(30);
+        assert!(rows.iter().all(|e| e.label != "B"), "the left branch's end goes");
+        assert!(rows.iter().any(|e| e.label == "C" && e.current), "the current state stays");
+        assert!(!app.history.drop_oldest_branch_end(), "nothing off the current path is left");
+    }
+
     #[test]
     fn an_undo_limit_of_zero_keeps_steps_until_the_memory_limit() {
         let mut app = App::new();
         app.undo_limit = 0;
-        for _ in 0..300 {
+        for i in 0..300 {
             app.push_undo();
+            app.doc.cel_mut(0, 0).set(0, 0, [(i % 250) as u8 + 1, (i / 250) as u8, 0, 255]);
         }
-        assert_eq!(app.undo.len(), 300);
+        assert_eq!(app.undo_steps(), 300);
     }
 
     #[test]
@@ -1156,7 +1651,7 @@ mod tests {
         for _ in 0..5 {
             app.run(Cmd::LayerNew);
         }
-        assert_eq!(app.undo.len(), 3);
+        assert_eq!(app.undo_steps(), 3);
     }
 
     #[test]

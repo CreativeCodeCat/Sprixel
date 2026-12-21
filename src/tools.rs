@@ -840,6 +840,7 @@ impl App {
 
     /// Mouse button pressed over the canvas. `button`: 0 left, 1 right, 2 middle.
     pub fn canvas_press(&mut self, button: usize, p: (i32, i32), mouse: (i32, i32), inp: &Input) {
+        self.step_label = self.tool.label();
         if button == 2 || self.tool == Tool::Hand || inp.space {
             self.drag = Some(Drag::Pan { start: mouse, pan0: self.pan, button });
             return;
@@ -1738,7 +1739,7 @@ impl App {
         let Some(draft) = self.text_draft.take() else { return };
         if draft.text.is_empty() {
             *self.cel_mut() = draft.base;
-            self.undo.pop();
+            self.discard_undo_step();
             return;
         }
         let cel = self.cel();
@@ -1778,7 +1779,7 @@ impl App {
     pub(crate) fn cancel_text(&mut self) {
         let Some(draft) = self.text_draft.take() else { return };
         *self.cel_mut() = draft.base;
-        self.undo.pop();
+        self.discard_undo_step();
         if let Some(orig) = draft.original {
             for &(x, y, _, drawn) in &orig.pixels {
                 self.cel_mut().set(x, y, drawn);
@@ -1835,7 +1836,7 @@ impl App {
     pub(crate) fn cancel_curve(&mut self) {
         if let Some(draft) = self.curve.take() {
             *self.cel_mut() = draft.base;
-            self.undo.pop();
+            self.discard_undo_step();
         }
     }
 
@@ -1848,7 +1849,7 @@ impl App {
     pub(crate) fn cancel_bezier(&mut self) {
         if let Some(draft) = self.bezier.take() {
             *self.cel_mut() = draft.base;
-            self.undo.pop();
+            self.discard_undo_step();
         }
     }
 
@@ -1971,7 +1972,7 @@ impl App {
     pub(crate) fn cancel_polygon(&mut self) {
         if let Some(draft) = self.polygon.take() {
             *self.cel_mut() = draft.base;
-            self.undo.pop();
+            self.discard_undo_step();
         }
     }
 
@@ -2105,15 +2106,15 @@ mod tests {
         app.canvas_press(0, (2, 2), (0, 0), &input());
         app.canvas_drag((8, 6), (0, 0), false);
         app.canvas_release();
-        let steps = app.undo.len();
+        let steps = app.undo_steps();
         // A press on the empty sprite with no drag makes no slice and no undo step.
         app.canvas_press(0, (20, 20), (0, 0), &input());
         app.canvas_release();
-        assert_eq!(app.undo.len(), steps);
+        assert_eq!(app.undo_steps(), steps);
         // A click on a slice selects it, and leaves nothing to undo either.
         app.canvas_press(0, (3, 3), (0, 0), &input());
         app.canvas_release();
-        assert_eq!(app.undo.len(), steps);
+        assert_eq!(app.undo_steps(), steps);
         assert_eq!(app.slice_selected(), Some(0));
     }
 
@@ -2522,12 +2523,12 @@ mod tests {
         app.text_type('B');
         app.finish_text();
         assert_eq!(app.placed_texts.len(), 1, "placed text is remembered");
-        let undo_before = app.undo.len();
+        let undo_before = app.undo_steps();
         app.canvas_press(0, (3, 3), (0, 0), &input());
         let draft = app.text_draft.as_ref().expect("reopened for editing");
         assert_eq!(draft.text, "AB");
         assert!(app.placed_texts.is_empty(), "it is taken back while editing");
-        assert_eq!(app.undo.len(), undo_before + 1, "reopening is undoable");
+        assert_eq!(app.undo_steps(), undo_before + 1, "reopening is undoable");
         app.text_type('C');
         app.finish_text();
         let placed = app.placed_texts.last().expect("placed again");
@@ -2655,7 +2656,7 @@ mod tests {
         let mut app = sketch_app();
         app.tool = Tool::Text;
         let before = app.doc.cel(0, 0).px.clone();
-        let undo_steps = app.undo.len();
+        let undo_steps = app.undo_steps();
         app.canvas_press(0, (1, 1), (0, 0), &input());
         let mut typed = input();
         typed.chars = vec!['A'];
@@ -2665,7 +2666,7 @@ mod tests {
         app.handle_keys(&esc);
         assert!(app.text_draft.is_none());
         assert_eq!(app.doc.cel(0, 0).px, before);
-        assert_eq!(app.undo.len(), undo_steps);
+        assert_eq!(app.undo_steps(), undo_steps);
     }
 
     #[test]
@@ -2727,14 +2728,14 @@ mod tests {
         let mut app = sketch_app();
         app.tool = Tool::Polygon;
         let before = app.doc.cel(0, 0).px.clone();
-        let undo_steps = app.undo.len();
+        let undo_steps = app.undo_steps();
         let inp = input();
         app.canvas_press(0, (2, 2), (0, 0), &inp);
         app.canvas_press(0, (8, 2), (0, 0), &inp);
         app.cancel_polygon();
         assert!(app.polygon.is_none());
         assert_eq!(app.doc.cel(0, 0).px, before);
-        assert_eq!(app.undo.len(), undo_steps);
+        assert_eq!(app.undo_steps(), undo_steps);
     }
 
     #[test]
