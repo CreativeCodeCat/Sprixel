@@ -3304,6 +3304,11 @@ impl App {
         self.shortcut_of(id)
     }
 
+    /// The current shortcut of rebindable command `id`, as a person reads it. Empty for an unknown command.
+    pub fn shortcut_label(&self, id: &str) -> String {
+        self.shortcut_of(id).map(|c| c.label()).unwrap_or_default()
+    }
+
     /// The shortcut text a menu row shows: a rebindable command's current one, a row that changes a shortcut shows
     /// the one it is changing, and anything else keeps the text the row was made with.
     pub(crate) fn shortcut_text(&self, cmd: Cmd, built_in: &str) -> String {
@@ -3313,7 +3318,7 @@ impl App {
             }
         }
         match self.shortcut_for_cmd(cmd) {
-            Some(chord) => chord.text(),
+            Some(chord) => chord.label(),
             None => built_in.to_string(),
         }
     }
@@ -4567,7 +4572,7 @@ impl App {
                 self.onion_opacity = (steps * step).clamp(0, 100);
                 self.settings_dirty = true;
             }
-            Shortcuts => self.modal = Some(Modal::new(ModalKind::Shortcuts, vec![])),
+            Shortcuts => self.modal = Some(Modal::new(ModalKind::Shortcuts, vec![String::new()])),
             About => self.modal = Some(Modal::new(ModalKind::About, vec![])),
 
             SetTool(t) => {

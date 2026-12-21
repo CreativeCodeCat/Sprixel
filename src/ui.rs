@@ -5168,65 +5168,196 @@ fn status_bar(app: &mut App, c: &mut Ctx, r: Rect) {
 
 // ------------------------------------------------------------------ dialogs
 
-const SHORTCUTS: [(&str, &str); 57] = [
-    ("New sprite", "Ctrl+N"),
-    ("Open", "Ctrl+O"),
-    ("Save / Save as", "Ctrl+S / Ctrl+Shift+S"),
-    ("Export Image", "Ctrl+Shift+E"),
-    ("Undo / Redo", "Ctrl+Z / Ctrl+Y"),
-    ("Cut / Copy / Paste", "Ctrl+X / C / V"),
-    ("Select all / Deselect", "Ctrl+A / Ctrl+D"),
-    ("Delete selection", "Del"),
-    ("Nudge selection", "Arrow keys"),
-    ("Drop floating pixels", "Enter"),
-    ("Cancel / Deselect", "Esc"),
-    ("Quit", "Ctrl+Q"),
-    ("Select / Pencil / Eraser", "M / B / E"),
-    ("Fill / Eyedropper", "G / I"),
-    ("Line / Rectangle / Ellipse", "L / U / O"),
-    ("Freehand / Polygon / Spray / Airbrush", "F / P / S / A"),
-    ("Tool side menu", "Click the corner mark or right-click a tool"),
-    ("Gradient / Outline", "D / T"),
-    ("Zoom / Blur / Jumble / Curve", "Z / R / J / C"),
-    ("Smudge / Shading", "K / Q"),
-    ("Bezier / Colour replace", "W / N"),
-    ("Text", "Y"),
-    ("Move text while typing", "Alt+arrows"),
-    ("Hide or show the panels and bars", "Tab"),
-    ("Previous tool", "Shift+Tab"),
-    ("Quick preview, while held", "Key left of 1"),
-    ("Finish / cancel polygon", "Enter or double-click / Esc"),
-    ("Apply / cancel Free Transform or Perspective", "Enter / Esc"),
-    ("Brush size", "[ / ]"),
-    ("Move / Hand", "V / H"),
-    ("Swap colours", "X"),
-    ("Pick colour while drawing", "Alt+click"),
-    ("Straight line", "Shift+click"),
-    ("Square / circle", "Shift+drag"),
-    ("Pan", "Space+drag, middle drag"),
-    ("Zoom", "+ / −, mouse wheel"),
-    ("Fit / Actual size", "Ctrl+0 / Ctrl+1"),
-    ("Grid / Snap to grid / Onion skin", "Ctrl+G / Ctrl+Shift+G / F3"),
-    ("Dialogs: select text", "drag, double-click, Shift+arrows, Ctrl+A"),
-    ("New layer", "Ctrl+Shift+N"),
-    ("Duplicate / Merge down", "Ctrl+J / Ctrl+E"),
-    ("Rename layer", "F2"),
-    ("Layer up / down", "Ctrl+] / Ctrl+["),
-    ("New / Duplicate frame", "Alt+N / Alt+D"),
-    ("Delete frame", "Alt+Del"),
-    ("Pick / unpick frames", "Ctrl+click frame"),
-    ("Pick / unpick layers", "Ctrl+click layer"),
-    ("Pick / unpick cels", "Ctrl+click cell"),
-    ("Previous / Next frame", ", / ."),
-    ("First / Last frame", "Home / End"),
-    ("Play / Pause", "Enter"),
-    ("Preferences", "Ctrl+,"),
-    ("Fullscreen", "F11"),
-    ("Search commands", "Ctrl+K"),
-    ("Close tab / Reopen closed", "Ctrl+W / Ctrl+Shift+T"),
-    ("Next / Previous tab", "Ctrl+Tab / Ctrl+Shift+Tab"),
-    ("Help", "F1"),
+/// Fills the `{id}` placeholders of a shortcut-list entry with the keys in use for those rebindable commands.
+/// A placeholder with no such command is left as it is.
+fn expand_shortcuts(app: &App, template: &str) -> String {
+    let mut out = String::new();
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let Some(close) = rest[open..].find('}') else {
+            rest = &rest[open..];
+            break;
+        };
+        let id = &rest[open + 1..open + close];
+        if crate::app::REBINDABLE.iter().any(|(name, _, _, _)| *name == id) {
+            out.push_str(&app.shortcut_label(id));
+        } else {
+            out.push_str(&rest[open..open + close + 1]);
+        }
+        rest = &rest[open + close + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The shortcut list: one row per key, grouped under a section. Each entry is (section, what it does, keys). Keys
+/// written as `{id}` are filled in from the rebindable command `id`, so the list shows the keys in use.
+const SHORTCUTS: &[(&str, &str, &str)] = &[
+    ("Files", "New sprite", "{new}"),
+    ("Files", "Open", "{open}"),
+    ("Files", "Save", "{save}"),
+    ("Files", "Save as", "{save_as}"),
+    ("Files", "Export image", "{export_png}"),
+    ("Files", "Preferences", "{preferences}"),
+    ("Files", "Quit", "{quit}"),
+    ("Edit", "Undo", "{undo}"),
+    ("Edit", "Redo", "{redo}"),
+    ("Edit", "Redo (also)", "Ctrl+Y"),
+    ("Edit", "Cut", "{cut}"),
+    ("Edit", "Copy", "{copy}"),
+    ("Edit", "Paste", "{paste}"),
+    ("Edit", "Select all", "{select_all}"),
+    ("Edit", "Deselect", "{deselect}"),
+    ("Edit", "Delete selection", "Delete"),
+    ("Edit", "Swap colours", "{swap_colours}"),
+    ("Edit", "Search commands", "{command_search}"),
+    ("Tools", "Select", "M"),
+    ("Tools", "Pencil", "B"),
+    ("Tools", "Eraser", "E"),
+    ("Tools", "Fill", "G"),
+    ("Tools", "Eyedropper", "I"),
+    ("Tools", "Line", "L"),
+    ("Tools", "Rectangle", "U"),
+    ("Tools", "Ellipse", "O"),
+    ("Tools", "Move", "V"),
+    ("Tools", "Hand", "H"),
+    ("Tools", "Freehand", "F"),
+    ("Tools", "Polygon", "P"),
+    ("Tools", "Spray", "S"),
+    ("Tools", "Airbrush", "A"),
+    ("Tools", "Gradient", "D"),
+    ("Tools", "Outline", "T"),
+    ("Tools", "Zoom tool", "Z"),
+    ("Tools", "Blur", "R"),
+    ("Tools", "Jumble", "J"),
+    ("Tools", "Curve", "C"),
+    ("Tools", "Bezier", "W"),
+    ("Tools", "Smudge", "K"),
+    ("Tools", "Shading", "Q"),
+    ("Tools", "Colour replace", "N"),
+    ("Tools", "Text", "Y"),
+    ("Tools", "Previous tool", "Shift+Tab"),
+    ("Drawing", "Smaller brush", "["),
+    ("Drawing", "Bigger brush", "]"),
+    ("Drawing", "Pick colour while drawing", "Alt+click"),
+    ("Drawing", "Straight line", "Shift+click"),
+    ("Drawing", "Square or circle", "Shift+drag"),
+    ("Drawing", "Pan", "Space+drag"),
+    ("Drawing", "Pan with the middle button", "Middle drag"),
+    ("View", "Zoom in", "{zoom_in}"),
+    ("View", "Zoom out", "{zoom_out}"),
+    ("View", "Zoom with the wheel", "Mouse wheel"),
+    ("View", "Fit to window", "{zoom_fit}"),
+    ("View", "Actual size", "{zoom_actual}"),
+    ("View", "Show grid", "{toggle_grid}"),
+    ("View", "Snap to grid", "{toggle_snap_grid}"),
+    ("View", "Onion skin", "{toggle_onion}"),
+    ("View", "Fullscreen", "{fullscreen}"),
+    ("View", "Hide or show panels and bars", "Tab"),
+    ("View", "Quick preview, while held", "`"),
+    ("Selection", "Nudge selection", "Arrow keys"),
+    ("Selection", "Drop floating pixels", "Enter"),
+    ("Selection", "Cancel or deselect", "Esc"),
+    ("Selection", "Finish polygon", "Enter"),
+    ("Selection", "Finish polygon (or double-click)", "Double-click"),
+    ("Selection", "Apply transform", "Enter"),
+    ("Selection", "Cancel transform", "Esc"),
+    ("Layers", "New layer", "{layer_new}"),
+    ("Layers", "Duplicate layer", "{layer_duplicate}"),
+    ("Layers", "Merge down", "{layer_merge_down}"),
+    ("Layers", "Rename layer", "{layer_rename}"),
+    ("Layers", "Move layer up", "{layer_up}"),
+    ("Layers", "Move layer down", "{layer_down}"),
+    ("Layers", "Pick several layers", "Ctrl+click"),
+    ("Frames", "New frame", "{frame_new}"),
+    ("Frames", "Duplicate frame", "{frame_duplicate}"),
+    ("Frames", "Delete frame", "{frame_delete}"),
+    ("Frames", "Previous frame", ","),
+    ("Frames", "Next frame", "."),
+    ("Frames", "First frame", "Home"),
+    ("Frames", "Last frame", "End"),
+    ("Frames", "Play or pause", "Enter"),
+    ("Frames", "Pick several frames", "Ctrl+click"),
+    ("Frames", "Pick several cels", "Ctrl+click"),
+    ("Tabs", "Close tab", "{close_tab}"),
+    ("Tabs", "Reopen closed tab", "{reopen_closed}"),
+    ("Tabs", "Next tab", "{next_tab}"),
+    ("Tabs", "Previous tab", "{prev_tab}"),
+    ("Text", "Move text while typing", "Alt+Arrows"),
+    ("Help", "Keyboard shortcuts", "{shortcuts}"),
 ];
+
+/// The height of the shortcut list's area; longer lists say how many rows they leave out.
+const SHORTCUT_BODY_H: i32 = 640;
+/// Columns the shortcut list is set out in, and the height of its rows and section headings.
+const SHORTCUT_COLS: usize = 4;
+const SHORTCUT_ROW_H: i32 = 22;
+const SHORTCUT_HEAD_H: i32 = 28;
+const SHORTCUT_GAP_H: i32 = 12;
+
+/// A shortcut list entry: what it does, and its keys as separate chips.
+type ShortcutEntry = (&'static str, Vec<String>);
+/// A section of the shortcut list, with its entries.
+type ShortcutSection = (&'static str, Vec<ShortcutEntry>);
+
+/// The shortcut rows that match `query` (every word of it, in the section, the description or the keys), grouped
+/// by section in the order the table gives them. Each row is (what it does, the keys as separate chips).
+fn shortcut_sections(app: &App, query: &str) -> Vec<ShortcutSection> {
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    let mut out: Vec<ShortcutSection> = Vec::new();
+    for (section, what, keys) in SHORTCUTS.iter() {
+        let shown = expand_shortcuts(app, keys);
+        let haystack = format!("{section} {what} {shown}").to_lowercase();
+        if !words.iter().all(|w| haystack.contains(w.as_str())) {
+            continue;
+        }
+        let chips: Vec<String> = shown.split('+').map(str::to_string).collect();
+        match out.iter_mut().find(|(name, _)| name == section) {
+            Some((_, rows)) => rows.push((what, chips)),
+            None => out.push((section, vec![(what, chips)])),
+        }
+    }
+    out
+}
+
+/// Where each section goes: which column, and how many of its rows fit in the body. Sections go to the shortest
+/// column in turn. Returns the columns (section index, rows shown) and how many rows did not fit.
+fn plan_shortcut_columns(rows_per_section: &[usize], body_h: i32) -> (Vec<Vec<(usize, usize)>>, usize) {
+    let mut heights = [0i32; SHORTCUT_COLS];
+    let mut cols: Vec<Vec<(usize, usize)>> = vec![Vec::new(); SHORTCUT_COLS];
+    let mut hidden = 0;
+    for (si, &rows) in rows_per_section.iter().enumerate() {
+        let col = (0..SHORTCUT_COLS).min_by_key(|&c| heights[c]).unwrap_or(0);
+        let room = body_h - heights[col] - SHORTCUT_HEAD_H;
+        let fit = (room / SHORTCUT_ROW_H).max(0) as usize;
+        let shown = rows.min(fit);
+        hidden += rows - shown;
+        if shown == 0 {
+            continue;
+        }
+        heights[col] += SHORTCUT_HEAD_H + shown as i32 * SHORTCUT_ROW_H + SHORTCUT_GAP_H;
+        cols[col].push((si, shown));
+    }
+    (cols, hidden)
+}
+
+/// `text` cut short with an ellipsis so it fits in `max_w` pixels.
+fn fit_text(cv: &crate::renderer::Canvas, text: &str, max_w: i32, font: u16) -> String {
+    let width = |t: &str| cv.measure(t, font);
+    if width(text) <= max_w {
+        return text.to_string();
+    }
+    let mut out: String = text.to_string();
+    while !out.is_empty() {
+        out.pop();
+        let candidate = format!("{out}…");
+        if width(&candidate) <= max_w {
+            return candidate;
+        }
+    }
+    String::new()
+}
 
 const PICK: i32 = 200;
 /// The three RGB sliders under the picker square: a gap, then a 26 px row each.
@@ -5779,6 +5910,13 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         },
         _ => (String::new(), Vec::new(), Vec::new()),
     };
+    // The shortcut list shows the keys in use, so a changed shortcut shows here too.
+    // The shortcut list's rows for the filter as typed, worked out before the dialog is borrowed.
+    let shortcut_query = match app.modal.as_ref() {
+        Some(m) if m.kind == ModalKind::Shortcuts => m.fields.first().cloned().unwrap_or_default(),
+        _ => String::new(),
+    };
+    let shortcut_list = shortcut_sections(app, &shortcut_query);
     let Some(m) = app.modal.as_mut() else { return };
 
     let (title, labels, buttons): (&str, Vec<&str>, Vec<&str>) = match &m.kind {
@@ -6015,7 +6153,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
     };
 
     let width = match m.kind {
-        ModalKind::Shortcuts => 780,
+        ModalKind::Shortcuts => 1180,
         ModalKind::EditColor(_) => 460,
         ModalKind::Preferences => 520,
         _ => 420,
@@ -6038,7 +6176,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         height += 22;
     }
     if m.kind == ModalKind::Shortcuts {
-        height += SHORTCUTS.len().div_ceil(2) as i32 * 22 + 8;
+        height += SHORTCUT_BODY_H + 8;
     }
     if m.kind == ModalKind::Preferences {
         height += prefs_section(c, &prefs, Rect::new(0, 0, width, 0), 0, false);
@@ -6074,16 +6212,52 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
     }
 
     if m.kind == ModalKind::Shortcuts {
-        let half = SHORTCUTS.len().div_ceil(2);
-        for (i, (what, keys)) in SHORTCUTS.iter().enumerate() {
-            let col = (i / half) as i32;
-            let row = (i % half) as i32;
-            let x = r.x + 24 + col * 380;
-            let yy = y + row * 22 + 14;
-            c.cv.text(x, yy, what, FS_SMALL + 1, th.dim);
-            c.cv.text(x + 190, yy, keys, FS_SMALL + 1, th.text);
+        // The filter box sits in the title row, and what it holds narrows the list.
+        let query = shortcut_query.clone();
+        let focused = m.focus == 0;
+        let fr = Rect::new(r.right() - 300, r.y + 16, 280, 32);
+        c.cv.panel(fr, 5, th.field, if focused { th.accent } else { th.border });
+        let shown = if query.is_empty() { "type to filter".to_string() } else { format!("{query}|") };
+        let colour = if query.is_empty() { th.faint } else { th.text };
+        c.cv.text_mid(fr.x + 12, fr, &shown, FS, colour);
+
+        let body = Rect::new(r.x + 20, y, r.w - 40, SHORTCUT_BODY_H);
+        let col_w = body.w / SHORTCUT_COLS as i32;
+        let sections = shortcut_list.clone();
+        let rows: Vec<usize> = sections.iter().map(|(_, rows)| rows.len()).collect();
+        let (cols, hidden) = plan_shortcut_columns(&rows, body.h);
+        for (col, planned) in cols.iter().enumerate() {
+            let x = body.x + col as i32 * col_w;
+            let mut yy = body.y;
+            for &(si, shown_rows) in planned {
+                let (section, list) = &sections[si];
+                c.cv.text(x, yy + 18, section, FS_SMALL, th.accent);
+                c.cv.fill(Rect::new(x, yy + SHORTCUT_HEAD_H - 4, col_w - 16, 1), th.border);
+                yy += SHORTCUT_HEAD_H;
+                for (what, chips) in list.iter().take(shown_rows) {
+                    let mut cx = x + 4;
+                    for chip in chips {
+                        let w = c.cv.measure(chip, FS_SMALL) + 12;
+                        let cr = Rect::new(cx, yy + 3, w, 16);
+                        c.cv.panel(cr, 4, th.field, th.border);
+                        c.cv.text_mid(cr.x + 6, cr, chip, FS_SMALL, th.text);
+                        cx += w + 4;
+                    }
+                    let room = x + col_w - 16 - (cx + 6);
+                    let text = fit_text(&c.cv, what, room, FS_SMALL + 1);
+                    c.cv.text(cx + 6, yy + 16, &text, FS_SMALL + 1, th.dim);
+                    yy += SHORTCUT_ROW_H;
+                }
+                yy += SHORTCUT_GAP_H;
+            }
         }
-        y += half as i32 * 22 + 8;
+        if hidden > 0 {
+            let note = format!("{hidden} more rows: type to narrow the list");
+            c.cv.text(body.x, body.bottom() - 4, &note, FS_SMALL, th.dim);
+        } else if sections.is_empty() {
+            c.cv.text(body.x, body.y + 18, "Nothing matches that", FS, th.dim);
+        }
+        y += SHORTCUT_BODY_H + 8;
     }
 
     for (i, label) in labels.iter().enumerate() {
@@ -6438,6 +6612,69 @@ mod tests {
         // Layouts saved before the bottom row have no height part, so it takes the default.
         let older = WorkspaceLayout::parse("300,180,0,0100,272,R;R;R;F:72:200:210:220,LFPV").unwrap();
         assert_eq!(older.bottom_h, BOTTOM_H);
+    }
+
+    #[test]
+    fn the_shortcut_list_names_only_real_commands_and_shows_the_keys_in_use() {
+        // Every placeholder must name a rebindable command, and every rebindable command must be in the list.
+        let mut seen = std::collections::HashSet::new();
+        for (_, _, keys) in SHORTCUTS.iter() {
+            let mut rest = *keys;
+            while let Some(open) = rest.find('{') {
+                let close = rest[open..].find('}').map(|c| open + c).expect("a placeholder is closed");
+                let id = &rest[open + 1..close];
+                assert!(
+                    crate::app::REBINDABLE.iter().any(|(name, _, _, _)| *name == id),
+                    "{id} is not a rebindable command"
+                );
+                seen.insert(id.to_string());
+                rest = &rest[close + 1..];
+            }
+        }
+        for (id, _, _, _) in crate::app::REBINDABLE {
+            assert!(seen.contains(*id), "{id} is missing from the shortcut list");
+        }
+        // With a shortcut changed, the list shows the new one, not the built-in one.
+        let mut app = editing_app();
+        app.set_shortcut("undo", crate::platform::Chord::new(crate::platform::Key::U, true, false, false)).unwrap();
+        let undo = shortcut_sections(&app, "undo");
+        let rows: Vec<_> = undo.iter().flat_map(|(_, rows)| rows.iter()).collect();
+        assert!(rows.iter().any(|(what, chips)| *what == "Undo" && chips == &["Ctrl", "U"]), "{rows:?}");
+        assert_eq!(expand_shortcuts(&app, "{nothing_like_this}"), "{nothing_like_this}");
+    }
+
+    #[test]
+    fn each_key_is_its_own_row_and_the_filter_narrows_them() {
+        let app = editing_app();
+        let all = shortcut_sections(&app, "");
+        let rows: usize = all.iter().map(|(_, r)| r.len()).sum();
+        assert_eq!(rows, SHORTCUTS.len(), "no row is dropped and none is merged");
+        for (_, list) in &all {
+            for (_, chips) in list {
+                assert!(!chips.is_empty() && chips.iter().all(|c| !c.is_empty()), "every row has keys");
+            }
+        }
+        let zoom = shortcut_sections(&app, "zoom");
+        assert!(zoom.iter().all(|(_, r)| r.iter().all(|(what, _)| what.to_lowercase().contains("zoom"))));
+        assert!(!zoom.is_empty());
+        assert!(shortcut_sections(&app, "zzz-no-such-thing").is_empty(), "nothing matches");
+        let by_key = shortcut_sections(&app, "ctrl+k");
+        assert!(
+            by_key.iter().any(|(_, r)| r.iter().any(|(what, _)| *what == "Search commands")),
+            "a key can be searched"
+        );
+    }
+
+    #[test]
+    fn a_long_list_says_how_many_rows_it_leaves_out() {
+        let rows: Vec<usize> = shortcut_sections(&editing_app(), "").iter().map(|(_, r)| r.len()).collect();
+        let (cols, hidden) = plan_shortcut_columns(&rows, SHORTCUT_BODY_H);
+        let shown: usize = cols.iter().flat_map(|c| c.iter()).map(|(_, n)| n).sum();
+        assert_eq!(shown + hidden, SHORTCUTS.len(), "every row is either shown or counted");
+        let tiny = plan_shortcut_columns(&rows, 120);
+        assert!(tiny.1 > 0, "a short body leaves rows out");
+        let on_screen: usize = tiny.0.iter().flat_map(|c| c.iter()).map(|(_, n)| n).sum();
+        assert_eq!(on_screen + tiny.1, SHORTCUTS.len());
     }
 
     #[test]

@@ -123,6 +123,28 @@ impl Chord {
         out
     }
 
+    /// The chord as a person reads it in a menu or the shortcut list: punctuation keys by their mark.
+    pub fn label(self) -> String {
+        let key = match self.key {
+            Key::Equal => "=",
+            Key::Minus => "-",
+            Key::Comma => ",",
+            Key::Period => ".",
+            Key::LeftBracket => "[",
+            Key::RightBracket => "]",
+            Key::Backquote => "`",
+            k => k.name().unwrap_or("?"),
+        };
+        let mut out = String::new();
+        for (on, m) in [(self.ctrl, "Ctrl+"), (self.alt, "Alt+"), (self.shift, "Shift+")] {
+            if on {
+                out.push_str(m);
+            }
+        }
+        out.push_str(key);
+        out
+    }
+
     /// Reads a chord written as `text` makes it. None for anything else, including a key with no name.
     pub fn parse(text: &str) -> Option<Chord> {
         let mut chord = Chord::new(Key::A, false, false, false);
@@ -956,6 +978,15 @@ mod chord_tests {
         assert_eq!(Chord::parse("Alt+Delete"), Some(Chord::new(Key::Delete, false, false, true)));
         assert_eq!(Chord::parse("F11").map(|c| c.text()), Some("F11".to_string()));
         assert_eq!(Chord::parse("Ctrl+Shift+Comma").map(|c| c.text()), Some("Ctrl+Shift+Comma".to_string()));
+    }
+
+    #[test]
+    fn a_chord_is_labelled_with_its_punctuation_mark() {
+        assert_eq!(Chord::new(Key::Equal, false, false, false).label(), "=");
+        assert_eq!(Chord::new(Key::Comma, true, false, false).label(), "Ctrl+,");
+        assert_eq!(Chord::new(Key::RightBracket, true, false, false).label(), "Ctrl+]");
+        assert_eq!(Chord::new(Key::Z, true, true, false).label(), "Ctrl+Shift+Z");
+        assert_eq!(Chord::new(Key::Delete, false, false, true).label(), "Alt+Delete");
     }
 
     #[test]
