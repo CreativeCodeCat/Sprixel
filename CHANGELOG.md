@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* cel editing, animation sections, per-section loop and tag colours ([fff55f6](https://github.com/Sprixel-Org/Sprixel/commit/fff55f6))
 * onion skin modes, red/blue and in front ([67d9c58](https://github.com/Sprixel-Org/Sprixel/commit/67d9c58))
 * onion skin current layer only ([18ad436](https://github.com/Sprixel-Org/Sprixel/commit/18ad436))
 * loop the onion skin through a chosen frame tag ([174d0f9](https://github.com/Sprixel-Org/Sprixel/commit/174d0f9))
