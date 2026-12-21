@@ -464,6 +464,7 @@ struct Win {
     slot: usize,
     window: Rc<Window>,
     /// The window's `wl_surface` under Wayland, to tell which window files were dropped on; 0 otherwise.
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
     wl_surface: usize,
     surface: softbuffer::Surface<Rc<Window>, Rc<Window>>,
     // The surface needs the context alive.
@@ -516,12 +517,14 @@ impl<P: Program> Runner<P> {
             attrs = attrs.with_window_icon(Icon::from_rgba(rgba.clone(), *iw, *ih).ok());
         }
         let window = Rc::new(el.create_window(attrs).map_err(|e| e.to_string())?);
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
         let wl_surface = wayland_surface(&window);
         let context = softbuffer::Context::new(window.clone()).map_err(|e| e.to_string())?;
         let surface = softbuffer::Surface::new(&context, window.clone()).map_err(|e| e.to_string())?;
         Ok(Win {
             slot,
             window,
+            #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
             wl_surface,
             surface,
             _context: context,
@@ -670,6 +673,7 @@ impl<P: Program> ApplicationHandler for Runner<P> {
 }
 
 /// The `wl_surface` pointer of a window under Wayland, or 0.
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
 fn wayland_surface(window: &Window) -> usize {
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     match window.window_handle().map(|h| h.as_raw()) {
