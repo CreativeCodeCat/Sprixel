@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* reverse the order of the selected frames ([6544cdf](https://github.com/Sprixel-Org/Sprixel/commit/6544cdf))
 * confirm before deleting a folder and wrap long dialog text ([594563e](https://github.com/Sprixel-Org/Sprixel/commit/594563e))
 * move layers out of folders by dropping on folder edges and add layers outside folders ([fb31868](https://github.com/Sprixel-Org/Sprixel/commit/fb31868))
 * copy a frame and paste it as a new frame ([de513e0](https://github.com/Sprixel-Org/Sprixel/commit/de513e0))
