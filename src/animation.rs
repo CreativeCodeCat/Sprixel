@@ -176,7 +176,48 @@ impl Sprite {
     }
 }
 
+/// The animation playing large over the canvas while the Quick preview key is held.
+pub struct QuickPreview {
+    pub frame: usize,
+    /// Milliseconds spent on the frame so far.
+    acc: f64,
+}
+
 impl App {
+    /// Starts Quick preview when its key is held, and stops it when the key is let go. It does not start
+    /// while text is being typed, a dialog is open or the start page is showing.
+    pub(crate) fn hold_quick_preview(&mut self, held: bool) {
+        let allowed = held && self.modal.is_none() && self.text_draft.is_none() && !self.start_page;
+        match (allowed, self.quick_preview.is_some()) {
+            (true, false) => {
+                let start = self.doc.anim_range(self.doc.anim_of(self.frame)).start;
+                self.quick_preview = Some(QuickPreview { frame: start, acc: 0.0 });
+            }
+            (false, true) => self.quick_preview = None,
+            _ => {}
+        }
+    }
+
+    /// Moves Quick preview on by `dt_ms`, looping over the animation the current frame is in, at each frame's
+    /// own duration.
+    pub(crate) fn advance_quick_preview(&mut self, dt_ms: f64) {
+        let range = self.doc.anim_range(self.doc.anim_of(self.frame));
+        let Some(q) = self.quick_preview.as_mut() else { return };
+        if !range.contains(&q.frame) {
+            q.frame = range.start;
+        }
+        q.acc += dt_ms;
+        // Each step is at least a millisecond, so a long pause cannot loop for ever.
+        for _ in 0..1000 {
+            let d = self.doc.frames[q.frame].duration.max(1) as f64;
+            if q.acc < d {
+                break;
+            }
+            q.acc -= d;
+            q.frame = if q.frame + 1 < range.end { q.frame + 1 } else { range.start };
+        }
+    }
+
     /// The direction the playing tag plays in; forwards when no tag is playing.
     pub(crate) fn play_direction(&self) -> crate::doc::TagDirection {
         self.play_tag.and_then(|i| self.doc.tags.get(i)).map_or(self.play_mode, |t| t.direction)

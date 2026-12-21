@@ -338,6 +338,25 @@ fn image_thumb(c: &mut Ctx, r: Rect, img: &crate::doc::Image) {
     }
 }
 
+/// While its key is held, the animation plays large over the canvas, at the largest whole-number scale that fits.
+fn quick_preview(app: &App, c: &mut Ctx, view: Rect) {
+    let Some(q) = &app.quick_preview else { return };
+    let th = c.th;
+    c.cv.blend_fill(view, 0x000000, 225);
+    let img = app.doc.exported_animated(q.frame, &app.palette);
+    // The frame sits on a checkerboard, so its clear pixels read as clear and not as the dimmed canvas.
+    let area = Rect::new(view.x + 24, view.y + 24, view.w - 48, view.h - 72);
+    let scale = (area.w / img.w.max(1) as i32).min(area.h / img.h.max(1) as i32).max(1);
+    let (w, h) = ((img.w as i32 * scale).min(area.w), (img.h as i32 * scale).min(area.h));
+    let fitted = Rect::new(area.x + (area.w - w) / 2, area.y + (area.h - h) / 2, w, h);
+    checker(c, fitted, 8);
+    draw_image_fit(c, fitted, &img);
+    let label =
+        format!("Quick preview  ·  frame {} of {}  ·  let go of the key to stop", q.frame + 1, app.doc.frames.len());
+    let row = Rect::new(view.x + 16, view.bottom() - 36, view.w - 32, 24);
+    c.cv.text_mid(row.x, row, &label, FS_SMALL, th.text);
+}
+
 /// Draws `img` in `r` at the largest whole-number scale that fits, centred and keeping its shape, so pixel
 /// art stays sharp. What does not fit is cut off.
 fn draw_image_fit(c: &mut Ctx, r: Rect, img: &crate::doc::Image) {
@@ -1752,43 +1771,57 @@ pub fn draw(app: &mut App, c: &mut Ctx) {
     let modal = app.modal.is_some();
 
     // Floating panels sit on top, so nothing underneath reacts to the pointer there.
-    let over_floating = lay
-        .panels
-        .iter()
-        .any(|&(k, r)| matches!(app.panels.layout.dock_of(k), Dock::Floating(_)) && r.contains(c.inp.mx, c.inp.my));
+    let home = app.start_page;
+    // With everything hidden (Tab), the canvas fills the window.
+    let bare = app.canvas_only && !home;
+    let over_floating = !bare
+        && lay
+            .panels
+            .iter()
+            .any(|&(k, r)| matches!(app.panels.layout.dock_of(k), Dock::Floating(_)) && r.contains(c.inp.mx, c.inp.my));
     let base_active = !modal && app.popup.is_none();
     c.active = base_active && !over_floating;
-    let home = app.start_page;
     window_edges(app, c);
-    if !home {
+    let chrome = !home && !bare;
+    if chrome {
         toolbar(app, c, &lay);
         tool_options(app, c, lay.options);
         tool_column(app, c, &lay);
     }
-    for &(k, r) in &lay.panels {
-        if !matches!(app.panels.layout.dock_of(k), Dock::Floating(_)) {
-            draw_panel(app, c, k, r);
+    if !bare {
+        for &(k, r) in &lay.panels {
+            if !matches!(app.panels.layout.dock_of(k), Dock::Floating(_)) {
+                draw_panel(app, c, k, r);
+            }
         }
     }
-    if !home {
+    if chrome {
         tab_bar(app, c, lay.tabs);
     }
-    canvas_view(app, c, lay.view);
-    if !home {
+    let view = if bare { win } else { lay.view };
+    canvas_view(app, c, view);
+    quick_preview(app, c, view);
+    if chrome {
         splitters(app, c, &lay);
-    }
-    if !home {
         status_bar(app, c, lay.status);
+    } else if bare && app.status_age < 3.0 {
+        // The status bar is hidden, so its latest message shows briefly over the canvas.
+        let w = c.cv.measure(&app.status, FS_SMALL) + 24;
+        let pill = Rect::new(view.x + 12, view.bottom() - 36, w, 24);
+        c.cv.blend_fill(pill, 0x000000, 160);
+        c.cv.text_mid(pill.x + 12, pill, &app.status, FS_SMALL, th.text);
     }
     c.active = base_active;
-    if !home {
+    if chrome {
         floating_panels(app, c, &lay);
         track_panel_drag(app, c, &lay);
     }
 
     // The menu bar stays live while a menu is open so hovering switches menus.
     c.active = !modal;
-    menubar(app, c, lay.menubar);
+    if !bare {
+        menubar(app, c, lay.menubar);
+    }
     if app.popup.is_some() {
         popup(app, c);
     }
@@ -2321,6 +2354,19 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             }
             v
         }
+        PopupKind::ViewRecentTools => {
+            let mut v: Vec<Item> = app
+                .recent_tools
+                .iter()
+                .filter(|&&t| t != Tool::Plugin || app.plugin_tool.is_some())
+                .enumerate()
+                .map(|(n, &t)| act(t.label(), if n == 0 { "Shift+Tab" } else { "" }, Cmd::SetTool(t), true))
+                .collect();
+            if v.is_empty() {
+                v.push(act("No other tool used yet", "", Cmd::PreviousTool, false));
+            }
+            v
+        }
         PopupKind::EditHistory => {
             const SHOWN: usize = 30;
             // Newest first, as the list grows downwards from the step just made.
@@ -2663,6 +2709,8 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             Item::Submenu { label: "Panels", kind: PopupKind::Panels },
             Sep,
             chk("Fullscreen", "F11", Cmd::ToggleFullscreen, app.fullscreen),
+            chk("Hide Panels and Bars", "Tab", Cmd::ToggleCanvasOnly, app.canvas_only),
+            Item::Submenu { label: "Recent Tools", kind: PopupKind::ViewRecentTools },
             Item::Submenu { label: "Interface", kind: PopupKind::ViewInterface },
             Item::Submenu { label: "Theme", kind: PopupKind::ViewThemes },
         ],
@@ -2877,6 +2925,15 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
         PopupKind::PalettePresets => Vec::new(),
         PopupKind::BrushPresets => {
             let mut v = vec![act("Save current as preset", "", Cmd::SaveBrushPreset, true)];
+            // The presets used lately, newest first, then all of them.
+            let recent: Vec<usize> =
+                app.recent_brushes.iter().filter_map(|n| app.brush_presets.iter().position(|p| p.name == *n)).collect();
+            if !recent.is_empty() {
+                v.push(Item::Sep);
+                for i in recent {
+                    v.push(act(&format!("Recent: {}", app.brush_presets[i].name), "", Cmd::ApplyBrushPreset(i), true));
+                }
+            }
             if !app.brush_presets.is_empty() {
                 v.push(Item::Sep);
             }
@@ -3023,15 +3080,20 @@ fn draw_preset_list(app: &mut App, c: &mut Ctx, p: Popup) -> Rect {
         let row = Rect::new(r.x + 4, r.y + 4, r.w - 8, PRESET_ROW_H - 4);
         c.cv.text_mid(row.x + 10, row, "No palette files found", FS, th.dim);
     }
-    for (slot, i) in (top..presets.len().min(top + shown)).enumerate() {
+    // Presets used lately come first, newest first, marked as recent.
+    let recent: Vec<usize> =
+        app.recent_presets.iter().filter_map(|n| presets.iter().position(|p| p.name == *n)).collect();
+    let order: Vec<usize> = recent.iter().copied().chain((0..presets.len()).filter(|i| !recent.contains(i))).collect();
+    for (slot, &i) in order[top.min(order.len())..order.len().min(top + shown)].iter().enumerate() {
         let preset = &presets[i];
+        let name = if recent.contains(&i) { format!("{}  ·  recent", preset.name) } else { preset.name.clone() };
         let row = Rect::new(r.x + 4, r.y + 4 + slot as i32 * PRESET_ROW_H, r.w - 8, PRESET_ROW_H - 4);
         let hov = c.hover(row);
         if hov {
             c.cv.fill_round(row, 4, th.accent);
         }
         let fg = if hov { th.on_accent } else { th.text };
-        c.cv.text_mid(row.x + 10, Rect::new(row.x, row.y, row.w, 20), &preset.name, FS, fg);
+        c.cv.text_mid(row.x + 10, Rect::new(row.x, row.y, row.w, 20), &name, FS, fg);
         let strip_w = row.w - 20;
         let s = preset_swatch_width(preset.colours.len(), strip_w);
         for (k, col) in preset.colours.iter().enumerate() {
@@ -5065,7 +5127,7 @@ fn status_bar(app: &mut App, c: &mut Ctx, r: Rect) {
 
 // ------------------------------------------------------------------ dialogs
 
-const SHORTCUTS: [(&str, &str); 54] = [
+const SHORTCUTS: [(&str, &str); 57] = [
     ("New sprite", "Ctrl+N"),
     ("Open", "Ctrl+O"),
     ("Save / Save as", "Ctrl+S / Ctrl+Shift+S"),
@@ -5089,6 +5151,9 @@ const SHORTCUTS: [(&str, &str); 54] = [
     ("Bezier / Colour replace", "W / N"),
     ("Text", "Y"),
     ("Move text while typing", "Alt+arrows"),
+    ("Hide or show the panels and bars", "Tab"),
+    ("Previous tool", "Shift+Tab"),
+    ("Quick preview, while held", "Key left of 1"),
     ("Finish / cancel polygon", "Enter or double-click / Esc"),
     ("Apply / cancel Free Transform or Perspective", "Enter / Esc"),
     ("Brush size", "[ / ]"),
@@ -5325,6 +5390,9 @@ struct Prefs {
     ui_scale: f32,
     restore_session: bool,
     custom_title_bar: bool,
+    wheel_scrolls: bool,
+    middle_button: crate::tools::ButtonAction,
+    right_button: crate::tools::ButtonAction,
 }
 
 /// Theme, interface size and startup choices at the top of Preferences.
@@ -5389,6 +5457,33 @@ fn prefs_section(c: &mut Ctx, p: &Prefs, r: Rect, y0: i32, draw: bool) -> i32 {
         }
     }
     y += 38;
+
+    // The mouse on the canvas.
+    use crate::tools::ButtonAction;
+    if draw {
+        c.cv.text(left, y + 12, "Mouse wheel", FS_SMALL, th.dim);
+    }
+    y += 20;
+    let wheel = ["Zooms (Ctrl scrolls)".to_string(), "Scrolls (Ctrl zooms)".to_string()];
+    if let Some(i) = button_rows(c, &mut y, &wheel, Some(p.wheel_scrolls as usize)) {
+        c.cmds.push(Cmd::SetWheelScrolls(i == 1));
+    }
+    if draw {
+        c.cv.text(left, y + 12, "Middle button", FS_SMALL, th.dim);
+    }
+    y += 20;
+    let names: Vec<String> = ButtonAction::MIDDLE.iter().map(|a| a.name().to_string()).collect();
+    if let Some(i) = button_rows(c, &mut y, &names, ButtonAction::MIDDLE.iter().position(|&a| a == p.middle_button)) {
+        c.cmds.push(Cmd::SetMiddleButton(ButtonAction::MIDDLE[i]));
+    }
+    if draw {
+        c.cv.text(left, y + 12, "Right button, with a painting tool", FS_SMALL, th.dim);
+    }
+    y += 20;
+    let names: Vec<String> = ButtonAction::RIGHT.iter().map(|a| a.name().to_string()).collect();
+    if let Some(i) = button_rows(c, &mut y, &names, ButtonAction::RIGHT.iter().position(|&a| a == p.right_button)) {
+        c.cmds.push(Cmd::SetRightButton(ButtonAction::RIGHT[i]));
+    }
 
     if draw {
         let home = std::env::var("HOME").unwrap_or_default();
@@ -5611,6 +5706,9 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ui_scale: app.ui_scale,
         restore_session: app.restore_session,
         custom_title_bar: app.custom_title_bar,
+        wheel_scrolls: app.wheel_scrolls,
+        middle_button: app.middle_button,
+        right_button: app.right_button,
     };
     // A plugin's settings dialog is named after the plugin and lists its own settings.
     let (plugin_title, plugin_labels, plugin_notes) = match app.modal.as_ref().map(|m| &m.kind) {

@@ -407,6 +407,15 @@ pub enum Cmd {
     RunLastScript,
     /// Opens the scripts folder in the file manager, making it first if need be.
     OpenScriptsFolder,
+    /// Hides or shows everything but the canvas.
+    ToggleCanvasOnly,
+    /// Goes back to the tool used before this one.
+    PreviousTool,
+    /// Sets whether the mouse wheel scrolls (true) or zooms (false).
+    SetWheelScrolls(bool),
+    /// Sets what the middle and right mouse buttons do on the canvas.
+    SetMiddleButton(crate::tools::ButtonAction),
+    SetRightButton(crate::tools::ButtonAction),
     /// Makes a new script in the scripts folder and opens it in the system's text editor.
     NewScript,
     /// Opens the last script run in the system's text editor.
@@ -960,6 +969,8 @@ pub enum PopupKind {
     LayerEffects,
     /// The undo history, under Edit: every state, on every branch.
     EditHistory,
+    /// The tools used lately, under View.
+    ViewRecentTools,
     /// The scripts in the scripts folder, and running a script, under File.
     FileScripts,
     /// The plugin manager, under File: turning plugins on and off, and their settings.
@@ -1223,6 +1234,19 @@ pub struct App {
     pub text_align: crate::tools::TextAlign,
     /// The script run last, for File › Scripts › Run Last Script.
     pub(crate) last_script: Option<PathBuf>,
+    /// Everything but the canvas is hidden (Tab).
+    pub(crate) canvas_only: bool,
+    /// The animation playing over the canvas while its key is held.
+    pub(crate) quick_preview: Option<crate::animation::QuickPreview>,
+    /// The tools used before the current one, newest first; the palette presets and brush presets used
+    /// lately, by name, newest first. Kept for the session.
+    pub(crate) recent_tools: Vec<Tool>,
+    pub(crate) recent_presets: Vec<String>,
+    pub(crate) recent_brushes: Vec<String>,
+    /// The mouse settings: whether the wheel scrolls rather than zooms, and the middle and right buttons.
+    pub wheel_scrolls: bool,
+    pub middle_button: crate::tools::ButtonAction,
+    pub right_button: crate::tools::ButtonAction,
     /// The plugins found, which are enabled and their settings, and where that is saved (None in tests).
     pub(crate) plugins: Vec<crate::plugins::Plugin>,
     pub(crate) plugin_state: crate::plugins::PluginState,
@@ -1497,6 +1521,14 @@ impl App {
             text_size: 1,
             text_align: Default::default(),
             last_script: None,
+            canvas_only: false,
+            quick_preview: None,
+            recent_tools: Vec::new(),
+            recent_presets: Vec::new(),
+            recent_brushes: Vec::new(),
+            wheel_scrolls: false,
+            middle_button: crate::tools::ButtonAction::Pan,
+            right_button: crate::tools::ButtonAction::Secondary,
             plugins: Vec::new(),
             plugin_state: Default::default(),
             plugin_state_path: None,
@@ -2106,6 +2138,7 @@ impl App {
         }
         self.advance_playback(dt_ms);
         self.advance_preview(dt_ms);
+        self.advance_quick_preview(dt_ms);
         self.cycle_clock += dt_ms;
         // Brush strokes edit the current frame without a command, so sync linked cels here too.
         self.doc.sync_links(self.frame);
@@ -2924,6 +2957,14 @@ impl App {
         }
     }
 
+    /// Puts `tool`, which was just left, at the front of the recent tools.
+    pub(crate) fn remember_tool(&mut self, tool: Tool) {
+        let current = self.tool;
+        self.recent_tools.retain(|&t| t != tool && t != current);
+        self.recent_tools.insert(0, tool);
+        self.recent_tools.truncate(5);
+    }
+
     /// Whether the text font is an outline font, sized in pixels, rather than one scaled by whole blocks.
     pub(crate) fn text_font_is_outline(&self) -> bool {
         self.text_font.as_deref().is_some_and(|p| !crate::fonts::is_bitmap(p))
@@ -3063,7 +3104,11 @@ impl App {
 
     pub fn run(&mut self, cmd: Cmd) {
         self.step_label = crate::history::step_name(cmd);
+        let tool_before = self.tool;
         self.run_command(cmd);
+        if self.tool != tool_before {
+            self.remember_tool(tool_before);
+        }
         self.step_label = "Edit";
         self.refresh_preview();
     }
@@ -4310,7 +4355,12 @@ impl App {
             BrushSmaller => self.brush = (self.brush - 1).max(1),
             BrushBigger => self.brush = (self.brush + 1).min(8),
             AdjustBrush(field, steps) => self.adjust_brush(field, steps),
-            ApplyBrushPreset(i) => self.apply_brush_preset(i),
+            ApplyBrushPreset(i) => {
+                if let Some(name) = self.brush_presets.get(i).map(|p| p.name.clone()) {
+                    remember_name(&mut self.recent_brushes, name, 3);
+                }
+                self.apply_brush_preset(i);
+            }
             SaveBrushPreset => self.save_brush_preset(),
             DeleteBrushPreset => self.delete_brush_preset(),
             ClearBrushTip => self.brush_tip = None,
@@ -4363,6 +4413,31 @@ impl App {
                 None => self.set_status("No script has been run yet"),
             },
             NewScript => self.new_script(),
+            ToggleCanvasOnly => {
+                self.canvas_only = !self.canvas_only;
+                if self.canvas_only {
+                    self.set_status("Tab shows the menus and panels again");
+                }
+            }
+            PreviousTool => {
+                let usable = |t: &Tool| *t != Tool::Plugin || self.plugin_tool.is_some();
+                match self.recent_tools.iter().copied().find(usable) {
+                    Some(t) => self.run_command(SetTool(t)),
+                    None => self.set_status("No tool was used before this one"),
+                }
+            }
+            SetWheelScrolls(on) => {
+                self.wheel_scrolls = on;
+                self.settings_dirty = true;
+            }
+            SetMiddleButton(a) => {
+                self.middle_button = a;
+                self.settings_dirty = true;
+            }
+            SetRightButton(a) => {
+                self.right_button = a;
+                self.settings_dirty = true;
+            }
             EditLastScript => self.edit_last_script(),
             PluginToggle(p) => self.toggle_plugin(p),
             PluginReload => {
@@ -4598,6 +4673,9 @@ impl App {
                 self.set_status("The built-in palette is the default again");
             }
             PalettePreset(i) => {
+                if let Some(name) = self.palette_presets.get(i).map(|p| p.name.clone()) {
+                    remember_name(&mut self.recent_presets, name, 4);
+                }
                 if let Some(colours) = self.palette_presets.get(i).map(|p| p.colours.clone()) {
                     self.push_undo_with_palette();
                     self.remember_palette();
@@ -5620,6 +5698,7 @@ impl App {
 
     pub fn handle_keys(&mut self, inp: &Input) {
         self.handle_keys_inner(inp);
+        self.hold_quick_preview(inp.preview_key);
         self.refresh_preview();
     }
 
@@ -5777,6 +5856,8 @@ impl App {
                 Key::T if c && s => Some(Cmd::ReopenClosed),
                 Key::Tab if c && s => Some(Cmd::PrevTab),
                 Key::Tab if c => Some(Cmd::NextTab),
+                Key::Tab if s => Some(Cmd::PreviousTool),
+                Key::Tab => Some(Cmd::ToggleCanvasOnly),
                 Key::PageUp if c => Some(Cmd::PrevTab),
                 Key::PageDown if c => Some(Cmd::NextTab),
                 Key::P if c && s => Some(Cmd::CommandSearch),
@@ -5900,6 +5981,13 @@ pub fn parse_corners(text: &str) -> Option<[(f64, f64); 4]> {
         })
         .collect::<Option<_>>()?;
     <[(f64, f64); 4]>::try_from(pairs).ok()
+}
+
+/// Puts `name` at the front of a list of recent names, keeping at most `keep`.
+pub(crate) fn remember_name(list: &mut Vec<String>, name: String, keep: usize) {
+    list.retain(|n| *n != name);
+    list.insert(0, name);
+    list.truncate(keep);
 }
 
 /// The cel as an open filter dialog would leave it. `key` records the dialog's values it was made from.

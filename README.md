@@ -174,6 +174,9 @@ In a dialog's text field, drag across the text or double-click it to select, or 
 | Magic wand click | selects the pixels matching the colour under the cursor, within the Tolerance; Global takes every match in the layer |
 | Select Contour (Edit menu) | selects the outer edge of the artwork in the current layer, and drawing stays inside it until you deselect |
 | Nudge selection, drop floating pixels | Arrow keys, `Enter` |
+| Hide or show the menus, toolbars, panels and tabs, so the canvas fills the window | `Tab` (also View › Hide Panels and Bars); the status message shows briefly over the canvas |
+| Previous tool | `Shift+Tab`; press it again to swap back. View › Recent Tools lists the last five |
+| Quick preview | hold the key left of `1`: the current animation plays large over the canvas, at its frame durations, until you let go |
 | Select, Pencil, Eraser, Fill, Eyedropper | `M`, `B`, `E`, `G`, `I` |
 | Apply / cancel Free Transform or Perspective | `Enter` / `Esc` (drag the handles first) |
 | Line, Rectangle, Ellipse, Freehand, Polygon, Move, Hand | `L`, `U`, `O`, `F`, `P`, `V`, `H` |
@@ -220,6 +223,9 @@ In a dialog's text field, drag across the text or double-click it to select, or 
 - **Recent colours and history:** the two rows above the palette swatches hold the colours you painted with most recently (Recent) and the colours you have set as the primary colour, from the picker, eyedropper or palette (History). Click a swatch to make it the primary colour, or right-click for the secondary. Neither row is saved with the project.
 - **Colour chips:** click the primary chip below the tools to edit it, or click the secondary chip to swap the two colours.
 - **Size control:** scroll the mouse wheel over it to change the brush size.
+- **Mouse settings** (Edit › Preferences): the wheel zooms the canvas (Ctrl scrolls) or scrolls it (Ctrl zooms), and Shift scrolls sideways; the middle button pans, picks a colour or does nothing; with a painting tool, the right button paints the secondary colour, picks a colour as the primary, or erases.
+- **Recent presets:** the palette presets list shows the ones you used lately first, marked recent, and the brush presets menu lists the recent ones at the top. Both are kept for the session.
+- **Drag and drop:** drop image or project files on the window to open them, or on the Layers panel to add their layers; drag layers and frames to reorder them, and drag a swatch onto the canvas to recolour.
 
 Closing the window with its title-bar button can't show the save prompt. Sprixel keeps your unsaved work as a recovery copy instead and offers it back the next time it starts. Use `Ctrl+Q` or File › Quit to be asked first.
 

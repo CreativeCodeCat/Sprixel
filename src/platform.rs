@@ -44,6 +44,8 @@ pub struct Input {
     pub shift: bool,
     pub alt: bool,
     pub space: bool,
+    /// Whether the key left of 1 (backquote) is held: Quick preview plays while it is.
+    pub preview_key: bool,
     /// Set once a widget has claimed this frame's mouse press.
     pub used: bool,
     /// Files dropped on the window since the last frame.
@@ -127,6 +129,8 @@ pub enum Key {
     Minus,
     LeftBracket,
     RightBracket,
+    /// The key left of 1.
+    Backquote,
     Space,
     LeftCtrl,
     RightCtrl,
@@ -198,6 +202,7 @@ fn map_key(code: KeyCode) -> Option<Key> {
         C::ArrowUp => Key::Up,
         C::ArrowDown => Key::Down,
         C::Comma => Key::Comma,
+        C::Backquote => Key::Backquote,
         C::Period => Key::Period,
         C::Equal => Key::Equal,
         C::Minus => Key::Minus,
@@ -452,6 +457,7 @@ impl Gathered {
             shift: self.mods.shift_key(),
             alt: self.mods.alt_key(),
             space: self.held.contains(&Key::Space),
+            preview_key: self.held.contains(&Key::Backquote),
             used: false,
             dropped: std::mem::take(&mut self.dropped),
             drop_at: self.drop_at.take(),

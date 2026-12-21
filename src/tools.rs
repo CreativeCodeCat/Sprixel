@@ -118,6 +118,31 @@ impl Tool {
         Tool::Text,
         Tool::Slice,
     ];
+    /// Whether the tool paints with a colour, so the right button's setting (secondary colour, pick or erase)
+    /// applies to it.
+    pub fn paints(self) -> bool {
+        matches!(
+            self,
+            Tool::Pencil
+                | Tool::Brush
+                | Tool::Fill
+                | Tool::Line
+                | Tool::Curve
+                | Tool::Bezier
+                | Tool::Rectangle
+                | Tool::FilledRectangle
+                | Tool::Ellipse
+                | Tool::FilledEllipse
+                | Tool::Polygon
+                | Tool::Freehand
+                | Tool::Spray
+                | Tool::Airbrush
+                | Tool::Dither
+                | Tool::ColourReplace
+                | Tool::Gradient
+        )
+    }
+
     /// The single-key shortcut that selects this tool.
     pub fn key(self) -> &'static str {
         match self {
@@ -487,6 +512,51 @@ fn paint_text(
                 }
             }
         }
+    }
+}
+
+/// What the middle or right mouse button does on the canvas, set in Preferences.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ButtonAction {
+    Pan,
+    /// Paint with the secondary colour, as the right button always used to.
+    Secondary,
+    /// Pick the colour under the pointer as the primary colour.
+    Pick,
+    Erase,
+    Nothing,
+}
+
+impl ButtonAction {
+    /// The choices for the middle button and for the right button, the default first.
+    pub const MIDDLE: [ButtonAction; 3] = [ButtonAction::Pan, ButtonAction::Pick, ButtonAction::Nothing];
+    pub const RIGHT: [ButtonAction; 3] = [ButtonAction::Secondary, ButtonAction::Pick, ButtonAction::Erase];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ButtonAction::Pan => "Pan",
+            ButtonAction::Secondary => "Secondary colour",
+            ButtonAction::Pick => "Pick colour",
+            ButtonAction::Erase => "Erase",
+            ButtonAction::Nothing => "Nothing",
+        }
+    }
+
+    /// The name in the settings file.
+    pub fn key(self) -> &'static str {
+        match self {
+            ButtonAction::Pan => "pan",
+            ButtonAction::Secondary => "secondary",
+            ButtonAction::Pick => "pick",
+            ButtonAction::Erase => "erase",
+            ButtonAction::Nothing => "none",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<ButtonAction> {
+        [ButtonAction::Pan, ButtonAction::Secondary, ButtonAction::Pick, ButtonAction::Erase, ButtonAction::Nothing]
+            .into_iter()
+            .find(|a| a.key() == key)
     }
 }
 
@@ -961,9 +1031,23 @@ impl App {
     /// Mouse button pressed over the canvas. `button`: 0 left, 1 right, 2 middle.
     pub fn canvas_press(&mut self, button: usize, p: (i32, i32), mouse: (i32, i32), inp: &Input) {
         self.step_label = self.tool.label();
-        if button == 2 || self.tool == Tool::Hand || inp.space {
+        // The middle button, and the right button on a painting tool, do what Preferences sets.
+        let action = match button {
+            2 => self.middle_button,
+            1 if self.tool.paints() => self.right_button,
+            _ => ButtonAction::Secondary,
+        };
+        if (button == 2 && action == ButtonAction::Pan) || self.tool == Tool::Hand || inp.space {
             self.drag = Some(Drag::Pan { start: mouse, pan0: self.pan, button });
             return;
+        }
+        match action {
+            ButtonAction::Nothing => return,
+            ButtonAction::Pick => {
+                self.pick(p, false);
+                return;
+            }
+            _ => {}
         }
         // While handles are shown, a press either grabs one or does nothing.
         if let Some(draft) = self.transform.as_mut() {
@@ -976,7 +1060,9 @@ impl App {
         }
         let color = if button == 0 { self.primary } else { self.secondary };
         crate::palette::remember(&mut self.recent_colours, color);
-        let tool = if inp.alt
+        let tool = if action == ButtonAction::Erase {
+            Tool::Eraser
+        } else if inp.alt
             && matches!(
                 self.tool,
                 Tool::Pencil
@@ -986,7 +1072,8 @@ impl App {
                     | Tool::Ellipse
                     | Tool::Freehand
                     | Tool::Polygon
-            ) {
+            )
+        {
             Tool::Picker
         } else {
             self.tool
@@ -2692,6 +2779,81 @@ mod tests {
         assert_eq!(cel.get(7, 1), app.primary, "the second A starts one advance (5) further on");
         assert_eq!(app.text_draft.as_ref().unwrap().layout.width(), 10);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_right_and_middle_buttons_do_what_preferences_say() {
+        use crate::tools::ButtonAction;
+        let mut app = sketch_app();
+        app.tool = Tool::Pencil;
+        app.cel_mut().set(4, 4, [9, 8, 7, 255]);
+        // The right button picks the colour under it as the primary colour.
+        app.right_button = ButtonAction::Pick;
+        app.canvas_press(1, (4, 4), (0, 0), &input());
+        app.canvas_release();
+        assert_eq!(app.primary, [9, 8, 7, 255]);
+        // Or erases, for as long as it is held.
+        app.right_button = ButtonAction::Erase;
+        app.canvas_press(1, (4, 4), (0, 0), &input());
+        app.canvas_release();
+        assert_eq!(app.doc.cel(0, 0).get(4, 4), CLEAR);
+        // A middle button set to nothing neither pans nor paints.
+        app.middle_button = ButtonAction::Nothing;
+        app.canvas_press(2, (1, 1), (0, 0), &input());
+        assert!(app.drag.is_none());
+        assert_eq!(app.doc.cel(0, 0).get(1, 1), CLEAR);
+        app.middle_button = ButtonAction::Pan;
+        app.canvas_press(2, (1, 1), (0, 0), &input());
+        assert!(matches!(app.drag, Some(Drag::Pan { .. })), "panning is the default");
+    }
+
+    #[test]
+    fn tab_hides_everything_and_shift_tab_goes_back_a_tool() {
+        use crate::platform::Key;
+        let mut app = sketch_app();
+        app.run(Cmd::SetTool(Tool::Pencil));
+        app.run(Cmd::SetTool(Tool::Fill));
+        let mut tab = input();
+        tab.keys = vec![Key::Tab];
+        app.handle_keys(&tab);
+        assert!(app.canvas_only);
+        app.handle_keys(&tab);
+        assert!(!app.canvas_only, "Tab again brings everything back");
+        let mut back = input();
+        back.shift = true;
+        back.keys = vec![Key::Tab];
+        app.handle_keys(&back);
+        assert_eq!(app.tool, Tool::Pencil);
+        app.handle_keys(&back);
+        assert_eq!(app.tool, Tool::Fill, "pressing it again swaps back");
+        assert_eq!(app.recent_tools.first(), Some(&Tool::Pencil));
+        // Typing text keeps Tab for itself.
+        app.run(Cmd::SetTool(Tool::Text));
+        app.canvas_press(0, (1, 1), (0, 0), &input());
+        app.handle_keys(&tab);
+        assert!(!app.canvas_only);
+    }
+
+    #[test]
+    fn quick_preview_plays_while_its_key_is_held() {
+        let mut app = sketch_app();
+        app.start_page = false;
+        app.doc.new_frame_after(0);
+        app.doc.frames[0].duration = 100;
+        app.doc.frames[1].duration = 50;
+        let mut held = input();
+        held.preview_key = true;
+        app.handle_keys(&held);
+        assert_eq!(app.quick_preview.as_ref().map(|q| q.frame), Some(0));
+        app.tick(120.0);
+        assert_eq!(app.quick_preview.as_ref().map(|q| q.frame), Some(1));
+        app.tick(40.0);
+        assert_eq!(app.quick_preview.as_ref().map(|q| q.frame), Some(0), "it loops after the last frame");
+        app.handle_keys(&input());
+        assert!(app.quick_preview.is_none(), "letting go stops it");
+        app.modal = Some(crate::app::Modal::new(crate::app::ModalKind::GridSize, vec!["8".into()]));
+        app.handle_keys(&held);
+        assert!(app.quick_preview.is_none(), "not while a dialog is open");
     }
 
     #[test]

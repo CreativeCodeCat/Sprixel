@@ -68,6 +68,7 @@ fn category(key: &str) -> &'static str {
         "grid_size" | "rulers" | "show_grid" | "show_tile_grid" | "show_transparent" | "snap_to_grid" => "canvas",
         "brush" | "contiguous_fill" | "pixel_perfect" | "undo_steps" => "editing",
         "autosave_seconds" | "restore_session" => "files",
+        "middle_button" | "right_button" | "wheel" => "mouse",
         "custom_title_bar" | "theme" | "ui_scale" | "window" => "interface",
         "layout" | "saved_layout" => "layout",
         "onion_after" | "onion_before" | "onion_current_only" | "onion_in_front" | "onion_mode" | "onion_opacity"
@@ -290,6 +291,11 @@ pub struct Settings {
     pub undo_limit: usize,
     /// Reopen `last_file` at startup.
     pub restore_session: bool,
+    /// The mouse wheel scrolls the canvas instead of zooming it.
+    pub wheel_scrolls: bool,
+    /// What the middle and right mouse buttons do on the canvas.
+    pub middle_button: crate::tools::ButtonAction,
+    pub right_button: crate::tools::ButtonAction,
     /// The active document's file.
     pub last_file: Option<PathBuf>,
     /// Files open in tabs, in order.
@@ -330,6 +336,9 @@ impl Default for Settings {
             autosave_secs: 30,
             undo_limit: 200,
             restore_session: true,
+            wheel_scrolls: false,
+            middle_button: crate::tools::ButtonAction::Pan,
+            right_button: crate::tools::ButtonAction::Secondary,
             last_file: None,
             open_files: Vec::new(),
             custom_title_bar: true,
@@ -417,6 +426,19 @@ impl Settings {
                     }
                 }
                 "restore_session" => s.restore_session = flag,
+                "wheel" => s.wheel_scrolls = v == "scroll",
+                "middle_button" => {
+                    let choice = crate::tools::ButtonAction::from_key(v);
+                    if let Some(a) = choice.filter(|a| crate::tools::ButtonAction::MIDDLE.contains(a)) {
+                        s.middle_button = a;
+                    }
+                }
+                "right_button" => {
+                    let choice = crate::tools::ButtonAction::from_key(v);
+                    if let Some(a) = choice.filter(|a| crate::tools::ButtonAction::RIGHT.contains(a)) {
+                        s.right_button = a;
+                    }
+                }
                 "custom_title_bar" => s.custom_title_bar = flag,
                 // Older versions kept the history here. It is read once and then moves to history.json.
                 "last_file" => s.last_file = (!v.is_empty()).then(|| PathBuf::from(v)),
@@ -463,6 +485,9 @@ impl Settings {
         kv("autosave_seconds", self.autosave_secs.to_string());
         kv("undo_steps", self.undo_limit.to_string());
         kv("restore_session", self.restore_session.to_string());
+        kv("wheel", if self.wheel_scrolls { "scroll" } else { "zoom" }.to_string());
+        kv("middle_button", self.middle_button.key().to_string());
+        kv("right_button", self.right_button.key().to_string());
         kv("custom_title_bar", self.custom_title_bar.to_string());
         if !self.default_palette.is_empty() {
             let colours: Vec<String> = self.default_palette.iter().map(|&c| hex(c)).collect();
@@ -587,6 +612,9 @@ impl App {
         self.autosave_secs = s.autosave_secs as f64;
         self.undo_limit = s.undo_limit;
         self.restore_session = s.restore_session;
+        self.wheel_scrolls = s.wheel_scrolls;
+        self.middle_button = s.middle_button;
+        self.right_button = s.right_button;
         self.custom_title_bar = s.custom_title_bar;
         self.default_palette = s.default_palette.clone();
         self.use_default_palette();
@@ -621,6 +649,9 @@ impl App {
             autosave_secs: self.autosave_secs as u32,
             undo_limit: self.undo_limit,
             restore_session: self.restore_session,
+            wheel_scrolls: self.wheel_scrolls,
+            middle_button: self.middle_button,
+            right_button: self.right_button,
             last_file: self.file.clone(),
             open_files: self.tab_titles().into_iter().filter_map(|(_, _, f)| f).collect(),
             custom_title_bar: self.custom_title_bar,
@@ -800,6 +831,24 @@ pub fn parse_theme(text: &str, fallback_name: &str) -> Result<(String, Theme), S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_mouse_settings_are_saved_and_bad_values_are_ignored() {
+        use crate::tools::ButtonAction;
+        let s = Settings {
+            wheel_scrolls: true,
+            middle_button: ButtonAction::Pick,
+            right_button: ButtonAction::Erase,
+            ..Settings::default()
+        };
+        let back = Settings::parse(&s.to_text());
+        assert!(back.wheel_scrolls);
+        assert_eq!((back.middle_button, back.right_button), (ButtonAction::Pick, ButtonAction::Erase));
+        let odd = Settings::parse("middle_button = erase\nright_button = pan\nwheel = sideways\n");
+        assert_eq!(odd.middle_button, ButtonAction::Pan, "erase is not a middle button choice");
+        assert_eq!(odd.right_button, ButtonAction::Secondary);
+        assert!(!odd.wheel_scrolls);
+    }
 
     #[test]
     fn recovery_round_trip() {

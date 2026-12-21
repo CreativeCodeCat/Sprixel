@@ -1817,6 +1817,15 @@ mod colour_tests {
     }
 
     #[test]
+    fn recent_names_keep_the_newest_first_without_repeats() {
+        let mut list = Vec::new();
+        for name in ["a", "b", "a", "c", "d", "e"] {
+            crate::app::remember_name(&mut list, name.to_string(), 4);
+        }
+        assert_eq!(list, ["e", "d", "c", "a"]);
+    }
+
+    #[test]
     fn pixelate_asks_for_a_block_size_and_then_pixelates_the_selection() {
         use crate::app::ModalKind;
         let mut app = App::new();

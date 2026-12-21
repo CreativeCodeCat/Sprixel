@@ -592,22 +592,22 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Keyboard shortcuts
 - [ ] Custom shortcuts
 - [ ] Shortcut profiles
-- [ ] Mouse wheel configuration
-- [ ] Mouse button configuration
+- [x] Mouse wheel configuration
+- [x] Mouse button configuration
 - [x] Tool hotkeys
 - [x] Quick tool switching — Alt picks a colour, Space pans
 - [x] Command palette — Ctrl+K
 - [x] Quick colour selection
-- [ ] Recent tools
-- [ ] Recent palettes
-- [ ] Recent brushes
-- [ ] Drag and drop
+- [x] Recent tools
+- [x] Recent palettes
+- [x] Recent brushes
+- [x] Drag and drop
 - [x] Copy and paste
 - [x] Multiple documents
 - [x] Document tabs
 - [x] Tab navigation
-- [ ] Quick preview
-- [ ] Fullscreen canvas
+- [x] Quick preview
+- [x] Fullscreen canvas
 - [x] Workspace presets — saved layouts
 
 ## 22. Tablet and input support

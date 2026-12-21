@@ -189,8 +189,18 @@ fn canvas_pane(app: &mut App, c: &mut Ctx, area: Rect, inactive: bool) {
     app.hover_px = (over && app.doc.bounds().contains(p.0, p.1)).then_some(p);
     let wheel = c.take_wheel(content);
     if wheel != 0.0 && app.drag.is_none() {
-        let z = app.next_zoom(if wheel > 0.0 { 1 } else { -1 });
-        app.zoom_at(z, mx, my);
+        // The wheel zooms, or scrolls when Preferences says so; Ctrl does the other. Shift scrolls sideways.
+        if app.wheel_scrolls != c.inp.ctrl {
+            let step = 48.0 * wheel.signum();
+            if c.inp.shift {
+                app.pan.0 += step;
+            } else {
+                app.pan.1 += step;
+            }
+        } else {
+            let z = app.next_zoom(if wheel > 0.0 { 1 } else { -1 });
+            app.zoom_at(z, mx, my);
+        }
     }
     match &app.drag {
         None => {
