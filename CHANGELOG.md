@@ -50,6 +50,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :bug: Bug Fixes:
 
+* the Windows build no longer warns about Wayland-only code ([0de9bee](https://github.com/Sprixel-Org/Sprixel/commit/0de9bee))
 * a submenu closes when you move to another menu ([8ecd196](https://github.com/Sprixel-Org/Sprixel/commit/8ecd196))
 * the Tile tool's options no longer overlap their hint ([863c831](https://github.com/Sprixel-Org/Sprixel/commit/863c831))
 * file dialogs no longer freeze the window ([21e6f5e](https://github.com/Sprixel-Org/Sprixel/commit/21e6f5e))
