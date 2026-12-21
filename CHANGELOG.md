@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* touch input and pen pressure that sets the Brush size ([3511df8](https://github.com/Sprixel-Org/Sprixel/commit/3511df8))
 * F1 shortcut list with one row per key, sections and a filter ([29a62a6](https://github.com/Sprixel-Org/Sprixel/commit/29a62a6))
 * shortcut editor and shortcut profiles ([2419924](https://github.com/Sprixel-Org/Sprixel/commit/2419924))
 * rebindable shortcuts (editor not yet built) ([0bc9187](https://github.com/Sprixel-Org/Sprixel/commit/0bc9187))
