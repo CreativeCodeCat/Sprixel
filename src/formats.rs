@@ -24,7 +24,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 const MAGIC: &[u8; 4] = b"SPRX";
-const VERSION: u32 = 23;
+const VERSION: u32 = 24;
 const MAX_SIDE: u32 = 8192;
 /// Guides past this count in a file are ignored.
 const MAX_GUIDES: u32 = 4096;
@@ -189,7 +189,8 @@ pub fn save_project(path: &Path, sprite: &Sprite, palette: &[Rgba]) -> Result<()
 
     // Version 21 adds the tilemaps: whether there is a tileset, and if so its tile width, height and
     // count, then each tile's RGBA pixels; whether each layer is a tilemap; then for every frame, each
-    // tilemap layer's cell count and the tile index of every cell, row by row.
+    // tilemap layer's cell count and the tile index of every cell, row by row. Version 24 lets a cell's
+    // number carry the turn and flip bits of `tilemap::TILE_MASK`; a file of version 23 has none.
     match &sprite.tileset {
         None => body.push(0),
         Some(t) => {
@@ -585,7 +586,7 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
                     let mut grid = Vec::with_capacity(n.min(1 << 20));
                     for _ in 0..n {
                         let t = r.u32()?;
-                        if t as usize >= tile_count {
+                        if crate::tilemap::tile_index(t) as usize >= tile_count {
                             return Err("A tilemap uses a tile that is not in the tileset".into());
                         }
                         grid.push(t);
@@ -2294,6 +2295,37 @@ mod tests {
         assert_eq!(back.tileset, s.tileset);
         assert!(back.layers[0].tilemap && !back.layers[1].tilemap);
         assert_eq!(back.grid(0, 0), Some(&vec![1, 1]));
+    }
+
+    #[test]
+    fn turned_and_flipped_cells_are_saved_with_the_sprite() {
+        let mut s = Sprite::new(4, 2);
+        s.make_tilemap(0, 2, 2).unwrap();
+        // A second, blank tile, so that the flipped and turned cell has a tile to show.
+        s.tileset.as_mut().unwrap().tiles.push(crate::doc::Image::new(2, 2));
+        s.frames[0].grids[0].as_mut().unwrap()[1] = 1 | crate::tilemap::TILE_FLIP_X | crate::tilemap::TILE_TURN;
+        let path = std::env::temp_dir().join(format!("sprixel-turn-{}.sprixel", std::process::id()));
+        save_project(&path, &s, &[]).unwrap();
+        let (back, _) = load_project(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(back.frames[0].grids, s.frames[0].grids);
+    }
+
+    #[test]
+    fn version_23_files_load_with_their_tilemaps() {
+        let mut s = Sprite::new(4, 2);
+        s.make_tilemap(0, 2, 2).unwrap();
+        let path = std::env::temp_dir().join(format!("sprixel-v23-tiles-{}.sprixel", std::process::id()));
+        save_project(&path, &s, &[]).unwrap();
+        // The body of a version 24 file with no turned cells is the same as a version 23 one: only the
+        // version in the header differs.
+        let mut raw = std::fs::read(&path).unwrap();
+        raw[4..8].copy_from_slice(&23u32.to_le_bytes());
+        std::fs::write(&path, &raw).unwrap();
+        let (back, _) = load_project(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(back.frames[0].grids, s.frames[0].grids);
+        assert_eq!(back.tileset, s.tileset);
     }
 
     #[test]

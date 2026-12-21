@@ -2945,14 +2945,17 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
                 }
                 for (i, tile) in tiles.iter().enumerate().skip(app.tile_strip).take(shown) {
                     let cell = Rect::new(x, r.y + 7, size, size);
-                    if app.tile_brush as usize == i {
+                    let chosen = crate::tilemap::tile_index(app.tile_brush) as usize == i;
+                    if chosen {
                         c.cv.fill_round(cell.inset(-2), 4, th.accent);
                     }
-                    image_thumb(c, cell, tile);
+                    // The chosen tile shows the turn it will be placed with.
+                    let picture = if chosen { crate::tilemap::orient(tile, app.tile_brush) } else { tile.clone() };
+                    image_thumb(c, cell, &picture);
                     let tip = if i == 0 { "Empty tile".to_string() } else { format!("Tile {i}") };
                     c.tip(cell, &tip);
                     if c.click(cell) {
-                        app.tile_brush = i as u32;
+                        app.tile_brush = i as u32 | (app.tile_brush & !crate::tilemap::TILE_MASK);
                     }
                     x += step;
                 }
@@ -2962,6 +2965,20 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
                         app.tile_strip += 1;
                     }
                     x += arrow_w + 6;
+                }
+                // Turns the chosen tile before it is placed. Turning a tile needs square tiles.
+                let turns = [
+                    ("Flip H", Cmd::TileFlipX, "Flip the tile left to right"),
+                    ("Flip V", Cmd::TileFlipY, "Flip the tile top to bottom"),
+                    ("Rotate", Cmd::TileRotate, "Turn the tile a quarter clockwise"),
+                ];
+                for (label, cmd, tip) in turns {
+                    let b = Rect::new(x, r.y + 7, 60, r.h - 14);
+                    c.tip(b, tip);
+                    if text_button(c, b, label, false) {
+                        c.cmds.push(cmd);
+                    }
+                    x += 60 + 6;
                 }
                 x += 16;
             }

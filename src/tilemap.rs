@@ -30,6 +30,68 @@ fn paste(cel: &mut Image, x0: usize, y0: usize, tile: &Image) {
     }
 }
 
+/// Bits of a grid cell's value that turn or flip the tile shown there (see `orient`). The tile is the rest of
+/// the value, under `TILE_MASK`. A tile with no bits set is shown as it is stored.
+pub const TILE_TURN: u32 = 1 << 29;
+pub const TILE_FLIP_Y: u32 = 1 << 30;
+pub const TILE_FLIP_X: u32 = 1 << 31;
+pub const TILE_MASK: u32 = TILE_TURN - 1;
+
+/// The tile number of a grid value, without its orientation bits.
+pub fn tile_index(v: u32) -> u32 {
+    v & TILE_MASK
+}
+
+/// The picture a tile shows with the orientation in `bits`: turned a quarter clockwise when `TILE_TURN` is
+/// set, and then flipped across when `TILE_FLIP_X` or `TILE_FLIP_Y` is. A turned tile must be square.
+pub fn orient(img: &Image, bits: u32) -> Image {
+    let turn = bits & TILE_TURN != 0;
+    let (flip_x, flip_y) = (bits & TILE_FLIP_X != 0, bits & TILE_FLIP_Y != 0);
+    let (w, h) = if turn { (img.h, img.w) } else { (img.w, img.h) };
+    let mut out = Image::new(w, h);
+    for y in 0..h {
+        for x in 0..w {
+            let xf = if flip_x { w - 1 - x } else { x };
+            let yf = if flip_y { h - 1 - y } else { y };
+            let (sx, sy) = if turn { (yf, img.h - 1 - xf) } else { (xf, yf) };
+            out.set(x as i32, y as i32, img.get(sx as i32, sy as i32));
+        }
+    }
+    out
+}
+
+/// The orientation bits for the eight ways a square tile can be turned and flipped, numbered 0 to 7.
+fn orientation(n: u32) -> u32 {
+    let mut bits = 0;
+    if n & 1 != 0 {
+        bits |= TILE_TURN;
+    }
+    if n & 2 != 0 {
+        bits |= TILE_FLIP_X;
+    }
+    if n & 4 != 0 {
+        bits |= TILE_FLIP_Y;
+    }
+    bits
+}
+
+/// The orientation that shows what `bits` shows with the orientation `op` applied to the picture. Found by
+/// comparing a 2 × 2 sample with four different colours, which tells the eight orientations apart.
+pub fn then(bits: u32, op: u32) -> u32 {
+    let mut sample = Image::new(2, 2);
+    sample.set(0, 0, [255, 0, 0, 255]);
+    sample.set(1, 0, [0, 255, 0, 255]);
+    sample.set(0, 1, [0, 0, 255, 255]);
+    sample.set(1, 1, [255, 255, 255, 255]);
+    let target = orient(&orient(&sample, bits), op);
+    (0..8).map(orientation).find(|&b| orient(&sample, b) == target).unwrap_or(0)
+}
+
+/// The orientation that undoes `bits`.
+fn undo(bits: u32) -> u32 {
+    (0..8).map(orientation).find(|&b| then(bits, b) == 0).unwrap_or(0)
+}
+
 impl Sprite {
     /// Columns and rows of the tile grid, when the sprite has a tileset.
     pub fn grid_size(&self) -> Option<(usize, usize)> {
@@ -171,7 +233,7 @@ impl Sprite {
     /// the cell, or None when there is nothing to place there.
     pub fn place_tile(&mut self, frame: usize, li: usize, p: (i32, i32), t: u32) -> Option<usize> {
         let k = self.cell_at(p)?;
-        let tile = self.tileset.as_ref()?.tiles.get(t as usize)?.clone();
+        let tile = orient(self.tileset.as_ref()?.tiles.get(tile_index(t) as usize)?, t);
         let grid = self.frames[frame].grids.get_mut(li)?.as_mut()?;
         *grid.get_mut(k)? = t;
         let (x0, y0) = self.cell_origin(k);
@@ -185,7 +247,7 @@ impl Sprite {
     /// the layer stays opaque. Returns the cell, or None when there is nothing to copy.
     pub fn stamp_tile(&mut self, frame: usize, li: usize, p: (i32, i32), t: u32, blank: Option<Rgba>) -> Option<usize> {
         let k = self.cell_at(p)?;
-        let tile = self.tileset.as_ref()?.tiles.get(t as usize)?.clone();
+        let tile = orient(self.tileset.as_ref()?.tiles.get(tile_index(t) as usize)?, t);
         let (x0, y0) = self.cell_origin(k);
         let cel = self.frames.get_mut(frame)?.cels.get_mut(li)?;
         for y in 0..tile.h {
@@ -221,7 +283,7 @@ impl Sprite {
             for (li, grid) in f.grids.iter().enumerate() {
                 if self.layers.get(li).is_some_and(|l| l.tilemap) {
                     for &t in grid.iter().flatten() {
-                        if let Some(u) = used.get_mut(t as usize) {
+                        if let Some(u) = used.get_mut(tile_index(t) as usize) {
                             *u = true;
                         }
                     }
@@ -243,8 +305,8 @@ impl Sprite {
             ts.tiles = tiles.into_iter().zip(&used).filter(|(_, &u)| u).map(|(t, _)| t).collect();
             for f in &mut self.frames {
                 for t in f.grids.iter_mut().flatten().flatten() {
-                    if let Some(new) = map.get(*t as usize).copied().flatten() {
-                        *t = new;
+                    if let Some(new) = map.get(tile_index(*t) as usize).copied().flatten() {
+                        *t = new | (*t & !TILE_MASK);
                     }
                 }
             }
@@ -261,8 +323,8 @@ impl Sprite {
             && grid.iter().enumerate().all(|(k, &t)| {
                 let (x0, y0) = self.cell_origin(k);
                 ts.tiles
-                    .get(t as usize)
-                    .is_some_and(|tile| cut(&self.frames[frame].cels[li], x0, y0, ts.w, ts.h) == *tile)
+                    .get(tile_index(t) as usize)
+                    .is_some_and(|tile| cut(&self.frames[frame].cels[li], x0, y0, ts.w, ts.h) == orient(tile, t))
             })
     }
 
@@ -308,7 +370,8 @@ impl Sprite {
     /// Carries pixel edits on the tilemap layers of `frame` into their tiles. A cell that no longer shows
     /// its tile changes that tile, and every other copy of it that still shows the old tile is redrawn.
     /// An edited empty cell, or a second copy edited differently at the same time, gets a new tile of
-    /// its own. Returns whether anything changed.
+    /// its own. Tiles are kept as they are stored (unturned), so an edit to a turned or flipped cell is
+    /// turned back before it goes into its tile. Returns whether anything changed.
     pub fn sync_tile_edits(&mut self, frame: usize) -> bool {
         let Some((cols, rows)) = self.grid_size() else { return false };
         let (tw, th) = self.tileset.as_ref().map(|t| (t.w, t.h)).expect("a tileset");
@@ -322,35 +385,51 @@ impl Sprite {
                 let (x0, y0) = self.cell_origin(k);
                 let cell = cut(&self.frames[frame].cels[li], x0, y0, tw, th);
                 let t = self.grid(frame, li).expect("a grid")[k];
-                let tiles = &mut self.tileset.as_mut().expect("a tileset").tiles;
-                if tiles.get(t as usize) == Some(&cell) {
+                let idx = tile_index(t);
+                let blank = cell.px.iter().all(|p| p[3] == 0);
+                let tiles = &self.tileset.as_ref().expect("a tileset").tiles;
+                if tiles.get(idx as usize).map(|tile| orient(tile, t)).as_ref() == Some(&cell) {
                     continue;
                 }
                 changed = true;
-                if t == 0 || taken.contains(&t) || t as usize >= tiles.len() {
-                    tiles.push(cell);
-                    let new = (tiles.len() - 1) as u32;
-                    if let Some(Some(g)) = self.frames[frame].grids.get_mut(li) {
-                        g[k] = new;
+                // An erased cell shows the empty tile; the other cells are not given a tile of nothing.
+                if blank {
+                    self.set_grid_cell(frame, li, k, 0);
+                    let ts = self.tileset.as_mut().expect("a tileset");
+                    if let Some(slot) = ts.tiles.get_mut(idx as usize).filter(|_| idx != 0) {
+                        let old = std::mem::replace(slot, Image::new(tw, th));
+                        taken.push(idx);
+                        self.redraw_copies(idx, &old, &Image::new(tw, th), true, (frame, li, k));
                     }
                     continue;
                 }
-                // A cell erased to nothing shows the empty tile, as do the other copies that showed the old one.
-                let to = if cell.px.iter().all(|p| p[3] == 0) { 0 } else { t };
-                let old = std::mem::replace(&mut tiles[t as usize], cell.clone());
-                taken.push(t);
-                self.redraw_copies(t, &old, &cell, to, (frame, li, k));
-                if let Some(Some(g)) = self.frames[frame].grids.get_mut(li) {
-                    g[k] = to;
+                let plain = orient(&cell, undo(t));
+                let tiles = &mut self.tileset.as_mut().expect("a tileset").tiles;
+                if idx == 0 || taken.contains(&idx) || idx as usize >= tiles.len() {
+                    tiles.push(plain);
+                    let new = (tiles.len() - 1) as u32;
+                    self.set_grid_cell(frame, li, k, new | (t & !TILE_MASK));
+                    continue;
                 }
+                let old = std::mem::replace(&mut tiles[idx as usize], plain.clone());
+                taken.push(idx);
+                self.redraw_copies(idx, &old, &plain, false, (frame, li, k));
+                self.set_grid_cell(frame, li, k, idx | (t & !TILE_MASK));
             }
         }
         changed
     }
 
-    /// Redraws every cell that shows tile `t` with its old pixels `old` as `new`, apart from `except`. Each
-    /// redrawn cell shows tile `to` from now on.
-    fn redraw_copies(&mut self, t: u32, old: &Image, new: &Image, to: u32, except: (usize, usize, usize)) {
+    /// Sets the tile value of cell `k` on tilemap layer `li` in `frame`.
+    fn set_grid_cell(&mut self, frame: usize, li: usize, k: usize, v: u32) {
+        if let Some(Some(g)) = self.frames[frame].grids.get_mut(li) {
+            g[k] = v;
+        }
+    }
+
+    /// Redraws every cell that shows tile `t` with its old pixels `old` as `new`, apart from `except`. A
+    /// redrawn cell keeps its orientation and shows the tile `t` unless `blank`, when it shows the empty tile.
+    fn redraw_copies(&mut self, t: u32, old: &Image, new: &Image, blank: bool, except: (usize, usize, usize)) {
         for f in 0..self.frames.len() {
             for li in 0..self.layers.len() {
                 if !self.layers[li].tilemap {
@@ -358,15 +437,14 @@ impl Sprite {
                 }
                 let Some(grid) = self.grid(f, li).cloned() else { continue };
                 for (k, &g) in grid.iter().enumerate() {
-                    if g != t || (f, li, k) == except {
+                    if tile_index(g) != t || (f, li, k) == except {
                         continue;
                     }
                     let (x0, y0) = self.cell_origin(k);
-                    if cut(&self.frames[f].cels[li], x0, y0, old.w, old.h) == *old {
-                        paste(&mut self.frames[f].cels[li], x0, y0, new);
-                        if let Some(Some(g)) = self.frames[f].grids.get_mut(li) {
-                            g[k] = to;
-                        }
+                    if cut(&self.frames[f].cels[li], x0, y0, old.w, old.h) == orient(old, g) {
+                        paste(&mut self.frames[f].cels[li], x0, y0, &orient(new, g));
+                        let v = if blank { 0 } else { t | (g & !TILE_MASK) };
+                        self.set_grid_cell(f, li, k, v);
                     }
                 }
             }
@@ -411,6 +489,93 @@ mod tests {
         assert_eq!(s.cel(0, 0).get(2, 0), [0, 0, 255, 255], "the other copy follows");
         assert_eq!(s.tileset.as_ref().unwrap().tiles[1].get(0, 0), [0, 0, 255, 255]);
         assert!(!s.sync_tile_edits(0), "nothing more to carry");
+    }
+
+    /// A 2 × 2 tile with one blue pixel in its top-left corner, and the rest red.
+    fn lopsided() -> Image {
+        let mut t = Image::new(2, 2);
+        for y in 0..2 {
+            for x in 0..2 {
+                t.set(x, y, [200, 0, 0, 255]);
+            }
+        }
+        t.set(0, 0, [0, 0, 200, 255]);
+        t
+    }
+
+    #[test]
+    fn every_orientation_composes_with_every_other() {
+        let mut sample = Image::new(2, 2);
+        sample.set(0, 0, [1, 0, 0, 255]);
+        sample.set(1, 0, [2, 0, 0, 255]);
+        sample.set(0, 1, [3, 0, 0, 255]);
+        sample.set(1, 1, [4, 0, 0, 255]);
+        let all: Vec<u32> = (0..8).map(orientation).collect();
+        for &a in &all {
+            for &op in &all {
+                assert_eq!(orient(&orient(&sample, a), op), orient(&sample, then(a, op)), "{a:#x} then {op:#x}");
+            }
+            assert_eq!(then(a, undo(a)), 0, "undoing {a:#x} gives the plain tile");
+        }
+    }
+
+    #[test]
+    fn a_turn_is_a_quarter_clockwise_and_a_flip_is_across() {
+        let t = lopsided();
+        let turned = orient(&t, TILE_TURN);
+        assert_eq!(turned.get(1, 0), t.get(0, 0), "the top-left corner goes to the top-right");
+        assert_eq!(turned.get(0, 0), t.get(0, 1));
+        assert_eq!(orient(&t, TILE_FLIP_X).get(1, 0), t.get(0, 0));
+        assert_eq!(orient(&t, TILE_FLIP_Y).get(0, 1), t.get(0, 0));
+    }
+
+    #[test]
+    fn a_placed_flipped_tile_draws_its_flipped_picture() {
+        let mut s = Sprite::new(4, 2);
+        s.make_tilemap(0, 2, 2).unwrap();
+        s.tileset.as_mut().unwrap().tiles.push(lopsided());
+        s.place_tile(0, 0, (2, 0), 1 | TILE_FLIP_X).unwrap();
+        assert_eq!(s.cel(0, 0).get(3, 0), [0, 0, 200, 255], "the blue corner moves to the top-right");
+        assert_eq!(s.tile_at(0, 0, (2, 0)), Some(1 | TILE_FLIP_X));
+        assert!(!s.sync_tile_edits(0), "a placed tile is not an edit to carry");
+    }
+
+    #[test]
+    fn an_edit_to_a_flipped_cell_is_carried_back_unflipped() {
+        let (red, blue, green) = ([200, 0, 0, 255], [0, 0, 200, 255], [0, 200, 0, 255]);
+        let mut s = Sprite::new(4, 2);
+        for y in 0..2 {
+            for x in 0..4 {
+                s.cel_mut(0, 0).set(x, y, red);
+            }
+        }
+        s.cel_mut(0, 0).set(0, 0, blue);
+        // Cell 1 is cell 0 flipped across: its blue corner is at the top-right.
+        s.cel_mut(0, 0).set(2, 0, red);
+        s.cel_mut(0, 0).set(3, 0, blue);
+        s.make_tilemap(0, 2, 2).unwrap();
+        s.frames[0].grids[0].as_mut().unwrap()[1] = 1 | TILE_FLIP_X;
+        assert!(!s.sync_tile_edits(0), "the flipped cell already shows its tile");
+        // Paint the bottom-left corner of cell 1, which is the bottom-right of tile 1 once it is unflipped.
+        s.cel_mut(0, 0).set(2, 1, green);
+        assert!(s.sync_tile_edits(0));
+        let tiles = &s.tileset.as_ref().unwrap().tiles;
+        assert_eq!(tiles[1].get(1, 1), green, "the edit is stored in the unturned tile");
+        assert_eq!(s.cel(0, 0).get(1, 1), green, "the plain copy follows");
+        assert_eq!(s.cel(0, 0).get(0, 0), blue, "the rest of the tile is unchanged");
+        assert_eq!(s.grid(0, 0), Some(&vec![1, 1 | TILE_FLIP_X]), "the flipped cell keeps its flip");
+    }
+
+    #[test]
+    fn removing_unused_tiles_keeps_each_cells_orientation() {
+        let mut s = Sprite::new(4, 2);
+        s.make_tilemap(0, 2, 2).unwrap();
+        let ts = s.tileset.as_mut().unwrap();
+        ts.tiles.insert(1, Image::new(2, 2)); // unused
+        ts.tiles.push(lopsided());
+        s.frames[0].grids[0] = Some(vec![2 | TILE_FLIP_X | TILE_TURN, 0]);
+        assert_eq!(s.remove_unused_tiles().0, 1);
+        assert_eq!(s.grid(0, 0), Some(&vec![1 | TILE_FLIP_X | TILE_TURN, 0]));
     }
 
     #[test]

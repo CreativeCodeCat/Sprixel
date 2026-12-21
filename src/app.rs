@@ -160,6 +160,10 @@ pub enum Cmd {
     LayerToPixels,
     /// Drops the tiles no cell uses from the tileset.
     RemoveUnusedTiles,
+    /// Flips the chosen tile left to right, or top to bottom, or turns it a quarter clockwise.
+    TileFlipX,
+    TileFlipY,
+    TileRotate,
     /// Sets how a layer's frames are continued.
     LayerModeSet(usize, FrameMode),
     /// Selects the frames from the anchor to this one (Shift-click).
@@ -2228,6 +2232,21 @@ impl App {
         }
     }
 
+    /// Turns the chosen tile by `op` (a flip, or a quarter turn), keeping its tile. The orientation is kept
+    /// for the next tile chosen. A turn needs square tiles.
+    pub(crate) fn turn_tile_brush(&mut self, op: u32) {
+        let Some(ts) = &self.doc.tileset else {
+            self.set_status("There is no tileset: Layer › Convert to Tilemap… makes one");
+            return;
+        };
+        if op & crate::tilemap::TILE_TURN != 0 && ts.w != ts.h {
+            self.set_status("Turning a tile needs square tiles");
+            return;
+        }
+        let idx = crate::tilemap::tile_index(self.tile_brush);
+        self.tile_brush = idx | crate::tilemap::then(self.tile_brush, op);
+    }
+
     /// Reads a PNG sheet of tiles, then asks for the tile size to cut it into.
     pub(crate) fn import_tileset_sheet(&mut self, path: &Path) {
         match formats::load_png(path) {
@@ -3163,6 +3182,9 @@ impl App {
                     self.modal = Some(Modal::new(ModalKind::TilemapSize(self.layer), fields));
                 }
             }
+            TileFlipX => self.turn_tile_brush(crate::tilemap::TILE_FLIP_X),
+            TileFlipY => self.turn_tile_brush(crate::tilemap::TILE_FLIP_Y),
+            TileRotate => self.turn_tile_brush(crate::tilemap::TILE_TURN),
             RemoveUnusedTiles => {
                 if self.doc.tileset.is_none() {
                     self.set_status("There is no tileset: Layer › Convert to Tilemap… makes one");
@@ -3174,7 +3196,9 @@ impl App {
                     } else {
                         self.push_snapshot(before);
                         // The chosen tile keeps its place; if it went, the empty tile is chosen.
-                        self.tile_brush = map.get(self.tile_brush as usize).copied().flatten().unwrap_or(0);
+                        let idx = crate::tilemap::tile_index(self.tile_brush) as usize;
+                        let kept = map.get(idx).copied().flatten().unwrap_or(0);
+                        self.tile_brush = kept | (self.tile_brush & !crate::tilemap::TILE_MASK);
                         self.tile_strip = 0;
                         let s = if removed == 1 { "" } else { "s" };
                         self.set_status(format!("Removed {removed} unused tile{s}"));
