@@ -276,6 +276,7 @@ mod tests {
                     links: vec![],
                     recolours: Vec::new(),
                     grids: Vec::new(),
+                    cel_opacity: Vec::new(),
                 },
             );
         }
@@ -375,7 +376,10 @@ mod tests {
     #[test]
     fn animation_selection_and_reverse_order() {
         let mut s = sprite_of(3, 2, 2);
-        s.animations = vec![Animation { name: "Walk".into(), len: 2 }, Animation { name: "Idle".into(), len: 1 }];
+        s.animations = vec![
+            Animation { name: "Walk".into(), len: 2, looping: true },
+            Animation { name: "Idle".into(), len: 1, looping: true },
+        ];
         let all = frame_order(&s, &SheetOptions::default());
         assert_eq!(all, vec![0, 1, 2]);
         let walk = frame_order(&s, &SheetOptions { animation: Some(0), reverse: true, ..Default::default() });

@@ -930,7 +930,7 @@ mod tests {
         for frame in app.doc.frames.iter_mut() {
             frame.duration = 100;
         }
-        app.looping = false;
+        app.doc.animations[0].looping = false;
         app.run(Cmd::SetPlayMode(crate::doc::TagDirection::Reverse));
         app.frame = 0;
         app.run(Cmd::PlayToggle);
@@ -998,7 +998,7 @@ mod tests {
         for frame in app.doc.frames.iter_mut() {
             frame.duration = 100;
         }
-        app.looping = false;
+        app.doc.animations[0].looping = false;
         app.frame = 0;
         app.run(Cmd::PlayToggle);
         app.run(Cmd::PlaySpeed);

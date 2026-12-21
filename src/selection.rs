@@ -1401,6 +1401,7 @@ mod turn_tests {
                 links: Vec::new(),
                 recolours: Vec::new(),
                 grids: Vec::new(),
+                cel_opacity: Vec::new(),
             },
         );
         app.doc.cel_mut(0, 0).set(0, 0, RED);

@@ -42,8 +42,8 @@ src/
 | `core.rs` | exists | `Rgba`, `CLEAR`, `IRect`, `Rect`, `over`, `mix`, `rgba_to_u32` |
 | `doc.rs` | exists | `Image`, `Sprite`, and the `Layer` and `Frame` types it contains |
 | `layers.rs` | exists | layer operations on `Sprite`; layer commands are dispatched in `app.rs` |
-| `animation.rs` | exists | frame durations, frame reordering, playback; onion skin is drawn in `canvas.rs` |
-| `timeline.rs` | planned | |
+| `animation.rs` | exists | frame durations, frame reordering, animation sections and their loop setting, playback; onion skin is drawn in `canvas.rs` |
+| `timeline.rs` | exists | cel operations: link, unlink, copy, paste, duplicate, move, delete; cel opacity and position |
 | `selection.rs` | exists | |
 | `history.rs` | exists | |
 | `tools.rs` | exists | |

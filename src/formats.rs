@@ -24,7 +24,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 const MAGIC: &[u8; 4] = b"SPRX";
-const VERSION: u32 = 22;
+const VERSION: u32 = 23;
 const MAX_SIDE: u32 = 8192;
 /// Guides past this count in a file are ignored.
 const MAX_GUIDES: u32 = 4096;
@@ -218,6 +218,28 @@ pub fn save_project(path: &Path, sprite: &Sprite, palette: &[Rgba]) -> Result<()
             }
         }
     }
+    // Version 23 adds each frame's cel opacities: a count, then the layer and opacity of each cel that is not
+    // opaque. Then each animation's loop flag, and each tag's colour: 0 for the default, else its index plus one.
+    for f in &sprite.frames {
+        let list: Vec<(usize, u8)> = f
+            .cel_opacity
+            .iter()
+            .enumerate()
+            .filter(|&(li, &a)| li < sprite.layers.len() && a != 255)
+            .map(|(li, &a)| (li, a))
+            .collect();
+        put(&mut body, list.len() as u32);
+        for (li, a) in list {
+            put(&mut body, li as u32);
+            body.push(a);
+        }
+    }
+    for a in &sprite.animations {
+        body.push(a.looping as u8);
+    }
+    for t in &sprite.tags {
+        body.push(t.colour.map_or(0, |c| c + 1));
+    }
 
     let mut out = Vec::new();
     out.extend_from_slice(MAGIC);
@@ -366,7 +388,15 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
                 links[li] = Some(id);
             }
         }
-        frames.push(Frame { duration, cels, hidden, links, recolours: Vec::new(), grids: Vec::new() });
+        frames.push(Frame {
+            duration,
+            cels,
+            hidden,
+            links,
+            recolours: Vec::new(),
+            grids: Vec::new(),
+            cel_opacity: Vec::new(),
+        });
     }
     let background = if version >= 3 && r.u8()? != 0 {
         let c = r.bytes(4)?;
@@ -409,7 +439,7 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
             }
         }
     }
-    let animations = if version >= 5 {
+    let mut animations = if version >= 5 {
         let n = r.u32()? as usize;
         if n == 0 || n > nf {
             return Err("Invalid animation count".into());
@@ -422,14 +452,14 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
             if len == 0 {
                 return Err("An animation has no frames".into());
             }
-            anims.push(Animation { name, len });
+            anims.push(Animation { name, len, looping: true });
         }
         if anims.iter().map(|a| a.len).sum::<usize>() != nf {
             return Err("The animations don't add up to the frame count".into());
         }
         anims
     } else {
-        vec![Animation { name: "Animation 1".into(), len: nf }]
+        vec![Animation { name: "Animation 1".into(), len: nf, looping: true }]
     };
     let colour_profile = if version >= 10 {
         match r.u8()? {
@@ -461,7 +491,7 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
             if from > to || to >= nf {
                 return Err("A frame tag is outside the frames".into());
             }
-            tags.push(Tag { name, from, to, direction });
+            tags.push(Tag { name, from, to, direction, colour: None });
         }
     }
     let mut palette_sections: Vec<crate::doc::PaletteSection> = Vec::new();
@@ -563,6 +593,29 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
                     f.grids[li] = (n > 0).then_some(grid);
                 }
             }
+        }
+    }
+    // Version 23: each frame's cel opacities, then each animation's loop flag, then each tag's colour.
+    if version >= 23 {
+        for f in &mut frames {
+            for _ in 0..r.u32()? {
+                let li = r.u32()? as usize;
+                let alpha = r.u8()?;
+                if li >= layers.len() || alpha == 255 {
+                    return Err("A cel's opacity is outside the layers or is not a change".into());
+                }
+                f.set_cel_alpha(li, alpha, layers.len());
+            }
+        }
+        for a in &mut animations {
+            a.looping = r.u8()? != 0;
+        }
+        for t in &mut tags {
+            t.colour = match r.u8()? {
+                0 => None,
+                i if (i as usize) <= crate::doc::TAG_COLOURS.len() => Some(i - 1),
+                _ => return Err("A frame tag has an unknown colour".into()),
+            };
         }
     }
     Ok((
@@ -1005,6 +1058,7 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
             links: Vec::new(),
             recolours: Vec::new(),
             grids: Vec::new(),
+            cel_opacity: Vec::new(),
         });
     }
     if out_frames.is_empty() {
@@ -1015,6 +1069,7 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
             links: Vec::new(),
             recolours: Vec::new(),
             grids: Vec::new(),
+            cel_opacity: Vec::new(),
         });
     }
     let len = out_frames.len();
@@ -1022,9 +1077,9 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
     let tags: Vec<Tag> = ase_tags
         .into_iter()
         .filter(|(_, from, to, _)| from <= to && *to < len)
-        .map(|(name, from, to, direction)| Tag { name, from, to, direction })
+        .map(|(name, from, to, direction)| Tag { name, from, to, direction, colour: None })
         .collect();
-    let animations = vec![Animation { name: "Animation 1".into(), len }];
+    let animations = vec![Animation { name: "Animation 1".into(), len, looping: true }];
     let mut sprite = Sprite {
         w,
         h,
@@ -1391,7 +1446,13 @@ mod ase_tests {
             parse_aseprite(&file(2, 2, 32, 0, &[frame(100, &[layer("A"), tags]), frame(100, &[])])).unwrap();
         assert_eq!(
             sprite.tags,
-            vec![Tag { name: "Idle".into(), from: 0, to: 1, direction: crate::doc::TagDirection::Forward }]
+            vec![Tag {
+                name: "Idle".into(),
+                from: 0,
+                to: 1,
+                direction: crate::doc::TagDirection::Forward,
+                colour: None
+            }]
         );
     }
 
@@ -1771,8 +1832,12 @@ mod tests {
             links: Vec::new(),
             recolours: Vec::new(),
             grids: Vec::new(),
+            cel_opacity: Vec::new(),
         });
-        s.animations = vec![Animation { name: "Idle".into(), len: 1 }, Animation { name: "Walk ✓".into(), len: 1 }];
+        s.animations = vec![
+            Animation { name: "Idle".into(), len: 1, looping: true },
+            Animation { name: "Walk ✓".into(), len: 1, looping: true },
+        ];
         let pal = vec![[1, 2, 3, 255]];
         let path = std::env::temp_dir().join(format!("sprixel-test-{}.sprixel", std::process::id()));
         save_project(&path, &s, &pal).unwrap();
@@ -1813,6 +1878,7 @@ mod tests {
                 links: Vec::new(),
                 recolours: Vec::new(),
                 grids: Vec::new(),
+                cel_opacity: Vec::new(),
             },
         );
         s.insert_frame_after(
@@ -1824,6 +1890,7 @@ mod tests {
                 links: Vec::new(),
                 recolours: Vec::new(),
                 grids: Vec::new(),
+                cel_opacity: Vec::new(),
             },
         );
         s.animations[0].len = 3;
@@ -1850,6 +1917,7 @@ mod tests {
                 links: Vec::new(),
                 recolours: Vec::new(),
                 grids: Vec::new(),
+                cel_opacity: Vec::new(),
             },
         );
         s.toggle_layer_in_frame(1, 1);
@@ -1875,6 +1943,7 @@ mod tests {
                 links: Vec::new(),
                 recolours: Vec::new(),
                 grids: Vec::new(),
+                cel_opacity: Vec::new(),
             },
         );
         let path = std::env::temp_dir().join(format!("sprixel-v5-{}.sprixel", std::process::id()));
@@ -1962,6 +2031,7 @@ mod tests {
             links: Vec::new(),
             recolours: Vec::new(),
             grids: Vec::new(),
+            cel_opacity: Vec::new(),
         });
         s.animations[0].len = 2;
         let path = std::env::temp_dir().join(format!("sprixel-v4-{}.sprixel", std::process::id()));
@@ -1981,7 +2051,63 @@ mod tests {
         let (loaded, _) = load_project(&path).unwrap();
         std::fs::remove_file(&path).ok();
         assert_eq!(loaded.frames.len(), 2);
-        assert_eq!(loaded.animations, vec![Animation { name: "Animation 1".into(), len: 2 }]);
+        assert_eq!(loaded.animations, vec![Animation { name: "Animation 1".into(), len: 2, looping: true }]);
+    }
+
+    #[test]
+    fn cel_opacity_loop_sections_and_tag_colours_are_saved() {
+        let mut s = Sprite::new(2, 2);
+        s.insert_layer(1, Layer::new("Top"), None);
+        s.frames[0].set_cel_alpha(1, 128, 2);
+        s.animations[0].looping = false;
+        s.tags.push(Tag {
+            name: "Walk".into(),
+            from: 0,
+            to: 0,
+            direction: crate::doc::TagDirection::Forward,
+            colour: Some(3),
+        });
+        let path = std::env::temp_dir().join(format!("sprixel-v23-{}.sprixel", std::process::id()));
+        save_project(&path, &s, &[]).unwrap();
+        let (loaded, _) = load_project(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_eq!(loaded.frames[0].cel_alpha(1), 128);
+        assert_eq!(loaded.frames[0].cel_alpha(0), 255, "the bottom cel is still opaque");
+        assert!(!loaded.animations[0].looping);
+        assert_eq!(loaded.tags[0].colour, Some(3));
+    }
+
+    #[test]
+    fn version_22_files_load_with_looping_sections_and_no_tag_colours() {
+        let mut s = Sprite::new(2, 2);
+        s.frames.push(s.frames[0].clone());
+        s.animations[0].len = 2;
+        s.tags.push(Tag {
+            name: "Idle".into(),
+            from: 0,
+            to: 1,
+            direction: crate::doc::TagDirection::Forward,
+            colour: Some(0),
+        });
+        let path = std::env::temp_dir().join(format!("sprixel-v22-{}.sprixel", std::process::id()));
+        save_project(&path, &s, &[]).unwrap();
+        // Rewrite it as version 22: take off the version 23 trailer, which is a zero cel-opacity count after
+        // each frame, one loop byte per animation and one colour byte per tag.
+        let raw = std::fs::read(&path).unwrap();
+        let mut body = Vec::new();
+        flate2::read::ZlibDecoder::new(&raw[8..]).read_to_end(&mut body).unwrap();
+        body.truncate(body.len() - (4 * s.frames.len() + s.animations.len() + s.tags.len()));
+        let mut out = MAGIC.to_vec();
+        out.extend_from_slice(&22u32.to_le_bytes());
+        let mut z = flate2::write::ZlibEncoder::new(out, flate2::Compression::default());
+        z.write_all(&body).unwrap();
+        std::fs::write(&path, z.finish().unwrap()).unwrap();
+        let (loaded, _) = load_project(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_eq!(loaded.frames.len(), 2);
+        assert!(loaded.animations.iter().all(|a| a.looping), "older sections loop, as they always did");
+        assert_eq!(loaded.tags[0].colour, None, "older tags have the default colour");
+        assert!(loaded.frames.iter().all(|f| f.cel_opacity.is_empty()), "older cels are all opaque");
     }
 
     #[test]
@@ -2187,7 +2313,7 @@ mod tests {
         assert_eq!(back.tags, s.tags);
         assert_eq!(
             back.tags[1],
-            Tag { name: "Down".into(), from: 1, to: 1, direction: crate::doc::TagDirection::PingPong }
+            Tag { name: "Down".into(), from: 1, to: 1, direction: crate::doc::TagDirection::PingPong, colour: None }
         );
     }
 

@@ -1737,6 +1737,9 @@ enum Item {
     },
 }
 
+/// The names of the tag colours, in the order of `doc::TAG_COLOURS`.
+const TAG_COLOUR_NAMES: [&str; 8] = ["Red", "Orange", "Yellow", "Green", "Teal", "Blue", "Purple", "Pink"];
+
 fn act(label: &str, key: &'static str, cmd: Cmd, enabled: bool) -> Item {
     Item::Act { label: label.into(), key, cmd, enabled, checked: None }
 }
@@ -1935,8 +1938,41 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Select Tag Frames", "", Cmd::TagSelect(i), true),
             Sep,
             Item::Submenu { label: "Direction", kind: PopupKind::TagDirections(i) },
-            act("Rename Tag…", "", Cmd::TagRename(i), true),
+            act("Tag Properties…", "", Cmd::TagRename(i), true),
+            Item::Submenu { label: "Colour", kind: PopupKind::TagColours(i) },
             act("Delete Tag", "", Cmd::TagDelete(i), true),
+        ],
+        PopupKind::TagColours(i) => {
+            let current = app.doc.tags.get(i).and_then(|t| t.colour);
+            let mut items = vec![chk("Default", "", Cmd::TagColour(i, None), current.is_none()), Sep];
+            items.extend(
+                TAG_COLOUR_NAMES
+                    .iter()
+                    .enumerate()
+                    .map(|(k, &name)| chk(name, "", Cmd::TagColour(i, Some(k as u8)), current == Some(k as u8))),
+            );
+            items
+        }
+        PopupKind::CelMenu => {
+            let frames = app.frame_range().len();
+            vec![
+                act("Link Cels", "", Cmd::CelLink, frames > 1),
+                act("Unlink Cels", "", Cmd::CelUnlink, true),
+                Sep,
+                act("Copy Cels", "", Cmd::CelCopy, true),
+                act("Paste Cels", "", Cmd::CelPaste, app.cel_clip.is_some()),
+                act("Duplicate Cels", "", Cmd::CelDuplicate, true),
+                Sep,
+                act("Move Cels Later", "", Cmd::CelMoveLater, true),
+                act("Move Cels Earlier", "", Cmd::CelMoveEarlier, true),
+                Sep,
+                act("Delete Cels", "", Cmd::CelDelete, true),
+                act("Cel Properties…", "", Cmd::CelProperties, true),
+            ]
+        }
+        PopupKind::Sections => vec![
+            act("Start Section at This Frame", "", Cmd::AnimationSplit, true),
+            act("Join with Previous Section", "", Cmd::AnimationJoin, app.doc.anim_of(app.frame) > 0),
         ],
         PopupKind::TagDirections(i) => {
             let current = app.doc.tags.get(i).map(|t| t.direction);
@@ -2063,13 +2099,15 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             chk("Play Backwards", "", Cmd::SetPlayMode(TagDirection::Reverse), app.play_mode == TagDirection::Reverse),
             chk("Ping-Pong", "", Cmd::SetPlayMode(TagDirection::PingPong), app.play_mode == TagDirection::PingPong),
             act("Playback Speed…", "", Cmd::PlaySpeed, true),
-            chk("Loop", "", Cmd::LoopToggle, app.looping),
+            chk("Loop", "", Cmd::LoopToggle, app.doc.loops_at(app.frame)),
             act("Frame Duration…", "", Cmd::FrameDuration, true),
             act("Frame Rate…", "", Cmd::FrameRate, true),
             act("Continue Frames", "", Cmd::ContinueFrames, app.frame_range().len() > 1),
             act("Reverse Frames", "", Cmd::FrameReverse, app.frame_range().len() > 1),
             act("Add Tag from Selection", "", Cmd::TagAdd, true),
             Sep,
+            Item::Submenu { label: "Cels", kind: PopupKind::CelMenu },
+            Item::Submenu { label: "Animation Section", kind: PopupKind::Sections },
             Item::Submenu { label: "Navigate", kind: PopupKind::FrameNavigate },
         ],
         PopupKind::FrameNavigate => vec![
@@ -3896,6 +3934,7 @@ fn tag_bars(app: &mut App, c: &mut Ctx, area: Rect, x_of: impl Fn(i32) -> i32, c
         }
         let active = app.play_tag == Some(i);
         let hov = c.hover(r);
+        let base = t.colour.map_or(th.button, |k| rgba_to_u32(crate::doc::TAG_COLOURS[k as usize]));
         c.cv.fill_round(
             r,
             4,
@@ -3904,7 +3943,7 @@ fn tag_bars(app: &mut App, c: &mut Ctx, area: Rect, x_of: impl Fn(i32) -> i32, c
             } else if hov {
                 th.button_hover
             } else {
-                th.button
+                base
             },
         );
         let label = fit_label(c, &t.name, r.w - 8);
@@ -4104,6 +4143,14 @@ fn frames_timeline(app: &mut App, c: &mut Ctx, area: Rect) {
             // A cell cut in half at the edge shows no eye, but stays clickable.
             let eye = Rect::new(cell_full.x + (fw - 3) / 2 - 8, cell_full.y + (row_h - 2) / 2 - 8, 16, 16);
             let eye_hit = eye.intersect(&view_body);
+            // A linked cel shows a chain in its top corner: the linked cels share one picture.
+            if !folder && app.doc.link_of(fi, li).is_some() {
+                let badge = Rect::new(hit.x + 1, hit.y + 1, 11, 11).intersect(&view_body);
+                if !badge.is_empty() {
+                    c.cv.icon_center(Icon::Link, badge, 9, th.dim);
+                    c.tip(badge, "Linked: shares its picture with the other linked cels of this layer");
+                }
+            }
             let shown = app.doc.layer_shown(fi, li);
             let eye_clicked = !folder && !eye_hit.is_empty() && {
                 // An open eye says what the layer holds in this frame: red for an empty cel, green for pixels.
@@ -4952,7 +4999,12 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         }
         ModalKind::Background => ("Background Colour", vec!["Colour (#RRGGBB, or none)"], vec!["Apply", "Cancel"]),
         ModalKind::Rename => ("Rename Layer", vec!["Name"], vec!["Rename", "Cancel"]),
-        ModalKind::RenameTag(_) => ("Rename Tag", vec!["Name"], vec!["Rename", "Cancel"]),
+        ModalKind::TagProperties(_) => {
+            ("Tag Properties", vec!["Name", "From frame", "To frame"], vec!["Apply", "Cancel"])
+        }
+        ModalKind::CelProperties => {
+            ("Cel Properties", vec!["Opacity (0–100%)", "Move X (pixels)", "Move Y (pixels)"], vec!["Apply", "Cancel"])
+        }
         ModalKind::Duration => ("Frame Duration", vec!["Duration (ms)"], vec!["Apply", "Cancel"]),
         ModalKind::OnionColour => ("Onion Skin Colour", vec!["Colour (#RRGGBB), or natural"], vec!["Apply", "Cancel"]),
         ModalKind::PlaySpeed => ("Playback Speed", vec!["Speed (10–400%)"], vec!["Apply", "Cancel"]),
@@ -5025,6 +5077,9 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
             "Painting on one copy of a tile then changes every copy.".into(),
         ],
         ModalKind::CanvasSize => vec!["The artwork stays centred.".into()],
+        ModalKind::CelProperties => {
+            vec!["Opacity applies to every selected cel. The move shifts the current cel only.".into()]
+        }
         ModalKind::ResizeSprite => vec!["Every frame and layer is scaled. Pixels stay hard-edged.".into()],
         ModalKind::GridSize => vec!["Stronger lines every this many sprite pixels.".into()],
         ModalKind::RotateAngle => {
@@ -5244,7 +5299,8 @@ mod tests {
 
     #[test]
     fn overlapping_tags_stack_in_rows() {
-        let tag = |name: &str, from, to| Tag { name: name.into(), from, to, direction: Default::default() };
+        let tag =
+            |name: &str, from, to| Tag { name: name.into(), from, to, direction: Default::default(), colour: None };
         let tags = [tag("Idle", 0, 15), tag("Down", 0, 3), tag("Up", 4, 7), tag("Right", 8, 11), tag("Left", 12, 15)];
         assert_eq!(tag_lanes(&tags), (vec![0, 1, 1, 1, 1], 2));
         assert_eq!(tag_lanes_height(&[]), 0);

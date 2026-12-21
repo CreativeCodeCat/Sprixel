@@ -470,6 +470,7 @@ mod tests {
             links: Vec::new(),
             recolours: Vec::new(),
             grids: Vec::new(),
+            cel_opacity: Vec::new(),
         };
         s.frames.push(blank);
         assert!(s.fix_tilemaps(Some(0)).is_empty());

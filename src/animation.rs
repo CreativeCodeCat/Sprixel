@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use crate::app::App;
-use crate::doc::{Sprite, TagDirection};
+use crate::doc::{Animation, Sprite, TagDirection};
 
 /// How the onion skin draws the frames around the current one.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -137,6 +137,43 @@ impl Sprite {
     pub fn reverse_frames(&mut self, range: Range<usize>) {
         self.frames[range].reverse();
     }
+
+    /// Whether the animation section holding `frame` loops.
+    pub fn loops_at(&self, frame: usize) -> bool {
+        self.animations[self.anim_of(frame)].looping
+    }
+
+    /// Starts a new animation section at `frame`, which takes the frames from there to the end of its section.
+    /// The new section loops as the one it was split from does. Returns false when `frame` already starts
+    /// its section, so there is nothing to split.
+    pub fn split_animation(&mut self, frame: usize) -> bool {
+        let a = self.anim_of(frame);
+        let range = self.anim_range(a);
+        if frame == range.start {
+            return false;
+        }
+        let rest = range.end - frame;
+        let split = Animation {
+            name: format!("Animation {}", self.animations.len() + 1),
+            len: rest,
+            looping: self.animations[a].looping,
+        };
+        self.animations[a].len -= rest;
+        self.animations.insert(a + 1, split);
+        true
+    }
+
+    /// Joins the section holding `frame` onto the section before it, which keeps its name and loop setting.
+    /// Returns false for the first section, which has nothing before it.
+    pub fn join_animation(&mut self, frame: usize) -> bool {
+        let a = self.anim_of(frame);
+        if a == 0 {
+            return false;
+        }
+        let gone = self.animations.remove(a);
+        self.animations[a - 1].len += gone.len;
+        true
+    }
 }
 
 impl App {
@@ -153,8 +190,8 @@ impl App {
             self.play_back = false;
             return;
         }
-        if !step(&self.doc, &mut self.frame, &mut self.play_acc, &mut self.play_back, dt_ms, (self.looping, dir), range)
-        {
+        let looping = self.doc.loops_at(self.frame);
+        if !step(&self.doc, &mut self.frame, &mut self.play_acc, &mut self.play_back, dt_ms, (looping, dir), range) {
             self.playing = false;
         }
     }
@@ -167,16 +204,59 @@ impl App {
             self.preview_back = false;
             return;
         }
+        let looping = self.doc.loops_at(self.preview_frame);
         if !step(
             &self.doc,
             &mut self.preview_frame,
             &mut self.preview_acc,
             &mut self.preview_back,
             dt_ms,
-            (self.looping, dir),
+            (looping, dir),
             range,
         ) {
             self.preview_playing = false;
+        }
+    }
+}
+
+impl App {
+    /// Turns the Loop setting of the animation section the current frame is in on or off. Playback and the
+    /// onion skin wrap round the ends of a looping section, and stop at them otherwise.
+    pub(crate) fn toggle_loop(&mut self) {
+        let a = self.doc.anim_of(self.frame);
+        self.push_undo();
+        let on = !self.doc.animations[a].looping;
+        self.doc.animations[a].looping = on;
+        let name = self.doc.animations[a].name.clone();
+        self.set_status(if on { format!("{name} loops") } else { format!("{name} plays once") });
+    }
+
+    /// Runs one of the animation section commands at the current frame.
+    pub(crate) fn run_section(&mut self, cmd: crate::app::Cmd) {
+        match cmd {
+            crate::app::Cmd::AnimationSplit => {
+                let frame = self.frame;
+                if self.doc.anim_range(self.doc.anim_of(frame)).start == frame {
+                    self.set_status("This frame already starts its animation section");
+                    return;
+                }
+                self.push_undo();
+                self.doc.split_animation(frame);
+                let name = self.doc.animations[self.doc.anim_of(frame)].name.clone();
+                self.set_status(format!("Started {name} at frame {}", frame + 1));
+            }
+            crate::app::Cmd::AnimationJoin => {
+                let a = self.doc.anim_of(self.frame);
+                if a == 0 {
+                    self.set_status("The first animation section has nothing before it to join");
+                    return;
+                }
+                let name = self.doc.animations[a].name.clone();
+                self.push_undo();
+                self.doc.join_animation(self.frame);
+                self.set_status(format!("Joined {name} to the section before it"));
+            }
+            _ => {}
         }
     }
 }
@@ -248,7 +328,7 @@ mod tests {
         app.run(Cmd::FrameNew);
         app.frame = app.doc.anim_range(1).start;
         assert_eq!(app.frame, 2);
-        app.looping = true;
+        app.doc.animations[1].looping = true;
         app.run(Cmd::PlayToggle);
         app.tick(150.0);
         app.tick(150.0);
@@ -263,7 +343,7 @@ mod tests {
         app.run(Cmd::FrameNew);
         app.run(Cmd::FrameNew);
         app.run(Cmd::FrameFirst);
-        app.looping = true;
+        app.doc.animations[0].looping = true;
         // The Preview plays on its own: the Frames stay on frame 1.
         app.run(Cmd::PreviewPlayToggle);
         app.tick(150.0);
@@ -280,11 +360,73 @@ mod tests {
     }
 
     #[test]
+    fn an_animation_section_can_be_split_and_joined() {
+        let mut app = App::new();
+        app.run(Cmd::FrameNew);
+        app.run(Cmd::FrameNew);
+        app.frame = 1;
+        app.run(Cmd::AnimationSplit);
+        assert_eq!(app.doc.animations.iter().map(|a| a.len).collect::<Vec<_>>(), vec![1, 2]);
+        assert_eq!(app.doc.anim_of(2), 1, "frame 3 is in the new section");
+        app.run(Cmd::AnimationSplit);
+        assert_eq!(app.doc.animations.len(), 2, "a frame that already starts a section splits nothing");
+        app.frame = 2;
+        app.run(Cmd::AnimationJoin);
+        assert_eq!(app.doc.animations.iter().map(|a| a.len).collect::<Vec<_>>(), vec![3]);
+        app.run(Cmd::AnimationJoin);
+        assert_eq!(app.doc.animations.len(), 1, "the first section has nothing to join to");
+    }
+
+    #[test]
+    fn each_animation_section_loops_on_its_own() {
+        let mut app = App::new();
+        for _ in 0..3 {
+            app.run(Cmd::FrameNew);
+        }
+        app.frame = 2;
+        app.run(Cmd::AnimationSplit);
+        assert_eq!(app.doc.animations.iter().map(|a| a.len).collect::<Vec<_>>(), vec![2, 2]);
+        app.doc.animations[0].looping = false;
+        app.doc.animations[1].looping = true;
+        // The first section plays once: it stops on its last frame.
+        app.frame = 0;
+        app.run(Cmd::PlayToggle);
+        app.tick(150.0);
+        assert_eq!(app.frame, 1);
+        app.tick(150.0);
+        assert!(!app.playing, "the first section stops at its end");
+        // The second section loops over its own two frames.
+        app.frame = 2;
+        app.run(Cmd::PlayToggle);
+        for _ in 0..4 {
+            app.tick(150.0);
+            assert!((2..4).contains(&app.frame), "it loops inside the second section: {}", app.frame);
+        }
+        assert!(app.playing);
+    }
+
+    #[test]
+    fn the_loop_setting_is_the_current_sections() {
+        let mut app = App::new();
+        app.run(Cmd::FrameNew);
+        app.run(Cmd::FrameNew);
+        app.frame = 1;
+        app.run(Cmd::AnimationSplit);
+        app.frame = 2;
+        assert!(app.doc.loops_at(2));
+        app.run(Cmd::LoopToggle);
+        assert!(!app.doc.loops_at(2), "the second section stops looping");
+        assert!(app.doc.loops_at(0), "the first is left alone");
+        app.run(Cmd::Undo);
+        assert!(app.doc.loops_at(2), "undo puts it back");
+    }
+
+    #[test]
     fn playback_advances_and_stops() {
         let mut app = App::new();
         app.run(Cmd::FrameNew);
         app.run(Cmd::FrameFirst);
-        app.looping = false;
+        app.doc.animations[0].looping = false;
         app.run(Cmd::PlayToggle);
         app.tick(150.0);
         assert_eq!(app.frame, 1);

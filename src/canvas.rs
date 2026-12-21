@@ -284,9 +284,13 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
     let selection = app.frame_range();
     let strength = app.onion_opacity as u32;
     let shown = match tag {
-        Some(tag) => onion_frames(tag, app.frame, app.onion_before, app.onion_after, app.looping, strength),
+        Some(tag) => {
+            onion_frames(tag, app.frame, app.onion_before, app.onion_after, app.doc.loops_at(app.frame), strength)
+        }
         None if selection.len() > 1 => selected_onion_frames(selection, app.frame, strength),
-        None => onion_frames(range, app.frame, app.onion_before, app.onion_after, app.looping, strength),
+        None => {
+            onion_frames(range, app.frame, app.onion_before, app.onion_after, app.doc.loops_at(app.frame), strength)
+        }
     };
     let only = app.onion_current_only.then_some(app.layer);
     let ghosts: Vec<(crate::doc::Image, u32)> = if app.onion {

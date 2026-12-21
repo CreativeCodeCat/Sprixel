@@ -169,6 +169,23 @@ pub enum Cmd {
     FrameCopy,
     /// Pastes the frame clipboard as a new frame after the current one.
     FramePaste,
+    /// Cel commands, on the selected frames of the current layer. See `timeline.rs`.
+    CelLink,
+    CelUnlink,
+    CelCopy,
+    CelPaste,
+    CelDuplicate,
+    CelDelete,
+    /// Moves the selected cels one frame later, or earlier, within their animation.
+    CelMoveLater,
+    CelMoveEarlier,
+    /// Opens the Cel Properties dialog: the opacity of the selected cels, and a move of the current one.
+    CelProperties,
+    /// Starts a new animation section at the current frame, or joins the current section to the one before.
+    AnimationSplit,
+    AnimationJoin,
+    /// Sets the colour of tag `i`, or None for the default.
+    TagColour(usize, Option<u8>),
     /// Reverses the order of the selected frames, within one animation.
     FrameReverse,
     FrameDelete,
@@ -440,8 +457,10 @@ impl TransformScope {
 pub enum ModalKind {
     /// The amount dialog for a colour adjustment.
     AdjustColours(crate::adjust::Kind),
-    /// The name of frame tag `i`.
-    RenameTag(usize),
+    /// The name, and the first and last frame, of frame tag `i`.
+    TagProperties(usize),
+    /// The opacity of the selected cels, and the move of the current cel, in pixels.
+    CelProperties,
     /// Two hex fields, From and To: exact matches of From become To.
     ReplaceColour,
     /// The number of colours to reduce the sprite to.
@@ -653,6 +672,12 @@ pub enum PopupKind {
     TagCtx(usize),
     /// How the tag at this index plays.
     TagDirections(usize),
+    /// The colour of the tag at this index.
+    TagColours(usize),
+    /// The cel commands, under a frame's menu.
+    CelMenu,
+    /// The animation section commands, under a frame's menu.
+    Sections,
     /// The menu of the palette preset at this index.
     PresetCtx(usize),
 }
@@ -829,6 +854,8 @@ pub struct App {
     pub layer_clip: Option<Vec<crate::layers::StackedLayer>>,
     /// The frame copied with Frame › Copy Frame, kept across tabs.
     pub frame_clip: Option<Frame>,
+    /// The cels copied with Cel › Copy Cels: the picture of each selected frame, in order.
+    pub cel_clip: Option<Vec<crate::doc::Image>>,
     /// A swatch being dragged to a new place in the palette.
     pub palette_drag: Option<PaletteDrag>,
     /// Colours recently painted with, newest first. Not saved with the document.
@@ -887,7 +914,6 @@ pub struct App {
     pub preview_pan: (i32, i32),
     /// The pointer's last position while dragging the Preview's frame.
     pub preview_drag: Option<(i32, i32)>,
-    pub looping: bool,
     pub(crate) play_acc: f64,
     /// Whether the Frames playback is on the way back of a ping-pong tag.
     pub(crate) play_back: bool,
@@ -1053,6 +1079,7 @@ impl App {
             palette_clip: None,
             layer_clip: None,
             frame_clip: None,
+            cel_clip: None,
             palette_drag: None,
             recent_colours: Vec::new(),
             colour_history: Vec::new(),
@@ -1085,7 +1112,6 @@ impl App {
             sheet_cache: None,
             preview_pan: (0, 0),
             preview_drag: None,
-            looping: true,
             play_back: false,
             play_start: 0,
             play_mode: crate::doc::TagDirection::Forward,
@@ -2111,6 +2137,7 @@ impl App {
                     hidden: vec![false; nf],
                     links: vec![None; nf],
                     grids: vec![None; nf],
+                    cel_opacity: vec![255; nf],
                 }]
             }),
             "sprixel" => formats::load_project(path).map(|(s, _)| s.copy_layers(0..s.layers.len())),
@@ -2906,7 +2933,8 @@ impl App {
             }
             TagRename(i) => {
                 if let Some(t) = self.doc.tags.get(i) {
-                    self.modal = Some(Modal::new(ModalKind::RenameTag(i), vec![t.name.clone()]));
+                    let fields = vec![t.name.clone(), (t.from + 1).to_string(), (t.to + 1).to_string()];
+                    self.modal = Some(Modal::new(ModalKind::TagProperties(i), fields));
                 }
             }
             TagDelete(i) => {
@@ -2949,7 +2977,7 @@ impl App {
                         if self.frame == r.start {
                             self.frame = r.end - 1;
                         }
-                    } else if !self.looping && self.frame == r.end - 1 {
+                    } else if !self.doc.loops_at(self.frame) && self.frame == r.end - 1 {
                         self.frame = r.start;
                     }
                 }
@@ -2982,14 +3010,23 @@ impl App {
                     // Start from the frame the Preview shows now, which is the selected frame unless it is playing.
                     let r = self.play_range();
                     self.preview_frame = self.frame;
-                    if !self.looping && self.frame == r.end - 1 {
+                    if !self.doc.loops_at(self.frame) && self.frame == r.end - 1 {
                         self.preview_frame = r.start;
                     }
                     self.preview_playing = r.len() > 1;
                 }
                 self.preview_acc = 0.0;
             }
-            LoopToggle => self.looping = !self.looping,
+            LoopToggle => self.toggle_loop(),
+            CelLink | CelUnlink | CelCopy | CelPaste | CelDuplicate | CelDelete | CelMoveLater | CelMoveEarlier
+            | CelProperties => self.run_cel(cmd),
+            AnimationSplit | AnimationJoin => self.run_section(cmd),
+            TagColour(i, colour) => {
+                if self.doc.tags.get(i).is_some_and(|t| t.colour != colour) {
+                    self.push_undo();
+                    self.doc.tags[i].colour = colour;
+                }
+            }
             LayerLockToggle(li) => {
                 if li <= last_layer {
                     self.push_undo();
@@ -3597,7 +3634,22 @@ impl App {
         // Any command other than Shift-click starts a new selection at the current frame.
         if !matches!(
             cmd,
-            FrameExtend(_) | ContinueFrames | TagSelect(_) | TagPlay(_) | FrameDuration | FrameRate | PlaySpeed
+            FrameExtend(_)
+                | ContinueFrames
+                | TagSelect(_)
+                | TagPlay(_)
+                | FrameDuration
+                | FrameRate
+                | PlaySpeed
+                | CelLink
+                | CelUnlink
+                | CelCopy
+                | CelPaste
+                | CelDuplicate
+                | CelDelete
+                | CelMoveLater
+                | CelMoveEarlier
+                | CelProperties
         ) {
             self.frame_anchor = self.frame;
         }
@@ -4127,20 +4179,27 @@ impl App {
                 }
                 _ => Err(format!("Width and height must be 1–{MAX_SIDE}")),
             },
-            ModalKind::RenameTag(i) => {
+            ModalKind::TagProperties(i) => {
                 let name = m.fields[0].trim().to_string();
-                if name.is_empty() {
-                    Err("Name cannot be empty".into())
-                } else {
-                    if self.doc.tags.get(i).is_some_and(|t| t.name != name) {
-                        self.push_undo();
-                        if let Some(t) = self.doc.tags.get_mut(i) {
-                            t.name = name;
+                let frames = self.doc.frames.len();
+                match (num(&m.fields[1]), num(&m.fields[2])) {
+                    _ if name.is_empty() => Err("Name cannot be empty".into()),
+                    (Some(from), Some(to)) if (1..=frames).contains(&from) && (from..=frames).contains(&to) => {
+                        let (from, to) = (from - 1, to - 1);
+                        if let Some(t) = self.doc.tags.get(i) {
+                            if t.name != name || t.from != from || t.to != to {
+                                self.push_undo();
+                                if let Some(t) = self.doc.tags.get_mut(i) {
+                                    (t.name, t.from, t.to) = (name, from, to);
+                                }
+                            }
                         }
+                        Ok(())
                     }
-                    Ok(())
+                    _ => Err(format!("From and To must be frames 1 to {frames}, with From first")),
                 }
             }
+            ModalKind::CelProperties => self.apply_cel_properties(&m.fields),
             ModalKind::Rename => {
                 let name = m.fields[0].trim().to_string();
                 if name.is_empty() {
@@ -4652,7 +4711,7 @@ mod tests {
         app.run(Cmd::TagSelect(0));
         assert_eq!((app.frame, app.frame_range()), (1, 1..3));
         assert_eq!(app.play_range(), 1..3);
-        app.looping = true;
+        app.doc.animations[0].looping = true;
         app.run(Cmd::PlayToggle);
         for _ in 0..4 {
             app.tick(150.0);
@@ -4734,6 +4793,7 @@ mod tests {
             links: Vec::new(),
             recolours: Vec::new(),
             grids: Vec::new(),
+            cel_opacity: Vec::new(),
         });
         let lines = app.sprite_properties();
         assert_eq!(lines[0], "Size: 8 × 4 px");

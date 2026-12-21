@@ -33,6 +33,9 @@ impl Sprite {
             if !f.grids.is_empty() {
                 f.grids.insert(at, None);
             }
+            if !f.cel_opacity.is_empty() {
+                f.cel_opacity.insert(at, 255);
+            }
         }
     }
 
@@ -48,6 +51,9 @@ impl Sprite {
             }
             if !f.grids.is_empty() {
                 f.grids.remove(at);
+            }
+            if !f.cel_opacity.is_empty() {
+                f.cel_opacity.remove(at);
             }
         }
     }
@@ -101,6 +107,7 @@ impl Sprite {
             it.hidden.resize(nf, false);
             it.links = vec![None; nf];
             it.grids = vec![None; nf];
+            it.cel_opacity.resize(nf, 255);
         }
         let len = items.len();
         self.put_layers(at, items);
@@ -148,6 +155,7 @@ impl Sprite {
             f.hidden = Vec::new();
             f.links = Vec::new();
             f.grids = Vec::new();
+            f.cel_opacity = Vec::new();
         }
     }
 }
@@ -165,6 +173,8 @@ pub struct StackedLayer {
     pub links: Vec<Option<u32>>,
     /// The tile grid of each frame, for a tilemap layer.
     pub grids: Vec<Option<Vec<u32>>>,
+    /// The opacity of each frame's cel, 255 being opaque.
+    pub cel_opacity: Vec<u8>,
 }
 
 /// Opacities multiply: a layer at half opacity inside a folder at half opacity is a quarter.
@@ -259,6 +269,7 @@ impl Sprite {
                 hidden: self.frames.iter().map(|f| f.hidden.get(li).copied().unwrap_or(false)).collect(),
                 links: self.frames.iter().map(|f| f.links.get(li).copied().flatten()).collect(),
                 grids: self.frames.iter().map(|f| f.grids.get(li).cloned().flatten()).collect(),
+                cel_opacity: self.frames.iter().map(|f| f.cel_alpha(li)).collect(),
             })
             .collect()
     }
@@ -297,6 +308,8 @@ impl Sprite {
                     }
                     frame.grids[li] = Some(grid);
                 }
+                let alpha = item.cel_opacity.get(f).copied().unwrap_or(255);
+                frame.set_cel_alpha(li, alpha, n);
             }
         }
     }
@@ -451,6 +464,19 @@ mod tests {
     }
 
     #[test]
+    fn a_cel_opacity_follows_its_layer() {
+        let mut s = Sprite::new(2, 2);
+        s.frames[0].set_cel_alpha(0, 100, 1);
+        s.insert_layer(0, Layer::new("Below"), None);
+        assert_eq!(s.frames[0].cel_alpha(1), 100, "the old bottom layer moved up with its cel opacity");
+        assert_eq!(s.frames[0].cel_alpha(0), 255, "the new layer is opaque");
+        s.duplicate_block(1..2);
+        assert_eq!(s.frames[0].cel_alpha(2), 100, "a copy keeps the opacity of the cel it copies");
+        s.remove_layer(0);
+        assert_eq!(s.frames[0].cel_alpha(0), 100, "removing a layer below keeps the rest aligned");
+    }
+
+    #[test]
     fn move_layer_and_frame() {
         let mut s = Sprite::new(1, 1);
         s.insert_layer(1, Layer::new("B"), None);
@@ -465,6 +491,7 @@ mod tests {
             links: Vec::new(),
             recolours: Vec::new(),
             grids: Vec::new(),
+            cel_opacity: Vec::new(),
         });
         s.move_frame(1, 0);
         assert_eq!(s.frames[0].duration, 7);

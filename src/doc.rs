@@ -355,6 +355,30 @@ pub struct Frame {
     /// Per layer, the tile grid of a tilemap layer: the tileset index of each cell, row by row. Empty, a
     /// missing entry, or None means the layer has no grid in this frame.
     pub grids: Vec<Option<Vec<u32>>>,
+    /// Per layer, the opacity of the cel in this frame: 255 is opaque, and it scales the cel's alpha on top
+    /// of the layer's opacity. Empty, or a missing entry, means opaque.
+    pub cel_opacity: Vec<u8>,
+}
+
+impl Frame {
+    /// The opacity of layer `li`'s cel in this frame.
+    pub fn cel_alpha(&self, li: usize) -> u8 {
+        self.cel_opacity.get(li).copied().unwrap_or(255)
+    }
+
+    /// Sets the opacity of layer `li`'s cel. The list stays empty while every cel is opaque.
+    pub fn set_cel_alpha(&mut self, li: usize, alpha: u8, layers: usize) {
+        if self.cel_opacity.is_empty() {
+            if alpha == 255 {
+                return;
+            }
+            self.cel_opacity.resize(layers, 255);
+        }
+        self.cel_opacity[li] = alpha;
+        if self.cel_opacity.iter().all(|&a| a == 255) {
+            self.cel_opacity.clear();
+        }
+    }
 }
 
 /// How a layer's frames are continued from one frame (Frames › Continue Frames).
@@ -375,6 +399,8 @@ pub struct Animation {
     pub name: String,
     /// How many frames it holds; always at least one.
     pub len: usize,
+    /// Whether playback and the onion skin wrap round this section's ends, as its own Loop setting.
+    pub looping: bool,
 }
 
 /// How a tag's frames play: forwards, backwards, or forwards and then backwards again (ping-pong).
@@ -413,7 +439,21 @@ pub struct Tag {
     pub to: usize,
     /// The order the frames play in.
     pub direction: TagDirection,
+    /// The colour of the tag's bar, as an index into `TAG_COLOURS`; None for the default.
+    pub colour: Option<u8>,
 }
+
+/// The colours a frame tag's bar can take, in the order the tag's Colour menu lists them.
+pub const TAG_COLOURS: [Rgba; 8] = [
+    [231, 76, 60, 255],
+    [243, 156, 18, 255],
+    [241, 196, 15, 255],
+    [46, 204, 113, 255],
+    [26, 188, 156, 255],
+    [52, 152, 219, 255],
+    [155, 89, 182, 255],
+    [236, 112, 170, 255],
+];
 
 /// A named run of palette swatches: from `start` up to the next section's start, or the end. A section
 /// with an empty name has no heading. When there are any sections, the first starts at 0.
@@ -545,7 +585,13 @@ impl Sprite {
     /// Adds a tag over frames `range`, named "Tag" and its number. Returns its index.
     pub fn add_tag(&mut self, range: Range<usize>) -> usize {
         let name = format!("Tag {}", self.tags.len() + 1);
-        self.tags.push(Tag { name, from: range.start, to: range.end - 1, direction: TagDirection::Forward });
+        self.tags.push(Tag {
+            name,
+            from: range.start,
+            to: range.end - 1,
+            direction: TagDirection::Forward,
+            colour: None,
+        });
         self.tags.len() - 1
     }
 
@@ -567,8 +613,9 @@ impl Sprite {
             links: Vec::new(),
             recolours: Vec::new(),
             grids: Vec::new(),
+            cel_opacity: Vec::new(),
         });
-        self.animations.push(Animation { name, len: 1 });
+        self.animations.push(Animation { name, len: 1, looping: true });
         self.frames.len() - 1
     }
 
@@ -584,8 +631,9 @@ impl Sprite {
                 links: Vec::new(),
                 recolours: Vec::new(),
                 grids: Vec::new(),
+                cel_opacity: Vec::new(),
             }],
-            animations: vec![Animation { name: "Animation 1".into(), len: 1 }],
+            animations: vec![Animation { name: "Animation 1".into(), len: 1, looping: true }],
             background: None,
             guides: Vec::new(),
             colour_profile: None,
@@ -628,8 +676,9 @@ impl Sprite {
                 links: Vec::new(),
                 recolours: Vec::new(),
                 grids: Vec::new(),
+                cel_opacity: Vec::new(),
             }],
-            animations: vec![Animation { name: "Animation 1".into(), len: 1 }],
+            animations: vec![Animation { name: "Animation 1".into(), len: 1, looping: true }],
             background: None,
             guides: Vec::new(),
             colour_profile: None,
@@ -666,7 +715,7 @@ impl Sprite {
     }
 
     /// Sets the link group of the cel at (`frame`, `li`). The list stays empty while nothing is linked.
-    fn set_link(&mut self, frame: usize, li: usize, id: Option<u32>) {
+    pub(crate) fn set_link(&mut self, frame: usize, li: usize, id: Option<u32>) {
         let n = self.layers.len();
         let links = &mut self.frames[frame].links;
         if links.is_empty() {
@@ -682,7 +731,7 @@ impl Sprite {
     }
 
     /// A link group id that no cel uses yet.
-    fn new_link_id(&self) -> u32 {
+    pub(crate) fn new_link_id(&self) -> u32 {
         self.frames.iter().flat_map(|f| f.links.iter().flatten()).max().map_or(1, |m| m + 1)
     }
 
@@ -736,7 +785,15 @@ impl Sprite {
         }
         self.insert_frame_after(
             frame,
-            Frame { duration, cels, hidden: Vec::new(), links, recolours: Vec::new(), grids: Vec::new() },
+            Frame {
+                duration,
+                cels,
+                hidden: Vec::new(),
+                links,
+                recolours: Vec::new(),
+                grids: Vec::new(),
+                cel_opacity: Vec::new(),
+            },
         )
     }
 
@@ -797,7 +854,9 @@ impl Sprite {
                 continue;
             }
             let cel = &self.frames[frame].cels[li];
-            let (opacity, mode) = (self.layer_opacity(li), self.layers[li].blend);
+            let cel_alpha = self.frames[frame].cel_alpha(li);
+            let opacity = (self.layer_opacity(li) as u32 * cel_alpha as u32 / 255) as u8;
+            let mode = self.layers[li].blend;
             for (d, s) in out.px.iter_mut().zip(&cel.px) {
                 if s[3] > 0 {
                     *d = blend(*d, with_opacity(*s, opacity), mode);
@@ -1095,6 +1154,7 @@ mod tests {
                     links: Vec::new(),
                     recolours: Vec::new(),
                     grids: Vec::new(),
+                    cel_opacity: Vec::new(),
                 },
             );
         }
@@ -1154,6 +1214,7 @@ mod tests {
                 links: Vec::new(),
                 recolours: Vec::new(),
                 grids: Vec::new(),
+                cel_opacity: Vec::new(),
             },
         );
         s.cel_mut(1, 0).set(0, 0, [255, 0, 0, 255]);
@@ -1224,6 +1285,7 @@ mod tests {
                 links: Vec::new(),
                 recolours: Vec::new(),
                 grids: Vec::new(),
+                cel_opacity: Vec::new(),
             },
         );
         let second = s.add_animation(70);
@@ -1243,6 +1305,7 @@ mod tests {
                 links: Vec::new(),
                 recolours: Vec::new(),
                 grids: Vec::new(),
+                cel_opacity: Vec::new(),
             },
         );
         assert_eq!((idx, s.anim_of(idx)), (2, 0));

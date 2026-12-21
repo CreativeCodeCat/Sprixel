@@ -305,7 +305,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 
 ## 10. Animation system
 
-- [~] Animation timeline — frames strip and layers list; no combined cel grid yet
+- [x] Animation timeline — frames strip and layers list; the Advanced view is the combined grid of layers and frames
 - [x] Create frame
 - [x] Delete frame
 - [x] Duplicate frame
@@ -341,21 +341,21 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Onion skin modes — the Mode button in the Onion Skin dialog cycles Normal, Red/blue and Merged; saved in the settings
 - [x] Red/blue onion skin — Red/blue mode draws the frames before the current one in red and the frames after it in blue
 - [x] Frame tags — Frame › Add Tag from Selection; tags may overlap and are shown in rows above the frames
-- [ ] Animation sections
-- [ ] Loop sections
-- [ ] Linked cels
-- [ ] Unlinked cels
-- [ ] Copy cels
-- [ ] Move cels
-- [ ] Delete cels
-- [ ] Duplicate cels
-- [ ] Cel properties
-- [ ] Cel opacity
-- [ ] Cel positioning
-- [ ] Cel linking
+- [x] Animation sections — Animation Section › Start Section at This Frame splits the animation there; Join with Previous Section merges the section back
+- [x] Loop sections — each animation section has its own Loop setting, which Frame › Loop turns on or off; saved in the file (format version 23)
+- [x] Linked cels — Cel › Link Cels makes the selected cels share one picture, and linked cels show a chain in the timeline
+- [x] Unlinked cels — Cel › Unlink Cels takes the selected cels out of their link; their pictures stay
+- [x] Copy cels — Cel › Copy Cels and Cel › Paste Cels, which unlinks the cels it writes
+- [x] Move cels — Cel › Move Cels Later and Move Cels Earlier swap the selected cels with the neighbouring cel
+- [x] Delete cels — Cel › Delete Cels clears the selected cels
+- [x] Duplicate cels — Cel › Duplicate Cels writes the selected cels over the cels after them in the same animation
+- [x] Cel properties — Cel › Cel Properties… sets a cel's opacity and its move
+- [x] Cel opacity — Cel Properties sets the opacity of the selected cels, applied when compositing; saved in the file (format version 23)
+- [x] Cel positioning — Cel Properties' Move X and Y shift the current cel's pixels; the pixels move rather than an offset being stored, so painting stays in sprite coordinates
+- [x] Cel linking — Cel › Link Cels joins the selected cels into one link group
 - [x] Cel thumbnails
-- [~] Multiple animation sequences — Frames panel Advanced view shows the frames in a timeline with layers as rows, and layers can be hidden per frame. Sprixel works with one animation; the file format still holds several
-- [~] Frame tag properties — name, from, to; no colour or animation direction yet
+- [x] Multiple animation sequences — animation sections split a sprite into several sequences; the Advanced view shows them as columns, and layers can be hidden per frame
+- [x] Frame tag properties — Tag Properties… sets the name and first and last frame; Colour sets the bar colour; saved in the file (format version 23)
 - [x] Frame tag direction — forward, reverse, ping-pong per tag, from the tag's right-click Direction submenu; saved in the file (format version 22) and read from Aseprite
 - [x] Multiple frame tags in one file — saved with the sprite (format version 14), and Aseprite tags come in
 - [x] Preview a single frame tag — click a tag, then Enter or Play Tag, and the Preview plays it

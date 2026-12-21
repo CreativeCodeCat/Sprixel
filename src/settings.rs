@@ -271,7 +271,6 @@ pub struct Settings {
     pub onion_opacity: i32,
     /// The colour the onion skin frames are tinted, or None for their own colours.
     pub onion_tint: Option<Rgba>,
-    pub looping: bool,
     pub layout: WorkspaceLayout,
     /// The Frames panel shows animations as columns (Advanced) rather than one strip (Basic).
     pub frames_advanced: bool,
@@ -315,7 +314,6 @@ impl Default for Settings {
             onion_in_front: false,
             onion_opacity: 50,
             onion_tint: None,
-            looping: true,
             layout: WorkspaceLayout::default(),
             frames_advanced: false,
             saved_layouts: Vec::new(),
@@ -362,7 +360,6 @@ impl Settings {
                 "onion_in_front" => s.onion_in_front = flag,
                 "onion_opacity" => s.onion_opacity = v.parse::<i32>().unwrap_or(50).clamp(0, 100),
                 "onion_tint" => s.onion_tint = parse_hex(v.trim()),
-                "loop" => s.looping = flag,
                 // Before layouts existed, collapsed panels were stored one by one.
                 "layers_collapsed" => s.layout.layers_collapsed = flag,
                 "frames_collapsed" => s.layout.frames_collapsed = flag,
@@ -447,7 +444,6 @@ impl Settings {
         kv("onion_in_front", self.onion_in_front.to_string());
         kv("onion_opacity", self.onion_opacity.to_string());
         kv("onion_tint", self.onion_tint.map_or("natural".to_string(), hex));
-        kv("loop", self.looping.to_string());
         kv("layout", self.layout.to_text());
         kv("frames_advanced", self.frames_advanced.to_string());
         for (name, l) in &self.saved_layouts {
@@ -573,7 +569,6 @@ impl App {
         self.onion_in_front = s.onion_in_front;
         self.onion_opacity = s.onion_opacity;
         self.onion_tint = s.onion_tint;
-        self.looping = s.looping;
         self.panels.layout = s.layout;
         self.frames_advanced = s.frames_advanced;
         self.saved_layouts = s.saved_layouts.clone();
@@ -606,7 +601,6 @@ impl App {
             onion_in_front: self.onion_in_front,
             onion_opacity: self.onion_opacity,
             onion_tint: self.onion_tint,
-            looping: self.looping,
             layout: self.panels.layout,
             frames_advanced: self.frames_advanced,
             saved_layouts: self.saved_layouts.clone(),
