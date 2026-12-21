@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* colour balance, and noise, outline, drop shadow and glow filters ([b1b09f8](https://github.com/Sprixel-Org/Sprixel/commit/b1b09f8))
 * posterize, and Edit > Filters with sharpen, blur and pixelate ([c6a8f88](https://github.com/Sprixel-Org/Sprixel/commit/c6a8f88))
 * animated GIF import and batch conversion ([2b36ac1](https://github.com/Sprixel-Org/Sprixel/commit/2b36ac1))
 * show the logo beside the About Sprixel title ([287d567](https://github.com/Sprixel-Org/Sprixel/commit/287d567))
