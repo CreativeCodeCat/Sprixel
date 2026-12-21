@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* loop the onion skin through a chosen frame tag ([174d0f9](https://github.com/Sprixel-Org/Sprixel/commit/174d0f9))
 * step the onion skin opacity in 5% steps ([19db60b](https://github.com/Sprixel-Org/Sprixel/commit/19db60b))
 * tint the onion skin with a chosen colour ([0099b93](https://github.com/Sprixel-Org/Sprixel/commit/0099b93))
 * reset the onion skin to its first values ([0528dd5](https://github.com/Sprixel-Org/Sprixel/commit/0528dd5))
