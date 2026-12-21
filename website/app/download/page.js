@@ -1,35 +1,10 @@
-import { getReleases, formatDate, formatSize, RELEASES_URL } from '../../lib/releases';
+import { getReleases, formatDate, RELEASES_URL } from '../../lib/releases';
+import AssetTable from '../../components/AssetTable';
 
 export const metadata = {
   title: 'Download',
   description: 'Download Sprixel for Windows, Linux and as an AppImage.',
 };
-
-// Each release's files, grouped by kind of download.
-function Assets({ assets }) {
-  return (
-    <table className="docs-table download-table">
-      <thead>
-        <tr>
-          <th>File</th>
-          <th>For</th>
-          <th>Size</th>
-        </tr>
-      </thead>
-      <tbody>
-        {assets.map((a) => (
-          <tr key={a.name}>
-            <td>
-              <a href={a.url}>{a.name}</a>
-            </td>
-            <td>{a.label}</td>
-            <td>{formatSize(a.size)}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
-}
 
 export default async function Download() {
   const releases = await getReleases();
@@ -59,7 +34,7 @@ export default async function Download() {
             </h2>
             {latest.date && <time dateTime={latest.date}>{formatDate(latest.date)}</time>}
           </div>
-          <Assets assets={latest.assets} />
+          <AssetTable assets={latest.assets} />
           <p className="release-links">
             <a href={latest.url}>Release notes on GitHub</a>
           </p>
@@ -75,7 +50,7 @@ export default async function Download() {
                 {r.name}
                 {r.date && <time dateTime={r.date}> · {formatDate(r.date)}</time>}
               </summary>
-              <Assets assets={r.assets} />
+              <AssetTable assets={r.assets} />
             </details>
           ))}
         </section>

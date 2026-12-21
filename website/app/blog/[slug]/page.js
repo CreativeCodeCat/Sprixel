@@ -2,6 +2,8 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { withBase } from '../../../lib/site';
 import { getPosts } from '../../../lib/posts';
+import { getReleases, releaseForTitle, formatDate, RELEASES_URL } from '../../../lib/releases';
+import AssetTable from '../../../components/AssetTable';
 
 export function generateStaticParams() {
   return getPosts().map((post) => ({ slug: post.slug }));
@@ -17,6 +19,30 @@ export default async function PostPage({ params }) {
   const { slug } = await params;
   const post = getPosts().find((p) => p.slug === slug);
   if (!post) notFound();
+
+  // A post about a release gets its download files above the text.
+  let download = null;
+  if (post.tagClass === 'release') {
+    const release = releaseForTitle(post.title, await getReleases());
+    download = (
+      <section className="post-downloads">
+        <h2>Download {release ? release.name : ''}</h2>
+        {release ? (
+          <>
+            <AssetTable assets={release.assets} />
+            <p className="release-links">
+              {release.date && <>Released {formatDate(release.date)}. </>}
+              <a href={release.url}>Release notes on GitHub</a>
+            </p>
+          </>
+        ) : (
+          <p className="docs-empty">
+            The files could not be loaded. Get them from the <a href={RELEASES_URL}>releases page on GitHub</a>.
+          </p>
+        )}
+      </section>
+    );
+  }
 
   return (
     <div className="post-page">
@@ -40,6 +66,7 @@ export default async function PostPage({ params }) {
             &larr; Back
           </Link>
         </div>
+        {download}
         {/* Written by the maintainers in content/posts; not user input. */}
         <div className="post-body" dangerouslySetInnerHTML={{ __html: post.html }} />
       </article>

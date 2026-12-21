@@ -61,3 +61,11 @@ export function formatDate(iso) {
   const [y, m, d] = iso.split('-').map(Number);
   return `${d} ${MONTHS[m - 1]} ${y}`;
 }
+
+// The release a post announces, found by the version in its title ("Sprixel 0.4.2 is out" is v0.4.2).
+// Null when the title has no version or no such release was loaded.
+export function releaseForTitle(title, releases) {
+  const m = /\b(\d+\.\d+\.\d+)\b/.exec(title || '');
+  if (!m) return null;
+  return releases.find((r) => r.tag === `v${m[1]}`) ?? null;
+}

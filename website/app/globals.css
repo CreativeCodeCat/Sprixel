@@ -248,3 +248,6 @@ kbd {
 .older summary { cursor: pointer; font-weight: 600; color: var(--text); }
 .older details .docs-table { margin-top: .75rem; }
 .download-table td:nth-child(3), .download-table th:nth-child(3) { text-align: right; white-space: nowrap; }
+
+.post-downloads { margin: 0 0 2rem; }
+.post-downloads h2 { margin: 0 0 .75rem; font-size: 1.25rem; }
