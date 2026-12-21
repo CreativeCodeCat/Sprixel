@@ -2,7 +2,17 @@
 
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
-## [v0.4.2](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.2) - (21, December 2026)
+## [v0.4.2 → Unreleased](https://github.com/Sprixel-Org/Sprixel/tree/main) - In Development
+
+### :books: Documentation:
+
+* blog post for Sprixel 0.4.2 ([221ee58](https://github.com/Sprixel-Org/Sprixel/commit/221ee58))
+
+### :gear: Meta:
+
+* bump to 0.4.3 ([07442de](https://github.com/Sprixel-Org/Sprixel/commit/07442de))
+
+## [Sprixel 0.4.2](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.2) - (21, December 2026)
 
 ### :sparkles: Enhancements:
 
