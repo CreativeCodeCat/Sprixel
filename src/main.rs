@@ -12,6 +12,7 @@ mod canvas;
 mod core;
 mod cursor;
 mod doc;
+mod effects;
 mod fonts;
 mod formats;
 mod handles;

@@ -69,6 +69,12 @@ pub enum Cmd {
     InvertColours,
     /// Turns the colours of the selected pixels to grey by their brightness.
     Desaturate,
+    /// Sharpens the selected pixels, or the whole cel with no selection.
+    Sharpen,
+    /// Blurs the selected pixels, or the whole cel with no selection.
+    Blur,
+    /// Asks for a block size, then pixelates the selected pixels by it.
+    Pixelate,
     /// Turns every cel of every frame to grey, as one undo step.
     GrayscaleSprite,
     /// Asks how many colours the sprite should keep, then reduces it to that many.
@@ -630,6 +636,8 @@ pub enum ModalKind {
     Perspective,
     /// Rotate the whole sprite by an angle in degrees.
     RotateAngle,
+    /// Asks for a block size, then pixelates the selected pixels by it.
+    Pixelate,
     /// Skew (`centred` false) or shear (`centred` true) the whole sprite by whole pixels.
     Slant {
         vertical: bool,
@@ -818,6 +826,7 @@ impl Modal {
                 | ModalKind::FeatherSelection
                 | ModalKind::RotateSelection
                 | ModalKind::RotateAngle
+                | ModalKind::Pixelate
                 | ModalKind::Duration
                 | ModalKind::FrameRate
                 | ModalKind::PlaySpeed
@@ -862,6 +871,8 @@ pub enum PopupKind {
     EditTransform,
     /// The colour changes of the selection, under Edit.
     EditColours,
+    /// The filters of the selection, under Edit.
+    EditFilters,
     /// Grayscale and indexed modes, under Sprite.
     SpriteColourMode,
     /// The canvas and crop commands, under Sprite.
@@ -3107,6 +3118,9 @@ impl App {
             }
             InvertColours => self.colours_command(crate::adjust::invert),
             Desaturate => self.colours_command(crate::adjust::desaturate),
+            Sharpen => self.filter_command(|img| crate::effects::convolve(img, &crate::effects::SHARPEN)),
+            Blur => self.filter_command(|img| crate::effects::convolve(img, &crate::effects::BLUR)),
+            Pixelate => self.modal = Some(Modal::new(ModalKind::Pixelate, vec!["8".to_string()])),
             ToggleIndexed => self.toggle_indexed(),
             ToggleGrayscaleMode => {
                 self.doc.grayscale = !self.doc.grayscale;
@@ -4771,6 +4785,13 @@ impl App {
             ModalKind::RotateAngle => match num(&m.fields[0]) {
                 Some(d @ 0..=359) => self.rotate_sprite(d as f64),
                 _ => Err("Angle must be 0–359 degrees".into()),
+            },
+            ModalKind::Pixelate => match num(&m.fields[0]) {
+                Some(n @ 2..=64) => {
+                    self.filter_command(move |img| crate::effects::pixelate(img, n));
+                    Ok(())
+                }
+                _ => Err("Block size must be 2 to 64 pixels".into()),
             },
             ModalKind::AdjustColours(kind) => {
                 let (lo, hi) = kind.range();

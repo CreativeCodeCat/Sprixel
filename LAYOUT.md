@@ -49,7 +49,7 @@ src/
 | `tools.rs` | exists | |
 | `brushes.rs` | exists | |
 | `palette.rs` | exists | palette import/export commands are in `app.rs` because they open dialogs |
-| `effects.rs` | planned | |
+| `effects.rs` | exists | pixel-neighbourhood filters: sharpen, blur, pixelate |
 | `tilemap.rs` | planned | |
 | `formats.rs` | exists | |
 | `fonts.rs` | exists | installed outline fonts for the text tool; none are bundled |

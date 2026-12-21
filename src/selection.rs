@@ -449,6 +449,15 @@ impl App {
         &mut self,
         f: impl Fn(crate::core::Rgba) -> crate::core::Rgba,
     ) -> Result<usize, String> {
+        self.change_selected_pixels(|_, _, old| f(old))
+    }
+
+    /// Sets each selected pixel (or each pixel of the cel with no selection) to `f(x, y, old)`, blended by the
+    /// pixel's feather weight. One undo step if anything changes. Returns how many pixels changed.
+    pub(crate) fn change_selected_pixels(
+        &mut self,
+        f: impl Fn(i32, i32, crate::core::Rgba) -> crate::core::Rgba,
+    ) -> Result<usize, String> {
         self.commit_floating();
         let b = self.doc.bounds();
         let area = self.selection.unwrap_or(b).intersect(&b);
@@ -459,7 +468,7 @@ impl App {
                     continue;
                 }
                 let old = self.cel().get(x, y);
-                let new = crate::adjust::blend(old, f(old), self.selection_weight(x, y));
+                let new = crate::adjust::blend(old, f(x, y, old), self.selection_weight(x, y));
                 if new != old {
                     changes.push((x, y, new));
                 }
@@ -479,6 +488,18 @@ impl App {
     /// Runs a colour command on the selection and reports how many pixels it changed.
     pub(crate) fn colours_command(&mut self, f: fn(crate::core::Rgba) -> crate::core::Rgba) {
         match self.adjust_colours(f) {
+            Ok(0) => self.set_status("No pixels to change"),
+            Ok(n) => self.set_status(format!("Changed {n} pixels")),
+            Err(e) => self.set_status(e),
+        }
+    }
+
+    /// Runs a filter that reads the pixels around each one. It works on the whole cel, and only the
+    /// selected pixels take the result, so a filter near the selection's edge can read outside it.
+    pub(crate) fn filter_command(&mut self, f: impl Fn(&Image) -> Image) {
+        self.commit_floating();
+        let filtered = f(self.cel());
+        match self.change_selected_pixels(|x, y, _| filtered.get(x, y)) {
             Ok(0) => self.set_status("No pixels to change"),
             Ok(n) => self.set_status(format!("Changed {n} pixels")),
             Err(e) => self.set_status(e),
@@ -1692,6 +1713,29 @@ mod colour_tests {
         app.modal_accept(0);
         assert!(app.modal.is_some());
         assert_eq!(app.modal.as_ref().unwrap().error.as_deref(), Some("Use a whole number from -180 to 180"));
+    }
+
+    #[test]
+    fn a_filter_changes_only_the_selection_and_undoes_in_one_step() {
+        let mut app = App::new();
+        app.doc.cel_mut(0, 0).set(1, 1, [255, 255, 255, 255]);
+        app.selection = Some(IRect::new(0, 0, 2, 2));
+        app.run(Cmd::Blur);
+        assert_eq!(app.cel().get(1, 1), [255, 255, 255, 64], "the centre keeps a quarter of the white");
+        assert_eq!(app.cel().get(2, 1), CLEAR, "pixels outside the selection are left alone");
+        app.run(Cmd::Undo);
+        assert_eq!(app.cel().get(1, 1), [255, 255, 255, 255]);
+        assert_eq!(app.cel().get(0, 0), CLEAR);
+    }
+
+    #[test]
+    fn pixelate_asks_for_a_block_size_and_then_pixelates_the_selection() {
+        use crate::app::ModalKind;
+        let mut app = App::new();
+        app.doc.cel_mut(0, 0).set(0, 0, [200, 0, 0, 255]);
+        app.doc.cel_mut(0, 0).set(1, 0, [0, 0, 200, 255]);
+        app.run(Cmd::Pixelate);
+        assert!(matches!(app.modal.as_ref().map(|m| &m.kind), Some(ModalKind::Pixelate)));
     }
 
     #[test]

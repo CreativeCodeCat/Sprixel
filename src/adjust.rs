@@ -1,5 +1,5 @@
-//! Colour adjustments for pixels: invert, desaturate, brightness, contrast, hue, saturation and
-//! gamma. Each one changes the red, green and blue of a pixel and keeps its alpha. The amounts come
+//! Colour adjustments for pixels: invert, desaturate, brightness, contrast, hue, saturation, gamma and
+//! posterize. Each one changes the red, green and blue of a pixel and keeps its alpha. The amounts come
 //! from the dialogs, and the picked pixels are blended back by their selection weight elsewhere.
 
 use crate::core::Rgba;
@@ -13,16 +13,18 @@ pub enum Kind {
     Hue,
     Saturation,
     Gamma,
+    Posterize,
 }
 
 impl Kind {
-    /// The amount's range: brightness, contrast and saturation -100 to 100, hue -180 to 180, and
-    /// gamma 10 to 300 (percent).
+    /// The amount's range: brightness, contrast and saturation -100 to 100, hue -180 to 180, gamma 10 to 300
+    /// (percent), and posterize 2 to 256 levels.
     pub fn range(self) -> (i32, i32) {
         match self {
             Kind::Brightness | Kind::Contrast | Kind::Saturation => (-100, 100),
             Kind::Hue => (-180, 180),
             Kind::Gamma => (10, 300),
+            Kind::Posterize => (2, 256),
         }
     }
 
@@ -30,6 +32,7 @@ impl Kind {
     pub fn neutral(self) -> i32 {
         match self {
             Kind::Gamma => 100,
+            Kind::Posterize => 256,
             _ => 0,
         }
     }
@@ -41,6 +44,7 @@ impl Kind {
             Kind::Hue => hue(c, amount as f32),
             Kind::Saturation => saturation(c, amount),
             Kind::Gamma => gamma(c, amount),
+            Kind::Posterize => posterize(c, amount),
         }
     }
 }
@@ -107,6 +111,12 @@ pub fn saturation(c: Rgba, amount: i32) -> Rgba {
 pub fn gamma(c: Rgba, percent: i32) -> Rgba {
     let exponent = 100.0 / percent.max(1) as f32;
     on_rgb(c, |rgb| rgb.map(|v| clamp8(255.0 * (v as f32 / 255.0).powf(exponent))))
+}
+
+/// Keeps `levels` evenly spaced steps of each channel (2 to 256), so 256 leaves the picture alone.
+pub fn posterize(c: Rgba, levels: i32) -> Rgba {
+    let steps = (levels.clamp(2, 256) - 1) as f32;
+    on_rgb(c, |rgb| rgb.map(|v| clamp8((v as f32 / 255.0 * steps).round() / steps * 255.0)))
 }
 
 /// Blends `new` over `old` by `weight` (0 keeps `old`, 255 is all `new`), for feathered edges.
@@ -197,5 +207,15 @@ mod tests {
         assert_eq!(Kind::Brightness.apply(20, c), brightness(c, 20));
         assert_eq!(Kind::Hue.apply(30, c), hue(c, 30.0));
         assert_eq!(Kind::Gamma.apply(100, c), c);
+    }
+
+    #[test]
+    fn posterize_snaps_channels_to_levels_and_keeps_alpha() {
+        // Two levels per channel: values snap to 0 or 255.
+        assert_eq!(posterize([128, 127, 255, 90], 2), [255, 0, 255, 90]);
+        // 256 levels is the identity.
+        let c = [12, 200, 77, 130];
+        assert_eq!(posterize(c, 256), c);
+        assert_eq!(Kind::Posterize.apply(Kind::Posterize.neutral(), c), c);
     }
 }

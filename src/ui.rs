@@ -1999,6 +1999,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             Item::Submenu { label: "Selection", kind: PopupKind::EditSelect },
             Item::Submenu { label: "Transform Selection", kind: PopupKind::EditTransform },
             Item::Submenu { label: "Colours", kind: PopupKind::EditColours },
+            Item::Submenu { label: "Filters", kind: PopupKind::EditFilters },
             Sep,
             act("Preferences…", "Ctrl+,", Cmd::Preferences, true),
         ],
@@ -2053,6 +2054,13 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Hue…", "", Cmd::AdjustColours(crate::adjust::Kind::Hue), true),
             act("Saturation…", "", Cmd::AdjustColours(crate::adjust::Kind::Saturation), true),
             act("Gamma…", "", Cmd::AdjustColours(crate::adjust::Kind::Gamma), true),
+            act("Posterize…", "", Cmd::AdjustColours(crate::adjust::Kind::Posterize), true),
+        ],
+        PopupKind::EditFilters => vec![
+            act("Sharpen", "", Cmd::Sharpen, true),
+            act("Blur", "", Cmd::Blur, true),
+            Sep,
+            act("Pixelate…", "", Cmd::Pixelate, true),
         ],
         PopupKind::Menu(2) => vec![
             act("Duplicate Sprite", "", Cmd::DuplicateSprite, true),
@@ -5124,6 +5132,7 @@ fn adjust_text(kind: crate::adjust::Kind) -> (&'static str, &'static str, &'stat
         Kind::Hue => ("Hue", "Degrees, -180 to 180", "Turns each colour around the colour wheel."),
         Kind::Saturation => ("Saturation", "Amount, -100 to 100", "Makes colours vivid, or greyer when negative."),
         Kind::Gamma => ("Gamma", "Percent, 10 to 300", "Lifts midtones above 100, darkens them below."),
+        Kind::Posterize => ("Posterize", "Levels, 2 to 256", "Keeps fewer shades of each channel, for a flat look."),
     }
 }
 
@@ -5255,6 +5264,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::ResizeSprite => ("Resize Sprite", vec!["Width (px)", "Height (px)"], vec!["Resize", "Cancel"]),
         ModalKind::GridSize => ("Grid Size", vec!["Spacing (pixels)"], vec!["Apply", "Cancel"]),
         ModalKind::RotateAngle => ("Rotate by Angle", vec!["Angle (0–359°, clockwise)"], vec!["Rotate", "Cancel"]),
+        ModalKind::Pixelate => ("Pixelate", vec!["Block size (2–64 pixels)"], vec!["Pixelate", "Cancel"]),
         ModalKind::FeatherSelection => ("Feather Selection", vec!["Pixels"], vec!["Apply", "Cancel"]),
         ModalKind::ScaleSelection { smooth } => (
             if *smooth { "Smooth Scale Selection" } else { "Scale Selection" },
@@ -5399,6 +5409,9 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::GridSize => vec!["Stronger lines every this many sprite pixels.".into()],
         ModalKind::RotateAngle => {
             vec!["Turns every frame and layer. Edges are smoothed; colours stay the same.".into()]
+        }
+        ModalKind::Pixelate => {
+            vec!["Replaces each block of pixels in the selection, or the cel, with its average colour.".into()]
         }
         ModalKind::FeatherSelection => {
             vec!["Fades the edge of the selection over this many pixels: brush strokes near the edge are painted more weakly.".into()]
