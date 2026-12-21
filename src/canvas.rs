@@ -559,7 +559,7 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
             }
         }
         // On a tilemap layer, the edges of its cells.
-        if let (true, Some(t)) = (app.doc.layers[app.layer].tilemap, &app.doc.tileset) {
+        if let (true, true, Some(t)) = (app.show_tile_grid, app.doc.layers[app.layer].tilemap, &app.doc.tileset) {
             let (tw, th) = (t.w as i32, t.h as i32);
             let (top, height) = (oy + y0 * zi, (y1 - y0) * zi);
             let (left, width) = (ox + x0 * zx, (x1 - x0) * zx);

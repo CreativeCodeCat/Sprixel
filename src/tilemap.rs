@@ -165,6 +165,24 @@ impl Sprite {
         Ok(self.tileset.as_ref().map_or(0, |t| t.tiles.len() - 1))
     }
 
+    /// Cuts every tilemap layer again into tiles of `w` × `h`, keeping their pictures. The tiles are new, so
+    /// their names and solid flags go. Returns how many tiles the new tileset holds, not counting the empty one.
+    pub fn retile(&mut self, w: usize, h: usize) -> Result<usize, String> {
+        let layers: Vec<usize> = (0..self.layers.len()).filter(|&li| self.layers[li].tilemap).collect();
+        if layers.is_empty() {
+            return Err("Make a tilemap layer first".into());
+        }
+        if !(1..=MAX_TILE).contains(&w) || !(1..=MAX_TILE).contains(&h) {
+            return Err(format!("Tiles are 1 to {MAX_TILE} pixels on a side"));
+        }
+        self.tileset = None;
+        let mut tiles = 0;
+        for li in layers {
+            tiles = self.make_tilemap(li, w, h)?;
+        }
+        Ok(tiles)
+    }
+
     /// Whether a tileset of tiles `tw` × `th` can go in this sprite: it has none yet, or it has tiles
     /// of that size already.
     pub fn check_tile_size(&self, tw: usize, th: usize) -> Result<(), String> {
@@ -619,6 +637,22 @@ mod tests {
         }
         t.set(0, 0, [0, 0, 200, 255]);
         t
+    }
+
+    #[test]
+    fn retiling_keeps_the_pictures_and_cuts_them_at_the_new_size() {
+        let mut s = Sprite::new(4, 4);
+        s.cel_mut(0, 0).set(0, 0, [200, 0, 0, 255]);
+        s.cel_mut(0, 0).set(3, 3, [0, 0, 200, 255]);
+        s.make_tilemap(0, 2, 2).unwrap();
+        let picture = s.cel(0, 0).clone();
+        assert_eq!(s.retile(4, 4), Ok(1), "the one 4 × 4 cell is one tile");
+        assert_eq!(s.tileset.as_ref().map(|t| (t.w, t.h)), Some((4, 4)));
+        assert!(s.cel(0, 0) == &picture, "the picture is unchanged");
+        assert_eq!(s.frames[0].grids[0].as_ref().map(Vec::len), Some(1), "one cell of 4 × 4");
+        assert!(s.retile(0, 4).is_err(), "a zero size is refused");
+        let mut plain = Sprite::new(2, 2);
+        assert!(plain.retile(1, 1).is_err(), "a sprite with no tilemap has nothing to cut");
     }
 
     #[test]

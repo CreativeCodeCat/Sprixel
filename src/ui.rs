@@ -2354,6 +2354,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
         ],
         PopupKind::ViewGrid => vec![
             chk("Grid", "Ctrl+G", Cmd::ToggleGrid, app.show_grid),
+            chk("Tile Grid", "", Cmd::ToggleTileGrid, app.show_tile_grid),
             chk("Snap to Grid", "Ctrl+Shift+G", Cmd::ToggleSnapGrid, app.snap_to_grid),
             chk("Rulers", "", Cmd::ToggleRulers, app.show_rulers),
             Sep,
@@ -2373,6 +2374,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             chk("Tile Preview (3 × 3)", "", Cmd::ToggleTilePreview, app.tile_preview),
             Sep,
             act("Grid Size…", "", Cmd::GridSize, true),
+            act("Tile Size…", "", Cmd::TileSize, app.doc.tileset.is_some()),
             act("Clear Guides", "", Cmd::ClearGuides, !app.doc.guides.is_empty()),
         ],
         PopupKind::ViewAspect => vec![
@@ -2867,6 +2869,7 @@ fn toolbar(app: &mut App, c: &mut Ctx, lay: &Layout) {
     x = dd.right() + 20;
     let toggles = [
         ("Grid", app.show_grid, Cmd::ToggleGrid),
+        ("Tile Grid", app.show_tile_grid, Cmd::ToggleTileGrid),
         ("Rulers", app.show_rulers, Cmd::ToggleRulers),
         ("Show Transparent", app.show_transparent, Cmd::ToggleTransparent),
         ("Onion Skin", app.onion, Cmd::ToggleOnion),
@@ -4695,7 +4698,7 @@ fn status_bar(app: &mut App, c: &mut Ctx, r: Rect) {
 
 // ------------------------------------------------------------------ dialogs
 
-const SHORTCUTS: [(&str, &str); 52] = [
+const SHORTCUTS: [(&str, &str); 53] = [
     ("New sprite", "Ctrl+N"),
     ("Open", "Ctrl+O"),
     ("Save / Save as", "Ctrl+S / Ctrl+Shift+S"),
@@ -4730,6 +4733,7 @@ const SHORTCUTS: [(&str, &str); 52] = [
     ("Zoom", "+ / −, mouse wheel"),
     ("Fit / Actual size", "Ctrl+0 / Ctrl+1"),
     ("Grid / Snap to grid / Onion skin", "Ctrl+G / Ctrl+Shift+G / F3"),
+    ("Dialogs: select text", "drag, double-click, Shift+arrows, Ctrl+A"),
     ("New layer", "Ctrl+Shift+N"),
     ("Duplicate / Merge down", "Ctrl+J / Ctrl+E"),
     ("Rename layer", "F2"),
@@ -4756,6 +4760,19 @@ const SLIDERS_H: i32 = 8 + 7 * 26;
 
 /// Saturation/value square, hue and alpha bars, and new/original swatches.
 /// Dragging updates `hex_field`; typing a valid hex updates the controls.
+/// The character boundary in `text` nearest to screen column `x`, for text that starts at `left`.
+fn nearest_char(c: &mut Ctx, text: &str, left: i32, x: i32) -> usize {
+    let mut best = (i32::MAX, 0);
+    for n in 0..=text.chars().count() {
+        let w = c.cv.measure(&text.chars().take(n).collect::<String>(), FS);
+        let d = (left + w - x).abs();
+        if d < best.0 {
+            best = (d, n);
+        }
+    }
+    best.1
+}
+
 fn picker_widget(c: &mut Ctx, pk: &mut Picker, hex_field: &mut String, fresh: &mut bool, area: Rect) {
     let th = c.th;
     use crate::palette::{hsl_to_rgb, hsv_to_rgb, Model};
@@ -5276,6 +5293,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::TilemapSize(_) => {
             ("Convert to Tilemap", vec!["Tile width (1–256)", "Tile height (1–256)"], vec!["Convert", "Cancel"])
         }
+        ModalKind::TileSize => ("Tile Size", vec!["Tile width (1–256)", "Tile height (1–256)"], vec!["Set", "Cancel"]),
         ModalKind::LayerProperties(_) => {
             ("Layer Properties", vec!["Name", "Opacity (0–100%)"], vec!["Apply", "Cancel"])
         }
@@ -5361,6 +5379,10 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::PaletteCycle => {
             vec!["The colours of these swatches move along by one each step in the Preview panel.".into()]
         }
+        ModalKind::TileSize => vec![
+            "Every tilemap layer is cut again at this size; the pictures stay the same.".into(),
+            "The tiles are new, so their names and solid flags are lost.".into(),
+        ],
         ModalKind::TilemapSize(_) => vec![
             "The layer is cut into tiles, and identical tiles are kept once.".into(),
             "Painting on one copy of a tile then changes every copy.".into(),
@@ -5482,19 +5504,39 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         c.cv.panel(fr, 5, th.field, if focused { th.accent } else { th.border });
         let text = m.fields[i].clone();
         let old = c.cv.push_clip(fr.inset(2));
-        if focused && m.fresh && !text.is_empty() {
-            let sw = c.cv.measure(&text, FS);
-            c.cv.fill_round(Rect::new(fr.x + 8, fr.y + 7, sw + 4, fr.h - 14), 3, th.selection);
+        // The x position of the caret at character `n`, and the selection drawn behind the text.
+        let left = fr.x + 10;
+        let at = |c: &mut Ctx, n: usize| left + c.cv.measure(&text.chars().take(n).collect::<String>(), FS);
+        let (a, b) = if focused { m.selection() } else { (0, 0) };
+        if a < b {
+            let (x0, x1) = (at(c, a), at(c, b));
+            c.cv.fill_round(Rect::new(x0, fr.y + 7, x1 - x0, fr.h - 14), 3, th.selection);
         }
-        let tw = c.cv.text_mid(fr.x + 10, fr, &text, FS, th.text);
-        if focused && !m.fresh && (c.time * 2.0) as i64 % 2 == 0 {
-            c.cv.fill(Rect::new(fr.x + 11 + tw, fr.y + 8, 1, fr.h - 16), th.text);
+        c.cv.text_mid(left, fr, &text, FS, th.text);
+        if focused && a == b && (c.time * 2.0) as i64 % 2 == 0 {
+            let x = at(c, m.caret_pos());
+            c.cv.fill(Rect::new(x, fr.y + 8, 1, fr.h - 16), th.text);
         }
         c.cv.pop_clip(old);
         c.cursor_in(fr, CursorStyle::Ibeam, false);
         if c.click(fr) {
             m.focus = i;
-            m.fresh = false;
+            if c.inp.double {
+                m.select_all();
+            } else {
+                let p = nearest_char(c, &text, left, c.inp.mx);
+                m.place(p);
+                m.dragging = true;
+            }
+        }
+        // Dragging across the field from its press selects the text between.
+        if m.dragging && focused {
+            if c.inp.down[0] {
+                let p = nearest_char(c, &text, left, c.inp.mx);
+                m.move_caret(p, true);
+            } else {
+                m.dragging = false;
+            }
         }
         if preview {
             let sw = Rect::new(fr.right() + 10, fr.y, 34, 34);

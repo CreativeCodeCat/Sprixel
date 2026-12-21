@@ -65,7 +65,7 @@ fn add_setting(out: &mut String, key: &str, value: mlua::Value, top: bool) -> Re
 fn category(key: &str) -> &'static str {
     match key {
         "frames_advanced" | "loop" => "animation",
-        "grid_size" | "rulers" | "show_grid" | "show_transparent" | "snap_to_grid" => "canvas",
+        "grid_size" | "rulers" | "show_grid" | "show_tile_grid" | "show_transparent" | "snap_to_grid" => "canvas",
         "brush" | "contiguous_fill" | "pixel_perfect" | "undo_steps" => "editing",
         "autosave_seconds" | "restore_session" => "files",
         "custom_title_bar" | "theme" | "ui_scale" | "window" => "interface",
@@ -250,6 +250,8 @@ pub fn orphaned_recovery_files() -> Vec<(PathBuf, PathBuf)> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub show_grid: bool,
+    /// Draws the edges of a tilemap layer's cells.
+    pub show_tile_grid: bool,
     /// Spacing of the stronger grid lines, in sprite pixels.
     pub grid_size: u32,
     /// Snap guides and moved selections to grid lines.
@@ -302,6 +304,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             show_grid: true,
+            show_tile_grid: true,
             grid_size: 8,
             snap_to_grid: false,
             show_transparent: true,
@@ -344,6 +347,7 @@ impl Settings {
             let flag = v == "true";
             match key {
                 "show_grid" => s.show_grid = flag,
+                "show_tile_grid" => s.show_tile_grid = flag,
                 "snap_to_grid" => s.snap_to_grid = flag,
                 "grid_size" => {
                     if let Ok(n) = v.parse::<u32>() {
@@ -432,6 +436,7 @@ impl Settings {
         let mut t = String::from("# Sprixel settings (rewritten when Sprixel exits)\n");
         let mut kv = |k: &str, v: String| t.push_str(&format!("{k} = {v}\n"));
         kv("show_grid", self.show_grid.to_string());
+        kv("show_tile_grid", self.show_tile_grid.to_string());
         kv("snap_to_grid", self.snap_to_grid.to_string());
         kv("grid_size", self.grid_size.to_string());
         kv("show_transparent", self.show_transparent.to_string());
@@ -557,6 +562,7 @@ impl Settings {
 impl App {
     pub fn apply_settings(&mut self, s: &Settings) {
         self.show_grid = s.show_grid;
+        self.show_tile_grid = s.show_tile_grid;
         self.snap_to_grid = s.snap_to_grid;
         self.grid_size = s.grid_size;
         self.show_transparent = s.show_transparent;
@@ -589,6 +595,7 @@ impl App {
     pub fn settings(&self, window: (usize, usize)) -> Settings {
         Settings {
             show_grid: self.show_grid,
+            show_tile_grid: self.show_tile_grid,
             snap_to_grid: self.snap_to_grid,
             grid_size: self.grid_size,
             show_transparent: self.show_transparent,
@@ -864,6 +871,7 @@ mod tests {
     fn settings_round_trip() {
         let s = Settings {
             show_grid: false,
+            show_tile_grid: false,
             grid_size: 12,
             onion: true,
             brush: 5,
@@ -945,6 +953,14 @@ mod tests {
             lua_to_text("return { canvas = { grid_size = 4 }, layout = { saved_layout = { 'a|x', 'b|y' } } }").unwrap();
         assert!(grouped.contains("grid_size = 4"));
         assert_eq!(grouped.matches("saved_layout = ").count(), 2);
+    }
+
+    #[test]
+    fn the_tile_grid_setting_is_saved_and_read_back() {
+        assert!(Settings::default().show_tile_grid, "the tile grid is shown by default");
+        assert!(!Settings::parse("show_tile_grid = false").show_tile_grid);
+        let hidden = Settings { show_tile_grid: false, ..Settings::default() };
+        assert!(!Settings::parse(&hidden.to_text()).show_tile_grid);
     }
 
     #[test]

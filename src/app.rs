@@ -287,6 +287,10 @@ pub enum Cmd {
     /// Opens the Preview in a window of its own, which plays the sprite of this window.
     PreviewWindow,
     ToggleGrid,
+    /// Shows or hides the edges of tilemap cells.
+    ToggleTileGrid,
+    /// Opens the dialog that cuts every tilemap layer at a new tile size.
+    TileSize,
     ToggleSnapGrid,
     /// Turns tiled drawing on for one axis or both, or off again when that one is already on.
     SetTiling(Tiling),
@@ -553,6 +557,8 @@ pub enum ModalKind {
     LayerProperties(usize),
     /// The tile size for making the layer at this index a tilemap.
     TilemapSize(usize),
+    /// The tile size every tilemap layer is cut at again.
+    TileSize,
     Background,
     Rename,
     Duration,
@@ -635,11 +641,133 @@ pub struct Modal {
     pub picker: Option<Picker>,
     /// Highlighted row in a list (command search).
     pub choice: usize,
+    /// Where the text caret is in the focused field, in characters.
+    pub caret: usize,
+    /// The other end of the selection from `caret`, in characters. Equal to `caret` when nothing is selected.
+    pub anchor: usize,
+    /// The mouse is selecting text in the focused field.
+    pub dragging: bool,
 }
 
 impl Modal {
     pub(crate) fn new(kind: ModalKind, fields: Vec<String>) -> Self {
-        Self { kind, fields, focus: 0, error: None, fresh: true, picker: None, choice: 0 }
+        Self {
+            kind,
+            fields,
+            focus: 0,
+            error: None,
+            fresh: true,
+            picker: None,
+            choice: 0,
+            caret: 0,
+            anchor: 0,
+            dragging: false,
+        }
+    }
+
+    /// Length of the focused field, in characters.
+    fn focused_len(&self) -> usize {
+        self.fields.get(self.focus).map_or(0, |f| f.chars().count())
+    }
+
+    /// Where the caret is: at the end of the field while all of it is selected.
+    pub fn caret_pos(&self) -> usize {
+        if self.fresh {
+            self.focused_len()
+        } else {
+            self.caret.min(self.focused_len())
+        }
+    }
+
+    /// The selected characters of the focused field, as a range. All of the field when it is `fresh`.
+    pub fn selection(&self) -> (usize, usize) {
+        let n = self.focused_len();
+        if self.fresh {
+            return (0, n);
+        }
+        let (a, b) = (self.anchor.min(n), self.caret.min(n));
+        (a.min(b), a.max(b))
+    }
+
+    /// Puts the caret at `pos` in the focused field, with nothing selected.
+    pub fn place(&mut self, pos: usize) {
+        let p = pos.min(self.focused_len());
+        self.fresh = false;
+        self.caret = p;
+        self.anchor = p;
+    }
+
+    /// Moves the caret to `pos`, extending the selection from where it was if `extend` is set.
+    pub fn move_caret(&mut self, pos: usize, extend: bool) {
+        let p = pos.min(self.focused_len());
+        let anchor = if extend { self.anchor.min(self.focused_len()) } else { p };
+        self.fresh = false;
+        self.caret = p;
+        self.anchor = anchor;
+    }
+
+    /// Selects the whole focused field.
+    pub fn select_all(&mut self) {
+        self.fresh = true;
+    }
+
+    /// Removes the selected characters, leaving the caret where they were. Returns that position.
+    fn delete_selection(&mut self) -> usize {
+        let (a, b) = self.selection();
+        if a < b {
+            if let Some(f) = self.fields.get_mut(self.focus) {
+                *f = f.chars().enumerate().filter(|(i, _)| *i < a || *i >= b).map(|(_, c)| c).collect();
+            }
+        }
+        self.place(a);
+        a
+    }
+
+    /// Types `ch` at the caret, replacing any selection. Fields hold at most 40 characters.
+    fn type_char(&mut self, ch: char) {
+        let at = self.delete_selection();
+        if let Some(f) = self.fields.get_mut(self.focus) {
+            if f.chars().count() < 40 {
+                let mut chars: Vec<char> = f.chars().collect();
+                chars.insert(at, ch);
+                *f = chars.into_iter().collect();
+                self.place(at + 1);
+            }
+        }
+    }
+
+    /// Backspace: removes the selection, or the character before the caret.
+    fn backspace(&mut self) {
+        if self.selection().0 < self.selection().1 {
+            self.delete_selection();
+        } else {
+            let at = self.caret_pos();
+            if at > 0 {
+                if let Some(f) = self.fields.get_mut(self.focus) {
+                    let mut chars: Vec<char> = f.chars().collect();
+                    chars.remove(at - 1);
+                    *f = chars.into_iter().collect();
+                }
+                self.place(at - 1);
+            }
+        }
+    }
+
+    /// Delete: removes the selection, or the character after the caret.
+    fn delete_forward(&mut self) {
+        if self.selection().0 < self.selection().1 {
+            self.delete_selection();
+        } else {
+            let at = self.caret_pos();
+            if let Some(f) = self.fields.get_mut(self.focus) {
+                if at < f.chars().count() {
+                    let mut chars: Vec<char> = f.chars().collect();
+                    chars.remove(at);
+                    *f = chars.into_iter().collect();
+                }
+            }
+            self.place(at);
+        }
     }
     pub fn numeric(&self) -> bool {
         matches!(
@@ -658,6 +786,7 @@ impl Modal {
                 | ModalKind::GifScale
                 | ModalKind::TilesetSize
                 | ModalKind::TileProperties(_)
+                | ModalKind::TileSize
                 | ModalKind::SliceProperties(_)
                 | ModalKind::Preferences
                 | ModalKind::AdjustColours(_)
@@ -1028,6 +1157,8 @@ pub struct App {
     pub view: Rect,
     pub fit_pending: bool,
     pub show_grid: bool,
+    /// Whether the edges of tilemap cells are drawn.
+    pub show_tile_grid: bool,
     /// Spacing of the stronger grid lines, in sprite pixels.
     pub grid_size: u32,
     /// Guides and moved selections snap to grid lines.
@@ -1253,6 +1384,7 @@ impl App {
             view: Rect::default(),
             fit_pending: true,
             show_grid: true,
+            show_tile_grid: true,
             grid_size: 8,
             snap_to_grid: false,
             show_transparent: true,
@@ -2599,6 +2731,7 @@ impl App {
                 | SetZoom(_)
                 | SetUiScale(_)
                 | ToggleGrid
+                | ToggleTileGrid
                 | SetTiling(_)
                 | ToggleTilePreview
                 | ToggleSnapGrid
@@ -3590,6 +3723,7 @@ impl App {
                 }
             }
             ToggleGrid => self.show_grid = !self.show_grid,
+            ToggleTileGrid => self.show_tile_grid = !self.show_tile_grid,
             ToggleSnapGrid => self.snap_to_grid = !self.snap_to_grid,
             SetTiling(t) => self.tiling = if self.tiling == t { Tiling::Off } else { t },
             ToggleTilePreview => self.tile_preview = !self.tile_preview,
@@ -3627,6 +3761,12 @@ impl App {
                 let f = vec![self.grid_size.to_string()];
                 self.modal = Some(Modal::new(ModalKind::GridSize, f));
             }
+            TileSize => match self.doc.tileset.as_ref().map(|t| (t.w, t.h)) {
+                Some((w, h)) => {
+                    self.modal = Some(Modal::new(ModalKind::TileSize, vec![w.to_string(), h.to_string()]));
+                }
+                None => self.set_status("Make a tilemap layer first: Layer › Convert to Tilemap…"),
+            },
             RotateAngle => self.modal = Some(Modal::new(ModalKind::RotateAngle, vec!["15".to_string()])),
             SlantDialog { vertical, centred } => {
                 self.modal =
@@ -4376,6 +4516,31 @@ impl App {
                 _ => Err(format!("Width and height must be 1–{MAX_SIDE}")),
             },
             ModalKind::SpriteProperties => Ok(()),
+            ModalKind::TileSize => match (num(&m.fields[0]), num(&m.fields[1])) {
+                (Some(w), Some(h)) => {
+                    if self.doc.tileset.as_ref().is_some_and(|t| (t.w, t.h) == (w, h)) {
+                        return;
+                    }
+                    self.push_undo();
+                    match self.doc.retile(w, h) {
+                        Ok(tiles) => {
+                            // The chosen tile may be gone; choose the first real tile if so.
+                            let n = self.doc.tileset.as_ref().map_or(1, |t| t.tiles.len());
+                            if crate::tilemap::tile_index(self.tile_brush) as usize >= n {
+                                self.tile_brush = u32::from(n > 1);
+                            }
+                            self.panels.tiles_scroll = 0;
+                            self.set_status(format!("Tiles are now {w} × {h}: {tiles} in the tileset"));
+                            Ok(())
+                        }
+                        Err(e) => {
+                            self.undo.pop();
+                            Err(e)
+                        }
+                    }
+                }
+                _ => Err("Tile width and height must be numbers".into()),
+            },
             ModalKind::TilemapSize(li) => match (num(&m.fields[0]), num(&m.fields[1])) {
                 (Some(w), Some(h)) if li < self.doc.layers.len() => {
                     let before = self.snapshot();
@@ -4907,13 +5072,7 @@ impl App {
                 let signed = matches!(m.kind, ModalKind::AdjustColours(k) if k.range().0 < 0);
                 let minus = signed && ch == '-' && m.fields[m.focus].is_empty();
                 if !m.numeric() || ch.is_ascii_digit() || minus {
-                    if std::mem::take(&mut m.fresh) {
-                        m.fields[m.focus].clear();
-                    }
-                    let f = &mut m.fields[m.focus];
-                    if f.chars().count() < 40 {
-                        f.push(ch);
-                    }
+                    m.type_char(ch);
                     m.choice = 0;
                 }
             }
@@ -4921,15 +5080,28 @@ impl App {
                 match k {
                     Key::Backspace => {
                         m.choice = 0;
-                        let fresh = std::mem::take(&mut m.fresh);
-                        if let Some(f) = m.fields.get_mut(m.focus) {
-                            if fresh {
-                                f.clear();
-                            } else {
-                                f.pop();
-                            }
-                        }
+                        m.backspace();
                     }
+                    Key::Delete if !m.fields.is_empty() => {
+                        m.choice = 0;
+                        m.delete_forward();
+                    }
+                    Key::Left | Key::Right | Key::Home | Key::End if !m.fields.is_empty() => {
+                        let n = m.focused_len();
+                        let (a, b) = m.selection();
+                        let here = m.caret_pos();
+                        // Without Shift, an arrow first collapses a selection to its near end.
+                        let target = match k {
+                            Key::Left if !inp.shift && a < b => a,
+                            Key::Right if !inp.shift && a < b => b,
+                            Key::Left => here.saturating_sub(1),
+                            Key::Right => (here + 1).min(n),
+                            Key::Home => 0,
+                            _ => n,
+                        };
+                        m.move_caret(target, inp.shift);
+                    }
+                    Key::A if inp.ctrl && !m.fields.is_empty() => m.select_all(),
                     Key::Tab if !m.fields.is_empty() => {
                         m.focus = (m.focus + 1) % m.fields.len();
                         m.fresh = true;
@@ -5538,6 +5710,86 @@ mod tests {
         app.export_atlas_to(&dir.join("atlas.png"));
         assert!(dir.join("atlas.png").exists() && dir.join("atlas.json").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tile_size_cuts_the_tilemap_again_and_one_undo_restores_it() {
+        let mut app = App::new();
+        app.doc.make_tilemap(0, 2, 2).unwrap();
+        let picture = app.doc.cel(0, 0).clone();
+        app.run(Cmd::TileSize);
+        assert!(matches!(app.modal, Some(ref m) if m.kind == ModalKind::TileSize));
+        app.modal.as_mut().unwrap().fields = vec!["4".into(), "4".into()];
+        app.modal_accept(0);
+        assert!(app.modal.is_none());
+        assert_eq!(app.doc.tileset.as_ref().map(|t| (t.w, t.h)), Some((4, 4)));
+        assert!(app.doc.cel(0, 0) == &picture, "the picture is kept");
+        app.run(Cmd::Undo);
+        assert_eq!(app.doc.tileset.as_ref().map(|t| (t.w, t.h)), Some((2, 2)));
+    }
+
+    #[test]
+    fn tile_size_needs_a_tilemap_and_sensible_numbers() {
+        let mut app = App::new();
+        app.run(Cmd::TileSize);
+        assert!(app.modal.is_none(), "without a tilemap there is nothing to size");
+        app.doc.make_tilemap(0, 2, 2).unwrap();
+        app.run(Cmd::TileSize);
+        app.modal.as_mut().unwrap().fields = vec!["0".into(), "4".into()];
+        app.modal_accept(0);
+        assert!(app.modal.is_some(), "a zero size keeps the dialog open");
+        assert_eq!(app.doc.tileset.as_ref().map(|t| (t.w, t.h)), Some((2, 2)));
+    }
+
+    #[test]
+    fn dialog_text_can_be_selected_and_edited() {
+        let mut app = App::new();
+        app.modal = Some(Modal::new(ModalKind::LayerProperties(0), vec!["abcdef".into(), "100".into()]));
+        let press = |app: &mut App, keys: Vec<Key>, chars: &str, shift: bool, ctrl: bool| {
+            app.handle_keys(&Input { keys, chars: chars.chars().collect(), shift, ctrl, ..Input::default() });
+        };
+        let text = |app: &App| app.modal.as_ref().unwrap().fields[0].clone();
+        let sel = |app: &App| app.modal.as_ref().unwrap().selection();
+        // Home, then Shift+Right three times selects the first three characters.
+        press(&mut app, vec![Key::Home], "", false, false);
+        press(&mut app, vec![Key::Right, Key::Right, Key::Right], "", true, false);
+        assert_eq!(sel(&app), (0, 3));
+        // Backspace removes the selection, and typing puts a character where it was.
+        press(&mut app, vec![Key::Backspace], "", false, false);
+        assert_eq!(text(&app), "def");
+        press(&mut app, vec![], "Z", false, false);
+        assert_eq!(text(&app), "Zdef");
+        assert_eq!(app.modal.as_ref().unwrap().caret_pos(), 1);
+        // Ctrl+A selects everything; Delete clears it; typing then starts again.
+        press(&mut app, vec![Key::A], "", false, true);
+        assert_eq!(sel(&app), (0, 4));
+        press(&mut app, vec![Key::Delete], "", false, false);
+        assert_eq!(text(&app), "");
+        press(&mut app, vec![], "hi", false, false);
+        // Left moves the caret; Shift+Left selects the character before it, which typing replaces.
+        press(&mut app, vec![Key::Left], "", false, false);
+        press(&mut app, vec![Key::Left], "", true, false);
+        assert_eq!(sel(&app), (0, 1));
+        press(&mut app, vec![], "Q", false, false);
+        assert_eq!(text(&app), "Qi");
+        // Tab moves to the next field with all of it selected.
+        press(&mut app, vec![Key::Tab], "", false, false);
+        assert_eq!(app.modal.as_ref().unwrap().selection(), (0, 3));
+        // A numeric field still refuses letters.
+        app.modal = Some(Modal::new(ModalKind::GridSize, vec!["16".into()]));
+        press(&mut app, vec![], "x", false, false);
+        assert_eq!(app.modal.as_ref().unwrap().fields[0], "16");
+    }
+
+    #[test]
+    fn the_tile_grid_toggles_on_its_own() {
+        let mut app = App::new();
+        assert!(app.show_tile_grid);
+        app.run(Cmd::ToggleTileGrid);
+        assert!(!app.show_tile_grid);
+        assert!(app.show_grid, "the pixel grid is unchanged");
+        app.run(Cmd::ToggleGrid);
+        assert!(!app.show_tile_grid, "the pixel grid does not turn the tile grid back on");
     }
 
     #[test]
