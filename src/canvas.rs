@@ -276,14 +276,16 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
 
     let comp = app.doc.composite(app.frame);
     // The onion skin shows the nearby frames of the same animation, fainter the further away they are.
+    // With a frame tag chosen, the frames before and after wrap round within the tag when looping.
     let range = app.doc.frames_of(app.frame);
+    let tag = app.play_tag.and_then(|i| app.doc.tag_range(i)).filter(|r| r.contains(&app.frame));
     // Selected frames are the onion skin when several are selected; otherwise the frames before and after.
     let selection = app.frame_range();
     let strength = app.onion_opacity as u32;
-    let shown = if selection.len() > 1 {
-        selected_onion_frames(selection, app.frame, strength)
-    } else {
-        onion_frames(range, app.frame, app.onion_before, app.onion_after, app.looping, strength)
+    let shown = match tag {
+        Some(tag) => onion_frames(tag, app.frame, app.onion_before, app.onion_after, app.looping, strength),
+        None if selection.len() > 1 => selected_onion_frames(selection, app.frame, strength),
+        None => onion_frames(range, app.frame, app.onion_before, app.onion_after, app.looping, strength),
     };
     let onions: Vec<(crate::doc::Image, u32)> = if app.onion {
         shown
@@ -631,6 +633,17 @@ mod tests {
         assert_eq!(onion_frames(0..5, 0, 1, 0, false, 50), Vec::new(), "nothing before the first frame");
         assert_eq!(onion_frames(0..5, 0, 1, 0, true, 50), vec![(4, 50)], "a loop wraps to the last frame");
         assert_eq!(onion_frames(0..1, 0, 3, 3, true, 50), Vec::new(), "a single frame has no onion skin");
+    }
+
+    #[test]
+    fn the_onion_skin_loops_through_a_frame_tag() {
+        // A tag over frames 2 to 4 of 0 to 6: a loop wraps from the tag's first frame to its last.
+        assert_eq!(onion_frames(2..5, 2, 1, 0, true, 50), vec![(4, 50)], "wraps to the tag's last frame");
+        assert_eq!(
+            onion_frames(2..5, 2, 1, 0, false, 50),
+            Vec::new(),
+            "stops at the tag's first frame when not looping"
+        );
     }
 
     #[test]
