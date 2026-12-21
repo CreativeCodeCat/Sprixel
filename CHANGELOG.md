@@ -71,6 +71,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :books: Documentation:
 
+* devlog post on work toward 0.4.3 ([459a4e4](https://github.com/Sprixel-Org/Sprixel/commit/459a4e4))
 * bring LAYOUT.md in line with the source tree ([c6eaa41](https://github.com/Sprixel-Org/Sprixel/commit/c6eaa41))
 * remove FLI and FLC from the TODO ([31ab1b2](https://github.com/Sprixel-Org/Sprixel/commit/31ab1b2))
 * add contributing guide and code of conduct CONTRIBUTING.md covers reporting bugs, the clean-room rule, the checks CI runs, commit types and pull requests. CODE_OF_CONDUCT.md adapts the Contributor Covenant 2.1 (CC BY 4.0). ([110d7a5](https://github.com/Sprixel-Org/Sprixel/commit/110d7a5))
@@ -80,7 +81,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 * bump to 0.4.3 ([07442de](https://github.com/Sprixel-Org/Sprixel/commit/07442de))
 
-## [v0.4.2](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.2) - (21, December 2026)
+## [Sprixel 0.4.2](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.2) - (21, December 2026)
 
 ### :sparkles: Enhancements:
 
@@ -149,7 +150,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 * point repository links at Sprixel-Org ([466c05c](https://github.com/Sprixel-Org/Sprixel/commit/466c05c))
 
-## [v0.4.1](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.1) - (20, December 2026)
+## [Sprixel 0.4.1](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.1) - (20, December 2026)
 
 ### :sparkles: Enhancements:
 
@@ -190,7 +191,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 * bump to 0.4.1 ([43ed5db](https://github.com/Sprixel-Org/Sprixel/commit/43ed5db))
 
-## [v0.4.0](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.0) - (18, December 2026)
+## [Sprixel 0.4.0](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.0) - (18, December 2026)
 
 ### :sparkles: Enhancements:
 
