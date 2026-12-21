@@ -149,6 +149,7 @@ fn canvas_pane(app: &mut App, c: &mut Ctx, area: Rect, inactive: bool) {
     let old = c.cv.push_clip(content.inset(1));
     draw_sprite(app, c, view_p);
     draw_tiling(app, c, view_p);
+    draw_tile_preview(app, c, view_p, content);
     c.cv.pop_clip(old);
     if rulers {
         draw_rulers(app, c, view, content);
@@ -217,6 +218,46 @@ fn canvas_pane(app: &mut App, c: &mut Ctx, area: Rect, inactive: bool) {
         _ => CursorStyle::Crosshair,
     };
     c.cursor_in(content, style, app.drag.is_some());
+}
+
+/// With the Tile tool, the tile a click would place, drawn faintly in the cell under the pointer, with the
+/// cell outlined. Nothing is drawn off the sprite or without a tileset.
+fn draw_tile_preview(app: &App, c: &mut Ctx, view: Rect, content: Rect) {
+    if app.tool != Tool::Tile || !c.hover(content) {
+        return;
+    }
+    let p = app.screen_to_doc(c.inp.pmx, c.inp.pmy);
+    let Some(((cx, cy), tile)) = app.doc.brush_preview(p, app.tile_brush) else {
+        return;
+    };
+    let th = c.th;
+    let (ox, oy) = app.origin();
+    let sx = |d: i32| ox + (d as f32 * app.pixel_scale_x()).floor() as i32;
+    let sy = |d: i32| oy + (d as f32 * app.zoom).floor() as i32;
+    let (x0, y0) = (cx as i32, cy as i32);
+    let (x1, y1) = (x0 + tile.w as i32, y0 + tile.h as i32);
+    // The outline first, so the picture reads over it.
+    let (l, r, t, b) = (sx(x0), sx(x1), sy(y0), sy(y1));
+    let edges = [
+        Rect::new(l, t, r - l, 1),
+        Rect::new(l, b - 1, r - l, 1),
+        Rect::new(l, t, 1, b - t),
+        Rect::new(r - 1, t, 1, b - t),
+    ];
+    for e in edges {
+        c.cv.blend_fill_p(e.intersect(&view), th.accent, 200);
+    }
+    for y in 0..tile.h {
+        for x in 0..tile.w {
+            let px = tile.get(x as i32, y as i32);
+            if px[3] == 0 {
+                continue;
+            }
+            let (dx, dy) = (x0 + x as i32, y0 + y as i32);
+            let cell = Rect::new(sx(dx), sy(dy), (sx(dx + 1) - sx(dx)).max(1), (sy(dy + 1) - sy(dy)).max(1));
+            c.cv.blend_fill_p(cell.intersect(&view), rgba_to_u32(px), (px[3] as u32 * 160 / 255).max(1));
+        }
+    }
 }
 
 /// Rulers along the top and left edges: a tick and number every few sprite

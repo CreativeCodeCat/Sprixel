@@ -328,6 +328,14 @@ impl Sprite {
         Some(p.1 as usize / t.h * cols + p.0 as usize / t.w)
     }
 
+    /// What a click with tile `t` would place in the cell under `p`: the cell's top-left pixel and the
+    /// tile turned as it will be placed. None off the sprite, or without a tileset.
+    pub fn brush_preview(&self, p: (i32, i32), t: u32) -> Option<((usize, usize), Image)> {
+        let k = self.cell_at(p)?;
+        let tile = orient(self.tileset.as_ref()?.tiles.get(tile_index(t) as usize)?, t);
+        Some((self.cell_origin(k), tile))
+    }
+
     /// The tile of the cell under `p` on tilemap layer `li` in `frame`.
     pub fn tile_at(&self, frame: usize, li: usize, p: (i32, i32)) -> Option<u32> {
         let k = self.cell_at(p)?;
@@ -637,6 +645,18 @@ mod tests {
         assert_eq!(turned.get(0, 0), t.get(0, 1));
         assert_eq!(orient(&t, TILE_FLIP_X).get(1, 0), t.get(0, 0));
         assert_eq!(orient(&t, TILE_FLIP_Y).get(0, 1), t.get(0, 0));
+    }
+
+    #[test]
+    fn the_brush_preview_is_the_tile_turned_as_it_will_be_placed() {
+        let mut s = Sprite::new(4, 2);
+        s.make_tilemap(0, 2, 2).unwrap();
+        s.tileset.as_mut().unwrap().tiles.push(lopsided());
+        // The cell under (3, 1) is the second one, which starts at (2, 0).
+        let (origin, tile) = s.brush_preview((3, 1), 1 | TILE_FLIP_X).unwrap();
+        assert_eq!(origin, (2, 0));
+        assert_eq!(tile.get(1, 0), [0, 0, 200, 255], "the blue corner is at the top-right, as it is placed");
+        assert!(s.brush_preview((4, 0), 1).is_none(), "off the sprite there is no preview");
     }
 
     #[test]

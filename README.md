@@ -165,7 +165,7 @@ Press `F1` inside Sprixel for the full list.
 | Mirror axes | with Mirror X or Y on, the Axis steppers move the mirror line (in pixels, half steps); Centre puts it back in the middle |
 | Filled Rectangle, Filled Ellipse | side menu of the shape tools (no key) |
 | Text | `Y`; click and type, arrow keys, Home/End and Delete move and edit, click placed text to edit it again, `Enter` places it, `Esc` cancels (built-in pixel font with lowercase); the options bar sets the font (the built-in pixel font, or an installed TrueType or OpenType font), the size and a background |
-| Tile | In the Pencil button's side menu; on a tilemap layer, click or drag to place the chosen tile in the cells, right-click to empty a cell, `Alt`+click to pick a cell's tile. The Tiles panel lists the tileset to choose from (a long one scrolls with the mouse wheel), and the canvas outlines the cells |
+| Tile | In the Pencil button's side menu; on a tilemap layer, click or drag to place the chosen tile in the cells, right-click to empty a cell, `Alt`+click to pick a cell's tile. The Tiles panel lists the tileset to choose from (a long one scrolls with the mouse wheel), and the canvas outlines the cells; with the Tile tool, the canvas also shows faintly the tile a click would place, turned as it will be, in the cell under the pointer |
 | Tool side menu (buttons marked `▸`) | Click the mark, or right-click the tool |
 | Brush size smaller / bigger | `[` / `]` |
 | Swap primary/secondary colour | `X` |
