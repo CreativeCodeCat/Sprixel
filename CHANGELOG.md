@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* BMP, TGA, JPEG and PCX images, image sequences and selected exports ([4fa936b](https://github.com/Sprixel-Org/Sprixel/commit/4fa936b))
 * tile grid toggle, tile size, and text selection in dialogs ([259c984](https://github.com/Sprixel-Org/Sprixel/commit/259c984))
 * slices with a Slice tool, JSON import and export, and texture atlas ([9511d74](https://github.com/Sprixel-Org/Sprixel/commit/9511d74))
 * release download cards with Download buttons ([4b6e103](https://github.com/Sprixel-Org/Sprixel/commit/4b6e103))
