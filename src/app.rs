@@ -5,6 +5,7 @@ use crate::core::{IRect, Rect, Rgba, CLEAR};
 use crate::doc::{Frame, FrameMode, Guide, Image, Layer, Sprite};
 use crate::formats;
 use crate::palette::{hex, parse_hex, PalettePreset, Picker, DEFAULT_PALETTE};
+use crate::platform::Chord;
 use crate::platform::{self, Input, Key, WindowRequest};
 use crate::selection::{Floating, SelOp};
 use crate::sheet::{self, Sheet};
@@ -409,6 +410,8 @@ pub enum Cmd {
     OpenScriptsFolder,
     /// Hides or shows everything but the canvas.
     ToggleCanvasOnly,
+    /// Puts every shortcut back to its built-in one.
+    ResetShortcuts,
     /// Goes back to the tool used before this one.
     PreviousTool,
     /// Sets whether the mouse wheel scrolls (true) or zooms (false).
@@ -1246,6 +1249,8 @@ pub struct App {
     /// The mouse settings: whether the wheel scrolls rather than zooms, and the middle and right buttons.
     pub wheel_scrolls: bool,
     pub middle_button: crate::tools::ButtonAction,
+    /// Shortcuts changed from their built-in ones, by the names in `REBINDABLE`.
+    pub shortcut_overrides: Vec<(String, Chord)>,
     pub right_button: crate::tools::ButtonAction,
     /// The plugins found, which are enabled and their settings, and where that is saved (None in tests).
     pub(crate) plugins: Vec<crate::plugins::Plugin>,
@@ -1527,6 +1532,7 @@ impl App {
             recent_presets: Vec::new(),
             recent_brushes: Vec::new(),
             wheel_scrolls: false,
+            shortcut_overrides: Vec::new(),
             middle_button: crate::tools::ButtonAction::Pan,
             right_button: crate::tools::ButtonAction::Secondary,
             plugins: Vec::new(),
@@ -3102,6 +3108,57 @@ impl App {
         )
     }
 
+    /// The chord a rebindable command answers to now: its changed shortcut, or else its built-in one.
+    pub fn shortcut_of(&self, id: &str) -> Option<Chord> {
+        match self.shortcut_overrides.iter().find(|(i, _)| i == id) {
+            Some((_, c)) => Some(*c),
+            None => REBINDABLE.iter().find(|(i, _, _)| *i == id).map(|(_, _, c)| *c),
+        }
+    }
+
+    /// What a pressed chord means because of the shortcut changes. `Some(Some(cmd))` runs a command that now has
+    /// this chord; `Some(None)` does nothing, since the chord was the built-in shortcut of a command that moved;
+    /// `None` leaves the key to the built-in shortcuts.
+    pub(crate) fn rebound_command(&self, chord: Chord) -> Option<Option<Cmd>> {
+        let now = REBINDABLE.iter().find(|(id, _, _)| self.shortcut_of(id) == Some(chord));
+        if let Some((_, cmd, _)) = now {
+            return Some(Some(*cmd));
+        }
+        let moved = REBINDABLE
+            .iter()
+            .any(|(id, _, default)| *default == chord && self.shortcut_overrides.iter().any(|(i, _)| i == id));
+        moved.then_some(None)
+    }
+
+    /// Gives command `id` the shortcut `chord`. Refused when the key cannot be shown, or when another command
+    /// already has it; the built-in shortcut of a command is restored by setting that again. Only the shortcut
+    /// editor, which is not built yet, changes shortcuts this way, so outside the tests nothing calls it.
+    #[cfg(test)]
+    pub fn set_shortcut(&mut self, id: &str, chord: Chord) -> Result<(), String> {
+        let Some((_, _, default)) = REBINDABLE.iter().find(|(i, _, _)| *i == id) else {
+            return Err(format!("there is no command called {id}"));
+        };
+        if chord.key.name().is_none() {
+            return Err("that key cannot be used in a shortcut".into());
+        }
+        if let Some((other, _, _)) = REBINDABLE.iter().find(|(i, _, _)| *i != id && self.shortcut_of(i) == Some(chord))
+        {
+            return Err(format!("{} is already used by another command ({other})", chord.text()));
+        }
+        self.shortcut_overrides.retain(|(i, _)| i != id);
+        if chord != *default {
+            self.shortcut_overrides.push((id.to_string(), chord));
+        }
+        self.settings_dirty = true;
+        Ok(())
+    }
+
+    /// Puts every rebindable command back to its built-in shortcut.
+    pub(crate) fn reset_shortcuts(&mut self) {
+        self.shortcut_overrides.clear();
+        self.settings_dirty = true;
+    }
+
     pub fn run(&mut self, cmd: Cmd) {
         self.step_label = crate::history::step_name(cmd);
         let tool_before = self.tool;
@@ -4413,6 +4470,10 @@ impl App {
                 None => self.set_status("No script has been run yet"),
             },
             NewScript => self.new_script(),
+            ResetShortcuts => {
+                self.reset_shortcuts();
+                self.set_status("Shortcuts are back to the built-in ones");
+            }
             ToggleCanvasOnly => {
                 self.canvas_only = !self.canvas_only;
                 if self.canvas_only {
@@ -5779,189 +5840,194 @@ impl App {
         }
         let (c, s, a) = (inp.ctrl, inp.shift, inp.alt);
         for &k in &inp.keys {
-            let cmd = match k {
-                Key::Enter | Key::NumPadEnter if self.text_draft.is_some() => {
-                    self.finish_text();
-                    None
-                }
-                Key::Escape if self.text_draft.is_some() => {
-                    self.cancel_text();
-                    None
-                }
-                Key::Backspace if self.text_draft.is_some() => {
-                    self.text_backspace();
-                    None
-                }
-                Key::Delete if self.text_draft.is_some() => {
-                    self.text_delete();
-                    None
-                }
-                // Alt and the arrow keys move the text being typed, a pixel at a time.
-                Key::Left | Key::Right | Key::Up | Key::Down if a && self.text_draft.is_some() => {
-                    let (dx, dy) = match k {
-                        Key::Left => (-1, 0),
-                        Key::Right => (1, 0),
-                        Key::Up => (0, -1),
-                        _ => (0, 1),
-                    };
-                    self.text_move(dx, dy);
-                    None
-                }
-                Key::Left if self.text_draft.is_some() => {
-                    self.text_step(-1);
-                    None
-                }
-                Key::Right if self.text_draft.is_some() => {
-                    self.text_step(1);
-                    None
-                }
-                Key::Home if self.text_draft.is_some() => {
-                    self.text_jump(false);
-                    None
-                }
-                Key::End if self.text_draft.is_some() => {
-                    self.text_jump(true);
-                    None
-                }
-                _ if self.text_draft.is_some() && !c && !a => None,
-                Key::N if c && s => Some(Cmd::LayerNew),
-                Key::N if c => Some(Cmd::New),
-                Key::N if a => Some(Cmd::FrameNew),
-                Key::O if c => Some(Cmd::Open),
-                Key::S if c && s => Some(Cmd::SaveAs),
-                Key::S if c => Some(Cmd::Save),
-                Key::E if c && s => Some(Cmd::ExportPng),
-                Key::E if c => Some(Cmd::LayerMergeDown),
-                Key::Q if c => Some(Cmd::Quit),
-                Key::Z if c && s => Some(Cmd::Redo),
-                Key::Z if c => Some(Cmd::Undo),
-                Key::Y if c => Some(Cmd::Redo),
-                Key::X if c => Some(Cmd::Cut),
-                Key::C if c => Some(Cmd::Copy),
-                Key::V if c => Some(Cmd::Paste),
-                Key::A if c => Some(Cmd::SelectAll),
-                Key::D if c => Some(Cmd::Deselect),
-                Key::D if a => Some(Cmd::FrameDuplicate),
-                Key::J if c => Some(Cmd::LayerDuplicate),
-                Key::G if c && s => Some(Cmd::ToggleSnapGrid),
-                Key::G if c => Some(Cmd::ToggleGrid),
-                Key::RightBracket if c => Some(Cmd::LayerUp),
-                Key::LeftBracket if c => Some(Cmd::LayerDown),
-                Key::Key0 | Key::NumPad0 if c => Some(Cmd::ZoomFit),
-                Key::Key1 | Key::NumPad1 if c => Some(Cmd::ZoomActual),
-                Key::Delete if a => Some(Cmd::FrameDelete),
-                Key::Delete | Key::Backspace => Some(Cmd::Delete),
-                Key::K if c => Some(Cmd::CommandSearch),
-                Key::W if c => Some(Cmd::CloseTab),
-                Key::T if c && s => Some(Cmd::ReopenClosed),
-                Key::Tab if c && s => Some(Cmd::PrevTab),
-                Key::Tab if c => Some(Cmd::NextTab),
-                Key::Tab if s => Some(Cmd::PreviousTool),
-                Key::Tab => Some(Cmd::ToggleCanvasOnly),
-                Key::PageUp if c => Some(Cmd::PrevTab),
-                Key::PageDown if c => Some(Cmd::NextTab),
-                Key::P if c && s => Some(Cmd::CommandSearch),
-                Key::F1 => Some(Cmd::Shortcuts),
-                Key::F11 => Some(Cmd::ToggleFullscreen),
-                Key::F2 => Some(Cmd::LayerRename),
-                Key::F3 => Some(Cmd::ToggleOnion),
-                Key::Equal | Key::NumPadPlus => Some(Cmd::ZoomIn),
-                Key::Minus | Key::NumPadMinus => Some(Cmd::ZoomOut),
-                Key::Comma if c => Some(Cmd::Preferences),
-                Key::Comma => Some(Cmd::FramePrev),
-                Key::Period => Some(Cmd::FrameNext),
-                Key::Home => Some(Cmd::FrameFirst),
-                Key::End => Some(Cmd::FrameLast),
-                Key::Enter | Key::NumPadEnter if self.bezier.is_some() => {
-                    self.finish_bezier();
-                    None
-                }
-                Key::Enter | Key::NumPadEnter if self.curve.is_some() => {
-                    self.finish_curve();
-                    None
-                }
-                Key::Enter | Key::NumPadEnter if self.transform.is_some() => {
-                    self.apply_transform();
-                    None
-                }
-                Key::Escape if self.transform.is_some() => {
-                    self.transform = None;
-                    None
-                }
-                Key::Enter | Key::NumPadEnter if self.polygon.is_some() => {
-                    self.finish_polygon();
-                    None
-                }
-                Key::Escape if self.bezier.is_some() => {
-                    self.cancel_bezier();
-                    None
-                }
-                Key::Escape if self.curve.is_some() => {
-                    self.cancel_curve();
-                    None
-                }
-                Key::Escape if self.polygon.is_some() => {
-                    self.cancel_polygon();
-                    None
-                }
-                Key::Enter | Key::NumPadEnter if self.lasso.is_some() => {
-                    self.finish_lasso();
-                    None
-                }
-                Key::Escape if self.lasso.is_some() => {
-                    self.lasso = None;
-                    self.set_status("Lasso cancelled");
-                    None
-                }
-                Key::Enter | Key::NumPadEnter => {
-                    if self.floating.is_some() {
-                        self.commit_floating();
+            let rebind = self.rebound_command(Chord::new(k, c, s, a));
+            let cmd = match rebind {
+                // A changed shortcut runs its command, but never while text is being typed.
+                Some(r) if self.text_draft.is_none() => r,
+                _ => match k {
+                    Key::Enter | Key::NumPadEnter if self.text_draft.is_some() => {
+                        self.finish_text();
                         None
-                    } else {
-                        Some(Cmd::PlayToggle)
                     }
-                }
-                Key::Escape => {
-                    if self.playing {
-                        Some(Cmd::PlayToggle)
-                    } else {
-                        Some(Cmd::Deselect)
+                    Key::Escape if self.text_draft.is_some() => {
+                        self.cancel_text();
+                        None
                     }
-                }
-                Key::Left => Some(Cmd::Nudge(-1, 0)),
-                Key::Right => Some(Cmd::Nudge(1, 0)),
-                Key::Up => Some(Cmd::Nudge(0, -1)),
-                Key::Down => Some(Cmd::Nudge(0, 1)),
-                _ if c || a => None,
-                Key::M => Some(Cmd::SetTool(Tool::Select)),
-                Key::B => Some(Cmd::SetTool(Tool::Pencil)),
-                Key::E => Some(Cmd::SetTool(Tool::Eraser)),
-                Key::G => Some(Cmd::SetTool(Tool::Fill)),
-                Key::I => Some(Cmd::SetTool(Tool::Picker)),
-                Key::L => Some(Cmd::SetTool(Tool::Line)),
-                Key::LeftBracket => Some(Cmd::BrushSmaller),
-                Key::RightBracket => Some(Cmd::BrushBigger),
-                Key::U => Some(Cmd::SetTool(Tool::Rectangle)),
-                Key::O => Some(Cmd::SetTool(Tool::Ellipse)),
-                Key::V => Some(Cmd::SetTool(Tool::Move)),
-                Key::H => Some(Cmd::SetTool(Tool::Hand)),
-                Key::F => Some(Cmd::SetTool(Tool::Freehand)),
-                Key::P => Some(Cmd::SetTool(Tool::Polygon)),
-                Key::S => Some(Cmd::SetTool(Tool::Spray)),
-                Key::A => Some(Cmd::SetTool(Tool::Airbrush)),
-                Key::D => Some(Cmd::SetTool(Tool::Gradient)),
-                Key::T => Some(Cmd::SetTool(Tool::Outline)),
-                Key::Z => Some(Cmd::SetTool(Tool::Zoom)),
-                Key::R => Some(Cmd::SetTool(Tool::Blur)),
-                Key::J => Some(Cmd::SetTool(Tool::Jumble)),
-                Key::C => Some(Cmd::SetTool(Tool::Curve)),
-                Key::W if !c => Some(Cmd::SetTool(Tool::Bezier)),
-                Key::K if !c => Some(Cmd::SetTool(Tool::Smudge)),
-                Key::Q if !c => Some(Cmd::SetTool(Tool::Shading)),
-                Key::N if !c => Some(Cmd::SetTool(Tool::ColourReplace)),
-                Key::Y if !c => Some(Cmd::SetTool(Tool::Text)),
-                Key::X => Some(Cmd::SwapColors),
-                _ => None,
+                    Key::Backspace if self.text_draft.is_some() => {
+                        self.text_backspace();
+                        None
+                    }
+                    Key::Delete if self.text_draft.is_some() => {
+                        self.text_delete();
+                        None
+                    }
+                    // Alt and the arrow keys move the text being typed, a pixel at a time.
+                    Key::Left | Key::Right | Key::Up | Key::Down if a && self.text_draft.is_some() => {
+                        let (dx, dy) = match k {
+                            Key::Left => (-1, 0),
+                            Key::Right => (1, 0),
+                            Key::Up => (0, -1),
+                            _ => (0, 1),
+                        };
+                        self.text_move(dx, dy);
+                        None
+                    }
+                    Key::Left if self.text_draft.is_some() => {
+                        self.text_step(-1);
+                        None
+                    }
+                    Key::Right if self.text_draft.is_some() => {
+                        self.text_step(1);
+                        None
+                    }
+                    Key::Home if self.text_draft.is_some() => {
+                        self.text_jump(false);
+                        None
+                    }
+                    Key::End if self.text_draft.is_some() => {
+                        self.text_jump(true);
+                        None
+                    }
+                    _ if self.text_draft.is_some() && !c && !a => None,
+                    Key::N if c && s => Some(Cmd::LayerNew),
+                    Key::N if c => Some(Cmd::New),
+                    Key::N if a => Some(Cmd::FrameNew),
+                    Key::O if c => Some(Cmd::Open),
+                    Key::S if c && s => Some(Cmd::SaveAs),
+                    Key::S if c => Some(Cmd::Save),
+                    Key::E if c && s => Some(Cmd::ExportPng),
+                    Key::E if c => Some(Cmd::LayerMergeDown),
+                    Key::Q if c => Some(Cmd::Quit),
+                    Key::Z if c && s => Some(Cmd::Redo),
+                    Key::Z if c => Some(Cmd::Undo),
+                    Key::Y if c => Some(Cmd::Redo),
+                    Key::X if c => Some(Cmd::Cut),
+                    Key::C if c => Some(Cmd::Copy),
+                    Key::V if c => Some(Cmd::Paste),
+                    Key::A if c => Some(Cmd::SelectAll),
+                    Key::D if c => Some(Cmd::Deselect),
+                    Key::D if a => Some(Cmd::FrameDuplicate),
+                    Key::J if c => Some(Cmd::LayerDuplicate),
+                    Key::G if c && s => Some(Cmd::ToggleSnapGrid),
+                    Key::G if c => Some(Cmd::ToggleGrid),
+                    Key::RightBracket if c => Some(Cmd::LayerUp),
+                    Key::LeftBracket if c => Some(Cmd::LayerDown),
+                    Key::Key0 | Key::NumPad0 if c => Some(Cmd::ZoomFit),
+                    Key::Key1 | Key::NumPad1 if c => Some(Cmd::ZoomActual),
+                    Key::Delete if a => Some(Cmd::FrameDelete),
+                    Key::Delete | Key::Backspace => Some(Cmd::Delete),
+                    Key::K if c => Some(Cmd::CommandSearch),
+                    Key::W if c => Some(Cmd::CloseTab),
+                    Key::T if c && s => Some(Cmd::ReopenClosed),
+                    Key::Tab if c && s => Some(Cmd::PrevTab),
+                    Key::Tab if c => Some(Cmd::NextTab),
+                    Key::Tab if s => Some(Cmd::PreviousTool),
+                    Key::Tab => Some(Cmd::ToggleCanvasOnly),
+                    Key::PageUp if c => Some(Cmd::PrevTab),
+                    Key::PageDown if c => Some(Cmd::NextTab),
+                    Key::P if c && s => Some(Cmd::CommandSearch),
+                    Key::F1 => Some(Cmd::Shortcuts),
+                    Key::F11 => Some(Cmd::ToggleFullscreen),
+                    Key::F2 => Some(Cmd::LayerRename),
+                    Key::F3 => Some(Cmd::ToggleOnion),
+                    Key::Equal | Key::NumPadPlus => Some(Cmd::ZoomIn),
+                    Key::Minus | Key::NumPadMinus => Some(Cmd::ZoomOut),
+                    Key::Comma if c => Some(Cmd::Preferences),
+                    Key::Comma => Some(Cmd::FramePrev),
+                    Key::Period => Some(Cmd::FrameNext),
+                    Key::Home => Some(Cmd::FrameFirst),
+                    Key::End => Some(Cmd::FrameLast),
+                    Key::Enter | Key::NumPadEnter if self.bezier.is_some() => {
+                        self.finish_bezier();
+                        None
+                    }
+                    Key::Enter | Key::NumPadEnter if self.curve.is_some() => {
+                        self.finish_curve();
+                        None
+                    }
+                    Key::Enter | Key::NumPadEnter if self.transform.is_some() => {
+                        self.apply_transform();
+                        None
+                    }
+                    Key::Escape if self.transform.is_some() => {
+                        self.transform = None;
+                        None
+                    }
+                    Key::Enter | Key::NumPadEnter if self.polygon.is_some() => {
+                        self.finish_polygon();
+                        None
+                    }
+                    Key::Escape if self.bezier.is_some() => {
+                        self.cancel_bezier();
+                        None
+                    }
+                    Key::Escape if self.curve.is_some() => {
+                        self.cancel_curve();
+                        None
+                    }
+                    Key::Escape if self.polygon.is_some() => {
+                        self.cancel_polygon();
+                        None
+                    }
+                    Key::Enter | Key::NumPadEnter if self.lasso.is_some() => {
+                        self.finish_lasso();
+                        None
+                    }
+                    Key::Escape if self.lasso.is_some() => {
+                        self.lasso = None;
+                        self.set_status("Lasso cancelled");
+                        None
+                    }
+                    Key::Enter | Key::NumPadEnter => {
+                        if self.floating.is_some() {
+                            self.commit_floating();
+                            None
+                        } else {
+                            Some(Cmd::PlayToggle)
+                        }
+                    }
+                    Key::Escape => {
+                        if self.playing {
+                            Some(Cmd::PlayToggle)
+                        } else {
+                            Some(Cmd::Deselect)
+                        }
+                    }
+                    Key::Left => Some(Cmd::Nudge(-1, 0)),
+                    Key::Right => Some(Cmd::Nudge(1, 0)),
+                    Key::Up => Some(Cmd::Nudge(0, -1)),
+                    Key::Down => Some(Cmd::Nudge(0, 1)),
+                    _ if c || a => None,
+                    Key::M => Some(Cmd::SetTool(Tool::Select)),
+                    Key::B => Some(Cmd::SetTool(Tool::Pencil)),
+                    Key::E => Some(Cmd::SetTool(Tool::Eraser)),
+                    Key::G => Some(Cmd::SetTool(Tool::Fill)),
+                    Key::I => Some(Cmd::SetTool(Tool::Picker)),
+                    Key::L => Some(Cmd::SetTool(Tool::Line)),
+                    Key::LeftBracket => Some(Cmd::BrushSmaller),
+                    Key::RightBracket => Some(Cmd::BrushBigger),
+                    Key::U => Some(Cmd::SetTool(Tool::Rectangle)),
+                    Key::O => Some(Cmd::SetTool(Tool::Ellipse)),
+                    Key::V => Some(Cmd::SetTool(Tool::Move)),
+                    Key::H => Some(Cmd::SetTool(Tool::Hand)),
+                    Key::F => Some(Cmd::SetTool(Tool::Freehand)),
+                    Key::P => Some(Cmd::SetTool(Tool::Polygon)),
+                    Key::S => Some(Cmd::SetTool(Tool::Spray)),
+                    Key::A => Some(Cmd::SetTool(Tool::Airbrush)),
+                    Key::D => Some(Cmd::SetTool(Tool::Gradient)),
+                    Key::T => Some(Cmd::SetTool(Tool::Outline)),
+                    Key::Z => Some(Cmd::SetTool(Tool::Zoom)),
+                    Key::R => Some(Cmd::SetTool(Tool::Blur)),
+                    Key::J => Some(Cmd::SetTool(Tool::Jumble)),
+                    Key::C => Some(Cmd::SetTool(Tool::Curve)),
+                    Key::W if !c => Some(Cmd::SetTool(Tool::Bezier)),
+                    Key::K if !c => Some(Cmd::SetTool(Tool::Smudge)),
+                    Key::Q if !c => Some(Cmd::SetTool(Tool::Shading)),
+                    Key::N if !c => Some(Cmd::SetTool(Tool::ColourReplace)),
+                    Key::Y if !c => Some(Cmd::SetTool(Tool::Text)),
+                    Key::X => Some(Cmd::SwapColors),
+                    _ => None,
+                },
             };
             if let Some(cmd) = cmd {
                 self.run(cmd);
@@ -5982,6 +6048,49 @@ pub fn parse_corners(text: &str) -> Option<[(f64, f64); 4]> {
         .collect::<Option<_>>()?;
     <[(f64, f64); 4]>::try_from(pairs).ok()
 }
+
+/// The commands whose shortcut can be changed in the shortcut settings: a stable name (saved in settings), the
+/// command, and its built-in shortcut. Other keys keep their built-in meaning.
+pub const REBINDABLE: &[(&str, Cmd, Chord)] = &[
+    ("new", Cmd::New, Chord::new(Key::N, true, false, false)),
+    ("open", Cmd::Open, Chord::new(Key::O, true, false, false)),
+    ("save", Cmd::Save, Chord::new(Key::S, true, false, false)),
+    ("save_as", Cmd::SaveAs, Chord::new(Key::S, true, true, false)),
+    ("export_png", Cmd::ExportPng, Chord::new(Key::E, true, true, false)),
+    ("quit", Cmd::Quit, Chord::new(Key::Q, true, false, false)),
+    ("undo", Cmd::Undo, Chord::new(Key::Z, true, false, false)),
+    ("redo", Cmd::Redo, Chord::new(Key::Z, true, true, false)),
+    ("cut", Cmd::Cut, Chord::new(Key::X, true, false, false)),
+    ("copy", Cmd::Copy, Chord::new(Key::C, true, false, false)),
+    ("paste", Cmd::Paste, Chord::new(Key::V, true, false, false)),
+    ("select_all", Cmd::SelectAll, Chord::new(Key::A, true, false, false)),
+    ("deselect", Cmd::Deselect, Chord::new(Key::D, true, false, false)),
+    ("toggle_grid", Cmd::ToggleGrid, Chord::new(Key::G, true, false, false)),
+    ("toggle_snap_grid", Cmd::ToggleSnapGrid, Chord::new(Key::G, true, true, false)),
+    ("zoom_fit", Cmd::ZoomFit, Chord::new(Key::Key0, true, false, false)),
+    ("zoom_actual", Cmd::ZoomActual, Chord::new(Key::Key1, true, false, false)),
+    ("zoom_in", Cmd::ZoomIn, Chord::new(Key::Equal, false, false, false)),
+    ("zoom_out", Cmd::ZoomOut, Chord::new(Key::Minus, false, false, false)),
+    ("command_search", Cmd::CommandSearch, Chord::new(Key::K, true, false, false)),
+    ("preferences", Cmd::Preferences, Chord::new(Key::Comma, true, false, false)),
+    ("shortcuts", Cmd::Shortcuts, Chord::new(Key::F1, false, false, false)),
+    ("fullscreen", Cmd::ToggleFullscreen, Chord::new(Key::F11, false, false, false)),
+    ("toggle_onion", Cmd::ToggleOnion, Chord::new(Key::F3, false, false, false)),
+    ("layer_rename", Cmd::LayerRename, Chord::new(Key::F2, false, false, false)),
+    ("layer_new", Cmd::LayerNew, Chord::new(Key::N, true, true, false)),
+    ("layer_duplicate", Cmd::LayerDuplicate, Chord::new(Key::J, true, false, false)),
+    ("layer_merge_down", Cmd::LayerMergeDown, Chord::new(Key::E, true, false, false)),
+    ("layer_up", Cmd::LayerUp, Chord::new(Key::RightBracket, true, false, false)),
+    ("layer_down", Cmd::LayerDown, Chord::new(Key::LeftBracket, true, false, false)),
+    ("frame_new", Cmd::FrameNew, Chord::new(Key::N, false, false, true)),
+    ("frame_duplicate", Cmd::FrameDuplicate, Chord::new(Key::D, false, false, true)),
+    ("frame_delete", Cmd::FrameDelete, Chord::new(Key::Delete, false, false, true)),
+    ("close_tab", Cmd::CloseTab, Chord::new(Key::W, true, false, false)),
+    ("reopen_closed", Cmd::ReopenClosed, Chord::new(Key::T, true, true, false)),
+    ("next_tab", Cmd::NextTab, Chord::new(Key::Tab, true, false, false)),
+    ("prev_tab", Cmd::PrevTab, Chord::new(Key::Tab, true, true, false)),
+    ("swap_colours", Cmd::SwapColors, Chord::new(Key::X, false, false, false)),
+];
 
 /// Puts `name` at the front of a list of recent names, keeping at most `keep`.
 pub(crate) fn remember_name(list: &mut Vec<String>, name: String, keep: usize) {

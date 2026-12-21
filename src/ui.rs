@@ -5458,6 +5458,12 @@ fn prefs_section(c: &mut Ctx, p: &Prefs, r: Rect, y0: i32, draw: bool) -> i32 {
     }
     y += 38;
 
+    // Shortcuts changed in settings.lua (or, later, the shortcut editor) can be put back here.
+    if draw && text_button(c, Rect::new(left, y, 200, 30), "Reset shortcuts", false) {
+        c.cmds.push(Cmd::ResetShortcuts);
+    }
+    y += 38;
+
     // The mouse on the canvas.
     use crate::tools::ButtonAction;
     if draw {

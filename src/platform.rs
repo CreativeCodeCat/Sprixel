@@ -20,6 +20,127 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
 use winit::window::{CursorIcon, Fullscreen, Icon, ResizeDirection, Window, WindowId};
 
+/// Every key that can be part of a shortcut, with the name shown and saved for it.
+const KEY_NAMES: &[(&str, Key)] = &[
+    ("A", Key::A),
+    ("B", Key::B),
+    ("C", Key::C),
+    ("D", Key::D),
+    ("E", Key::E),
+    ("F", Key::F),
+    ("G", Key::G),
+    ("H", Key::H),
+    ("I", Key::I),
+    ("J", Key::J),
+    ("K", Key::K),
+    ("L", Key::L),
+    ("M", Key::M),
+    ("N", Key::N),
+    ("O", Key::O),
+    ("P", Key::P),
+    ("Q", Key::Q),
+    ("R", Key::R),
+    ("S", Key::S),
+    ("T", Key::T),
+    ("U", Key::U),
+    ("V", Key::V),
+    ("W", Key::W),
+    ("X", Key::X),
+    ("Y", Key::Y),
+    ("Z", Key::Z),
+    ("0", Key::Key0),
+    ("1", Key::Key1),
+    ("2", Key::Key2),
+    ("3", Key::Key3),
+    ("4", Key::Key4),
+    ("5", Key::Key5),
+    ("6", Key::Key6),
+    ("7", Key::Key7),
+    ("8", Key::Key8),
+    ("9", Key::Key9),
+    ("F1", Key::F1),
+    ("F2", Key::F2),
+    ("F3", Key::F3),
+    ("F11", Key::F11),
+    ("Tab", Key::Tab),
+    ("Enter", Key::Enter),
+    ("Escape", Key::Escape),
+    ("Space", Key::Space),
+    ("Backspace", Key::Backspace),
+    ("Delete", Key::Delete),
+    ("Home", Key::Home),
+    ("End", Key::End),
+    ("PageUp", Key::PageUp),
+    ("PageDown", Key::PageDown),
+    ("Left", Key::Left),
+    ("Right", Key::Right),
+    ("Up", Key::Up),
+    ("Down", Key::Down),
+    ("Comma", Key::Comma),
+    ("Period", Key::Period),
+    ("Equal", Key::Equal),
+    ("Minus", Key::Minus),
+    ("LeftBracket", Key::LeftBracket),
+    ("RightBracket", Key::RightBracket),
+    ("Backquote", Key::Backquote),
+];
+
+impl Key {
+    /// The name a shortcut shows and saves this key as.
+    pub fn name(self) -> Option<&'static str> {
+        KEY_NAMES.iter().find(|(_, k)| *k == self).map(|(n, _)| *n)
+    }
+}
+
+/// A key with the modifiers held with it: a shortcut such as Ctrl+Shift+Z.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Chord {
+    pub key: Key,
+    pub ctrl: bool,
+    pub shift: bool,
+    pub alt: bool,
+}
+
+impl Chord {
+    /// A chord with the given key and modifiers.
+    pub const fn new(key: Key, ctrl: bool, shift: bool, alt: bool) -> Chord {
+        Chord { key, ctrl, shift, alt }
+    }
+
+    /// The chord as shown and saved: modifiers in the order Ctrl, Alt, Shift, then the key, joined by `+`.
+    pub fn text(self) -> String {
+        let mut out = String::new();
+        if self.ctrl {
+            out.push_str("Ctrl+");
+        }
+        if self.alt {
+            out.push_str("Alt+");
+        }
+        if self.shift {
+            out.push_str("Shift+");
+        }
+        out.push_str(self.key.name().unwrap_or("?"));
+        out
+    }
+
+    /// Reads a chord written as `text` makes it. None for anything else, including a key with no name.
+    pub fn parse(text: &str) -> Option<Chord> {
+        let mut chord = Chord::new(Key::A, false, false, false);
+        let mut parts: Vec<&str> = text.trim().split('+').collect();
+        let key = parts.pop()?;
+        for modifier in parts {
+            match modifier {
+                "Ctrl" => chord.ctrl = true,
+                "Alt" => chord.alt = true,
+                "Shift" => chord.shift = true,
+                _ => return None,
+            }
+        }
+        chord.key = KEY_NAMES.iter().find(|(n, _)| *n == key)?.1;
+        Some(chord)
+    }
+}
+
 /// One frame's input.
 #[derive(Default)]
 pub struct Input {
@@ -821,4 +942,27 @@ pub fn open_with_default_app(path: &std::path::Path) -> Result<(), String> {
         c
     };
     cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod chord_tests {
+    use super::*;
+
+    #[test]
+    fn a_chord_is_written_and_read_back_in_the_same_form() {
+        let undo = Chord::new(Key::Z, true, true, false);
+        assert_eq!(undo.text(), "Ctrl+Shift+Z");
+        assert_eq!(Chord::parse("Ctrl+Shift+Z"), Some(undo));
+        assert_eq!(Chord::parse("Alt+Delete"), Some(Chord::new(Key::Delete, false, false, true)));
+        assert_eq!(Chord::parse("F11").map(|c| c.text()), Some("F11".to_string()));
+        assert_eq!(Chord::parse("Ctrl+Shift+Comma").map(|c| c.text()), Some("Ctrl+Shift+Comma".to_string()));
+    }
+
+    #[test]
+    fn a_chord_that_is_not_a_known_key_or_modifier_is_refused() {
+        assert_eq!(Chord::parse("Hyper+Z"), None);
+        assert_eq!(Chord::parse("Ctrl+Pause"), None);
+        assert_eq!(Chord::parse(""), None);
+        assert_eq!(Chord::parse("Ctrl+"), None);
+    }
 }

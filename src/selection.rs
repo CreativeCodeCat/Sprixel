@@ -1817,6 +1817,40 @@ mod colour_tests {
     }
 
     #[test]
+    fn a_changed_shortcut_runs_its_command_and_the_old_one_does_nothing() {
+        use crate::platform::{Chord, Input, Key};
+        let mut app = App::new();
+        app.start_page = false;
+        app.push_undo();
+        app.doc.cel_mut(0, 0).set(1, 1, [9, 9, 9, 255]);
+        app.set_shortcut("undo", Chord::new(Key::U, true, false, false)).unwrap();
+        let old = Input { keys: vec![Key::Z], ctrl: true, ..Input::default() };
+        app.handle_keys(&old);
+        assert_eq!(app.cel().get(1, 1), [9, 9, 9, 255], "Ctrl+Z no longer undoes");
+        let new = Input { keys: vec![Key::U], ctrl: true, ..Input::default() };
+        app.handle_keys(&new);
+        assert_eq!(app.cel().get(1, 1), CLEAR, "Ctrl+U does");
+        app.reset_shortcuts();
+        app.run(Cmd::Redo);
+        app.handle_keys(&old);
+        assert_eq!(app.cel().get(1, 1), CLEAR, "after a reset Ctrl+Z is undo again");
+    }
+
+    #[test]
+    fn a_shortcut_already_in_use_is_refused_and_the_key_must_have_a_name() {
+        use crate::platform::{Chord, Key};
+        let mut app = App::new();
+        let err = app.set_shortcut("redo", Chord::new(Key::Z, true, false, false)).unwrap_err();
+        assert!(err.contains("already used"), "{err}");
+        assert!(app.shortcut_overrides.is_empty());
+        assert!(app.set_shortcut("nothing_like_this", Chord::new(Key::Q, false, false, false)).is_err());
+        app.set_shortcut("redo", Chord::new(Key::R, true, true, false)).unwrap();
+        assert_eq!(app.shortcut_of("redo"), Some(Chord::new(Key::R, true, true, false)));
+        app.set_shortcut("redo", Chord::new(Key::Z, true, true, false)).unwrap();
+        assert!(app.shortcut_overrides.is_empty(), "setting the built-in chord needs no override");
+    }
+
+    #[test]
     fn recent_names_keep_the_newest_first_without_repeats() {
         let mut list = Vec::new();
         for name in ["a", "b", "a", "c", "d", "e"] {

@@ -71,6 +71,7 @@ fn category(key: &str) -> &'static str {
         "middle_button" | "right_button" | "wheel" => "mouse",
         "custom_title_bar" | "theme" | "ui_scale" | "window" => "interface",
         "layout" | "saved_layout" => "layout",
+        "shortcut" => "keys",
         "onion_after" | "onion_before" | "onion_current_only" | "onion_in_front" | "onion_mode" | "onion_opacity"
         | "onion_skin" | "onion_tint" => "onion_skin",
         "default_palette" => "palette",
@@ -279,6 +280,8 @@ pub struct Settings {
     pub frames_advanced: bool,
     /// Named layouts saved from the Window menu.
     pub saved_layouts: Vec<(String, WorkspaceLayout)>,
+    /// Shortcuts changed from their built-in ones, as (command name, chord).
+    pub shortcuts: Vec<(String, crate::platform::Chord)>,
     pub brush: i32,
     pub pixel_perfect: bool,
     pub contiguous: bool,
@@ -326,6 +329,7 @@ impl Default for Settings {
             layout: WorkspaceLayout::default(),
             frames_advanced: false,
             saved_layouts: Vec::new(),
+            shortcuts: Vec::new(),
             brush: 1,
             pixel_perfect: false,
             contiguous: true,
@@ -381,6 +385,17 @@ impl Settings {
                 "layout" => {
                     if let Some(l) = WorkspaceLayout::parse(v) {
                         s.layout = l;
+                    }
+                }
+                "shortcut" => {
+                    let parsed = v.split_once('|').and_then(|(id, chord)| {
+                        let known = crate::app::REBINDABLE.iter().any(|(name, _, _)| *name == id);
+                        let chord = crate::platform::Chord::parse(chord)?;
+                        known.then(|| (id.to_string(), chord))
+                    });
+                    if let Some(entry) = parsed {
+                        s.shortcuts.retain(|(id, _)| *id != entry.0);
+                        s.shortcuts.push(entry);
                     }
                 }
                 "saved_layout" => {
@@ -473,6 +488,9 @@ impl Settings {
         kv("onion_tint", self.onion_tint.map_or("natural".to_string(), hex));
         kv("layout", self.layout.to_text());
         kv("frames_advanced", self.frames_advanced.to_string());
+        for (id, chord) in &self.shortcuts {
+            kv("shortcut", format!("{id}|{}", chord.text()));
+        }
         for (name, l) in &self.saved_layouts {
             kv("saved_layout", format!("{name}|{}", l.to_text()));
         }
@@ -603,6 +621,7 @@ impl App {
         self.panels.layout = s.layout;
         self.frames_advanced = s.frames_advanced;
         self.saved_layouts = s.saved_layouts.clone();
+        self.shortcut_overrides = s.shortcuts.clone();
         self.brush = s.brush;
         self.pixel_perfect = s.pixel_perfect;
         self.contiguous = s.contiguous;
@@ -639,6 +658,7 @@ impl App {
             layout: self.panels.layout,
             frames_advanced: self.frames_advanced,
             saved_layouts: self.saved_layouts.clone(),
+            shortcuts: self.shortcut_overrides.clone(),
             brush: self.brush,
             pixel_perfect: self.pixel_perfect,
             contiguous: self.contiguous,
@@ -831,6 +851,29 @@ pub fn parse_theme(text: &str, fallback_name: &str) -> Result<(String, Theme), S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shortcut_written_by_hand_in_settings_lua_loads() {
+        let lua = "return { keys = { shortcut = { \"undo|Ctrl+U\", \"redo|Ctrl+Shift+U\" } } }";
+        let text = lua_to_text(lua).unwrap();
+        let s = Settings::parse(&text);
+        assert_eq!(s.shortcuts.len(), 2, "{text}");
+        assert_eq!(s.shortcuts[0].0, "undo");
+    }
+
+    #[test]
+    fn changed_shortcuts_are_saved_and_unknown_ones_are_ignored() {
+        use crate::platform::{Chord, Key};
+        let s = Settings {
+            shortcuts: vec![("undo".into(), Chord::new(Key::U, true, false, false))],
+            ..Settings::default()
+        };
+        let text = s.to_text();
+        assert!(text.contains("shortcut = undo|Ctrl+U"), "{text}");
+        assert_eq!(Settings::parse(&text).shortcuts, s.shortcuts);
+        let odd = Settings::parse("shortcut = made_up|Ctrl+U\nshortcut = undo|Hyper+U\n");
+        assert!(odd.shortcuts.is_empty(), "an unknown command or a bad chord is dropped");
+    }
 
     #[test]
     fn the_mouse_settings_are_saved_and_bad_values_are_ignored() {
