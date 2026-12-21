@@ -2053,6 +2053,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
         PopupKind::LayerFiles => vec![
             act("Import Layers…", "", Cmd::LayerImport, true),
             act("Import as Reference…", "", Cmd::LayerImportReference, true),
+            act("Import Tileset…", "", Cmd::LayerImportTileset, true),
             act("Export Layer as PNG…", "", Cmd::LayerExport, !app.doc.layers[app.layer].folder),
         ],
         PopupKind::LayerType => vec![
@@ -5155,6 +5156,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         }
         ModalKind::EditColor(_) => ("Edit Colour", vec!["Hex (#RRGGBB or #RRGGBBAA)"], vec!["Apply", "Cancel"]),
         ModalKind::GifScale => ("Export Animated GIF", vec!["Scale (1–16×)"], vec!["Export…", "Cancel"]),
+        ModalKind::TilesetSize => ("Import Tileset", vec!["Tile width", "Tile height"], vec!["Import", "Cancel"]),
         ModalKind::Confirm(_) => ("Unsaved Changes", vec![], vec!["Save", "Don't Save", "Cancel"]),
         ModalKind::Recover => ("Recover Unsaved Work", vec![], vec!["Recover", "Discard"]),
         ModalKind::Preferences => {

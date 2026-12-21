@@ -103,6 +103,37 @@ impl Sprite {
         Ok(self.tileset.as_ref().map_or(0, |t| t.tiles.len() - 1))
     }
 
+    /// Whether a tileset of tiles `tw` × `th` can go in this sprite: it has none yet, or it has tiles
+    /// of that size already.
+    pub fn check_tile_size(&self, tw: usize, th: usize) -> Result<(), String> {
+        match &self.tileset {
+            Some(t) if (t.w, t.h) != (tw, th) => Err(format!("The sprite's tiles are {} × {}", t.w, t.h)),
+            _ => Ok(()),
+        }
+    }
+
+    /// Cuts the image `sheet` into tiles of `tw` × `th` (row by row, the last column and row padded with
+    /// clear pixels) and adds each one that the tileset doesn't hold yet. Returns how many were added.
+    pub fn import_tiles(&mut self, sheet: &Image, tw: usize, th: usize) -> Result<usize, String> {
+        self.check_tile_size(tw, th)?;
+        let (cols, rows) = (sheet.w.div_ceil(tw), sheet.h.div_ceil(th));
+        if cols * rows == 0 {
+            return Err("The image is empty".into());
+        }
+        let ts = self.tileset.get_or_insert_with(|| Tileset { w: tw, h: th, tiles: vec![Image::new(tw, th)] });
+        let mut added = 0;
+        for r in 0..rows {
+            for c in 0..cols {
+                let tile = cut(sheet, c * tw, r * th, tw, th);
+                if !ts.tiles.contains(&tile) {
+                    ts.tiles.push(tile);
+                    added += 1;
+                }
+            }
+        }
+        Ok(added)
+    }
+
     /// Makes layer `li` an ordinary layer again, keeping its pixels. The tileset goes when no tilemap
     /// layer is left.
     pub fn make_pixels(&mut self, li: usize) {
@@ -380,6 +411,36 @@ mod tests {
         assert_eq!(s.cel(0, 0).get(2, 0), [0, 0, 255, 255], "the other copy follows");
         assert_eq!(s.tileset.as_ref().unwrap().tiles[1].get(0, 0), [0, 0, 255, 255]);
         assert!(!s.sync_tile_edits(0), "nothing more to carry");
+    }
+
+    #[test]
+    fn importing_a_sheet_adds_its_distinct_tiles() {
+        // Two 2 × 2 tiles, red and blue, and a third copy of red in a 6 × 2 sheet with a padded last column.
+        let mut sheet = Image::new(6, 2);
+        for y in 0..2 {
+            for x in 0..2 {
+                sheet.set(x, y, [200, 0, 0, 255]);
+                sheet.set(x + 2, y, [0, 0, 200, 255]);
+                sheet.set(x + 4, y, [200, 0, 0, 255]);
+            }
+        }
+        let mut s = Sprite::new(4, 2);
+        assert_eq!(s.import_tiles(&sheet, 2, 2), Ok(2), "red and blue, once each");
+        let ts = s.tileset.as_ref().unwrap();
+        assert_eq!((ts.w, ts.h, ts.tiles.len()), (2, 2, 3), "the clear tile, then the two colours");
+        assert_eq!(s.import_tiles(&sheet, 2, 2), Ok(0), "a second import adds nothing new");
+        assert!(s.import_tiles(&sheet, 3, 3).is_err(), "a different tile size is refused");
+    }
+
+    #[test]
+    fn a_partly_filled_last_column_is_padded_with_clear_pixels() {
+        let mut sheet = Image::new(3, 2);
+        sheet.set(2, 0, [1, 2, 3, 255]);
+        let mut s = Sprite::new(4, 2);
+        assert_eq!(s.import_tiles(&sheet, 2, 2), Ok(1));
+        let tile = &s.tileset.as_ref().unwrap().tiles[1];
+        assert_eq!(tile.get(0, 0), [1, 2, 3, 255]);
+        assert_eq!(tile.get(1, 1)[3], 0, "the pixels past the sheet's edge are clear");
     }
 
     #[test]

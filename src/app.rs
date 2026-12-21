@@ -127,6 +127,8 @@ pub enum Cmd {
     LayerImport,
     /// Asks for a PNG and adds it above the current layer as a reference layer.
     LayerImportReference,
+    /// Imports a PNG sheet of tiles into the tileset.
+    LayerImportTileset,
     /// Saves the current layer's cel in the current frame as a PNG.
     LayerExport,
     LayerDelete,
@@ -421,6 +423,8 @@ pub enum DialogFor {
     ImportPalette,
     ExportPalette,
     ImportLayers,
+    /// A PNG sheet of tiles, to cut into the tileset.
+    ImportTileset,
     /// A PNG to add as a reference layer.
     ImportReference,
     ImportDither,
@@ -466,6 +470,8 @@ impl TransformScope {
 pub enum ModalKind {
     /// The amount dialog for a colour adjustment.
     AdjustColours(crate::adjust::Kind),
+    /// The tile width and height for a sheet being imported as a tileset.
+    TilesetSize,
     /// The name, and the first and last frame, of frame tag `i`.
     TagProperties(usize),
     /// The opacity of the selected cels, and the move of the current cel, in pixels.
@@ -588,6 +594,7 @@ impl Modal {
                 | ModalKind::FrameRate
                 | ModalKind::PlaySpeed
                 | ModalKind::GifScale
+                | ModalKind::TilesetSize
                 | ModalKind::Preferences
                 | ModalKind::AdjustColours(_)
         )
@@ -900,6 +907,8 @@ pub struct App {
     pub cel_clip: Option<Vec<crate::doc::Image>>,
     /// A swatch being dragged to a new place in the palette.
     pub palette_drag: Option<PaletteDrag>,
+    /// The sheet of tiles waiting for its tile size, after Import Tileset.
+    pub tileset_sheet: Option<Image>,
     /// Colours recently painted with, newest first. Not saved with the document.
     pub recent_colours: Vec<Rgba>,
     /// Colours set as the primary colour, newest first. Not saved with the document.
@@ -1133,6 +1142,7 @@ impl App {
             frame_clip: None,
             cel_clip: None,
             palette_drag: None,
+            tileset_sheet: None,
             recent_colours: Vec::new(),
             colour_history: Vec::new(),
             snap_due: false,
@@ -1958,6 +1968,7 @@ impl App {
                 self.report("Exported palette", &p, r);
             }
             DialogFor::ImportLayers => self.import_layers(&path),
+            DialogFor::ImportTileset => self.import_tileset_sheet(&path),
             DialogFor::ImportReference => self.import_layers_as(&path, true),
             DialogFor::ImportDither => self.import_dither_pattern_from(&path),
             DialogFor::ImportBrushTip => self.import_brush_tip_from(&path),
@@ -2214,6 +2225,17 @@ impl App {
             }
             Ok(_) => self.set_status("That file has no layers"),
             Err(e) => self.set_status(format!("Could not import layers: {e}")),
+        }
+    }
+
+    /// Reads a PNG sheet of tiles, then asks for the tile size to cut it into.
+    pub(crate) fn import_tileset_sheet(&mut self, path: &Path) {
+        match formats::load_png(path) {
+            Ok(sheet) => {
+                self.tileset_sheet = Some(sheet);
+                self.modal = Some(Modal::new(ModalKind::TilesetSize, vec!["16".into(), "16".into()]));
+            }
+            Err(e) => self.set_status(format!("Could not import tileset: {e}")),
         }
     }
 
@@ -2723,6 +2745,10 @@ impl App {
                 self.ask_file(DialogFor::ImportReference, || {
                     platform::open_file_dialog("Import as Reference", filters)
                 });
+            }
+            LayerImportTileset => {
+                let filters: &[(&str, &[&str])] = &[("PNG image", &["png"])];
+                self.ask_file(DialogFor::ImportTileset, || platform::open_file_dialog("Import Tileset", filters));
             }
             LayerImport => {
                 let filters: &[(&str, &[&str])] = &[("Images and sprites", &["png", "sprixel", "ase", "aseprite"])];
@@ -4408,6 +4434,19 @@ impl App {
                     Ok(())
                 }
                 _ => Err("Duration must be 1–60000 ms".into()),
+            },
+            ModalKind::TilesetSize => match (num(&m.fields[0]), num(&m.fields[1])) {
+                (Some(tw @ 1..=256), Some(th @ 1..=256)) => match self.tileset_sheet.take() {
+                    None => Err("Choose a tile sheet first".into()),
+                    Some(sheet) => self.doc.check_tile_size(tw, th).and_then(|()| {
+                        self.push_undo();
+                        let added = self.doc.import_tiles(&sheet, tw, th)?;
+                        let total = self.doc.tileset.as_ref().map_or(0, |t| t.tiles.len() - 1);
+                        self.set_status(format!("Added {added} tiles ({total} in the tileset)"));
+                        Ok(())
+                    }),
+                },
+                _ => Err("Tile width and height must be 1–256".into()),
             },
             ModalKind::GifScale => match num(&m.fields[0]) {
                 Some(s @ 1..=16) => {
