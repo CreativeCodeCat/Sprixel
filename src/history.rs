@@ -968,6 +968,29 @@ mod tests {
     }
 
     #[test]
+    fn frame_rate_sets_the_selected_frames_durations_and_undoes() {
+        let mut app = App::new();
+        app.run(Cmd::FrameNew);
+        app.run(Cmd::FrameNew);
+        for frame in app.doc.frames.iter_mut() {
+            frame.duration = 100;
+        }
+        app.frame_anchor = 1;
+        app.frame = 2;
+        app.run(Cmd::FrameRate);
+        app.modal.as_mut().unwrap().fields[0] = "20".into();
+        app.modal_accept(0);
+        assert_eq!(app.doc.frames[0].duration, 100, "outside the selection, unchanged");
+        assert_eq!(app.doc.frames[1].duration, 50);
+        assert_eq!(app.doc.frames[2].duration, 50);
+        app.run(Cmd::Undo);
+        assert_eq!(app.doc.frames[1].duration, 100, "one undo restores them");
+        app.run(Cmd::FrameRate);
+        assert_eq!(app.modal.as_ref().unwrap().fields[0], "10", "the dialog shows the current rate");
+        app.modal = None;
+    }
+
+    #[test]
     fn removing_unused_tiles_keeps_the_chosen_tile_and_undoes() {
         let mut app = App::new();
         app.doc = crate::doc::Sprite::new(4, 2);

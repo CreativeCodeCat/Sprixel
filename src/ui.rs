@@ -2064,6 +2064,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             chk("Ping-Pong", "", Cmd::SetPlayMode(TagDirection::PingPong), app.play_mode == TagDirection::PingPong),
             chk("Loop", "", Cmd::LoopToggle, app.looping),
             act("Frame Duration…", "", Cmd::FrameDuration, true),
+            act("Frame Rate…", "", Cmd::FrameRate, true),
             act("Continue Frames", "", Cmd::ContinueFrames, app.frame_range().len() > 1),
             act("Reverse Frames", "", Cmd::FrameReverse, app.frame_range().len() > 1),
             act("Add Tag from Selection", "", Cmd::TagAdd, true),
@@ -4916,6 +4917,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::Rename => ("Rename Layer", vec!["Name"], vec!["Rename", "Cancel"]),
         ModalKind::RenameTag(_) => ("Rename Tag", vec!["Name"], vec!["Rename", "Cancel"]),
         ModalKind::Duration => ("Frame Duration", vec!["Duration (ms)"], vec!["Apply", "Cancel"]),
+        ModalKind::FrameRate => ("Frame Rate", vec!["Frames per second (1–1000)"], vec!["Apply", "Cancel"]),
         ModalKind::ReduceColours => ("Reduce Colours", vec!["Colours (2–256)"], vec!["Reduce", "Cancel"]),
         ModalKind::PaletteFromSprite => {
             ("Palette from Sprite", vec!["Colours (2–256)"], vec!["Make Palette", "Cancel"])

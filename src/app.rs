@@ -196,6 +196,8 @@ pub enum Cmd {
     PreviewPlayToggle,
     LoopToggle,
     FrameDuration,
+    /// Sets the frames per second of the selected frames, which sets each one's duration.
+    FrameRate,
     SetDuration(u32),
     ZoomIn,
     ZoomOut,
@@ -442,6 +444,8 @@ pub enum ModalKind {
     DeletePreset(usize),
     /// Confirms deleting the folder at this index, and the layers inside it.
     DeleteFolder(usize),
+    /// The frames per second for the selected frames.
+    FrameRate,
     /// The name for a new palette section.
     PaletteSectionNew,
     /// The new name for the palette section at this index.
@@ -537,6 +541,7 @@ impl Modal {
                 | ModalKind::RotateSelection
                 | ModalKind::RotateAngle
                 | ModalKind::Duration
+                | ModalKind::FrameRate
                 | ModalKind::GifScale
                 | ModalKind::Preferences
                 | ModalKind::AdjustColours(_)
@@ -3045,6 +3050,12 @@ impl App {
                 let d = self.doc.frames[self.frame].duration.to_string();
                 self.modal = Some(Modal::new(ModalKind::Duration, vec![d]));
             }
+            FrameRate => {
+                // The current frame's rate, rounded to whole frames per second.
+                let ms = self.doc.frames[self.frame].duration.max(1);
+                let fps = (1000 + ms / 2) / ms;
+                self.modal = Some(Modal::new(ModalKind::FrameRate, vec![fps.max(1).to_string()]));
+            }
             SetDuration(ms) => {
                 if self.doc.frames[self.frame].duration != ms {
                     self.push_undo();
@@ -3512,7 +3523,7 @@ impl App {
             self.playing = false;
         }
         // Any command other than Shift-click starts a new selection at the current frame.
-        if !matches!(cmd, FrameExtend(_) | ContinueFrames | TagSelect(_) | TagPlay(_)) {
+        if !matches!(cmd, FrameExtend(_) | ContinueFrames | TagSelect(_) | TagPlay(_) | FrameDuration | FrameRate) {
             self.frame_anchor = self.frame;
         }
         // Edits to a linked cel are made on the current frame; copy them to the others it is linked with.
@@ -4067,6 +4078,22 @@ impl App {
                     Ok(())
                 }
             }
+            ModalKind::FrameRate => match num(&m.fields[0]) {
+                Some(fps @ 1..=1000) => {
+                    // Each frame's duration is the time of one frame at this rate, in whole milliseconds.
+                    let ms = ((1000 + fps / 2) / fps).clamp(1, 60_000) as u32;
+                    let range = self.frame_range();
+                    if range.clone().any(|f| self.doc.frames[f].duration != ms) {
+                        self.push_undo();
+                        for f in range {
+                            self.doc.frames[f].duration = ms;
+                        }
+                    }
+                    self.set_status(format!("Set {fps} frames per second on the selected frames"));
+                    Ok(())
+                }
+                _ => Err("Frame rate must be 1–1000 frames per second".into()),
+            },
             ModalKind::Duration => match num(&m.fields[0]) {
                 Some(ms @ 1..=60_000) => {
                     self.run(Cmd::SetDuration(ms as u32));

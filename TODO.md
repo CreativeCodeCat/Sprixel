@@ -315,7 +315,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Reverse frames — Frame › Reverse Frames flips the order of the selected frames, within one animation; each frame keeps its duration
 - [x] Reorder frames
 - [x] Frame duration
-- [ ] Frame rate
+- [x] Frame rate — Frame › Frame Rate… sets the frames per second of the selected frames, which sets each one's duration
 - [x] Animation playback
 - [x] Play
 - [x] Pause
