@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* gradient map, ordered dither and custom kernel filters ([4b25441](https://github.com/Sprixel-Org/Sprixel/commit/4b25441))
 * colour balance, and noise, outline, drop shadow and glow filters ([b1b09f8](https://github.com/Sprixel-Org/Sprixel/commit/b1b09f8))
 * posterize, and Edit > Filters with sharpen, blur and pixelate ([c6a8f88](https://github.com/Sprixel-Org/Sprixel/commit/c6a8f88))
 * animated GIF import and batch conversion ([2b36ac1](https://github.com/Sprixel-Org/Sprixel/commit/2b36ac1))
