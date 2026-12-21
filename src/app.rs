@@ -129,6 +129,14 @@ pub enum Cmd {
     LayerImportReference,
     /// Imports a PNG sheet of tiles into the tileset.
     LayerImportTileset,
+    /// Exports the tileset as an atlas and the tilemap layers as JSON.
+    LayerExportTilemap,
+    /// Fills the current frame's cells of the current tilemap layer with the chosen tile.
+    TileFill,
+    /// Flips or turns the block of cells under the selection on the current tilemap layer.
+    TilemapFlipX,
+    TilemapFlipY,
+    TilemapTurn,
     /// Saves the current layer's cel in the current frame as a PNG.
     LayerExport,
     LayerDelete,
@@ -429,6 +437,8 @@ pub enum DialogFor {
     ImportLayers,
     /// A PNG sheet of tiles, to cut into the tileset.
     ImportTileset,
+    /// The tileset as a PNG atlas, and the tilemap layers as JSON.
+    ExportTilemap,
     /// A PNG to add as a reference layer.
     ImportReference,
     ImportDither,
@@ -476,6 +486,8 @@ pub enum ModalKind {
     AdjustColours(crate::adjust::Kind),
     /// The tile width and height for a sheet being imported as a tileset.
     TilesetSize,
+    /// The name and solid flag of tile `.0`.
+    TileProperties(u32),
     /// The name, and the first and last frame, of frame tag `i`.
     TagProperties(usize),
     /// The opacity of the selected cels, and the move of the current cel, in pixels.
@@ -599,6 +611,7 @@ impl Modal {
                 | ModalKind::PlaySpeed
                 | ModalKind::GifScale
                 | ModalKind::TilesetSize
+                | ModalKind::TileProperties(_)
                 | ModalKind::Preferences
                 | ModalKind::AdjustColours(_)
         )
@@ -1973,6 +1986,11 @@ impl App {
             }
             DialogFor::ImportLayers => self.import_layers(&path),
             DialogFor::ImportTileset => self.import_tileset_sheet(&path),
+            DialogFor::ExportTilemap => {
+                let p = Self::with_ext(path, "png");
+                let r = formats::export_tilemaps(&p, &self.doc).map(|_| ());
+                self.report("Exported the tilemap to", &p, r);
+            }
             DialogFor::ImportReference => self.import_layers_as(&path, true),
             DialogFor::ImportDither => self.import_dither_pattern_from(&path),
             DialogFor::ImportBrushTip => self.import_brush_tip_from(&path),
@@ -2229,6 +2247,31 @@ impl App {
             }
             Ok(_) => self.set_status("That file has no layers"),
             Err(e) => self.set_status(format!("Could not import layers: {e}")),
+        }
+    }
+
+    /// Flips or turns the cells under the selection on the current tilemap layer, in the current frame.
+    pub(crate) fn turn_tilemap_block(&mut self, op: u32) {
+        if !self.doc.layers[self.layer].tilemap {
+            self.set_status("Select a tilemap layer first");
+            return;
+        }
+        let Some(rect) = self.selection else {
+            self.set_status("Select some cells first");
+            return;
+        };
+        let Some(block) = self.doc.cells_in(rect) else {
+            self.set_status("The selection covers no cells");
+            return;
+        };
+        self.push_undo();
+        match self.doc.turn_block(self.frame, self.layer, block, op) {
+            Ok(()) => self.set_status("Moved the selected cells"),
+            Err(e) => {
+                // Nothing changed, so the step pushed for it is dropped again.
+                self.undo.pop();
+                self.set_status(e);
+            }
         }
     }
 
@@ -2764,6 +2807,25 @@ impl App {
                 self.ask_file(DialogFor::ImportReference, || {
                     platform::open_file_dialog("Import as Reference", filters)
                 });
+            }
+            LayerExportTilemap => {
+                if self.doc.tileset.is_none() {
+                    self.set_status("There is no tileset to export");
+                } else {
+                    self.export_dialog(DialogFor::ExportTilemap, "Export Tilemap", "-tiles", "png");
+                }
+            }
+            TilemapFlipX => self.turn_tilemap_block(crate::tilemap::TILE_FLIP_X),
+            TilemapFlipY => self.turn_tilemap_block(crate::tilemap::TILE_FLIP_Y),
+            TilemapTurn => self.turn_tilemap_block(crate::tilemap::TILE_TURN),
+            TileFill => {
+                if !self.doc.layers[self.layer].tilemap {
+                    self.set_status("Fill needs a tilemap layer");
+                } else {
+                    self.push_undo();
+                    let n = self.doc.fill_tiles(self.frame, self.layer, self.tile_brush).unwrap_or(0);
+                    self.set_status(format!("Filled {n} cells"));
+                }
             }
             LayerImportTileset => {
                 let filters: &[(&str, &[&str])] = &[("PNG image", &["png"])];
@@ -4459,6 +4521,22 @@ impl App {
                 }
                 _ => Err("Duration must be 1–60000 ms".into()),
             },
+            ModalKind::TileProperties(t) => {
+                let solid = match m.fields[1].trim().to_ascii_lowercase().as_str() {
+                    "" | "no" | "n" => Ok(false),
+                    "yes" | "y" => Ok(true),
+                    _ => Err("Solid must be yes or no".to_string()),
+                };
+                solid.and_then(|solid| {
+                    let name: String = m.fields[0].trim().chars().take(64).collect();
+                    let props = crate::doc::TileProps { name, solid };
+                    if self.doc.tileset.as_ref().is_none_or(|ts| ts.props.get(&t) == Some(&props)) {
+                        return Ok(());
+                    }
+                    self.push_undo();
+                    self.doc.set_tile_props(t, props)
+                })
+            }
             ModalKind::TilesetSize => match (num(&m.fields[0]), num(&m.fields[1])) {
                 (Some(tw @ 1..=256), Some(th @ 1..=256)) => match self.tileset_sheet.take() {
                     None => Err("Choose a tile sheet first".into()),

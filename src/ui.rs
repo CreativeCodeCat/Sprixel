@@ -2054,6 +2054,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Import Layers…", "", Cmd::LayerImport, true),
             act("Import as Reference…", "", Cmd::LayerImportReference, true),
             act("Import Tileset…", "", Cmd::LayerImportTileset, true),
+            act("Export Tilemap…", "", Cmd::LayerExportTilemap, app.doc.tileset.is_some()),
             act("Export Layer as PNG…", "", Cmd::LayerExport, !app.doc.layers[app.layer].folder),
         ],
         PopupKind::LayerType => vec![
@@ -2071,6 +2072,25 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
                 enabled: !app.doc.layers[app.layer].folder,
                 checked: Some(app.doc.layers[app.layer].reference),
             },
+            Sep,
+            act(
+                "Flip Tilemap Cells Horizontally",
+                "",
+                Cmd::TilemapFlipX,
+                app.doc.layers[app.layer].tilemap && app.selection.is_some(),
+            ),
+            act(
+                "Flip Tilemap Cells Vertically",
+                "",
+                Cmd::TilemapFlipY,
+                app.doc.layers[app.layer].tilemap && app.selection.is_some(),
+            ),
+            act(
+                "Turn Tilemap Cells",
+                "",
+                Cmd::TilemapTurn,
+                app.doc.layers[app.layer].tilemap && app.selection.is_some(),
+            ),
             Sep,
             act(
                 "Convert to Tilemap…",
@@ -2952,8 +2972,22 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
                     // The chosen tile shows the turn it will be placed with.
                     let picture = if chosen { crate::tilemap::orient(tile, app.tile_brush) } else { tile.clone() };
                     image_thumb(c, cell, &picture);
-                    let tip = if i == 0 { "Empty tile".to_string() } else { format!("Tile {i}") };
-                    c.tip(cell, &tip);
+                    let props = app.doc.tileset.as_ref().and_then(|ts| ts.props.get(&(i as u32)).cloned());
+                    let tip = match (i, props) {
+                        (0, _) => "Empty tile".to_string(),
+                        (_, Some(p)) => format!("Tile {i}: {}{}", p.name, if p.solid { " (solid)" } else { "" }),
+                        _ => format!("Tile {i}"),
+                    };
+                    c.tip(cell, &format!("{tip}  ·  Right-click to name it"));
+                    if c.rclick(cell) && i != 0 {
+                        let p = app.doc.tileset.as_ref().and_then(|ts| ts.props.get(&(i as u32)).cloned());
+                        let p = p.unwrap_or_default();
+                        let solid = if p.solid { "yes" } else { "no" };
+                        app.modal = Some(crate::app::Modal::new(
+                            ModalKind::TileProperties(i as u32),
+                            vec![p.name, solid.to_string()],
+                        ));
+                    }
                     if c.click(cell) {
                         app.tile_brush = i as u32 | (app.tile_brush & !crate::tilemap::TILE_MASK);
                     }
@@ -2971,6 +3005,7 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
                     ("Flip H", Cmd::TileFlipX, "Flip the tile left to right"),
                     ("Flip V", Cmd::TileFlipY, "Flip the tile top to bottom"),
                     ("Rotate", Cmd::TileRotate, "Turn the tile a quarter clockwise"),
+                    ("Fill", Cmd::TileFill, "Fill every cell of this frame's tilemap with the chosen tile"),
                 ];
                 for (label, cmd, tip) in turns {
                     let b = Rect::new(x, r.y + 7, 60, r.h - 14);
@@ -5174,6 +5209,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::EditColor(_) => ("Edit Colour", vec!["Hex (#RRGGBB or #RRGGBBAA)"], vec!["Apply", "Cancel"]),
         ModalKind::GifScale => ("Export Animated GIF", vec!["Scale (1–16×)"], vec!["Export…", "Cancel"]),
         ModalKind::TilesetSize => ("Import Tileset", vec!["Tile width", "Tile height"], vec!["Import", "Cancel"]),
+        ModalKind::TileProperties(_) => ("Tile Properties", vec!["Name", "Solid (yes or no)"], vec!["Set", "Cancel"]),
         ModalKind::Confirm(_) => ("Unsaved Changes", vec![], vec!["Save", "Don't Save", "Cancel"]),
         ModalKind::Recover => ("Recover Unsaved Work", vec![], vec!["Recover", "Discard"]),
         ModalKind::Preferences => {

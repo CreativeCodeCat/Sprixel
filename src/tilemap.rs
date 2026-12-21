@@ -155,7 +155,7 @@ impl Sprite {
                 return Err(format!("This sprite's tiles are {} × {}; it has one tile size", t.w, t.h));
             }
             Some(_) => {}
-            None => self.tileset = Some(Tileset { w, h, tiles: vec![Image::new(w, h)] }),
+            None => self.tileset = Some(Tileset { w, h, tiles: vec![Image::new(w, h)], props: Default::default() }),
         }
         for f in 0..self.frames.len() {
             let grid = self.grid_from_pixels(f, li);
@@ -182,7 +182,12 @@ impl Sprite {
         if cols * rows == 0 {
             return Err("The image is empty".into());
         }
-        let ts = self.tileset.get_or_insert_with(|| Tileset { w: tw, h: th, tiles: vec![Image::new(tw, th)] });
+        let ts = self.tileset.get_or_insert_with(|| Tileset {
+            w: tw,
+            h: th,
+            tiles: vec![Image::new(tw, th)],
+            props: Default::default(),
+        });
         let mut added = 0;
         for r in 0..rows {
             for c in 0..cols {
@@ -194,6 +199,106 @@ impl Sprite {
             }
         }
         Ok(added)
+    }
+
+    /// Sets the name and collision of tile `t`. A tile with no name and no collision goes back to having none.
+    pub fn set_tile_props(&mut self, t: u32, props: crate::doc::TileProps) -> Result<(), String> {
+        let ts = self.tileset.as_mut().ok_or("There is no tileset")?;
+        if t as usize >= ts.tiles.len() || t == 0 {
+            return Err("There is no such tile".into());
+        }
+        if props == crate::doc::TileProps::default() {
+            ts.props.remove(&t);
+        } else {
+            ts.props.insert(t, props);
+        }
+        Ok(())
+    }
+
+    /// The cells of the grid that the pixel rectangle `r` touches, as (column, row, columns, rows), or None
+    /// when it touches none or the sprite has no tileset.
+    pub fn cells_in(&self, r: crate::core::IRect) -> Option<(usize, usize, usize, usize)> {
+        let (cols, rows) = self.grid_size()?;
+        let t = self.tileset.as_ref()?;
+        let r = r.intersect(&crate::core::IRect { x: 0, y: 0, w: self.w as i32, h: self.h as i32 });
+        if r.w <= 0 || r.h <= 0 {
+            return None;
+        }
+        let c0 = (r.x as usize) / t.w;
+        let r0 = (r.y as usize) / t.h;
+        let c1 = ((r.x + r.w - 1) as usize / t.w).min(cols - 1);
+        let r1 = ((r.y + r.h - 1) as usize / t.h).min(rows - 1);
+        Some((c0, r0, c1 - c0 + 1, r1 - r0 + 1))
+    }
+
+    /// Flips or turns a block of cells in `frame` on tilemap layer `li`: `op` is `TILE_FLIP_X`,
+    /// `TILE_FLIP_Y` or `TILE_TURN`. Each cell moves to its new place in the block, shows its picture
+    /// with `op` applied, and its pixels are drawn again. A turn needs a square block of square tiles.
+    pub fn turn_block(
+        &mut self,
+        frame: usize,
+        li: usize,
+        block: (usize, usize, usize, usize),
+        op: u32,
+    ) -> Result<(), String> {
+        let (c0, r0, w, h) = block;
+        let (cols, _) = self.grid_size().ok_or("There is no tileset")?;
+        let (tw, th) = self.tileset.as_ref().map(|t| (t.w, t.h)).ok_or("There is no tileset")?;
+        let grid = self.grid(frame, li).ok_or("This layer has no tiles in this frame")?.clone();
+        if op == TILE_TURN && (w != h || tw != th) {
+            return Err("Turning needs a square block of square tiles".into());
+        }
+        let mut moved = grid.clone();
+        for r in r0..r0 + h {
+            for c in c0..c0 + w {
+                let (tc, tr) = match op {
+                    TILE_FLIP_X => (c0 + (w - 1 - (c - c0)), r),
+                    TILE_FLIP_Y => (c, r0 + (h - 1 - (r - r0))),
+                    _ => (c0 + (h - 1 - (r - r0)), r0 + (c - c0)),
+                };
+                let v = grid[r * cols + c];
+                moved[tr * cols + tc] = tile_index(v) | then(v & !TILE_MASK, op);
+            }
+        }
+        self.set_grid(frame, li, Some(moved.clone()));
+        let tiles = self.tileset.as_ref().expect("a tileset").tiles.clone();
+        for r in r0..r0 + h {
+            for c in c0..c0 + w {
+                let v = moved[r * cols + c];
+                let picture = match tiles.get(tile_index(v) as usize) {
+                    Some(tile) => orient(tile, v),
+                    None => Image::new(tw, th),
+                };
+                paste(&mut self.frames[frame].cels[li], c * tw, r * th, &picture);
+            }
+        }
+        Ok(())
+    }
+
+    /// The tileset as one picture (the atlas): its tiles in rows, `columns` to a row, the empty tile first.
+    /// Returns the picture and the number of columns, or None without a tileset.
+    pub fn atlas(&self) -> Option<(Image, usize)> {
+        let ts = self.tileset.as_ref()?;
+        let n = ts.tiles.len();
+        let cols = (n as f64).sqrt().ceil().max(1.0) as usize;
+        let rows = n.div_ceil(cols);
+        let mut out = Image::new(cols * ts.w, rows * ts.h);
+        for (i, tile) in ts.tiles.iter().enumerate() {
+            paste(&mut out, (i % cols) * ts.w, (i / cols) * ts.h, tile);
+        }
+        Some((out, cols))
+    }
+
+    /// Fills every cell of tilemap layer `li` in `frame` with tile `t`, in its orientation. Returns how many
+    /// cells there are, or None when the layer has no grid in that frame.
+    pub fn fill_tiles(&mut self, frame: usize, li: usize, t: u32) -> Option<usize> {
+        let (cols, rows) = self.grid_size()?;
+        self.grid(frame, li)?;
+        for k in 0..cols * rows {
+            let (x0, y0) = self.cell_origin(k);
+            self.place_tile(frame, li, (x0 as i32, y0 as i32), t);
+        }
+        Some(cols * rows)
     }
 
     /// Makes layer `li` an ordinary layer again, keeping its pixels. The tileset goes when no tilemap
@@ -303,6 +408,11 @@ impl Sprite {
             let ts = self.tileset.as_mut().expect("a tileset");
             let tiles = std::mem::take(&mut ts.tiles);
             ts.tiles = tiles.into_iter().zip(&used).filter(|(_, &u)| u).map(|(t, _)| t).collect();
+            // A tile's name and collision move with it, and go with a tile that went.
+            ts.props = std::mem::take(&mut ts.props)
+                .into_iter()
+                .filter_map(|(old, p)| map.get(old as usize).copied().flatten().map(|new| (new, p)))
+                .collect();
             for f in &mut self.frames {
                 for t in f.grids.iter_mut().flatten().flatten() {
                     if let Some(new) = map.get(tile_index(*t) as usize).copied().flatten() {
@@ -576,6 +686,83 @@ mod tests {
         s.frames[0].grids[0] = Some(vec![2 | TILE_FLIP_X | TILE_TURN, 0]);
         assert_eq!(s.remove_unused_tiles().0, 1);
         assert_eq!(s.grid(0, 0), Some(&vec![1 | TILE_FLIP_X | TILE_TURN, 0]));
+    }
+
+    #[test]
+    fn filling_a_layer_places_one_tile_in_every_cell() {
+        let mut s = Sprite::new(4, 2);
+        s.make_tilemap(0, 2, 2).unwrap();
+        s.tileset.as_mut().unwrap().tiles.push(lopsided());
+        assert_eq!(s.fill_tiles(0, 0, 1 | TILE_TURN), Some(2), "two cells");
+        assert_eq!(s.grid(0, 0), Some(&vec![1 | TILE_TURN, 1 | TILE_TURN]));
+        assert_eq!(s.cel(0, 0).get(3, 0), orient(&lopsided(), TILE_TURN).get(1, 0));
+    }
+
+    #[test]
+    fn the_atlas_lays_the_tiles_out_in_rows() {
+        let mut s = Sprite::new(4, 2);
+        s.make_tilemap(0, 2, 2).unwrap();
+        s.tileset.as_mut().unwrap().tiles.push(lopsided());
+        s.tileset.as_mut().unwrap().tiles.push(lopsided());
+        let (img, cols) = s.atlas().unwrap();
+        assert_eq!(cols, 2, "three tiles make a 2 × 2 grid");
+        assert_eq!((img.w, img.h), (4, 4));
+        assert_eq!(img.get(0, 2), lopsided().get(0, 0), "the third tile is in the second row");
+    }
+
+    #[test]
+    fn tile_names_and_solid_flags_follow_their_tiles() {
+        use crate::doc::TileProps;
+        let mut s = Sprite::new(4, 2);
+        s.make_tilemap(0, 2, 2).unwrap();
+        let ts = s.tileset.as_mut().unwrap();
+        ts.tiles.insert(1, Image::new(2, 2)); // unused
+        ts.tiles.push(lopsided());
+        s.frames[0].grids[0] = Some(vec![2, 0]);
+        let wall = TileProps { name: "Wall".into(), solid: true };
+        assert!(s.set_tile_props(0, wall.clone()).is_err(), "the empty tile has no properties");
+        s.set_tile_props(2, wall.clone()).unwrap();
+        assert_eq!(s.remove_unused_tiles().0, 1);
+        let props = &s.tileset.as_ref().unwrap().props;
+        assert_eq!(props.get(&1), Some(&wall), "the wall moved down with its tile");
+        assert_eq!(props.len(), 1);
+        s.set_tile_props(1, TileProps::default()).unwrap();
+        assert!(s.tileset.as_ref().unwrap().props.is_empty(), "no name and no collision is no entry");
+    }
+
+    #[test]
+    fn a_selection_covers_the_cells_it_touches() {
+        use crate::core::IRect;
+        let mut s = Sprite::new(4, 4);
+        s.make_tilemap(0, 2, 2).unwrap();
+        assert_eq!(s.cells_in(IRect { x: 1, y: 0, w: 2, h: 1 }), Some((0, 0, 2, 1)));
+        assert_eq!(s.cells_in(IRect { x: 0, y: 0, w: 4, h: 4 }), Some((0, 0, 2, 2)));
+        assert_eq!(s.cells_in(IRect { x: 9, y: 9, w: 2, h: 2 }), None);
+    }
+
+    #[test]
+    fn a_flipped_block_moves_its_cells_and_flips_their_pictures() {
+        let mut s = Sprite::new(4, 2);
+        s.make_tilemap(0, 2, 2).unwrap();
+        s.tileset.as_mut().unwrap().tiles.push(lopsided());
+        s.place_tile(0, 0, (0, 0), 1).unwrap();
+        s.turn_block(0, 0, (0, 0, 2, 1), TILE_FLIP_X).unwrap();
+        assert_eq!(s.grid(0, 0), Some(&vec![TILE_FLIP_X, 1 | TILE_FLIP_X]));
+        assert_eq!(s.cel(0, 0).get(3, 0), [0, 0, 200, 255], "the blue corner is now at the top-right");
+        assert_eq!(s.cel(0, 0).get(0, 0)[3], 0, "the empty cell moved left");
+    }
+
+    #[test]
+    fn a_turned_block_moves_each_cell_clockwise() {
+        let mut s = Sprite::new(4, 4);
+        s.make_tilemap(0, 2, 2).unwrap();
+        s.tileset.as_mut().unwrap().tiles.push(lopsided());
+        s.place_tile(0, 0, (0, 0), 1).unwrap();
+        s.turn_block(0, 0, (0, 0, 2, 2), TILE_TURN).unwrap();
+        // The top-left cell goes to the top-right.
+        assert_eq!(s.grid(0, 0).unwrap()[1], 1 | TILE_TURN);
+        assert_eq!(s.cel(0, 0).get(2 + 1, 0), orient(&lopsided(), TILE_TURN).get(1, 0));
+        assert!(s.turn_block(0, 0, (0, 0, 2, 1), TILE_TURN).is_err(), "a turn needs a square block");
     }
 
     #[test]

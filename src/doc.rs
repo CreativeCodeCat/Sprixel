@@ -469,6 +469,15 @@ pub struct Tileset {
     pub w: usize,
     pub h: usize,
     pub tiles: Vec<Image>,
+    /// The name and collision of tiles that have them, by tile number. A tile not listed has neither.
+    pub props: std::collections::BTreeMap<u32, TileProps>,
+}
+
+/// What a tile is called, and whether it blocks movement in a game (the export carries both).
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct TileProps {
+    pub name: String,
+    pub solid: bool,
 }
 
 /// Fewest and most milliseconds a palette cycle waits between steps.

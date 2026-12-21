@@ -396,22 +396,22 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Tile placement — the Tile tool places the chosen tile in cells, and drags across them
 - [x] Tile removal — right-click empties a cell; Remove Unused Tiles drops tiles no cell uses
 - [x] Tile editing — painting one copy of a tile changes every copy
-- [ ] Tile properties
+- [x] Tile properties — a name for each tile, set by right-clicking it on the Tile tool's bar; saved with the sprite (format version 25)
 - [x] Tile size configuration — chosen when a layer is converted to a tilemap (1–256 pixels)
 - [x] Tile grid — the edges of its cells are drawn on a tilemap layer
 - [x] Tile snapping — tiles go in whole cells
 - [x] Tile flipping — Flip H and Flip V on the Tile tool's bar; a cell keeps its flip, saved in the file (format version 24)
 - [x] Tile rotation — Rotate on the Tile tool's bar turns the tile a quarter clockwise; square tiles only
-- [ ] Tile collision metadata
+- [x] Tile collision metadata — a solid flag per tile, set in the same dialog, and written to the tilemap export
 - [x] Tilemap painting — the Tile tool and the pixel tools both change the tilemap's tiles
 - [x] Tilemap erasing — erasing a cell's pixels empties the cell, and every copy of its tile
-- [ ] Tilemap selection
-- [ ] Tilemap transforms
-- [ ] Tilemap export
+- [x] Tilemap selection — the pixel selection selects the cells it touches on a tilemap layer
+- [x] Tilemap transforms — Layer › Flip Tilemap Cells and Turn Tilemap Cells act on the selected cells in the current frame
+- [x] Tilemap export — a PNG atlas and a JSON file: each tilemap layer's cells in every frame, with their tiles, flips and turns
 - [x] Tilemap import — Aseprite tilemap layers come in as Sprixel tilemaps of their tile size (Sprixel numbers the tiles itself; flipped copies are tiles of their own)
 - [x] Tileset import — a PNG tile sheet cut into tiles of a chosen size, in one step (Layer › Import & Export › Import Tileset…). The tiles go into the tileset; they are not laid out as a layer
-- [ ] Tile atlas generation
-- [ ] Repeating tile patterns
+- [x] Tile atlas generation — Export Tilemap… writes the tileset as a PNG atlas, with the tilemap layers as JSON beside it
+- [x] Repeating tile patterns — Fill repeats the chosen tile over every cell of the current frame's tilemap (one tile, not a multi-tile pattern)
 
 ## 13. Tiled drawing mode
 

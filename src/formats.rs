@@ -24,7 +24,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 const MAGIC: &[u8; 4] = b"SPRX";
-const VERSION: u32 = 24;
+const VERSION: u32 = 25;
 const MAX_SIDE: u32 = 8192;
 /// Guides past this count in a file are ignored.
 const MAX_GUIDES: u32 = 4096;
@@ -240,6 +240,15 @@ pub fn save_project(path: &Path, sprite: &Sprite, palette: &[Rgba]) -> Result<()
     }
     for t in &sprite.tags {
         body.push(t.colour.map_or(0, |c| c + 1));
+    }
+    // Version 25: the tile properties, as a count, then each tile's number, name length, name and solid flag.
+    let props: Vec<(&u32, &crate::doc::TileProps)> = sprite.tileset.iter().flat_map(|t| t.props.iter()).collect();
+    put(&mut body, props.len() as u32);
+    for (t, p) in props {
+        put(&mut body, *t);
+        put(&mut body, p.name.len() as u32);
+        body.extend_from_slice(p.name.as_bytes());
+        body.push(p.solid as u8);
     }
 
     let mut out = Vec::new();
@@ -572,7 +581,7 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
                 }
                 tiles.push(tile);
             }
-            tileset = Some(crate::doc::Tileset { w, h, tiles });
+            tileset = Some(crate::doc::Tileset { w, h, tiles, props: Default::default() });
         }
         let tile_count = tileset.as_ref().map_or(0, |t: &crate::doc::Tileset| t.tiles.len());
         for l in &mut layers {
@@ -617,6 +626,22 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
                 i if (i as usize) <= crate::doc::TAG_COLOURS.len() => Some(i - 1),
                 _ => return Err("A frame tag has an unknown colour".into()),
             };
+        }
+    }
+    // Version 25: the tile properties, which are only kept for a tileset that is there.
+    if version >= 25 {
+        for _ in 0..r.u32()? {
+            let t = r.u32()?;
+            let len = r.u32()? as usize;
+            let name =
+                String::from_utf8(r.bytes(len)?.to_vec()).map_err(|_| "A tile's name is not text".to_string())?;
+            let solid = r.u8()? != 0;
+            match tileset.as_mut() {
+                Some(ts) if (t as usize) < ts.tiles.len() && t != 0 => {
+                    ts.props.insert(t, crate::doc::TileProps { name, solid });
+                }
+                _ => return Err("A tile's properties are for a tile that is not there".into()),
+            }
         }
     }
     Ok((
@@ -726,6 +751,59 @@ fn to_rgba_image(img: &Image) -> image::RgbaImage {
 
 pub fn save_png(path: &Path, img: &Image) -> Result<(), String> {
     to_rgba_image(img).save_with_format(path, image::ImageFormat::Png).map_err(|e| e.to_string())
+}
+
+/// Writes the tileset as a PNG atlas at `png`, and the tilemap layers as JSON next to it: each tile's size,
+/// the atlas layout, and for every tilemap layer and frame the cells' tile numbers and turns. Returns the
+/// number of tiles, including the empty one.
+pub fn export_tilemaps(png: &Path, sprite: &Sprite) -> Result<usize, String> {
+    let (atlas, columns) = sprite.atlas().ok_or("There is no tileset to export")?;
+    let ts = sprite.tileset.as_ref().expect("a tileset");
+    save_png(png, &atlas)?;
+    let layers: Vec<serde_json::Value> = sprite
+        .layers
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.tilemap)
+        .map(|(li, l)| {
+            let frames: Vec<serde_json::Value> = (0..sprite.frames.len())
+                .map(|f| match sprite.grid(f, li) {
+                    None => serde_json::Value::Null,
+                    Some(g) => g
+                        .iter()
+                        .map(|&v| {
+                            serde_json::json!({
+                                "tile": crate::tilemap::tile_index(v),
+                                "flipX": v & crate::tilemap::TILE_FLIP_X != 0,
+                                "flipY": v & crate::tilemap::TILE_FLIP_Y != 0,
+                                "turn": v & crate::tilemap::TILE_TURN != 0,
+                            })
+                        })
+                        .collect(),
+                })
+                .collect();
+            serde_json::json!({ "name": l.name, "frames": frames })
+        })
+        .collect();
+    let (cols, rows) = sprite.grid_size().unwrap_or((0, 0));
+    let durations: Vec<u32> = sprite.frames.iter().map(|f| f.duration).collect();
+    let doc = serde_json::json!({
+        "tileWidth": ts.w,
+        "tileHeight": ts.h,
+        "tileCount": ts.tiles.len(),
+        "atlas": png.file_name().map(|n| n.to_string_lossy().into_owned()),
+        "atlasColumns": columns,
+        "gridColumns": cols,
+        "gridRows": rows,
+        "durations": durations,
+        "layers": layers,
+        "tileProperties": sprite.tileset.iter().flat_map(|t| t.props.iter()).map(|(t, p)| {
+            serde_json::json!({ "tile": t, "name": p.name, "solid": p.solid })
+        }).collect::<Vec<_>>(),
+    });
+    let text = serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?;
+    std::fs::write(png.with_extension("json"), text).map_err(|e| e.to_string())?;
+    Ok(ts.tiles.len())
 }
 
 /// Writes the sprite as an animated GIF, with the palette animation of `palette` (per-frame recolours
@@ -2295,6 +2373,54 @@ mod tests {
         assert_eq!(back.tileset, s.tileset);
         assert!(back.layers[0].tilemap && !back.layers[1].tilemap);
         assert_eq!(back.grid(0, 0), Some(&vec![1, 1]));
+    }
+
+    #[test]
+    fn a_tilemap_exports_as_an_atlas_and_json() {
+        let mut s = Sprite::new(4, 2);
+        s.make_tilemap(0, 2, 2).unwrap();
+        s.tileset.as_mut().unwrap().tiles.push(crate::doc::Image::new(2, 2));
+        s.frames[0].grids[0].as_mut().unwrap()[1] = 1 | crate::tilemap::TILE_FLIP_X;
+        let dir = std::env::temp_dir().join(format!("sprixel-export-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = dir.join("sheet.png");
+        assert_eq!(export_tilemaps(&png, &s), Ok(2));
+        let text = std::fs::read_to_string(dir.join("sheet.json")).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!((doc["tileWidth"].as_u64(), doc["tileCount"].as_u64()), (Some(2), Some(2)));
+        assert_eq!(doc["atlas"], "sheet.png");
+        let cells = &doc["layers"][0]["frames"][0];
+        assert_eq!(cells[1], serde_json::json!({"tile": 1, "flipX": true, "flipY": false, "turn": false}));
+    }
+
+    #[test]
+    fn tile_names_and_solid_flags_are_saved_with_the_sprite() {
+        let mut s = Sprite::new(4, 2);
+        s.make_tilemap(0, 2, 2).unwrap();
+        s.tileset.as_mut().unwrap().tiles.push(crate::doc::Image::new(2, 2));
+        let ground = crate::doc::TileProps { name: "Grass ✓".into(), solid: false };
+        s.set_tile_props(1, ground.clone()).unwrap();
+        let path = std::env::temp_dir().join(format!("sprixel-props-{}.sprixel", std::process::id()));
+        save_project(&path, &s, &[]).unwrap();
+        let (back, _) = load_project(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(back.tileset.unwrap().props.get(&1), Some(&ground));
+    }
+
+    #[test]
+    fn version_24_files_load_without_tile_properties() {
+        let mut s = Sprite::new(4, 2);
+        s.make_tilemap(0, 2, 2).unwrap();
+        let path = std::env::temp_dir().join(format!("sprixel-v24-{}.sprixel", std::process::id()));
+        save_project(&path, &s, &[]).unwrap();
+        // A version 24 file has no property records; the version 25 count after the tag colours is ignored.
+        let mut raw = std::fs::read(&path).unwrap();
+        raw[4..8].copy_from_slice(&24u32.to_le_bytes());
+        std::fs::write(&path, &raw).unwrap();
+        let (back, _) = load_project(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(back.tileset, s.tileset);
     }
 
     #[test]
