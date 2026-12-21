@@ -2198,7 +2198,7 @@ dependencies = [
 
 [[package]]
 name = "sprixel"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "flate2",
  "fontdue",
