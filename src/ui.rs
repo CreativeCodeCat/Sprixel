@@ -338,6 +338,30 @@ fn image_thumb(c: &mut Ctx, r: Rect, img: &crate::doc::Image) {
     }
 }
 
+/// Draws `img` in `r` at the largest whole-number scale that fits, centred and keeping its shape, so pixel
+/// art stays sharp. What does not fit is cut off.
+fn draw_image_fit(c: &mut Ctx, r: Rect, img: &crate::doc::Image) {
+    if img.w == 0 || img.h == 0 {
+        return;
+    }
+    let pt = c.cv.sr(r);
+    let scale = (pt.w / img.w as i32).min(pt.h / img.h as i32).max(1);
+    let (w, h) = (img.w as i32 * scale, img.h as i32 * scale);
+    let (ox, oy) = (pt.x + (pt.w - w) / 2, pt.y + (pt.h - h) / 2);
+    for y in 0..h {
+        for x in 0..w {
+            let (px, py) = (ox + x, oy + y);
+            if px < pt.x || py < pt.y || px >= pt.x + pt.w || py >= pt.y + pt.h {
+                continue;
+            }
+            let p = img.get(x / scale, y / scale);
+            if p[3] > 0 {
+                c.cv.blend_px(px, py, rgba_to_u32(p), p[3] as u32);
+            }
+        }
+    }
+}
+
 fn thumbnail(c: &mut Ctx, r: Rect, doc: &Sprite, aspect: u32, frame: usize, layer: Option<usize>) {
     thumbnail_mapped(c, r, doc, aspect, frame, layer, None);
 }
@@ -3339,7 +3363,15 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
                 app.popup_scroll = 0;
                 app.popup = Some(Popup { kind: PopupKind::TextFont, x: dd.x, y: dd.bottom() + 2 });
             }
-            x = dd.right() + 22;
+            // A sample of the font at the chosen size, so a font can be judged before typing.
+            let th = c.th;
+            let pv = Rect::new(dd.right() + 6, r.y + 5, 96, r.h - 10);
+            c.cv.fill_round(pv, 4, th.field);
+            let ink = [(th.text >> 16) as u8, (th.text >> 8) as u8, th.text as u8, 255];
+            let sample = app.text_preview("Abc 12", ink);
+            draw_image_fit(c, pv.inset(3), &sample);
+            c.tip(pv, "Preview of the font at this size");
+            x = pv.right() + 22;
             let tip = if app.text_font_is_outline() {
                 "Font size in pixels"
             } else {
@@ -3413,7 +3445,7 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
         Tool::ColourReplace => {
             Some("Press on a colour to paint its matching pixels  ·  right button uses the secondary colour")
         }
-        Tool::Text => Some("Click, then type  ·  Alt+arrows move the text  ·  Enter places it  ·  Esc cancels"),
+        Tool::Text => Some("Click, type  ·  Alt+arrows move  ·  Enter places  ·  Esc cancels"),
         Tool::Tile => Some("Click or drag to place the tile  ·  Right-click empties a cell  ·  Alt+click picks a cell's tile"),
         Tool::Slice => Some("Drag to draw a slice  ·  drag inside to move it  ·  drag its corner to resize  ·  double-click to edit"),
         Tool::Polygon => {

@@ -544,7 +544,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Text colour
 - [x] Text rendering
 - [x] Convert text to pixels
-- [ ] Pixel font preview
+- [x] Pixel font preview
 
 ## 19. Scripting and extensions
 

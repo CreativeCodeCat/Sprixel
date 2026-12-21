@@ -414,6 +414,76 @@ pub(crate) fn next_rand(seed: &mut u32) -> u32 {
     *seed
 }
 
+/// Draws `text`, laid out as `layout` with its top-left at `at`, by calling `put(x, y, colour, soft)` for each
+/// pixel. `soft` marks an outline font's anti-aliased edge, which goes over what is there; the pixel and bitmap
+/// fonts draw whole pixels, each font pixel as a block of `size` by `size`.
+fn paint_text(
+    face: &TextFace,
+    text: &str,
+    layout: &TextBox,
+    at: (i32, i32),
+    size: i32,
+    color: Rgba,
+    put: &mut dyn FnMut(i32, i32, Rgba, bool),
+) {
+    let (ax, ay) = at;
+    let start = |i: usize| ax + layout.starts.get(i).copied().unwrap_or(0);
+    let block = |put: &mut dyn FnMut(i32, i32, Rgba, bool), x: i32, y: i32, s: i32| {
+        for dy in 0..s {
+            for dx in 0..s {
+                put(x + dx, y + dy, color, false);
+            }
+        }
+    };
+    match face {
+        TextFace::Pixel => {
+            let s = size.clamp(PIXEL_SIZE_MIN, PIXEL_SIZE_MAX);
+            for (i, ch) in text.chars().enumerate() {
+                for (row, bits) in crate::renderer::text_glyph(ch).iter().enumerate() {
+                    for col in 0..5 {
+                        if bits & (1 << (4 - col)) != 0 {
+                            block(put, start(i) + col * s, ay + row as i32 * s, s);
+                        }
+                    }
+                }
+            }
+        }
+        TextFace::Bitmap(font) => {
+            let s = size.clamp(PIXEL_SIZE_MIN, PIXEL_SIZE_MAX);
+            let baseline = ay + font.ascent * s;
+            for (i, ch) in text.chars().enumerate() {
+                let Some(g) = font.glyph(ch) else { continue };
+                let (x0, y0) = (start(i) + g.xoff * s, baseline - (g.yoff + g.h) * s);
+                for row in 0..g.h {
+                    for col in 0..g.w {
+                        if g.bits[(row * g.w + col) as usize] {
+                            block(put, x0 + col * s, y0 + row * s, s);
+                        }
+                    }
+                }
+            }
+        }
+        TextFace::Outline(font) => {
+            let px = size.clamp(OUTLINE_SIZE_MIN, OUTLINE_SIZE_MAX) as f32;
+            let baseline = ay + layout.ascent;
+            for (i, ch) in text.chars().enumerate() {
+                let (m, coverage) = font.rasterize(ch, px);
+                let gx = start(i) + m.xmin;
+                let gy = baseline - (m.ymin + m.height as i32);
+                for row in 0..m.height {
+                    for col in 0..m.width {
+                        let a = coverage[row * m.width + col];
+                        if a > 0 {
+                            let alpha = (color[3] as u32 * a as u32 / 255) as u8;
+                            put(gx + col as i32, gy + row as i32, [color[0], color[1], color[2], alpha], true);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The kind of font text is drawn with.
 enum TextFace {
     /// The built-in pixel font.
@@ -1662,81 +1732,29 @@ impl App {
                 }
             }
         }
-        match font {
-            TextFace::Outline(f) => self.draw_outline_text(&f, &draft),
-            TextFace::Bitmap(f) => self.draw_bitmap_text(&f, &draft),
-            TextFace::Pixel => self.draw_pixel_text(&draft),
+        let mut pixels = Vec::new();
+        let (text, layout) = (&draft.text, &draft.layout);
+        paint_text(&font, text, layout, draft.at, draft.size, draft.color, &mut |x, y, c, soft| {
+            pixels.push((x, y, c, soft))
+        });
+        for (x, y, c, soft) in pixels {
+            let c = if soft { crate::core::over(self.cel().get(x, y), c) } else { c };
+            self.plot(x, y, c);
         }
         self.text_draft = Some(draft);
     }
 
-    /// Draws `draft` in a bitmap font, each font pixel as a block of `size` by `size` pixels.
-    fn draw_bitmap_text(&mut self, font: &crate::fonts::BitmapFont, draft: &TextDraft) {
-        let s = draft.size.clamp(PIXEL_SIZE_MIN, PIXEL_SIZE_MAX);
-        let (ax, ay) = draft.at;
-        let baseline = ay + font.ascent * s;
-        for (i, ch) in draft.text.chars().enumerate() {
-            let Some(g) = font.glyph(ch) else { continue };
-            let x0 = ax + draft.layout.starts.get(i).copied().unwrap_or(0) + g.xoff * s;
-            let y0 = baseline - (g.yoff + g.h) * s;
-            for row in 0..g.h {
-                for col in 0..g.w {
-                    if !g.bits[(row * g.w + col) as usize] {
-                        continue;
-                    }
-                    for dy in 0..s {
-                        for dx in 0..s {
-                            self.plot(x0 + col * s + dx, y0 + row * s + dy, draft.color);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /// Draws `draft` in the built-in pixel font, each font pixel as a block of `size` by `size` pixels.
-    fn draw_pixel_text(&mut self, draft: &TextDraft) {
-        let s = draft.size.clamp(PIXEL_SIZE_MIN, PIXEL_SIZE_MAX);
-        let (ax, ay) = draft.at;
-        for (i, ch) in draft.text.chars().enumerate() {
-            let x0 = ax + draft.layout.starts.get(i).copied().unwrap_or(0);
-            for (row, bits) in crate::renderer::text_glyph(ch).iter().enumerate() {
-                for col in 0..5 {
-                    if bits & (1 << (4 - col)) != 0 {
-                        for dy in 0..s {
-                            for dx in 0..s {
-                                self.plot(x0 + col * s + dx, ay + row as i32 * s + dy, draft.color);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /// Draws `draft` in an outline font, blending each glyph's anti-aliased edge into the picture.
-    fn draw_outline_text(&mut self, font: &fontdue::Font, draft: &TextDraft) {
-        let px = draft.size.clamp(OUTLINE_SIZE_MIN, OUTLINE_SIZE_MAX) as f32;
-        let (ax, ay) = draft.at;
-        let baseline = ay + draft.layout.ascent;
-        for (i, ch) in draft.text.chars().enumerate() {
-            let (m, coverage) = font.rasterize(ch, px);
-            let gx = ax + draft.layout.starts.get(i).copied().unwrap_or(0) + m.xmin;
-            let gy = baseline - (m.ymin + m.height as i32);
-            for row in 0..m.height {
-                for col in 0..m.width {
-                    let a = coverage[row * m.width + col];
-                    if a == 0 {
-                        continue;
-                    }
-                    let (x, y) = (gx + col as i32, gy + row as i32);
-                    let alpha = (draft.color[3] as u32 * a as u32 / 255) as u8;
-                    let src = [draft.color[0], draft.color[1], draft.color[2], alpha];
-                    let dst = self.cel().get(x, y);
-                    self.plot(x, y, crate::core::over(dst, src));
-                }
-            }
-        }
+    /// A sample of the text font at the text size, drawn in `colour` on a clear image, for the options bar.
+    pub(crate) fn text_preview(&mut self, sample: &str, colour: Rgba) -> Image {
+        let font = self.text_font.clone();
+        let (face, layout) = self.text_layout(&font, self.text_size, sample);
+        let (w, h) = (layout.width().clamp(1, 512), layout.height.clamp(1, 256));
+        let mut img = Image::new(w as usize, h as usize);
+        paint_text(&face, sample, &layout, (0, 0), self.text_size, colour, &mut |x, y, c, soft| {
+            let c = if soft { crate::core::over(img.get(x, y), c) } else { c };
+            img.set(x, y, c);
+        });
+        img
     }
 
     /// Applies the current font, size and background to the text being typed, and redraws it.
@@ -2623,6 +2641,21 @@ mod tests {
         assert_eq!(app.doc.cel(0, 0).get(1, 1), CLEAR, "the old place is cleared");
         assert_eq!(app.doc.cel(0, 0).get(3, 2), app.primary, "the H is drawn at the new place");
         assert_eq!(app.text_draft.as_ref().unwrap().caret, 1, "the caret stays where it was");
+    }
+
+    #[test]
+    fn the_font_preview_is_the_sample_in_the_chosen_font_and_size() {
+        let mut app = sketch_app();
+        let ink = [200, 200, 200, 255];
+        let one = app.text_preview("H", ink);
+        assert_eq!((one.w, one.h), (6, 7), "one pixel-font letter and its gap");
+        assert_eq!(one.get(0, 0), ink, "the H's stem");
+        assert_eq!(one.get(1, 0)[3], 0);
+        app.text_size = 2;
+        let two = app.text_preview("H", ink);
+        assert_eq!((two.w, two.h), (12, 14), "twice the size");
+        assert_eq!(two.get(1, 1), ink, "each font pixel is a 2 by 2 block");
+        assert_eq!(app.doc.cel(0, 0).px.iter().filter(|p| p[3] > 0).count(), 0, "the canvas is not drawn on");
     }
 
     #[test]
