@@ -859,6 +859,29 @@ mod tests {
     }
 
     #[test]
+    fn deleting_a_folder_asks_first_and_a_layer_does_not() {
+        use crate::doc::Layer;
+        let mut app = App::new();
+        app.doc.insert_layer(1, Layer { depth: 1, ..Layer::new("Child") }, None);
+        app.doc.insert_layer(2, Layer::folder("F"), None);
+        app.layer = 2;
+        app.run(Cmd::LayerDelete);
+        assert_eq!(app.doc.layers.len(), 3, "nothing goes until the folder is confirmed");
+        assert!(matches!(app.modal, Some(ref m) if m.kind == crate::app::ModalKind::DeleteFolder(2)));
+        app.modal = None; // Cancel closes the dialog without an action
+        assert_eq!(app.doc.layers.len(), 3, "Cancel keeps it");
+        app.run(Cmd::LayerDelete);
+        app.modal_accept(0);
+        assert_eq!(app.doc.layers.len(), 1, "Delete takes the folder and the layer in it");
+        app.run(Cmd::Undo);
+        assert_eq!(app.doc.layers.len(), 3, "one undo brings them back");
+        app.layer = 0;
+        app.run(Cmd::LayerDelete);
+        assert_eq!(app.doc.layers.len(), 2, "a single layer goes without asking");
+        assert!(app.modal.is_none());
+    }
+
+    #[test]
     fn removing_unused_tiles_keeps_the_chosen_tile_and_undoes() {
         let mut app = App::new();
         app.doc = crate::doc::Sprite::new(4, 2);

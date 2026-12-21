@@ -3296,6 +3296,25 @@ fn layers_panel(app: &mut App, c: &mut Ctx, r: Rect) {
     c.cv.pop_clip(old);
 }
 
+/// Breaks each of `lines` at spaces into lines no wider than `max_w` pixels, at the body font size.
+fn wrap_lines(c: &Ctx, lines: Vec<String>, max_w: i32) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in lines {
+        let mut cur = String::new();
+        for word in line.split(' ') {
+            let next = if cur.is_empty() { word.to_string() } else { format!("{cur} {word}") };
+            if !cur.is_empty() && c.cv.measure(&next, FS) > max_w {
+                out.push(std::mem::take(&mut cur));
+                cur = word.to_string();
+            } else {
+                cur = next;
+            }
+        }
+        out.push(cur);
+    }
+    out
+}
+
 /// Where a layer dragged over a row of height `h` goes, from the pointer's height `y` in the row: above
 /// the row, below it, or inside it for a folder's middle. `depth` is the row's own depth.
 fn drop_side(y: i32, h: i32, depth: u8, folder: bool) -> (bool, u8) {
@@ -4904,6 +4923,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::PaletteSectionRename(_) => ("Rename Section", vec!["Name"], vec!["Rename", "Cancel"]),
         ModalKind::RenamePreset(_) => ("Rename Palette", vec!["Name"], vec!["Rename", "Cancel"]),
         ModalKind::DeletePreset(_) => ("Delete Palette", vec![], vec!["Delete", "Cancel"]),
+        ModalKind::DeleteFolder(_) => ("Delete Folder", vec![], vec!["Delete", "Cancel"]),
         ModalKind::PaletteResize => ("Resize Palette", vec!["Swatches (1–256)"], vec!["Resize", "Cancel"]),
         ModalKind::PaletteRamp => {
             ("Colour Ramp", vec!["Steps (2–32), from primary to secondary"], vec!["Add", "Cancel"])
@@ -4930,6 +4950,14 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
             format!("Sprixel closed with unsaved changes to {recovery_name}."),
             "Recover them now? Discarding deletes the recovery copy.".into(),
         ],
+        ModalKind::DeleteFolder(i) => match app.doc.layers.get(*i) {
+            Some(l) => {
+                let n = app.doc.block(*i).len() - 1;
+                let who = if n == 1 { "layer" } else { "layers" };
+                vec![format!("Delete the folder “{}” and the {n} {who} in it? Undo brings them back.", l.name)]
+            }
+            None => vec!["Delete this folder?".into()],
+        },
         ModalKind::DeletePreset(i) => {
             let name = app.palette_presets.get(*i).map_or("this palette", |p| p.name.as_str());
             vec![format!("Delete the file for “{name}”? This cannot be undone.")]
@@ -4992,6 +5020,8 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::Preferences => 520,
         _ => 420,
     };
+    // Body lines wrap to the width of the box, so a long message breaks onto more lines.
+    let body_lines = wrap_lines(c, body_lines, width - 40);
     let presets = m.kind == ModalKind::NewSprite;
     let preview = matches!(m.kind, ModalKind::EditColor(_)) && m.picker.is_none();
     let mut height = 56 + body_lines.len() as i32 * 22 + labels.len() as i32 * 62 + 64;

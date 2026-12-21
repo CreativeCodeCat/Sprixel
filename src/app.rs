@@ -434,6 +434,8 @@ pub enum ModalKind {
     RenamePreset(usize),
     /// Confirms deleting the saved palette at this index in the presets.
     DeletePreset(usize),
+    /// Confirms deleting the folder at this index, and the layers inside it.
+    DeleteFolder(usize),
     /// The name for a new palette section.
     PaletteSectionNew,
     /// The new name for the palette section at this index.
@@ -2624,12 +2626,15 @@ impl App {
                 }
             }
             LayerDelete => {
-                // A folder goes with the layers inside it, and at least one layer is kept.
+                // A folder goes with the layers inside it, after a question, and at least one layer is kept.
                 let block = self.doc.block(self.layer);
                 if self.doc.layers.len() > block.len() {
-                    self.push_undo();
-                    self.doc.delete_block(block.clone());
-                    self.layer = block.start.saturating_sub(1).min(self.doc.layers.len() - 1);
+                    if self.doc.layers[self.layer].folder {
+                        self.modal = Some(Modal::new(ModalKind::DeleteFolder(self.layer), vec![]));
+                    } else {
+                        self.push_undo();
+                        self.remove_layer_block(self.layer);
+                    }
                 }
             }
             LayerRename => {
@@ -3688,6 +3693,13 @@ impl App {
 
     // ------------------------------------------------------------ modal logic
 
+    /// Deletes layer `li`, and the layers inside it if it is a folder, and selects the layer above.
+    fn remove_layer_block(&mut self, li: usize) {
+        let block = self.doc.block(li);
+        self.doc.delete_block(block.clone());
+        self.layer = block.start.saturating_sub(1).min(self.doc.layers.len() - 1);
+    }
+
     pub fn modal_accept(&mut self, choice: usize) {
         let Some(mut m) = self.modal.take() else { return };
         let num = |s: &str| s.trim().parse::<usize>().ok();
@@ -3813,6 +3825,19 @@ impl App {
                     }
                 },
             },
+            ModalKind::DeleteFolder(li) => {
+                if choice != 0 {
+                    return;
+                }
+                let block = self.doc.block(li.min(self.doc.layers.len().saturating_sub(1)));
+                if self.doc.layers.get(li).is_some_and(|l| l.folder) && self.doc.layers.len() > block.len() {
+                    self.push_undo();
+                    self.remove_layer_block(li);
+                    Ok(())
+                } else {
+                    Err("That folder is no longer there".into())
+                }
+            }
             ModalKind::DeletePreset(i) => match self.palette_presets.get(i).cloned() {
                 None => Err("That palette is no longer listed".into()),
                 Some(p) => match crate::palette::user_palette_dir() {
