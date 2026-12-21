@@ -1768,6 +1768,26 @@ mod colour_tests {
     }
 
     #[test]
+    fn the_pipeline_runs_its_steps_as_one_undo_step() {
+        use crate::effects::Filter;
+        let mut app = App::new();
+        app.doc.cel_mut(0, 0).set(1, 1, [255, 255, 255, 255]);
+        app.run(Cmd::PipelineRun);
+        assert_eq!(app.cel().get(1, 1), [255, 255, 255, 255], "an empty pipeline changes nothing");
+        app.run(Cmd::PipelineAdd(Filter::Blur));
+        app.run(Cmd::PipelineAdd(Filter::Blur));
+        assert_eq!(app.pipeline.len(), 2);
+        app.run(Cmd::PipelineRun);
+        // One blur leaves the centre at alpha 64; a second spreads it so the centre keeps 36.
+        assert_eq!(app.cel().get(1, 1)[3], 36, "two blurs spread the white further than one");
+        app.run(Cmd::Undo);
+        assert_eq!(app.cel().get(1, 1), [255, 255, 255, 255], "the whole run is one undo step");
+        app.run(Cmd::PipelineRemoveLast);
+        app.run(Cmd::PipelineClear);
+        assert!(app.pipeline.is_empty());
+    }
+
+    #[test]
     fn pixelate_asks_for_a_block_size_and_then_pixelates_the_selection() {
         use crate::app::ModalKind;
         let mut app = App::new();

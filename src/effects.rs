@@ -91,6 +91,57 @@ pub fn pixelate(img: &Image, block: usize) -> Image {
     out
 }
 
+/// A filter with its settings: one step of the effect pipeline. The pipeline runs its steps in order.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Filter {
+    Sharpen,
+    Blur,
+    Outline(Rgba),
+    DropShadow,
+    Glow(Rgba),
+    GradientMap(Rgba, Rgba),
+    Noise(i32),
+    Dither(i32),
+    Pixelate(usize),
+}
+
+impl Filter {
+    /// Applies this filter to `img`, with the settings it was made with.
+    pub fn apply(self, img: &Image) -> Image {
+        match self {
+            Filter::Sharpen => convolve(img, &SHARPEN),
+            Filter::Blur => convolve(img, &BLUR),
+            Filter::Outline(c) => outline(img, c),
+            Filter::DropShadow => drop_shadow(img, 1, 1),
+            Filter::Glow(c) => glow(img, 2, c),
+            Filter::GradientMap(dark, light) => gradient_map(img, dark, light),
+            Filter::Noise(amount) => noise(img, amount),
+            Filter::Dither(levels) => dither(img, levels),
+            Filter::Pixelate(block) => pixelate(img, block),
+        }
+    }
+
+    /// The name shown in the pipeline's list, with its settings.
+    pub fn name(self) -> String {
+        match self {
+            Filter::Sharpen => "Sharpen".into(),
+            Filter::Blur => "Blur".into(),
+            Filter::Outline(_) => "Outline".into(),
+            Filter::DropShadow => "Drop shadow".into(),
+            Filter::Glow(_) => "Glow".into(),
+            Filter::GradientMap(..) => "Gradient map".into(),
+            Filter::Noise(amount) => format!("Noise, amount {amount}"),
+            Filter::Dither(levels) => format!("Dither, {levels} levels"),
+            Filter::Pixelate(block) => format!("Pixelate, {block} pixel blocks"),
+        }
+    }
+}
+
+/// Runs `steps` in order on `img`. With no steps the picture is returned unchanged.
+pub fn run_pipeline(steps: &[Filter], img: &Image) -> Image {
+    steps.iter().fold(img.clone(), |acc, step| step.apply(&acc))
+}
+
 /// Applies `f` to every pixel of `img`, keeping its size.
 pub fn map_pixels(img: &Image, f: impl Fn(Rgba) -> Rgba) -> Image {
     Image { w: img.w, h: img.h, px: img.px.iter().map(|&p| f(p)).collect() }
@@ -341,6 +392,26 @@ mod tests {
         // The 3 by 3 box average of the centre: (8 * 10 + 200) / 9 = 31.1, so 31.
         let box_kernel: Kernel = ([[1.0; 3]; 3], 9.0);
         assert_eq!(convolve(&img, &box_kernel).get(1, 1)[0], 31);
+    }
+
+    #[test]
+    fn a_pipeline_runs_its_steps_in_order() {
+        let mut img = Image::new(5, 5);
+        img.set(2, 2, [9, 9, 9, 255]);
+        let red = [255, 0, 0, 255];
+        let outline_then_shadow = run_pipeline(&[Filter::Outline(red), Filter::DropShadow], &img);
+        assert_eq!(outline_then_shadow.px, drop_shadow(&outline(&img, red), 1, 1).px);
+        let shadow_then_outline = run_pipeline(&[Filter::DropShadow, Filter::Outline(red)], &img);
+        assert_ne!(outline_then_shadow.px, shadow_then_outline.px, "the order changes the result");
+    }
+
+    #[test]
+    fn an_empty_pipeline_changes_nothing_and_steps_have_names() {
+        let img = filled(2, 2, [1, 2, 3, 255]);
+        assert_eq!(run_pipeline(&[], &img).px, img.px);
+        assert_eq!(Filter::Noise(20).name(), "Noise, amount 20");
+        assert_eq!(Filter::Dither(4).name(), "Dither, 4 levels");
+        assert_eq!(Filter::Pixelate(8).name(), "Pixelate, 8 pixel blocks");
     }
 
     #[test]

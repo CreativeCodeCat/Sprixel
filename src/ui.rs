@@ -2057,6 +2057,26 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Posterize…", "", Cmd::AdjustColours(crate::adjust::Kind::Posterize), true),
             act("Colour Balance…", "", Cmd::ColourBalance, true),
         ],
+        PopupKind::EditPipeline => {
+            use crate::effects::Filter;
+            let empty = app.pipeline.is_empty();
+            vec![
+                act("Add Sharpen", "", Cmd::PipelineAdd(Filter::Sharpen), true),
+                act("Add Blur", "", Cmd::PipelineAdd(Filter::Blur), true),
+                act("Add Outline", "", Cmd::PipelineAdd(Filter::Outline(app.primary)), true),
+                act("Add Drop Shadow", "", Cmd::PipelineAdd(Filter::DropShadow), true),
+                act("Add Glow", "", Cmd::PipelineAdd(Filter::Glow(app.primary)), true),
+                act("Add Gradient Map", "", Cmd::PipelineAdd(Filter::GradientMap(app.primary, app.secondary)), true),
+                act("Add Noise (20)", "", Cmd::PipelineAdd(Filter::Noise(20)), true),
+                act("Add Dither (4 levels)", "", Cmd::PipelineAdd(Filter::Dither(4)), true),
+                act("Add Pixelate (8 pixels)", "", Cmd::PipelineAdd(Filter::Pixelate(8)), true),
+                Sep,
+                act("Show Pipeline…", "", Cmd::PipelineShow, true),
+                act("Run Pipeline", "", Cmd::PipelineRun, !empty),
+                act("Remove Last Step", "", Cmd::PipelineRemoveLast, !empty),
+                act("Clear Pipeline", "", Cmd::PipelineClear, !empty),
+            ]
+        }
         PopupKind::EditFilters => vec![
             act("Sharpen", "", Cmd::Sharpen, true),
             act("Blur", "", Cmd::Blur, true),
@@ -2071,6 +2091,8 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Custom Kernel…", "", Cmd::Convolve, true),
             Sep,
             act("Pixelate…", "", Cmd::Pixelate, true),
+            Sep,
+            Item::Submenu { label: "Pipeline", kind: PopupKind::EditPipeline },
         ],
         PopupKind::Menu(2) => vec![
             act("Duplicate Sprite", "", Cmd::DuplicateSprite, true),
@@ -5276,6 +5298,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::RotateAngle => ("Rotate by Angle", vec!["Angle (0–359°, clockwise)"], vec!["Rotate", "Cancel"]),
         ModalKind::Pixelate => ("Pixelate", vec!["Block size (2–64 pixels)"], vec!["Pixelate", "Cancel"]),
         ModalKind::Noise => ("Noise", vec!["Amount (1–100)"], vec!["Apply", "Cancel"]),
+        ModalKind::Pipeline => ("Effect Pipeline", vec![], vec!["Run", "Close"]),
         ModalKind::Dither => ("Dither", vec!["Levels per channel (2–16)"], vec!["Apply", "Cancel"]),
         ModalKind::Convolve => (
             "Custom Kernel",
@@ -5401,7 +5424,12 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::SheetExport => ("Export Sprite Sheet", vec![], vec![]),
         ModalKind::ShadeRamp => ("Shading Ramp", vec!["Colours, lightest last (#RRGGBB, …)"], vec!["Apply", "Cancel"]),
     };
+    let steps: Vec<String> = app.pipeline.iter().enumerate().map(|(i, f)| format!("{}. {}", i + 1, f.name())).collect();
     let body_lines: Vec<String> = match &m.kind {
+        ModalKind::Pipeline if steps.is_empty() => {
+            vec!["No steps yet. Add filters from Edit › Filters › Pipeline.".into()]
+        }
+        ModalKind::Pipeline => steps.clone(),
         ModalKind::Confirm(_) => vec![format!("Save changes to “{name}” before continuing?")],
         ModalKind::Recover => vec![
             format!("Sprixel closed with unsaved changes to {recovery_name}."),

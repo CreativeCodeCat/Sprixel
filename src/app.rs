@@ -83,6 +83,16 @@ pub enum Cmd {
     Noise,
     /// Asks for the red, green and blue offsets, then adds them to the selected pixels.
     ColourBalance,
+    /// Adds a filter to the end of the effect pipeline.
+    PipelineAdd(crate::effects::Filter),
+    /// Removes the last step of the effect pipeline.
+    PipelineRemoveLast,
+    /// Runs every step of the effect pipeline, in order, on the selection as one undo step.
+    PipelineRun,
+    /// Empties the effect pipeline.
+    PipelineClear,
+    /// Opens the dialog that lists the effect pipeline's steps.
+    PipelineShow,
     /// Maps each colour's brightness onto a ramp from the primary colour to the secondary colour.
     GradientMap,
     /// Asks for a number of levels per channel, then dithers the selected pixels to them.
@@ -658,6 +668,8 @@ pub enum ModalKind {
     ColourBalance,
     Dither,
     Convolve,
+    /// Lists the effect pipeline's steps; Run applies them.
+    Pipeline,
     /// Skew (`centred` false) or shear (`centred` true) the whole sprite by whole pixels.
     Slant {
         vertical: bool,
@@ -897,6 +909,8 @@ pub enum PopupKind {
     EditColours,
     /// The filters of the selection, under Edit.
     EditFilters,
+    /// Adding, running and clearing the effect pipeline, under Edit › Filters.
+    EditPipeline,
     /// Grayscale and indexed modes, under Sprite.
     SpriteColourMode,
     /// The canvas and crop commands, under Sprite.
@@ -1299,6 +1313,8 @@ pub struct App {
     pub(crate) floating: Option<Floating>,
     /// The cel as the open filter dialog would leave it, drawn on the canvas until the dialog closes.
     pub(crate) preview: Option<Preview>,
+    /// The effect pipeline: filters run in this order by Run.
+    pub(crate) pipeline: Vec<crate::effects::Filter>,
     pub(crate) clipboard: Option<(Image, i32, i32)>,
     pub(crate) undo: Vec<Snapshot>,
     pub(crate) redo: Vec<Snapshot>,
@@ -1498,6 +1514,7 @@ impl App {
             guide_undo: false,
             floating: None,
             preview: None,
+            pipeline: Vec::new(),
             clipboard: None,
             undo: Vec::new(),
             redo: Vec::new(),
@@ -1929,6 +1946,16 @@ impl App {
         };
         self.set_status(what);
         Ok(())
+    }
+
+    /// Runs the effect pipeline on the selection (or the whole cel) as one undo step.
+    pub(crate) fn run_pipeline(&mut self) {
+        if self.pipeline.is_empty() {
+            self.set_status("The pipeline is empty: add filters from Edit › Filters › Pipeline");
+            return;
+        }
+        let steps = self.pipeline.clone();
+        self.filter_command(move |img| crate::effects::run_pipeline(&steps, img));
     }
 
     /// Recomputes the preview of the open filter dialog when its values, the cel or the selection changed.
@@ -3203,6 +3230,21 @@ impl App {
                 self.filter_command(move |img| crate::effects::glow(img, 2, colour));
             }
             Noise => self.modal = Some(Modal::new(ModalKind::Noise, vec!["20".to_string()])),
+            PipelineAdd(filter) => {
+                self.pipeline.push(filter);
+                let n = self.pipeline.len();
+                self.set_status(format!("Added {} to the pipeline: {n} steps", filter.name()));
+            }
+            PipelineRemoveLast => match self.pipeline.pop() {
+                Some(filter) => self.set_status(format!("Removed {} from the pipeline", filter.name())),
+                None => self.set_status("The pipeline is empty"),
+            },
+            PipelineRun => self.run_pipeline(),
+            PipelineClear => {
+                self.pipeline.clear();
+                self.set_status("Cleared the pipeline");
+            }
+            PipelineShow => self.modal = Some(Modal::new(ModalKind::Pipeline, vec![])),
             GradientMap => {
                 let (dark, light) = (self.primary, self.secondary);
                 self.filter_command(move |img| crate::effects::gradient_map(img, dark, light));
@@ -4882,6 +4924,10 @@ impl App {
                 Some(d @ 0..=359) => self.rotate_sprite(d as f64),
                 _ => Err("Angle must be 0–359 degrees".into()),
             },
+            ModalKind::Pipeline => {
+                self.run_pipeline();
+                Ok(())
+            }
             kind @ (ModalKind::AdjustColours(_)
             | ModalKind::Noise
             | ModalKind::Dither
