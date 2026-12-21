@@ -6,7 +6,6 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
-* FLI and FLC import ([62b0cbe](https://github.com/Sprixel-Org/Sprixel/commit/62b0cbe))
 * animated GIF import and batch conversion ([2b36ac1](https://github.com/Sprixel-Org/Sprixel/commit/2b36ac1))
 * show the logo beside the About Sprixel title ([287d567](https://github.com/Sprixel-Org/Sprixel/commit/287d567))
 * BMP, TGA, JPEG and PCX images, image sequences and selected exports ([4fa936b](https://github.com/Sprixel-Org/Sprixel/commit/4fa936b))
