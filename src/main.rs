@@ -58,6 +58,9 @@ fn screenshot(out: &std::path::Path, file: Option<&std::path::Path>) {
 
 fn main() {
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    if args.first().is_some_and(|a| a == "--convert") {
+        std::process::exit(convert_command(&args[1..]));
+    }
     if args.first().is_some_and(|a| a == "--screenshot") {
         let out = args.get(1).expect("usage: sprixel --screenshot OUT.png [FILE]");
         screenshot(std::path::Path::new(out), args.get(2).map(std::path::Path::new));
@@ -83,6 +86,59 @@ fn main() {
         eprintln!("sprixel: {e}");
         std::process::exit(1);
     }
+}
+
+/// `sprixel --convert FORMAT [--out DIR] FILE...`: converts each file to FORMAT (png, bmp, tga, jpg, pcx or gif),
+/// beside the file or in DIR, and prints a line for each. A sprite with several frames writes one numbered
+/// image per frame, or one animated GIF. The exit status is 0 when every file converted, 1 when one did not,
+/// and 2 for a bad command line.
+fn convert_command(args: &[std::ffi::OsString]) -> i32 {
+    const USAGE: &str =
+        "usage: sprixel --convert FORMAT [--out DIR] FILE...\nFORMAT is png, bmp, tga, jpg, pcx or gif.";
+    let mut args = args.iter();
+    let format = match args.next().and_then(|f| f.to_str()).map(str::to_ascii_lowercase) {
+        Some(f) if ["png", "bmp", "tga", "jpg", "jpeg", "pcx", "gif"].contains(&f.as_str()) => f,
+        _ => {
+            eprintln!("{USAGE}");
+            return 2;
+        }
+    };
+    let mut out_dir = None;
+    let mut files = Vec::new();
+    while let Some(arg) = args.next() {
+        if arg == "--out" {
+            match args.next() {
+                Some(dir) => out_dir = Some(std::path::PathBuf::from(dir)),
+                None => {
+                    eprintln!("{USAGE}");
+                    return 2;
+                }
+            }
+        } else {
+            files.push(std::path::PathBuf::from(arg));
+        }
+    }
+    if files.is_empty() {
+        eprintln!("{USAGE}");
+        return 2;
+    }
+    if let Some(dir) = &out_dir {
+        if let Err(e) = std::fs::create_dir_all(dir) {
+            eprintln!("sprixel: {}: {e}", dir.display());
+            return 1;
+        }
+    }
+    let mut failed = 0;
+    for file in &files {
+        match formats::convert_file(file, &format, out_dir.as_deref()) {
+            Ok(n) => println!("{}: wrote {n} file{}", file.display(), if n == 1 { "" } else { "s" }),
+            Err(e) => {
+                eprintln!("sprixel: {}: {e}", file.display());
+                failed += 1;
+            }
+        }
+    }
+    i32::from(failed > 0)
 }
 
 /// One editor per window. Each window is an independent `App` (its own
@@ -256,5 +312,31 @@ impl platform::Program for Editors {
         if let Err(e) = app.settings(size).save() {
             eprintln!("sprixel: could not save settings: {e}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::convert_command;
+    use std::ffi::OsString;
+
+    fn args(list: &[&str]) -> Vec<OsString> {
+        list.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn convert_writes_each_file_in_the_chosen_folder_and_reports_bad_command_lines() {
+        let dir = std::env::temp_dir().join(format!("sprixel-convert-{}", std::process::id()));
+        let out = dir.join("out");
+        std::fs::create_dir_all(&dir).unwrap();
+        let input = dir.join("art.png");
+        crate::formats::save_image(&input, &crate::doc::Image::new(2, 2)).unwrap();
+        let input_s = input.to_string_lossy().into_owned();
+        let out_s = out.to_string_lossy().into_owned();
+        assert_eq!(convert_command(&args(&["bmp", "--out", &out_s, &input_s])), 0);
+        assert!(out.join("art.bmp").exists());
+        assert_eq!(convert_command(&args(&["xyz", &input_s])), 2, "an unknown format is a usage error");
+        assert_eq!(convert_command(&args(&["png"])), 2, "no files is a usage error");
+        assert_eq!(convert_command(&args(&["png", &input_s])), 1, "writing over the input is refused");
     }
 }

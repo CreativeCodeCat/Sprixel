@@ -853,6 +853,101 @@ pub fn save_sequence(path: &Path, images: &[Image]) -> Result<usize, String> {
     Ok(images.len())
 }
 
+/// Reads an animated GIF as a sprite: each frame is composited onto the GIF's screen, as its disposal methods
+/// say (a frame's area is cleared to transparent, or the screen is restored, after it is shown), and its delay
+/// becomes the frame's duration. A delay of 0 is shown as 100 ms, as browsers show it.
+pub fn load_gif(path: &Path) -> Result<Sprite, String> {
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut options = gif::DecodeOptions::new();
+    options.set_color_output(gif::ColorOutput::RGBA);
+    let mut decoder = options.read_info(std::io::BufReader::new(file)).map_err(|e| e.to_string())?;
+    let (w, h) = (decoder.width() as usize, decoder.height() as usize);
+    if w == 0 || h == 0 || w > MAX_SIDE as usize || h > MAX_SIDE as usize {
+        return Err(format!("Image is too large ({w} × {h})"));
+    }
+    let mut canvas = vec![CLEAR; w * h];
+    let mut frames: Vec<(Image, u32)> = Vec::new();
+    while let Some(frame) = decoder.read_next_frame().map_err(|e| e.to_string())? {
+        let (left, top) = (frame.left as usize, frame.top as usize);
+        let (fw, fh) = (frame.width as usize, frame.height as usize);
+        let saved = (frame.dispose == gif::DisposalMethod::Previous).then(|| canvas.clone());
+        for y in 0..fh {
+            for x in 0..fw {
+                let (cx, cy) = (left + x, top + y);
+                let i = (y * fw + x) * 4;
+                if cx < w && cy < h && frame.buffer[i + 3] != 0 {
+                    let p = &frame.buffer[i..i + 4];
+                    canvas[cy * w + cx] = [p[0], p[1], p[2], 255];
+                }
+            }
+        }
+        let delay = if frame.delay == 0 { 10 } else { frame.delay as u32 };
+        frames.push((Image { w, h, px: canvas.clone() }, delay * 10));
+        match frame.dispose {
+            gif::DisposalMethod::Background => {
+                for y in top..(top + fh).min(h) {
+                    canvas[y * w + left..y * w + (left + fw).min(w)].fill(CLEAR);
+                }
+            }
+            gif::DisposalMethod::Previous => canvas = saved.unwrap_or(canvas),
+            _ => {}
+        }
+    }
+    let mut frames = frames.into_iter();
+    let (first, first_delay) = frames.next().ok_or("the GIF has no frames")?;
+    let mut sprite = Sprite::from_image(first);
+    sprite.frames[0].duration = first_delay;
+    let mut at = 0;
+    for (img, duration) in frames {
+        let frame = Frame {
+            duration,
+            cels: vec![img],
+            hidden: Vec::new(),
+            links: Vec::new(),
+            recolours: Vec::new(),
+            grids: Vec::new(),
+            cel_opacity: Vec::new(),
+        };
+        at = sprite.insert_frame_after(at, frame);
+    }
+    Ok(sprite)
+}
+
+/// Loads a sprite from any file Sprixel can open: a `.sprixel` project, an Aseprite file, an animated GIF, or a
+/// still image (which becomes a one-frame sprite).
+pub fn load_any(path: &Path) -> Result<Sprite, String> {
+    match extension_of(path).as_str() {
+        "sprixel" => load_project(path).map(|(sprite, _)| sprite),
+        "ase" | "aseprite" => load_aseprite(path).map(|(sprite, _)| sprite),
+        "gif" => load_gif(path),
+        _ => load_image(path).map(Sprite::from_image),
+    }
+}
+
+/// Converts `input` to the format named by `ext` (a still image format, or `gif`), writing it into `out_dir`
+/// or beside the input. A sprite with several frames writes one numbered image per frame, or one animated GIF.
+/// Returns how many files were written. Refuses to write over the input itself.
+pub fn convert_file(input: &Path, ext: &str, out_dir: Option<&Path>) -> Result<usize, String> {
+    let stem = input.file_stem().ok_or("the file has no name")?;
+    let dir = out_dir.or_else(|| input.parent()).unwrap_or_else(|| Path::new(""));
+    let out = dir.join(stem).with_extension(ext);
+    if out == input {
+        return Err("the output would overwrite the input".into());
+    }
+    let sprite = load_any(input)?;
+    if ext == "gif" {
+        save_gif(&out, &sprite, &sprite.colours_used(), 1)?;
+        return Ok(1);
+    }
+    let images: Vec<Image> = (0..sprite.frames.len()).map(|f| sprite.artwork(f)).collect();
+    if images.len() == 1 {
+        save_image(&out, &images[0])?;
+        Ok(1)
+    } else {
+        save_sequence(&out, &images)
+    }
+}
+
 /// The pixels as opaque RGB, with clear pixels taken as white.
 fn flatten_on_white(img: &Image) -> Vec<[u8; 3]> {
     img.px
@@ -2981,6 +3076,53 @@ mod still_image_tests {
     /// A 24-bit PCX of `picture()`, for the failure tests.
     fn picture_pcx() -> Vec<u8> {
         encode_pcx(&picture()).unwrap()
+    }
+
+    /// A 2 × 2 GIF: an all-red frame shown for 50 ms that is then cleared to transparent, and a frame with one
+    /// blue pixel and no delay (shown as 100 ms).
+    fn write_two_frame_gif(path: &Path) {
+        let file = std::fs::File::create(path).unwrap();
+        let mut enc = gif::Encoder::new(file, 2, 2, &[]).unwrap();
+        let mut red_px = [255, 0, 0, 255].repeat(4);
+        let mut red = gif::Frame::from_rgba_speed(2, 2, &mut red_px, 10);
+        red.delay = 5;
+        red.dispose = gif::DisposalMethod::Background;
+        enc.write_frame(&red).unwrap();
+        let mut blue_px = [0; 16];
+        blue_px[0..4].copy_from_slice(&[0, 0, 255, 255]);
+        let mut blue = gif::Frame::from_rgba_speed(2, 2, &mut blue_px, 10);
+        blue.delay = 0;
+        enc.write_frame(&blue).unwrap();
+    }
+
+    #[test]
+    fn an_animated_gif_imports_as_frames_with_their_delays_and_disposal() {
+        let dir = temp_dir("gif-import");
+        let path = dir.join("anim.gif");
+        write_two_frame_gif(&path);
+        let sprite = load_gif(&path).unwrap();
+        assert_eq!(sprite.frames.len(), 2);
+        assert_eq!(sprite.frames[0].duration, 50);
+        assert_eq!(sprite.frames[1].duration, 100, "a zero delay is shown as 100 ms");
+        let first = &sprite.frames[0].cels[0].px;
+        assert!(first[0][0] > 240 && first[0][2] < 16, "the first frame is red: {:?}", first[0]);
+        let second = &sprite.frames[1].cels[0].px;
+        assert!(second[0][2] > 240 && second[0][3] == 255, "the second frame's pixel is blue");
+        assert_eq!(second[1], CLEAR, "the first frame was cleared, so the rest of the screen is empty");
+    }
+
+    #[test]
+    fn a_gif_converts_to_one_numbered_image_per_frame() {
+        let dir = temp_dir("gif-convert");
+        let input = dir.join("anim.gif");
+        write_two_frame_gif(&input);
+        let out = dir.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        assert_eq!(convert_file(&input, "png", Some(&out)).unwrap(), 2);
+        assert!(out.join("anim-0001.png").exists());
+        assert!(out.join("anim-0002.png").exists());
+        assert_eq!(convert_file(&input, "gif", Some(&out)).unwrap(), 1, "an animated GIF is written as one file");
+        assert!(convert_file(&input, "gif", None).is_err(), "writing over the input is refused");
     }
 
     #[test]

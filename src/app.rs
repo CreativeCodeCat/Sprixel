@@ -2156,7 +2156,7 @@ impl App {
 
     fn open_dialog(&mut self) {
         let filters: &[(&str, &[&str])] = &[
-            ("Sprites", &["sprixel", "png", "ase", "aseprite", "bmp", "tga", "jpg", "jpeg", "pcx"]),
+            ("Sprites", &["sprixel", "png", "ase", "aseprite", "gif", "bmp", "tga", "jpg", "jpeg", "pcx"]),
             ("Sprixel project", &["sprixel"]),
             ("PNG image", &["png"]),
             ("Other images", &["bmp", "tga", "jpg", "jpeg", "pcx"]),
@@ -2297,7 +2297,8 @@ impl App {
         let ext = |e: &str| path.extension().is_some_and(|x| x.eq_ignore_ascii_case(e));
         let is_image = formats::IMAGE_EXTENSIONS.iter().any(|e| ext(e));
         // Imported files (images, Aseprite) have no .sprixel path yet, so Save asks where to put one.
-        let is_import = is_image || ext("ase") || ext("aseprite");
+        let is_gif = ext("gif");
+        let is_import = is_image || is_gif || ext("ase") || ext("aseprite");
         let mut profile = None;
         let mut converted_from = None;
         let result = if is_image {
@@ -2306,6 +2307,8 @@ impl App {
                 converted_from = import.converted_from;
                 (Sprite::from_image(import.image), None)
             })
+        } else if is_gif {
+            formats::load_gif(&path).map(|sprite| (sprite, None))
         } else if is_import {
             formats::load_aseprite(&path)
         } else {

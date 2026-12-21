@@ -469,7 +469,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Native Sprixel format (.sprixel)
 - [x] PNG — import and export
 - [x] Aseprite — import `.ase` and `.aseprite` files: layers, frames, raw, compressed and linked cels, palette and frame durations; group layers are flattened; tilemap layers come in as tilemaps; blend modes come in, apart from the four colour-space ones
-- [~] GIF — animated export only
+- [x] GIF — animated export and import; each frame's delay is kept, and disposal methods are applied
 - [x] JPEG — import and export; no alpha, so clear pixels are written white
 - [x] BMP — import and export
 - [x] TGA — import and export
@@ -480,7 +480,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] PNG image sequences — File › Export › Export Frames as Images… writes NAME-0001.png and so on
 - [x] JSON metadata — sprite sheet, slice and texture atlas metadata
 - [x] Palette formats — .gpl, .hex
-- [ ] Batch conversion
+- [x] Batch conversion — `sprixel --convert FORMAT [--out DIR] FILE...`
 - [x] Drag and drop import — dropping an image or project on the window opens it
 - [x] Import multiple images — File › Import Image Sequence… takes several files at once, each as a frame
 - [x] Import image sequences — the same command, in file name order
@@ -580,7 +580,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [ ] Export GIF
 - [ ] Export sprite sheets
 - [ ] Export image sequences
-- [ ] Batch conversion
+- [x] Batch conversion — `sprixel --convert FORMAT [--out DIR] FILE...`, with a status of 0, 1 or 2
 - [ ] Batch resizing
 - [ ] Batch processing
 - [ ] Script execution

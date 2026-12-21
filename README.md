@@ -75,7 +75,7 @@ Website: [sprixel.org](https://sprixel.org/)
 ### Files, tabs and start
 
 - **Start page:** with no sprite open, the canvas area shows New, Open and the recent files; click a recent file to open it.
-- **Files:** native `.sprixel` projects, images in PNG, BMP, TGA, JPEG and PCX (import and export; JPEG and PCX have no alpha, so clear pixels come out white; PCX export is 24-bit, and PCX import reads 8-bit palette files and 24-bit ones), and PNG import (which converts an embedded RGB colour profile, such as Display P3 or Adobe RGB, to sRGB; a profile it can't convert, such as a lookup-table, grey or CMYK one, is kept with the project and shown in Sprite Properties, and its pixels are left as they are), and Aseprite `.ase` / `.aseprite` import (layers, frames, cels, palette, frame durations and tags, though a tag's direction comes in as Forward, Reverse or Ping-pong; group layers come in as folders with their layers inside, tilemap layers come in as Sprixel tilemaps of their tileset's tile size (with their own tile numbering; a flipped or turned copy of a tile is a tile of its own, and a tilemap whose tiles are a different size from the first one stays as pixels), and layer blend modes come in, apart from Hue, Saturation, Color and Luminosity, which become Normal; reference layers stay reference layers, and the background layer stays the background). File › Open lists your recent files.
+- **Files:** native `.sprixel` projects, animated GIF import (each frame becomes a frame of the sprite, with its delay as the duration, and the GIF's disposal methods are applied), images in PNG, BMP, TGA, JPEG and PCX (import and export; JPEG and PCX have no alpha, so clear pixels come out white; PCX export is 24-bit, and PCX import reads 8-bit palette files and 24-bit ones), and PNG import (which converts an embedded RGB colour profile, such as Display P3 or Adobe RGB, to sRGB; a profile it can't convert, such as a lookup-table, grey or CMYK one, is kept with the project and shown in Sprite Properties, and its pixels are left as they are), and Aseprite `.ase` / `.aseprite` import (layers, frames, cels, palette, frame durations and tags, though a tag's direction comes in as Forward, Reverse or Ping-pong; group layers come in as folders with their layers inside, tilemap layers come in as Sprixel tilemaps of their tileset's tile size (with their own tile numbering; a flipped or turned copy of a tile is a tile of its own, and a tilemap whose tiles are a different size from the first one stays as pixels), and layer blend modes come in, apart from Hue, Saturation, Color and Luminosity, which become Normal; reference layers stay reference layers, and the background layer stays the background). File › Open lists your recent files.
 - **Exports:** an image (File › Export › Export Image…, in the format its extension names: PNG, BMP, TGA, JPEG or PCX) of the current frame, every frame or the selected frames as numbered files (`NAME-0001.png` and so on), each selected layer as its own image (Layer › Import & Export › Export Selected Layers as Images…), sprite sheets and an animated GIF with a scale factor. File › Import Image Sequence… adds one frame for each image chosen, in file name order, after the current frame. Dropping an image on the window opens it as a new document.
   - **Slices:** named rectangles of the sprite, for a game or a tool to read. The Slice tool draws one by dragging, selects it on a click, moves it by dragging inside, and resizes it by dragging its bottom-right corner; a double-click (or the options bar's Properties… button) sets its name, position, size, pivot point and centre point. From Selection makes a slice of the pixel selection's bounds, and Delete removes the selected one. Each slice is outlined on the canvas with its name, its pivot as a cross and its centre as a dot. File › Export Slices… writes them as JSON, and File › Import Slices… reads that JSON back in, refusing a file with a slice that is wrong or off the sprite. File › Export Texture Atlas… packs every slice, cut from every frame of every animation, into one PNG, with a JSON file giving each piece's place in the image, its place in the sprite and its duration.
   - Sprite sheets (File › Export Sprite Sheet…) lay the frames out as a row, a column, a grid of a chosen width, or packed onto shelves. Options include padding, spacing, trimmed frames, extruded edges, reversed order, one animation or every frame, and hidden layers. A live preview shows the sheet as it will be saved. It can also write a JSON file of each frame's rectangle, source rectangle and duration, and open the sheet afterwards.
@@ -118,6 +118,14 @@ All text uses Sprixel's built-in pixel font, the same one as the menu bar, so no
 cargo run --release              # empty 64 × 64 sprite
 cargo run --release -- art.png   # open a .sprixel project or import a PNG
 ```
+
+To convert files without opening a window, use `--convert`. It writes each file in the format named (`png`, `bmp`, `tga`, `jpg`, `pcx` or `gif`), beside the file or in the folder given with `--out`, and exits with status 1 if a file could not be converted:
+
+```bash
+sprixel --convert png --out exported/ art.sprixel anim.gif
+```
+
+A sprite with several frames writes one numbered image per frame (`NAME-0001.png` and so on), or one animated GIF. A file is never written over its own input.
 
 ## Install
 
@@ -276,7 +284,7 @@ The code follows the module plan in [LAYOUT.md](LAYOUT.md), which also lists the
 | [brushes.rs](src/brushes.rs) | Brush shapes and sizes, mirroring, pixel-perfect strokes. |
 | [adjust.rs](src/adjust.rs) | Colour maths for invert, desaturate, brightness, contrast, hue, saturation and gamma. |
 | [palette.rs](src/palette.rs) | Default palette, hex, HSV and HSL conversion, harmonies, the colour picker model, recent colours, palette files. |
-| [formats.rs](src/formats.rs) | `.sprixel` load/save, PNG, BMP, TGA, JPEG and PCX import/export, Aseprite import and GIF export. |
+| [formats.rs](src/formats.rs) | `.sprixel` load/save, PNG, BMP, TGA, JPEG and PCX import/export, Aseprite import, GIF import and export, and batch conversion. |
 | [sheet.rs](src/sheet.rs) | Sprite sheet layout, trimming, extrusion and JSON metadata; the texture atlas of slices. |
 | [settings.rs](src/settings.rs) | Settings file, history file (recent and open files), recovery files, theme files. |
 | [renderer.rs](src/renderer.rs) | Software renderer with UI scaling: clipping, rounded panels, text, icons. |
