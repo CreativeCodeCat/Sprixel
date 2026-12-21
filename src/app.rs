@@ -399,6 +399,8 @@ pub enum Cmd {
     ToggleTextBackground,
     /// Index 0 is the built-in pixel font; index i is `fonts.files[i - 1]`.
     SetTextFont(usize),
+    /// Asks for a TrueType, OpenType or BDF font file, copies it into Sprixel's font folder and uses it.
+    ImportFont,
     /// Sets how text sits on the point it is placed at, and restyles the text being typed.
     SetTextAlign(crate::tools::TextAlign),
     ToggleContiguous,
@@ -531,6 +533,7 @@ pub enum DialogFor {
     /// An animated GIF at this scale.
     ExportGif(usize),
     ImportPalette,
+    ImportFont,
     ExportPalette,
     ImportLayers,
     /// A PNG sheet of tiles, to cut into the tileset.
@@ -2386,6 +2389,7 @@ impl App {
                 self.report("Exported GIF", &p, r);
             }
             DialogFor::ImportPalette => self.import_palette_from(&path),
+            DialogFor::ImportFont => self.import_font_from(&path),
             DialogFor::ExportPalette => {
                 let mut p = path;
                 if p.extension().is_none_or(|e| e != "gpl" && e != "hex") {
@@ -2862,6 +2866,37 @@ impl App {
                 self.modal = Some(Modal::new(ModalKind::TilesetSize, vec!["16".into(), "16".into()]));
             }
             Err(e) => self.set_status(format!("Could not import tileset: {e}")),
+        }
+    }
+
+    /// Whether the text font is an outline font, sized in pixels, rather than one scaled by whole blocks.
+    pub(crate) fn text_font_is_outline(&self) -> bool {
+        self.text_font.as_deref().is_some_and(|p| !crate::fonts::is_bitmap(p))
+    }
+
+    /// Uses `font` for text (None is the built-in pixel font), keeping the size meaningful for its kind.
+    pub(crate) fn set_text_font(&mut self, font: Option<std::path::PathBuf>) {
+        self.text_font = font;
+        if self.text_font_is_outline() && self.text_size < crate::tools::OUTLINE_SIZE_MIN {
+            self.text_size = crate::tools::OUTLINE_SIZE_DEFAULT;
+        } else if !self.text_font_is_outline() && self.text_size > crate::tools::PIXEL_SIZE_MAX {
+            self.text_size = 1;
+        }
+        self.restyle_text();
+    }
+
+    fn import_font_from(&mut self, path: &Path) {
+        let Some(dir) = crate::fonts::imported_dir() else {
+            self.set_status("There is no folder to keep imported fonts in");
+            return;
+        };
+        match self.fonts.import(path, &dir) {
+            Ok(dest) => {
+                let name = crate::fonts::label(&dest);
+                self.set_text_font(Some(dest));
+                self.set_status(format!("Imported the font {name}"));
+            }
+            Err(e) => self.set_status(e),
         }
     }
 
@@ -4260,13 +4295,13 @@ impl App {
                 self.restyle_text();
             }
             TextSmaller => {
-                let outline = self.text_font.is_some();
+                let outline = self.text_font_is_outline();
                 let min = if outline { crate::tools::OUTLINE_SIZE_MIN } else { 1 };
                 self.text_size = (self.text_size - 1).max(min);
                 self.restyle_text();
             }
             TextBigger => {
-                let outline = self.text_font.is_some();
+                let outline = self.text_font_is_outline();
                 let max = if outline { crate::tools::OUTLINE_SIZE_MAX } else { crate::tools::PIXEL_SIZE_MAX };
                 self.text_size = (self.text_size + 1).min(max);
                 self.restyle_text();
@@ -4276,14 +4311,13 @@ impl App {
                 self.restyle_text();
             }
             SetTextFont(index) => {
-                self.text_font = if index == 0 { None } else { self.fonts.files.get(index - 1).cloned() };
-                // Keep the size meaningful for the new kind of font.
-                if self.text_font.is_some() && self.text_size < crate::tools::OUTLINE_SIZE_MIN {
-                    self.text_size = crate::tools::OUTLINE_SIZE_DEFAULT;
-                } else if self.text_font.is_none() && self.text_size > crate::tools::PIXEL_SIZE_MAX {
-                    self.text_size = 1;
-                }
-                self.restyle_text();
+                let font = if index == 0 { None } else { self.fonts.files.get(index - 1).cloned() };
+                self.set_text_font(font);
+            }
+            ImportFont => {
+                self.ask_file(DialogFor::ImportFont, || {
+                    platform::open_file_dialog("Import Font", &[("Fonts", &["ttf", "otf", "bdf"])])
+                });
             }
             PaletteAdd => {
                 if !self.palette.contains(&self.primary) && self.palette.len() < 256 {

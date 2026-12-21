@@ -2770,9 +2770,17 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             v
         }
         PopupKind::TextFont => {
-            let mut v = vec![chk("Pixel (built in)", "", Cmd::SetTextFont(0), app.text_font.is_none())];
+            // Import comes first, so it is in reach however many fonts are installed.
+            let mut v = vec![
+                chk("Pixel (built in)", "", Cmd::SetTextFont(0), app.text_font.is_none()),
+                act("Import Font…", "", Cmd::ImportFont, true),
+                Sep,
+            ];
             for (i, f) in app.fonts.files.iter().enumerate() {
-                let label = crate::fonts::label(f);
+                let mut label = crate::fonts::label(f);
+                if crate::fonts::is_bitmap(f) {
+                    label.push_str(" (bitmap)");
+                }
                 v.push(chk(&label, "", Cmd::SetTextFont(i + 1), app.text_font.as_ref() == Some(f)));
             }
             v
@@ -3332,8 +3340,11 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
                 app.popup = Some(Popup { kind: PopupKind::TextFont, x: dd.x, y: dd.bottom() + 2 });
             }
             x = dd.right() + 22;
-            let outline = app.text_font.is_some();
-            let tip = if outline { "Font size in pixels" } else { "Pixel font size: 1 to 5 times normal" };
+            let tip = if app.text_font_is_outline() {
+                "Font size in pixels"
+            } else {
+                "Pixel or bitmap font size: 1 to 5 times normal"
+            };
             let (d, w) = stepper(c, x, r, "Size", app.text_size, tip);
             match d.signum() {
                 -1 => c.cmds.push(Cmd::TextSmaller),

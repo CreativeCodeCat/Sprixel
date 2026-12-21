@@ -110,7 +110,7 @@ Website: [sprixel.org](https://sprixel.org/)
   - An XDG desktop portal or `zenity` for the Open and Save dialogs.
   - Building needs nothing beyond the Rust toolchain: the windowing library loads the desktop's libraries when it starts.
 
-All text uses Sprixel's built-in pixel font, the same one as the menu bar, so no system fonts are needed. The Text tool can also use an installed TrueType or OpenType font.
+All text uses Sprixel's built-in pixel font, the same one as the menu bar, so no system fonts are needed. The Text tool can also use an installed TrueType or OpenType font, a BDF bitmap font, or a font you import.
 
 ## Run
 
@@ -175,7 +175,7 @@ In a dialog's text field, drag across the text or double-click it to select, or 
 | Outline's Inner option | draws the outline inside a shape's edge instead of outside it |
 | Mirror axes | with Mirror X or Y on, the Axis steppers move the mirror line (in pixels, half steps); Centre puts it back in the middle |
 | Filled Rectangle, Filled Ellipse | side menu of the shape tools (no key) |
-| Text | `Y`; click and type, arrow keys, Home/End and Delete move and edit, Alt and the arrow keys move the whole text a pixel at a time, click placed text to edit it again, `Enter` places it as pixels, `Esc` cancels (built-in pixel font with lowercase); the text is drawn in the primary colour, and the options bar sets the font (the built-in pixel font, or an installed TrueType or OpenType font), the size, the alignment (Left starts the text at the click, Centre centres it on the click, Right ends it there) and a background |
+| Text | `Y`; click and type, arrow keys, Home/End and Delete move and edit, Alt and the arrow keys move the whole text a pixel at a time, click placed text to edit it again, `Enter` places it as pixels, `Esc` cancels (built-in pixel font with lowercase); the text is drawn in the primary colour, and the options bar sets the font (the built-in pixel font, an installed TrueType or OpenType font, or a BDF bitmap font, marked "(bitmap)"; Import Font… at the top of the font list copies a .ttf, .otf or .bdf file into Sprixel's font folder, `~/.local/share/sprixel/fonts`, so it stays in the list), the size (bitmap fonts scale by whole blocks, like the pixel font), the alignment (Left starts the text at the click, Centre centres it on the click, Right ends it there) and a background |
 | Slice | no key; pick it from the tool column. Drag on the canvas to draw a slice; drag inside one to move it, drag its bottom-right corner to resize it, and double-click it to edit its name, position, size, pivot and centre. The options bar has Properties…, From Selection and Delete |
 | Tile | In the Pencil button's side menu; on a tilemap layer, click or drag to place the chosen tile in the cells, right-click to empty a cell, `Alt`+click to pick a cell's tile. The Tiles panel lists the tileset to choose from (a long one scrolls with the mouse wheel), and the canvas outlines the cells; with the Tile tool, the canvas also shows faintly the tile a click would place, turned as it will be, in the cell under the pointer |
 | Tool side menu (buttons marked `▸`) | Click the mark, or right-click the tool |
@@ -288,7 +288,7 @@ The code follows the module plan in [LAYOUT.md](LAYOUT.md), which also lists the
 | [sheet.rs](src/sheet.rs) | Sprite sheet layout, trimming, extrusion and JSON metadata; the texture atlas of slices. |
 | [settings.rs](src/settings.rs) | Settings file, history file (recent and open files), recovery files, theme files. |
 | [renderer.rs](src/renderer.rs) | Software renderer with UI scaling: clipping, rounded panels, text, icons. |
-| [fonts.rs](src/fonts.rs) | Outline fonts for the text tool, including the TrueType and OpenType fonts installed on the system. |
+| [fonts.rs](src/fonts.rs) | Fonts for the text tool: the TrueType and OpenType fonts installed on the system, BDF bitmap fonts, and fonts imported into Sprixel's font folder. |
 | [canvas.rs](src/canvas.rs) | The sprite viewport: zoom, pan, drawing the sprite and its overlays, canvas input. |
 | [icons.rs](src/icons.rs) | Icons as small vector drawings, rasterised with anti-aliasing at any size. |
 | [ui.rs](src/ui.rs) | Themes, the workspace layout, widgets, panels, menus, popups and dialogs. |

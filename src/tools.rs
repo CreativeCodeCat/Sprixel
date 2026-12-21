@@ -414,6 +414,14 @@ pub(crate) fn next_rand(seed: &mut u32) -> u32 {
     *seed
 }
 
+/// The kind of font text is drawn with.
+enum TextFace {
+    /// The built-in pixel font.
+    Pixel,
+    Outline(std::rc::Rc<fontdue::Font>),
+    Bitmap(std::rc::Rc<crate::fonts::BitmapFont>),
+}
+
 /// How text sits on the point it was placed at: starting there, centred on it, or ending there.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum TextAlign {
@@ -1600,15 +1608,23 @@ impl App {
         self.text_background.then_some(self.secondary)
     }
 
-    /// The layout of `text` in `font` at `size`, and the outline font to draw it with (None means the
-    /// built-in pixel font). An outline font that cannot be read falls back to the pixel font.
-    fn text_layout(
-        &mut self,
-        font: &Option<std::path::PathBuf>,
-        size: i32,
-        text: &str,
-    ) -> (Option<std::rc::Rc<fontdue::Font>>, TextBox) {
-        if let Some(path) = font {
+    /// The layout of `text` in `font` at `size`, and the face to draw it with. A font that cannot be read falls
+    /// back to the built-in pixel font.
+    fn text_layout(&mut self, font: &Option<std::path::PathBuf>, size: i32, text: &str) -> (TextFace, TextBox) {
+        if let Some(path) = font.as_deref().filter(|p| crate::fonts::is_bitmap(p)) {
+            if let Some(f) = self.fonts.get_bitmap(path) {
+                // A bitmap font is scaled by whole blocks, like the built-in pixel font.
+                let s = size.clamp(PIXEL_SIZE_MIN, PIXEL_SIZE_MAX);
+                let mut starts = vec![0];
+                let mut pen = 0;
+                for ch in text.chars() {
+                    pen += f.advance(ch) * s;
+                    starts.push(pen);
+                }
+                let layout = TextBox { starts, height: (f.ascent + f.descent) * s, ascent: f.ascent * s };
+                return (TextFace::Bitmap(f), layout);
+            }
+        } else if let Some(path) = font {
             if let Some(f) = self.fonts.get(path) {
                 let px = size.clamp(OUTLINE_SIZE_MIN, OUTLINE_SIZE_MAX) as f32;
                 if let Some(line) = f.horizontal_line_metrics(px) {
@@ -1623,11 +1639,11 @@ impl App {
                         height: (line.ascent - line.descent).ceil() as i32,
                         ascent: line.ascent.ceil() as i32,
                     };
-                    return (Some(f), layout);
+                    return (TextFace::Outline(f), layout);
                 }
             }
         }
-        (None, TextBox::pixel(text, size.clamp(PIXEL_SIZE_MIN, PIXEL_SIZE_MAX)))
+        (TextFace::Pixel, TextBox::pixel(text, size.clamp(PIXEL_SIZE_MIN, PIXEL_SIZE_MAX)))
     }
 
     /// Draws the text being typed on the picture from before it started, with its background if any.
@@ -1647,10 +1663,35 @@ impl App {
             }
         }
         match font {
-            Some(f) => self.draw_outline_text(&f, &draft),
-            None => self.draw_pixel_text(&draft),
+            TextFace::Outline(f) => self.draw_outline_text(&f, &draft),
+            TextFace::Bitmap(f) => self.draw_bitmap_text(&f, &draft),
+            TextFace::Pixel => self.draw_pixel_text(&draft),
         }
         self.text_draft = Some(draft);
+    }
+
+    /// Draws `draft` in a bitmap font, each font pixel as a block of `size` by `size` pixels.
+    fn draw_bitmap_text(&mut self, font: &crate::fonts::BitmapFont, draft: &TextDraft) {
+        let s = draft.size.clamp(PIXEL_SIZE_MIN, PIXEL_SIZE_MAX);
+        let (ax, ay) = draft.at;
+        let baseline = ay + font.ascent * s;
+        for (i, ch) in draft.text.chars().enumerate() {
+            let Some(g) = font.glyph(ch) else { continue };
+            let x0 = ax + draft.layout.starts.get(i).copied().unwrap_or(0) + g.xoff * s;
+            let y0 = baseline - (g.yoff + g.h) * s;
+            for row in 0..g.h {
+                for col in 0..g.w {
+                    if !g.bits[(row * g.w + col) as usize] {
+                        continue;
+                    }
+                    for dy in 0..s {
+                        for dx in 0..s {
+                            self.plot(x0 + col * s + dx, y0 + row * s + dy, draft.color);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// Draws `draft` in the built-in pixel font, each font pixel as a block of `size` by `size` pixels.
@@ -2582,6 +2623,27 @@ mod tests {
         assert_eq!(app.doc.cel(0, 0).get(1, 1), CLEAR, "the old place is cleared");
         assert_eq!(app.doc.cel(0, 0).get(3, 2), app.primary, "the H is drawn at the new place");
         assert_eq!(app.text_draft.as_ref().unwrap().caret, 1, "the caret stays where it was");
+    }
+
+    #[test]
+    fn text_in_a_bitmap_font_is_drawn_from_its_glyphs() {
+        let dir = std::env::temp_dir().join(format!("sprixel-bdf-text-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("Tiny.bdf");
+        std::fs::write(&path, crate::fonts::tests::TINY_BDF).unwrap();
+        let mut app = sketch_app();
+        app.tool = Tool::Text;
+        app.text_font = Some(path);
+        app.canvas_press(0, (1, 1), (0, 0), &input());
+        type_text(&mut app, "AA");
+        let cel = app.doc.cel(0, 0);
+        // The A's point is the middle of its top row; its baseline is 5 rows down.
+        assert_eq!(cel.get(2, 1), app.primary);
+        assert_eq!(cel.get(1, 1), CLEAR);
+        assert_eq!(cel.get(1, 2), app.primary, "the A's left side");
+        assert_eq!(cel.get(7, 1), app.primary, "the second A starts one advance (5) further on");
+        assert_eq!(app.text_draft.as_ref().unwrap().layout.width(), 10);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
