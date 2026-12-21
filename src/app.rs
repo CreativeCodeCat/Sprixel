@@ -248,6 +248,8 @@ pub enum Cmd {
     ToggleOnion,
     AdjustOnionBefore(i32),
     AdjustOnionAfter(i32),
+    /// Moves the onion skin opacity one step up or down, to the next multiple of `ONION_OPACITY_STEP`.
+    AdjustOnionOpacity(i32),
     /// Puts the onion skin settings back to their first values: one frame each side, at 50%, untinted.
     OnionReset,
     /// Opens the dialog for the onion skin's tint colour.
@@ -750,6 +752,8 @@ const GUIDE_GRAB: i32 = 2;
 
 /// The most frames the onion skin shows on each side of the current one.
 pub const ONION_MAX: i32 = 5;
+/// How far the onion skin opacity moves for each press of its − or + buttons, in percent.
+pub const ONION_OPACITY_STEP: i32 = 5;
 
 pub struct App {
     pub doc: Sprite,
@@ -2269,6 +2273,7 @@ impl App {
                 | ToggleOnion
                 | AdjustOnionBefore(_)
                 | AdjustOnionAfter(_)
+                | AdjustOnionOpacity(_)
                 | OnionReset
                 | OnionColour
                 | Undo
@@ -3194,6 +3199,13 @@ impl App {
             }
             AdjustOnionAfter(d) => {
                 self.onion_after = (self.onion_after + d).clamp(0, ONION_MAX);
+                self.settings_dirty = true;
+            }
+            AdjustOnionOpacity(d) => {
+                // Snap to the step first, so 52% goes to 55% going up and 50% going down.
+                let step = ONION_OPACITY_STEP;
+                let steps = (self.onion_opacity + step / 2).div_euclid(step) + d;
+                self.onion_opacity = (steps * step).clamp(0, 100);
                 self.settings_dirty = true;
             }
             Shortcuts => self.modal = Some(Modal::new(ModalKind::Shortcuts, vec![])),
@@ -5040,6 +5052,26 @@ mod tests {
         assert_eq!(app.frame_range(), 0..2);
         app.run(Cmd::FramePrev);
         assert_eq!(app.frame_range(), app.frame..app.frame + 1);
+    }
+
+    #[test]
+    fn the_onion_opacity_moves_in_steps_and_stays_in_range() {
+        let mut app = App::new();
+        app.onion_opacity = 50;
+        app.run(Cmd::AdjustOnionOpacity(1));
+        assert_eq!(app.onion_opacity, 55);
+        app.onion_opacity = 52;
+        app.run(Cmd::AdjustOnionOpacity(1));
+        assert_eq!(app.onion_opacity, 55);
+        app.onion_opacity = 52;
+        app.run(Cmd::AdjustOnionOpacity(-1));
+        assert_eq!(app.onion_opacity, 45);
+        app.onion_opacity = 98;
+        app.run(Cmd::AdjustOnionOpacity(1));
+        assert_eq!(app.onion_opacity, 100);
+        app.onion_opacity = 2;
+        app.run(Cmd::AdjustOnionOpacity(-1));
+        assert_eq!(app.onion_opacity, 0);
     }
 
     #[test]

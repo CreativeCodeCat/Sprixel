@@ -3619,7 +3619,8 @@ fn onion_opacity_slider(app: &mut App, c: &mut Ctx, row: Rect) {
     // Label and value are sized from the text so they never reach the track.
     let label_w = c.cv.measure("Opacity", FS) + 12;
     let value_w = c.cv.measure("100%", FS_SMALL) + 4;
-    let track = Rect::new(row.x + label_w, row.y + row.h / 2 - 2, row.w - label_w - value_w - 8, 4);
+    // The value, then the − and + step buttons (26 px each), take the right end of the row.
+    let track = Rect::new(row.x + label_w, row.y + row.h / 2 - 2, row.w - label_w - value_w - 70, 4);
     let hit = Rect::new(track.x - 8, row.y, track.w + 16, row.h);
     if c.click(hit) {
         app.onion_drag = true;
@@ -3644,6 +3645,17 @@ fn onion_opacity_slider(app: &mut App, c: &mut Ctx, row: Rect) {
     let pct = format!("{}%", app.onion_opacity);
     let pw = c.cv.measure(&pct, FS_SMALL);
     c.cv.text_mid(row.right() - pw, row, &pct, FS_SMALL, th.text);
+    let by = row.y + (row.h - 24) / 2;
+    let plus = Rect::new(row.right() - value_w - 8 - 26, by, 26, 24);
+    let minus = Rect::new(plus.x - 2 - 26, by, 26, 24);
+    if icon_button(c, minus, Icon::Minus, false, app.onion_opacity > 0, "") {
+        c.cmds.push(Cmd::AdjustOnionOpacity(-1));
+    }
+    if icon_button(c, plus, Icon::Plus, false, app.onion_opacity < 100, "") {
+        c.cmds.push(Cmd::AdjustOnionOpacity(1));
+    }
+    c.tip(minus, "Less opaque, by one step");
+    c.tip(plus, "More opaque, by one step");
 }
 
 fn frames_panel(app: &mut App, c: &mut Ctx, r: Rect) {
