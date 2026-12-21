@@ -731,6 +731,39 @@ pub struct PanelState {
     pub panel_drag: Option<PanelDrag>,
     pub opacity_drag: bool,
     pub reorder: Option<Reorder>,
+    /// The Advanced timeline's zoom: 1.0 is the normal size. Zero means not yet set (see `timeline_scale`).
+    pub timeline_zoom: f32,
+    /// A tag bar's edge being dragged to move the tag's first or last frame.
+    pub tag_drag: Option<TagDrag>,
+    /// A cel being dragged along its layer.
+    pub cel_drag: Option<CelDrag>,
+}
+
+impl PanelState {
+    /// The Advanced timeline's zoom, with 1.0 as the default.
+    pub fn timeline_scale(&self) -> f32 {
+        if self.timeline_zoom > 0.0 {
+            self.timeline_zoom
+        } else {
+            1.0
+        }
+    }
+}
+
+/// A tag bar's edge being dragged. `changed` is set once the drag has moved it, so that undo is pushed once.
+#[derive(Clone, Copy)]
+pub struct TagDrag {
+    pub tag: usize,
+    pub left: bool,
+    pub changed: bool,
+}
+
+/// A cel being dragged along its layer: `frame` is where it is now, and `changed` as for `TagDrag`.
+#[derive(Clone, Copy)]
+pub struct CelDrag {
+    pub layer: usize,
+    pub frame: usize,
+    pub changed: bool,
 }
 
 /// An open document's own state. The active document lives in `App`'s own

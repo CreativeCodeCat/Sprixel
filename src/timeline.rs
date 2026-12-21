@@ -4,7 +4,7 @@
 
 use std::ops::Range;
 
-use crate::app::{App, Cmd};
+use crate::app::{App, CelDrag, Cmd, TagDrag};
 use crate::doc::{Image, Sprite};
 
 impl Sprite {
@@ -273,6 +273,66 @@ impl App {
     }
 }
 
+impl App {
+    /// Starts dragging the cel of layer `li` in frame `frame`, if the layer's cels can change. A folder,
+    /// a tilemap and a locked layer keep their cels where they are.
+    pub(crate) fn begin_cel_drag(&mut self, li: usize, frame: usize) {
+        let layer = &self.doc.layers[li];
+        if layer.folder || layer.tilemap || self.doc.layer_locked(li) {
+            return;
+        }
+        self.panels.cel_drag = Some(CelDrag { layer: li, frame, changed: false });
+    }
+
+    /// Moves the dragged cel one frame at a time until it is in `frame`, swapping it with the cels it
+    /// passes. The first move pushes one undo step. The selection follows the cel, and it stops at the
+    /// edge of its animation.
+    pub(crate) fn drag_cel_to(&mut self, frame: usize) {
+        let Some(d) = self.panels.cel_drag else { return };
+        let target = frame.min(self.doc.frames.len().saturating_sub(1));
+        let (mut cur, mut changed) = (d.frame, d.changed);
+        while cur != target {
+            let later = target > cur;
+            if !self.doc.can_move_cels(cur..cur + 1, later) {
+                break;
+            }
+            if !changed {
+                self.push_undo();
+                changed = true;
+            }
+            self.doc.move_cels(d.layer, cur..cur + 1, later);
+            cur = if later { cur + 1 } else { cur - 1 };
+        }
+        self.panels.cel_drag = Some(CelDrag { layer: d.layer, frame: cur, changed });
+        self.frame = cur;
+        self.frame_anchor = cur;
+    }
+
+    /// Starts dragging the edge of tag `tag`: its first frame if `left`, else its last.
+    pub(crate) fn begin_tag_drag(&mut self, tag: usize, left: bool) {
+        self.panels.tag_drag = Some(TagDrag { tag, left, changed: false });
+    }
+
+    /// Moves the dragged edge of a tag to `frame`. The tag keeps at least one frame: its first frame can't
+    /// pass its last, nor the reverse. Undo is pushed once, when the edge first moves.
+    pub(crate) fn drag_tag_edge(&mut self, frame: usize) {
+        let Some(d) = self.panels.tag_drag else { return };
+        let Some(t) = self.doc.tags.get(d.tag) else { return };
+        let f = frame.min(self.doc.frames.len().saturating_sub(1));
+        let (from, to) = if d.left { (f.min(t.to), t.to) } else { (t.from, f.max(t.from)) };
+        if (from, to) == (t.from, t.to) {
+            return;
+        }
+        if !d.changed {
+            self.push_undo();
+            self.panels.tag_drag = Some(TagDrag { changed: true, ..d });
+        }
+        let t = &mut self.doc.tags[d.tag];
+        t.from = from;
+        t.to = to;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::app::{App, Cmd};
@@ -421,6 +481,59 @@ mod tests {
         app.frame_anchor = 0;
         app.frame = frames - 1;
         app
+    }
+
+    #[test]
+    fn a_dragged_cel_follows_the_pointer_and_undoes_in_one_step() {
+        let mut app = app_with(4);
+        app.begin_cel_drag(0, 0);
+        app.drag_cel_to(2);
+        assert_eq!(app.frame, 2, "the selection follows the cel");
+        let red = |app: &App, f: usize| app.doc.cel(f, 0).get(0, 0)[0];
+        assert_eq!([red(&app, 0), red(&app, 1), red(&app, 2), red(&app, 3)], [2, 3, 1, 4]);
+        app.run(Cmd::Undo);
+        assert_eq!([red(&app, 0), red(&app, 1), red(&app, 2)], [1, 2, 3], "one undo step takes the whole drag back");
+    }
+
+    #[test]
+    fn a_dragged_cel_stops_at_its_animation_and_a_locked_layer_does_not_drag() {
+        let mut app = app_with(4);
+        app.doc.animations = vec![
+            crate::doc::Animation { name: "A".into(), len: 2, looping: true },
+            crate::doc::Animation { name: "B".into(), len: 2, looping: true },
+        ];
+        app.begin_cel_drag(0, 0);
+        app.drag_cel_to(3);
+        assert_eq!(app.frame, 1, "the cel stops at the end of its animation");
+        app.panels.cel_drag = None;
+        app.doc.layers[0].locked = true;
+        app.begin_cel_drag(0, 0);
+        assert!(app.panels.cel_drag.is_none(), "a locked layer's cels don't move");
+    }
+
+    #[test]
+    fn a_tag_edge_moves_its_end_and_keeps_the_tag_in_order() {
+        let mut app = app_with(4);
+        app.doc.tags.push(crate::doc::Tag {
+            name: "T".into(),
+            from: 1,
+            to: 2,
+            direction: crate::doc::TagDirection::Forward,
+            colour: None,
+        });
+        let span = |app: &App| (app.doc.tags[0].from, app.doc.tags[0].to);
+        app.begin_tag_drag(0, true);
+        app.drag_tag_edge(0);
+        assert_eq!(span(&app), (0, 2));
+        app.drag_tag_edge(3);
+        assert_eq!(span(&app), (2, 2), "the first frame stops at the last");
+        app.run(Cmd::Undo);
+        assert_eq!(span(&app), (1, 2), "one undo step takes back the whole drag");
+        app.begin_tag_drag(0, false);
+        app.drag_tag_edge(3);
+        assert_eq!(span(&app), (1, 3));
+        app.drag_tag_edge(0);
+        assert_eq!(span(&app), (1, 1), "the last frame stops at the first");
     }
 
     #[test]

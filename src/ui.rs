@@ -3928,6 +3928,8 @@ fn frames_panel(app: &mut App, c: &mut Ctx, r: Rect) {
 
 /// The height of one row of tag bars above the frames.
 const TAG_LANE: i32 = 16;
+/// How wide the handle at each end of a tag bar is, for dragging the tag's first or last frame.
+const TAG_EDGE: i32 = 5;
 
 /// The row each tag's bar sits in, and how many rows there are. A tag takes the first row where it doesn't
 /// overlap a tag already there, so overlapping tags, such as a whole-walk tag and the tags inside it, stack.
@@ -3970,8 +3972,20 @@ fn tag_bars(app: &mut App, c: &mut Ctx, area: Rect, x_of: impl Fn(i32) -> i32, c
     }
     let th = c.th;
     let (lanes, _) = tag_lanes(&app.doc.tags);
+    // A tag edge drag follows the pointer, and ends when the button is let go.
+    if app.panels.tag_drag.is_some() {
+        if c.inp.down[0] {
+            let step = (x_of(1) - x_of(0)).max(1);
+            let f = (c.inp.mx - x_of(0)).div_euclid(step).max(0);
+            app.drag_tag_edge(f as usize);
+        } else {
+            app.panels.tag_drag = None;
+        }
+    }
     let old = c.cv.push_clip(area);
-    for (i, t) in app.doc.tags.iter().enumerate() {
+    // Indexed, and cloned, because a click can begin an edge drag that changes the tag.
+    for i in 0..app.doc.tags.len() {
+        let t = app.doc.tags[i].clone();
         let x0 = x_of(t.from as i32);
         let x1 = x_of(t.to as i32) + cell;
         let r = Rect::new(x0, area.y + lanes[i] as i32 * TAG_LANE + 1, (x1 - x0).max(0), TAG_LANE - 2).intersect(&area);
@@ -3979,6 +3993,14 @@ fn tag_bars(app: &mut App, c: &mut Ctx, area: Rect, x_of: impl Fn(i32) -> i32, c
             continue;
         }
         let active = app.play_tag == Some(i);
+        // The bar's two ends are handles: press one and drag it to move the tag's first or last frame.
+        let edge = TAG_EDGE.min(r.w / 3);
+        let left_h = Rect::new(r.x, r.y, edge, r.h);
+        let right_h = Rect::new(r.right() - edge, r.y, edge, r.h);
+        let hov_edge = c.hover(left_h) || c.hover(right_h);
+        if hov_edge {
+            c.cursor_in(r, CursorStyle::ResizeLeftRight, true);
+        }
         let hov = c.hover(r);
         let base = t.colour.map_or(th.button, |k| rgba_to_u32(crate::doc::TAG_COLOURS[k as usize]));
         c.cv.fill_round(
@@ -3995,7 +4017,11 @@ fn tag_bars(app: &mut App, c: &mut Ctx, area: Rect, x_of: impl Fn(i32) -> i32, c
         let label = fit_label(c, &t.name, r.w - 8);
         c.cv.text_mid(r.x + 6, r, &label, FS_SMALL, if active { th.on_accent } else { th.text });
         c.tip(r, &format!("{}: frames {}–{}. Click to select, Play Tag to play it", t.name, t.from + 1, t.to + 1));
-        if c.click(r) {
+        let grab_left = c.click(left_h);
+        let grab_right = !grab_left && c.click(right_h);
+        if grab_left || grab_right {
+            app.begin_tag_drag(i, grab_left);
+        } else if c.click(r) {
             if c.inp.double {
                 app.popup = None;
                 c.cmds.push(Cmd::TagRename(i));
@@ -4015,10 +4041,19 @@ fn tag_bars(app: &mut App, c: &mut Ctx, area: Rect, x_of: impl Fn(i32) -> i32, c
 /// layer, and a layer's name to select the layer. The eye on each row hides or shows that layer in the current frame.
 fn frames_timeline(app: &mut App, c: &mut Ctx, area: Rect) {
     let th = c.th;
+    // Ctrl and the wheel zoom the grid, so a frame and a row can grow to show each cel's picture.
+    if c.inp.ctrl {
+        let wheel = c.take_wheel(area);
+        if wheel != 0.0 {
+            let z = app.panels.timeline_scale() * 1.1f32.powf(wheel);
+            app.panels.timeline_zoom = z.clamp(0.5, 3.0);
+        }
+    }
+    let zoom = app.panels.timeline_scale();
     let name_w = 132;
-    let fw = 26;
+    let fw = (26.0 * zoom).round() as i32;
     let num_h = 18;
-    let row_h = 24;
+    let row_h = (24.0 * zoom).round() as i32;
     // The tag bars sit above the frame numbers.
     let lanes_h = tag_lanes_height(&app.doc.tags);
     let top = Rect::new(area.x, area.y + lanes_h, area.w, num_h);
@@ -4052,6 +4087,16 @@ fn frames_timeline(app: &mut App, c: &mut Ctx, area: Rect) {
 
     let x_of = |f: i32| view.x + f * fw - sx;
     tag_bars(app, c, Rect::new(view.x, area.y, view.w, lanes_h), x_of, fw - 3);
+
+    // A cel drag follows the pointer across the frames, and ends when the button is let go.
+    if app.panels.cel_drag.is_some() {
+        if c.inp.down[0] {
+            let f = (c.inp.mx - x_of(0)).div_euclid(fw).clamp(0, (total - 1).max(0));
+            app.drag_cel_to(f as usize);
+        } else {
+            app.panels.cel_drag = None;
+        }
+    }
 
     // Animation titles, the frame numbers, and the button that adds an animation.
     let old = c.cv.push_clip(top);
@@ -4185,6 +4230,10 @@ fn frames_timeline(app: &mut App, c: &mut Ctx, area: Rect) {
             } else if hov || range_sel.contains(&fi) {
                 c.cv.fill_round(hit, 3, th.button_hover);
             }
+            // At a larger zoom each cell shows its cel's picture, with the eye still over its middle.
+            if !folder && fw >= 40 && row_h >= 30 {
+                thumbnail(c, hit.inset(3), &app.doc, app.pixel_aspect, fi, Some(li));
+            }
             // The eye in the middle of the cell hides or shows this layer in this frame only.
             // A cell cut in half at the edge shows no eye, but stays clickable.
             let eye = Rect::new(cell_full.x + (fw - 3) / 2 - 8, cell_full.y + (row_h - 2) / 2 - 8, 16, 16);
@@ -4221,6 +4270,10 @@ fn frames_timeline(app: &mut App, c: &mut Ctx, area: Rect) {
             } else if c.click(hit) {
                 c.cmds.push(if c.inp.shift { Cmd::FrameExtend(fi) } else { Cmd::FrameSelect(fi) });
                 c.cmds.push(Cmd::LayerSelect(li));
+                // Pressing a cell and moving it along the row drags its cel to another frame.
+                if !c.inp.shift {
+                    app.begin_cel_drag(li, fi);
+                }
             } else if c.rclick(hit) {
                 c.cmds.push(Cmd::FrameSelect(fi));
                 c.cmds.push(Cmd::LayerSelect(li));

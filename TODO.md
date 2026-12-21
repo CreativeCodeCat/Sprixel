@@ -368,8 +368,8 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Vertical layer layout
 - [x] Frame numbers
 - [x] Layer names
-- [~] Cel thumbnails — per layer for the current frame, and per frame
-- [ ] Timeline zoom
+- [x] Cel thumbnails — per layer for the current frame, per frame, and per cel in the grid at a larger zoom
+- [x] Timeline zoom — Ctrl and the wheel over the Advanced grid
 - [x] Timeline scrolling
 - [x] Frame selection
 - [x] Layer selection
@@ -377,14 +377,14 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [ ] Multi-layer selection
 - [ ] Multi-cel selection
 - [x] Drag and drop frames
-- [ ] Drag and drop cels
+- [x] Drag and drop cels — press a cel and drag it along its row, one frame at a time
 - [x] Drag and drop layers
 - [x] Frame insertion
 - [x] Frame deletion
 - [x] Frame duplication
 - [x] Frame duration editing
-- [~] Tag editing — rename, delete and select; no drag to change a tag's frames yet
-- [ ] Linked cel indicators
+- [x] Tag editing — rename, delete, select, and drag a bar's ends to change its frames
+- [x] Linked cel indicators
 - [x] Timeline visibility toggle — panels collapse
 - [x] Timeline context menu
 
