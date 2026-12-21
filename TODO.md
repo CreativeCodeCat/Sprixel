@@ -321,8 +321,8 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Pause
 - [x] Stop — the Stop button, or Frame › Stop, ends playback and returns to the frame it started from
 - [x] Loop playback
-- [ ] Reverse playback
-- [ ] Ping-pong playback
+- [x] Reverse playback — Frame › Play Backwards plays the animation from its last frame when no tag is playing
+- [x] Ping-pong playback — Frame › Ping-Pong plays the animation forwards and then backwards again when no tag is playing
 - [ ] Playback speed
 - [x] Animation preview — plays on the main canvas, and in the Preview panel
 - [~] Separate preview window — the Preview panel is docked or floated; it isn't a separate window yet

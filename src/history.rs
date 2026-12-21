@@ -923,6 +923,51 @@ mod tests {
     }
 
     #[test]
+    fn playback_runs_backwards_and_ping_pongs_when_chosen() {
+        let mut app = App::new();
+        app.run(Cmd::FrameNew);
+        app.run(Cmd::FrameNew);
+        for frame in app.doc.frames.iter_mut() {
+            frame.duration = 100;
+        }
+        app.looping = false;
+        app.run(Cmd::SetPlayMode(crate::doc::TagDirection::Reverse));
+        app.frame = 0;
+        app.run(Cmd::PlayToggle);
+        assert_eq!(app.frame, 2, "backwards playback starts from the last frame");
+        app.advance_playback(1000.0);
+        assert!(!app.playing);
+        assert_eq!(app.frame, 0, "and stops at the first");
+
+        app.run(Cmd::SetPlayMode(crate::doc::TagDirection::PingPong));
+        app.frame = 0;
+        app.playing = false;
+        app.run(Cmd::PlayToggle);
+        app.advance_playback(250.0);
+        assert_eq!(app.frame, 2);
+        app.advance_playback(100.0);
+        assert_eq!(app.frame, 1, "ping-pong turns back at the end");
+        assert!(app.playing);
+    }
+
+    #[test]
+    fn a_backwards_tag_plays_from_its_last_frame() {
+        let mut app = App::new();
+        app.run(Cmd::FrameNew);
+        app.run(Cmd::FrameNew);
+        for frame in app.doc.frames.iter_mut() {
+            frame.duration = 100;
+        }
+        app.doc.add_tag(0..3);
+        app.run(Cmd::SetTagDirection(0, crate::doc::TagDirection::Reverse));
+        app.run(Cmd::TagPlay(0));
+        assert_eq!(app.frame, 2);
+        app.advance_playback(150.0);
+        assert_eq!(app.frame, 1, "the tag keeps playing backwards");
+        assert!(app.playing);
+    }
+
+    #[test]
     fn removing_unused_tiles_keeps_the_chosen_tile_and_undoes() {
         let mut app = App::new();
         app.doc = crate::doc::Sprite::new(4, 2);

@@ -190,6 +190,8 @@ pub enum Cmd {
     PlayToggle,
     /// Stops the Frames playback and returns to the frame it started from.
     PlayStop,
+    /// Sets how the whole animation plays when no tag is playing.
+    SetPlayMode(crate::doc::TagDirection),
     /// Plays or pauses the Preview on its own, without moving the Frames.
     PreviewPlayToggle,
     LoopToggle,
@@ -867,6 +869,8 @@ pub struct App {
     pub(crate) play_back: bool,
     /// The frame the last Frames playback started from; Stop returns to it.
     pub play_start: usize,
+    /// How the whole animation plays when no tag is playing: forwards, backwards or ping-pong.
+    pub play_mode: crate::doc::TagDirection,
     pub selection: Option<IRect>,
     /// Ramp shading: the Shading tool steps pixels along a colour ramp rather than by a fixed amount.
     pub shade_ink: bool,
@@ -1050,6 +1054,7 @@ impl App {
             looping: true,
             play_back: false,
             play_start: 0,
+            play_mode: crate::doc::TagDirection::Forward,
             preview_back: false,
             play_acc: 0.0,
             selection: None,
@@ -2850,7 +2855,8 @@ impl App {
                     self.play_tag = Some(i);
                     self.playing = r.len() > 1;
                     self.play_acc = 0.0;
-                    self.play_start = r.start;
+                    self.frame = crate::animation::start_frame(&r, self.play_direction());
+                    self.play_start = self.frame;
                 }
             }
             TagRename(i) => {
@@ -2891,14 +2897,27 @@ impl App {
             }
             PlayToggle => {
                 let r = self.play_range();
-                if !self.playing && !self.looping && self.frame == r.end - 1 {
-                    self.frame = r.start;
+                // Backwards playback starts from the last frame. Forwards playback starts again from the first
+                // when it had reached the end and isn't looping.
+                if !self.playing {
+                    if self.play_direction() == crate::doc::TagDirection::Reverse {
+                        if self.frame == r.start {
+                            self.frame = r.end - 1;
+                        }
+                    } else if !self.looping && self.frame == r.end - 1 {
+                        self.frame = r.start;
+                    }
                 }
                 self.playing = !self.playing && r.len() > 1;
                 self.play_acc = 0.0;
                 if self.playing {
                     self.play_start = self.frame;
                 }
+            }
+            SetPlayMode(mode) => {
+                self.play_mode = mode;
+                self.play_acc = 0.0;
+                self.play_back = false;
             }
             PlayStop => {
                 if self.playing {

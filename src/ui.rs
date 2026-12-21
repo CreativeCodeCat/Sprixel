@@ -4,7 +4,7 @@
 use crate::app::{App, Cmd, ModalKind, PaletteDrag, Popup, PopupKind, Reorder, TransformScope};
 use crate::canvas::{canvas_view, zoom_label, ZOOM_LEVELS};
 use crate::core::{rgba_to_u32, Rect, Rgba};
-use crate::doc::{FrameMode, Image, Sprite, Tag};
+use crate::doc::{FrameMode, Image, Sprite, Tag, TagDirection};
 use crate::icons::Icon;
 use crate::palette::{hex, Picker};
 use crate::platform::{CursorStyle, Edge, Input, Key, WindowRequest};
@@ -2059,6 +2059,9 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             Sep,
             act(if app.playing { "Pause" } else { "Play" }, "Enter", Cmd::PlayToggle, nf > 1),
             act("Stop", "", Cmd::PlayStop, app.playing),
+            chk("Play Forwards", "", Cmd::SetPlayMode(TagDirection::Forward), app.play_mode == TagDirection::Forward),
+            chk("Play Backwards", "", Cmd::SetPlayMode(TagDirection::Reverse), app.play_mode == TagDirection::Reverse),
+            chk("Ping-Pong", "", Cmd::SetPlayMode(TagDirection::PingPong), app.play_mode == TagDirection::PingPong),
             chk("Loop", "", Cmd::LoopToggle, app.looping),
             act("Frame Duration…", "", Cmd::FrameDuration, true),
             act("Continue Frames", "", Cmd::ContinueFrames, app.frame_range().len() > 1),

@@ -39,6 +39,15 @@ fn next_frame(frame: usize, range: &Range<usize>, dir: TagDirection, back: &mut 
     }
 }
 
+/// The frame a playback of `range` in `dir` starts from: the last frame going backwards, otherwise the first.
+pub(crate) fn start_frame(range: &Range<usize>, dir: TagDirection) -> usize {
+    if dir == TagDirection::Reverse {
+        range.end - 1
+    } else {
+        range.start
+    }
+}
+
 /// Moves a playhead on by `dt_ms` through `range`, the frames being played, in `mode`: whether it loops,
 /// and the tag's direction. Returns false when playback stops at the end of the range.
 fn step(
@@ -87,7 +96,7 @@ impl Sprite {
 impl App {
     /// The direction the playing tag plays in; forwards when no tag is playing.
     pub(crate) fn play_direction(&self) -> crate::doc::TagDirection {
-        self.play_tag.and_then(|i| self.doc.tags.get(i)).map_or(crate::doc::TagDirection::Forward, |t| t.direction)
+        self.play_tag.and_then(|i| self.doc.tags.get(i)).map_or(self.play_mode, |t| t.direction)
     }
 
     /// Advances the Frames playback by `dt_ms`.
