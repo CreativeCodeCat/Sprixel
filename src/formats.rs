@@ -931,7 +931,12 @@ pub fn convert_file(input: &Path, ext: &str, out_dir: Option<&Path>) -> Result<u
     let stem = input.file_stem().ok_or("the file has no name")?;
     let dir = out_dir.or_else(|| input.parent()).unwrap_or_else(|| Path::new(""));
     let out = dir.join(stem).with_extension(ext);
-    if out == input {
+    // Compare where the two files really are, so that `./art.png` and `art.png` count as the same file.
+    let same_file = match (std::fs::canonicalize(&out), std::fs::canonicalize(input)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => out == input,
+    };
+    if same_file {
         return Err("the output would overwrite the input".into());
     }
     let sprite = load_any(input)?;
@@ -3123,6 +3128,8 @@ mod still_image_tests {
         assert!(out.join("anim-0002.png").exists());
         assert_eq!(convert_file(&input, "gif", Some(&out)).unwrap(), 1, "an animated GIF is written as one file");
         assert!(convert_file(&input, "gif", None).is_err(), "writing over the input is refused");
+        let roundabout = dir.join(".").join("anim.gif");
+        assert!(convert_file(&roundabout, "gif", None).is_err(), "the same file by another path is refused too");
     }
 
     #[test]
