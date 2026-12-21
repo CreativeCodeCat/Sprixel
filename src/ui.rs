@@ -5467,7 +5467,14 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
     let r = Rect::new((full.w - width) / 2, ((full.h - height) / 2).max(8), width, height);
     c.cv.blend_fill(Rect::new(r.x + 4, r.y + 6, r.w, r.h), 0, 100);
     c.cv.panel(r, 8, th.panel, th.border);
-    c.cv.text(r.x + 20, r.y + 34, title, 16, th.text);
+    // The About box leads with the logo, set level with the title.
+    let mut title_x = r.x + 20;
+    if m.kind == ModalKind::About {
+        let logo_h = LOGO.len() as i32 * 3;
+        draw_logo(c, title_x, r.y + 34 - logo_h / 2 - 6, 3);
+        title_x += LOGO[0].len() as i32 * 3 + 12;
+    }
+    c.cv.text(title_x, r.y + 34, title, 16, th.text);
     let mut y = r.y + 52;
 
     for line in &body_lines {
