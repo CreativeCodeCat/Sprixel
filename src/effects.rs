@@ -91,6 +91,84 @@ pub fn pixelate(img: &Image, block: usize) -> Image {
     out
 }
 
+/// Adds grain to each opaque pixel: every channel moves by up to `amount` either way (1 to 100).
+/// The grain depends only on the position, so the same picture always gets the same grain.
+pub fn noise(img: &Image, amount: i32) -> Image {
+    let mut out = img.clone();
+    let span = 2 * amount.clamp(0, 100) as u32 + 1;
+    for y in 0..img.h {
+        for x in 0..img.w {
+            let p = img.get(x as i32, y as i32);
+            if p[3] == 0 {
+                continue;
+            }
+            let delta = (hash(x as u32, y as u32) % span) as i32 - amount;
+            let shift = |v: u8| (v as i32 + delta).clamp(0, 255) as u8;
+            out.set(x as i32, y as i32, [shift(p[0]), shift(p[1]), shift(p[2]), p[3]]);
+        }
+    }
+    out
+}
+
+/// Fills the clear pixels that touch the artwork (up, down, left or right) with `colour`.
+pub fn outline(img: &Image, colour: Rgba) -> Image {
+    let mut out = img.clone();
+    for y in 0..img.h as i32 {
+        for x in 0..img.w as i32 {
+            if img.get(x, y)[3] != 0 {
+                continue;
+            }
+            let touches = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|&(dx, dy)| img.get(x + dx, y + dy)[3] != 0);
+            if touches {
+                out.set(x, y, colour);
+            }
+        }
+    }
+    out
+}
+
+/// Puts a semi-transparent black shadow on the clear pixels where the artwork would fall when it is
+/// moved by `(dx, dy)`. The artwork itself is not moved, and the shadow never covers it.
+pub fn drop_shadow(img: &Image, dx: i32, dy: i32) -> Image {
+    let shadow: Rgba = [0, 0, 0, 128];
+    let mut out = img.clone();
+    for y in 0..img.h as i32 {
+        for x in 0..img.w as i32 {
+            if img.get(x, y)[3] == 0 && img.get(x - dx, y - dy)[3] != 0 {
+                out.set(x, y, shadow);
+            }
+        }
+    }
+    out
+}
+
+/// Fades a glow of `colour` out over `radius` clear pixels around the artwork. A pixel `d` steps
+/// from the nearest artwork gets `(radius + 1 - d) / (radius + 1)` of the colour's alpha.
+pub fn glow(img: &Image, radius: i32, colour: Rgba) -> Image {
+    let mut out = img.clone();
+    for y in 0..img.h as i32 {
+        for x in 0..img.w as i32 {
+            if img.get(x, y)[3] != 0 {
+                continue;
+            }
+            let nearest = (1..=radius).find(|&d| (-d..=d).any(|dy| (-d..=d).any(|dx| img.get(x + dx, y + dy)[3] != 0)));
+            if let Some(d) = nearest {
+                let alpha = colour[3] as i32 * (radius + 1 - d) / (radius + 1);
+                out.set(x, y, [colour[0], colour[1], colour[2], alpha as u8]);
+            }
+        }
+    }
+    out
+}
+
+/// A small hash of a position, used for grain that looks random but repeats.
+fn hash(x: u32, y: u32) -> u32 {
+    let mut h = x.wrapping_mul(0x9E37_79B1) ^ y.wrapping_mul(0x85EB_CA77);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2C1B_3C6D);
+    h ^ (h >> 12)
+}
+
 fn to_u8(v: f32) -> u8 {
     v.round().clamp(0.0, 255.0) as u8
 }
@@ -98,6 +176,7 @@ fn to_u8(v: f32) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::CLEAR;
 
     fn filled(w: usize, h: usize, c: Rgba) -> Image {
         let mut img = Image::new(w, h);
@@ -145,6 +224,47 @@ mod tests {
             }
         }
         assert_eq!(out.get(2, 2), [0, 0, 0, 0], "an empty block stays empty");
+    }
+
+    #[test]
+    fn noise_is_deterministic_and_keeps_alpha_and_clear_pixels() {
+        let img = filled(4, 4, [100, 100, 100, 255]);
+        let a = noise(&img, 20);
+        assert_eq!(a.px, noise(&img, 20).px, "the same picture gets the same grain");
+        assert!(a.px.iter().all(|p| p[3] == 255 && p[0] == p[1] && p[1] == p[2] && p[0].abs_diff(100) <= 20));
+        assert_ne!(a.px, img.px, "some pixels change");
+        let clear = filled(2, 2, CLEAR);
+        assert_eq!(noise(&clear, 50).px, clear.px, "clear pixels are left alone");
+    }
+
+    #[test]
+    fn outline_marks_only_clear_pixels_next_to_artwork() {
+        let mut img = Image::new(3, 3);
+        img.set(1, 1, [9, 9, 9, 255]);
+        let out = outline(&img, [255, 0, 0, 255]);
+        assert_eq!(out.get(1, 0), [255, 0, 0, 255]);
+        assert_eq!(out.get(0, 0), CLEAR, "a diagonal neighbour is not outlined");
+        assert_eq!(out.get(1, 1), [9, 9, 9, 255], "artwork is kept");
+    }
+
+    #[test]
+    fn drop_shadow_falls_down_and_right_behind_the_artwork() {
+        let mut img = Image::new(3, 3);
+        img.set(0, 0, [9, 9, 9, 255]);
+        let out = drop_shadow(&img, 1, 1);
+        assert_eq!(out.get(1, 1), [0, 0, 0, 128]);
+        assert_eq!(out.get(0, 0), [9, 9, 9, 255], "the artwork is not covered");
+        assert_eq!(out.get(2, 2), CLEAR, "only one step away");
+    }
+
+    #[test]
+    fn glow_fades_with_distance_from_the_artwork() {
+        let mut img = Image::new(5, 1);
+        img.set(0, 0, [9, 9, 9, 255]);
+        let out = glow(&img, 2, [255, 255, 0, 240]);
+        assert_eq!(out.get(1, 0), [255, 255, 0, 160], "one step out gets two thirds of the alpha");
+        assert_eq!(out.get(2, 0), [255, 255, 0, 80], "two steps out gets a third");
+        assert_eq!(out.get(3, 0), CLEAR, "past the radius there is no glow");
     }
 
     #[test]

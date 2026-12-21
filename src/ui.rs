@@ -2055,10 +2055,16 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Saturation…", "", Cmd::AdjustColours(crate::adjust::Kind::Saturation), true),
             act("Gamma…", "", Cmd::AdjustColours(crate::adjust::Kind::Gamma), true),
             act("Posterize…", "", Cmd::AdjustColours(crate::adjust::Kind::Posterize), true),
+            act("Colour Balance…", "", Cmd::ColourBalance, true),
         ],
         PopupKind::EditFilters => vec![
             act("Sharpen", "", Cmd::Sharpen, true),
             act("Blur", "", Cmd::Blur, true),
+            Sep,
+            act("Noise…", "", Cmd::Noise, true),
+            act("Outline", "", Cmd::Outline, true),
+            act("Drop Shadow", "", Cmd::DropShadow, true),
+            act("Glow", "", Cmd::Glow, true),
             Sep,
             act("Pixelate…", "", Cmd::Pixelate, true),
         ],
@@ -5265,6 +5271,12 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::GridSize => ("Grid Size", vec!["Spacing (pixels)"], vec!["Apply", "Cancel"]),
         ModalKind::RotateAngle => ("Rotate by Angle", vec!["Angle (0–359°, clockwise)"], vec!["Rotate", "Cancel"]),
         ModalKind::Pixelate => ("Pixelate", vec!["Block size (2–64 pixels)"], vec!["Pixelate", "Cancel"]),
+        ModalKind::Noise => ("Noise", vec!["Amount (1–100)"], vec!["Apply", "Cancel"]),
+        ModalKind::ColourBalance => (
+            "Colour Balance",
+            vec!["Red (-100 to 100)", "Green (-100 to 100)", "Blue (-100 to 100)"],
+            vec!["Apply", "Cancel"],
+        ),
         ModalKind::FeatherSelection => ("Feather Selection", vec!["Pixels"], vec!["Apply", "Cancel"]),
         ModalKind::ScaleSelection { smooth } => (
             if *smooth { "Smooth Scale Selection" } else { "Scale Selection" },
@@ -5409,6 +5421,10 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::GridSize => vec!["Stronger lines every this many sprite pixels.".into()],
         ModalKind::RotateAngle => {
             vec!["Turns every frame and layer. Edges are smoothed; colours stay the same.".into()]
+        }
+        ModalKind::Noise => vec!["Adds random grain to the opaque pixels, in the selection or cel.".into()],
+        ModalKind::ColourBalance => {
+            vec!["Adds to each colour channel, in the selection or cel. Negative values take the colour away.".into()]
         }
         ModalKind::Pixelate => {
             vec!["Replaces each block of pixels in the selection, or the cel, with its average colour.".into()]

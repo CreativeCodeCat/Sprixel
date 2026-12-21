@@ -494,7 +494,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Contrast
 - [x] Hue
 - [x] Saturation
-- [ ] Colour balance
+- [x] Colour balance
 - [x] Gamma
 - [x] Invert
 - [x] Grayscale
@@ -502,12 +502,12 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Colour quantization
 - [x] Blur
 - [x] Sharpen
-- [ ] Outline
-- [ ] Drop shadow
-- [ ] Glow
+- [x] Outline
+- [x] Drop shadow
+- [x] Glow
 - [ ] Gradient
 - [x] Pixelation
-- [ ] Noise
+- [x] Noise
 - [ ] Dithering
 - [~] Convolution filters
 - [ ] Custom effect pipeline

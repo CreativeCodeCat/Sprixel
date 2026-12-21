@@ -1729,6 +1729,17 @@ mod colour_tests {
     }
 
     #[test]
+    fn outline_uses_the_primary_colour_and_only_touches_the_selection() {
+        let mut app = App::new();
+        app.doc.cel_mut(0, 0).set(1, 1, [9, 9, 9, 255]);
+        app.primary = [255, 0, 0, 255];
+        app.selection = Some(IRect::new(0, 0, 2, 2));
+        app.run(Cmd::Outline);
+        assert_eq!(app.cel().get(1, 0), [255, 0, 0, 255]);
+        assert_eq!(app.cel().get(1, 2), CLEAR, "outside the selection nothing is drawn");
+    }
+
+    #[test]
     fn pixelate_asks_for_a_block_size_and_then_pixelates_the_selection() {
         use crate::app::ModalKind;
         let mut app = App::new();

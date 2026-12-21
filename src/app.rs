@@ -73,6 +73,16 @@ pub enum Cmd {
     Sharpen,
     /// Blurs the selected pixels, or the whole cel with no selection.
     Blur,
+    /// Outlines the selected transparent edges with the primary colour, where they touch artwork.
+    Outline,
+    /// Adds a dark shadow one pixel down and right of the artwork.
+    DropShadow,
+    /// Adds a soft glow of the primary colour around the artwork.
+    Glow,
+    /// Asks for an amount, then adds grain to the selected pixels.
+    Noise,
+    /// Asks for the red, green and blue offsets, then adds them to the selected pixels.
+    ColourBalance,
     /// Asks for a block size, then pixelates the selected pixels by it.
     Pixelate,
     /// Turns every cel of every frame to grey, as one undo step.
@@ -638,6 +648,8 @@ pub enum ModalKind {
     RotateAngle,
     /// Asks for a block size, then pixelates the selected pixels by it.
     Pixelate,
+    Noise,
+    ColourBalance,
     /// Skew (`centred` false) or shear (`centred` true) the whole sprite by whole pixels.
     Slant {
         vertical: bool,
@@ -827,6 +839,8 @@ impl Modal {
                 | ModalKind::RotateSelection
                 | ModalKind::RotateAngle
                 | ModalKind::Pixelate
+                | ModalKind::Noise
+                | ModalKind::ColourBalance
                 | ModalKind::Duration
                 | ModalKind::FrameRate
                 | ModalKind::PlaySpeed
@@ -3121,6 +3135,20 @@ impl App {
             Sharpen => self.filter_command(|img| crate::effects::convolve(img, &crate::effects::SHARPEN)),
             Blur => self.filter_command(|img| crate::effects::convolve(img, &crate::effects::BLUR)),
             Pixelate => self.modal = Some(Modal::new(ModalKind::Pixelate, vec!["8".to_string()])),
+            Outline => {
+                let colour = self.primary;
+                self.filter_command(move |img| crate::effects::outline(img, colour));
+            }
+            DropShadow => self.filter_command(|img| crate::effects::drop_shadow(img, 1, 1)),
+            Glow => {
+                let colour = self.primary;
+                self.filter_command(move |img| crate::effects::glow(img, 2, colour));
+            }
+            Noise => self.modal = Some(Modal::new(ModalKind::Noise, vec!["20".to_string()])),
+            ColourBalance => {
+                let zeros = vec!["0".to_string(), "0".to_string(), "0".to_string()];
+                self.modal = Some(Modal::new(ModalKind::ColourBalance, zeros));
+            }
             ToggleIndexed => self.toggle_indexed(),
             ToggleGrayscaleMode => {
                 self.doc.grayscale = !self.doc.grayscale;
@@ -4786,6 +4814,28 @@ impl App {
                 Some(d @ 0..=359) => self.rotate_sprite(d as f64),
                 _ => Err("Angle must be 0–359 degrees".into()),
             },
+            ModalKind::Noise => match num(&m.fields[0]) {
+                Some(n @ 1..=100) => {
+                    self.filter_command(move |img| crate::effects::noise(img, n as i32));
+                    Ok(())
+                }
+                _ => Err("Amount must be 1 to 100".into()),
+            },
+            ModalKind::ColourBalance => {
+                let parsed: Vec<Option<i32>> = m
+                    .fields
+                    .iter()
+                    .take(3)
+                    .map(|f| f.trim().parse::<i32>().ok().filter(|n| (-100..=100).contains(n)))
+                    .collect();
+                match (parsed.first(), parsed.get(1), parsed.get(2)) {
+                    (Some(Some(r)), Some(Some(g)), Some(Some(b))) => {
+                        let offsets = [*r, *g, *b];
+                        self.adjust_colours(move |c| crate::adjust::balance(c, offsets)).map(|_| ())
+                    }
+                    _ => Err("Use whole numbers from -100 to 100".into()),
+                }
+            }
             ModalKind::Pixelate => match num(&m.fields[0]) {
                 Some(n @ 2..=64) => {
                     self.filter_command(move |img| crate::effects::pixelate(img, n));
@@ -5265,7 +5315,11 @@ impl App {
                     continue;
                 }
                 // A minus sign may start the amount of an adjustment that goes below zero.
-                let signed = matches!(m.kind, ModalKind::AdjustColours(k) if k.range().0 < 0);
+                let signed = match m.kind {
+                    ModalKind::AdjustColours(k) => k.range().0 < 0,
+                    ModalKind::ColourBalance => true,
+                    _ => false,
+                };
                 let minus = signed && ch == '-' && m.fields[m.focus].is_empty();
                 if !m.numeric() || ch.is_ascii_digit() || minus {
                     m.type_char(ch);

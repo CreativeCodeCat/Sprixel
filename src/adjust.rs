@@ -113,6 +113,11 @@ pub fn gamma(c: Rgba, percent: i32) -> Rgba {
     on_rgb(c, |rgb| rgb.map(|v| clamp8(255.0 * (v as f32 / 255.0).powf(exponent))))
 }
 
+/// Adds an offset to each channel: red, green and blue, each from -100 to 100 (255 is 100).
+pub fn balance(c: Rgba, offsets: [i32; 3]) -> Rgba {
+    on_rgb(c, |rgb| std::array::from_fn(|i| clamp8(rgb[i] as f32 + offsets[i] as f32 * 2.55)))
+}
+
 /// Keeps `levels` evenly spaced steps of each channel (2 to 256), so 256 leaves the picture alone.
 pub fn posterize(c: Rgba, levels: i32) -> Rgba {
     let steps = (levels.clamp(2, 256) - 1) as f32;
@@ -207,6 +212,12 @@ mod tests {
         assert_eq!(Kind::Brightness.apply(20, c), brightness(c, 20));
         assert_eq!(Kind::Hue.apply(30, c), hue(c, 30.0));
         assert_eq!(Kind::Gamma.apply(100, c), c);
+    }
+
+    #[test]
+    fn balance_adds_each_channel_offset_and_keeps_alpha() {
+        assert_eq!(balance([100, 100, 100, 80], [100, -100, 0]), [255, 0, 100, 80]);
+        assert_eq!(balance([10, 20, 30, 255], [0, 0, 0]), [10, 20, 30, 255]);
     }
 
     #[test]
