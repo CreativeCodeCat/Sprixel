@@ -3450,6 +3450,10 @@ fn onion_dialog(app: &mut App, c: &mut Ctx) {
     if text_button(c, Rect::new(left, r.bottom() - 50, rw, 32), "Reset", false) {
         c.cmds.push(Cmd::OnionReset);
     }
+    let cw = c.cv.measure("Colour…", FS) + 32;
+    if text_button(c, Rect::new(left + rw + 12, r.bottom() - 50, cw, 32), "Colour…", false) {
+        c.cmds.push(Cmd::OnionColour);
+    }
     if text_button(c, Rect::new(r.right() - 20 - bw, r.bottom() - 50, bw, 32), "Done", true) {
         app.modal = None;
     }
@@ -4922,6 +4926,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::Rename => ("Rename Layer", vec!["Name"], vec!["Rename", "Cancel"]),
         ModalKind::RenameTag(_) => ("Rename Tag", vec!["Name"], vec!["Rename", "Cancel"]),
         ModalKind::Duration => ("Frame Duration", vec!["Duration (ms)"], vec!["Apply", "Cancel"]),
+        ModalKind::OnionColour => ("Onion Skin Colour", vec!["Colour (#RRGGBB), or natural"], vec!["Apply", "Cancel"]),
         ModalKind::PlaySpeed => ("Playback Speed", vec!["Speed (10–400%)"], vec!["Apply", "Cancel"]),
         ModalKind::FrameRate => ("Frame Rate", vec!["Frames per second (1–1000)"], vec!["Apply", "Cancel"]),
         ModalKind::ReduceColours => ("Reduce Colours", vec!["Colours (2–256)"], vec!["Reduce", "Cancel"]),

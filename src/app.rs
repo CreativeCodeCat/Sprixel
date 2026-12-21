@@ -248,8 +248,10 @@ pub enum Cmd {
     ToggleOnion,
     AdjustOnionBefore(i32),
     AdjustOnionAfter(i32),
-    /// Puts the onion skin settings back to their first values: one frame each side, at 50%.
+    /// Puts the onion skin settings back to their first values: one frame each side, at 50%, untinted.
     OnionReset,
+    /// Opens the dialog for the onion skin's tint colour.
+    OnionColour,
     Shortcuts,
     About,
     SetTool(Tool),
@@ -450,6 +452,8 @@ pub enum ModalKind {
     DeleteFolder(usize),
     /// The playback speed as a percentage of the frames' own durations.
     PlaySpeed,
+    /// The colour the onion skin frames are tinted, as #RRGGBB, or natural.
+    OnionColour,
     /// The frames per second for the selected frames.
     FrameRate,
     /// The name for a new palette section.
@@ -885,6 +889,8 @@ pub struct App {
     pub play_mode: crate::doc::TagDirection,
     /// Playback speed as a percentage: 100 plays at the frames' own durations.
     pub play_speed: u32,
+    /// The colour the onion skin frames are tinted, or None for their own colours.
+    pub onion_tint: Option<Rgba>,
     pub selection: Option<IRect>,
     /// Ramp shading: the Shading tool steps pixels along a colour ramp rather than by a fixed amount.
     pub shade_ink: bool,
@@ -1070,6 +1076,7 @@ impl App {
             play_start: 0,
             play_mode: crate::doc::TagDirection::Forward,
             play_speed: 100,
+            onion_tint: None,
             preview_back: false,
             play_acc: 0.0,
             selection: None,
@@ -2263,6 +2270,7 @@ impl App {
                 | AdjustOnionBefore(_)
                 | AdjustOnionAfter(_)
                 | OnionReset
+                | OnionColour
                 | Undo
                 | Redo
                 | Copy
@@ -3178,6 +3186,11 @@ impl App {
                 self.onion_before = 1;
                 self.onion_after = 1;
                 self.onion_opacity = 50;
+                self.onion_tint = None;
+            }
+            OnionColour => {
+                let now = self.onion_tint.map_or("natural".to_string(), hex);
+                self.modal = Some(Modal::new(ModalKind::OnionColour, vec![now]));
             }
             AdjustOnionAfter(d) => {
                 self.onion_after = (self.onion_after + d).clamp(0, ONION_MAX);
@@ -4098,6 +4111,21 @@ impl App {
                         self.doc.layers[self.layer].name = name;
                     }
                     Ok(())
+                }
+            }
+            ModalKind::OnionColour => {
+                let text = m.fields[0].trim().to_ascii_lowercase();
+                if text == "natural" {
+                    self.onion_tint = None;
+                    Ok(())
+                } else {
+                    match parse_hex(&text) {
+                        Some(c) => {
+                            self.onion_tint = Some(c);
+                            Ok(())
+                        }
+                        None => Err("Enter a colour as #RRGGBB, or natural".into()),
+                    }
                 }
             }
             ModalKind::PlaySpeed => match num(&m.fields[0]) {

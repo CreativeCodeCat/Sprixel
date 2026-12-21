@@ -1015,6 +1015,25 @@ mod tests {
     }
 
     #[test]
+    fn the_onion_tint_is_set_from_a_colour_or_natural() {
+        let mut app = App::new();
+        app.run(Cmd::OnionColour);
+        app.modal.as_mut().unwrap().fields[0] = "#FF0000".into();
+        app.modal_accept(0);
+        assert_eq!(app.onion_tint, Some([255, 0, 0, 255]));
+        app.run(Cmd::OnionColour);
+        app.modal.as_mut().unwrap().fields[0] = "natural".into();
+        app.modal_accept(0);
+        assert_eq!(app.onion_tint, None);
+        app.run(Cmd::OnionColour);
+        app.modal.as_mut().unwrap().fields[0] = "blue".into();
+        app.modal_accept(0);
+        assert_eq!(app.onion_tint, None, "a colour that doesn't parse changes nothing");
+        assert!(app.modal.as_ref().unwrap().error.is_some());
+        app.modal = None;
+    }
+
+    #[test]
     fn removing_unused_tiles_keeps_the_chosen_tile_and_undoes() {
         let mut app = App::new();
         app.doc = crate::doc::Sprite::new(4, 2);

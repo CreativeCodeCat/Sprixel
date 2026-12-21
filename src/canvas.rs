@@ -286,7 +286,19 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
         onion_frames(range, app.frame, app.onion_before, app.onion_after, app.looping, strength)
     };
     let onions: Vec<(crate::doc::Image, u32)> = if app.onion {
-        shown.into_iter().map(|(f, strength)| (app.doc.onion_composite(f), strength)).collect()
+        shown
+            .into_iter()
+            .map(|(f, strength)| {
+                let mut ghost = app.doc.onion_composite(f);
+                // A tint replaces the ghost's colours, keeping its shape and opacity.
+                if let Some(t) = app.onion_tint {
+                    for p in ghost.px.iter_mut().filter(|p| p[3] > 0) {
+                        *p = [t[0], t[1], t[2], p[3]];
+                    }
+                }
+                (ghost, strength)
+            })
+            .collect()
     } else {
         Vec::new()
     };
