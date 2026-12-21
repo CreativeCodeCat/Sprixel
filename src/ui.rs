@@ -2103,6 +2103,7 @@ fn file_menu_rest(app: &App) -> Vec<Item> {
         act("Import Image Sequence…", "", Cmd::ImportSequence, true),
         Item::Sep,
         Item::Submenu { label: "Scripts", kind: PopupKind::FileScripts },
+        Item::Submenu { label: "Plugins", kind: PopupKind::FilePlugins },
         Item::Sep,
         act("Quit", "Ctrl+Q", Cmd::Quit, true),
     ]
@@ -2155,6 +2156,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             Item::Submenu { label: "Colours", kind: PopupKind::EditColours },
             Item::Submenu { label: "Filters", kind: PopupKind::EditFilters },
             Item::Submenu { label: "History", kind: PopupKind::EditHistory },
+            Item::Submenu { label: "Plugins", kind: PopupKind::EditPlugins },
             Sep,
             act("Preferences…", "Ctrl+,", Cmd::Preferences, true),
         ],
@@ -2239,8 +2241,84 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
                 Sep,
                 act("Run Script…", "", Cmd::RunScriptFile, true),
                 act("Run Last Script", "", Cmd::RunLastScript, app.last_script.is_some()),
+                act("New Script", "", Cmd::NewScript, true),
+                act("Edit Last Script", "", Cmd::EditLastScript, app.last_script.is_some()),
                 act("Open Scripts Folder", "", Cmd::OpenScriptsFolder, true),
             ]);
+            v
+        }
+        PopupKind::FilePlugins => {
+            let mut v = Vec::new();
+            for (i, p) in app.plugins.iter().enumerate() {
+                let label = match &p.error {
+                    Some(_) => format!("{} (broken)", p.name),
+                    None => {
+                        let perms = p.perms.names();
+                        let may = if perms.is_empty() { "reads only".to_string() } else { perms.join(", ") };
+                        format!("{} {} · {may}", p.name, p.version)
+                    }
+                };
+                v.push(chk(&label, "", Cmd::PluginToggle(i), app.plugin_enabled(i)));
+            }
+            if v.is_empty() {
+                v.push(act("No plugins in the plugins folder", "", Cmd::PluginReload, false));
+            }
+            let with_settings: Vec<usize> = (0..app.plugins.len())
+                .filter(|&i| app.plugin_enabled(i) && !app.plugins[i].settings.is_empty())
+                .collect();
+            if !with_settings.is_empty() {
+                v.push(Sep);
+                for i in with_settings {
+                    v.push(act(&format!("{} Settings…", app.plugins[i].name), "", Cmd::PluginSettings(i), true));
+                }
+            }
+            let documented: Vec<usize> = (0..app.plugins.len()).filter(|&i| app.plugin_readme(i).is_some()).collect();
+            if !documented.is_empty() {
+                v.push(Sep);
+                for i in documented {
+                    v.push(act(&format!("{} Help", app.plugins[i].name), "", Cmd::PluginDocs(i), true));
+                }
+            }
+            v.extend([
+                Sep,
+                act("Reload Plugins", "", Cmd::PluginReload, true),
+                act("Open Plugins Folder", "", Cmd::OpenPluginsFolder, true),
+            ]);
+            v
+        }
+        PopupKind::EditPlugins => {
+            let mut v = Vec::new();
+            for (i, p) in app.plugins.iter().enumerate().filter(|(i, _)| app.plugin_enabled(*i)) {
+                for (c, name) in p.commands.iter().enumerate() {
+                    v.push(act(name, "", Cmd::PluginCommand(i, c), true));
+                }
+            }
+            let mut tools = Vec::new();
+            for (i, p) in app.plugins.iter().enumerate().filter(|(i, _)| app.plugin_enabled(*i)) {
+                for (t, name) in p.tools.iter().enumerate() {
+                    let on = app.tool == Tool::Plugin && app.plugin_tool == Some((i, t));
+                    tools.push(chk(&format!("Tool: {name}"), "", Cmd::PluginTool(i, t), on));
+                }
+            }
+            if !v.is_empty() && !tools.is_empty() {
+                v.push(Sep);
+            }
+            v.extend(tools);
+            if v.is_empty() {
+                v.push(act("No commands or tools: enable plugins in File › Plugins", "", Cmd::PluginReload, false));
+            }
+            v
+        }
+        PopupKind::PluginEffects => {
+            let mut v = Vec::new();
+            for (i, p) in app.plugins.iter().enumerate().filter(|(i, _)| app.plugin_enabled(*i)) {
+                for (e, name) in p.effects.iter().enumerate() {
+                    v.push(act(name, "", Cmd::PluginEffect(i, e), true));
+                }
+            }
+            if v.is_empty() {
+                v.push(act("No effects: enable plugins in File › Plugins", "", Cmd::PluginReload, false));
+            }
             v
         }
         PopupKind::EditHistory => {
@@ -2295,6 +2373,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Pixelate…", "", Cmd::Pixelate, true),
             Sep,
             Item::Submenu { label: "Pipeline", kind: PopupKind::EditPipeline },
+            Item::Submenu { label: "Plugin Effects", kind: PopupKind::PluginEffects },
         ],
         PopupKind::Menu(2) => vec![
             act("Duplicate Sprite", "", Cmd::DuplicateSprite, true),
@@ -3467,6 +3546,7 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
             Some("Press on a colour to paint its matching pixels  ·  right button uses the secondary colour")
         }
         Tool::Text => Some("Click, type  ·  Alt+arrows move  ·  Enter places  ·  Esc cancels"),
+        Tool::Plugin => Some("Press and drag to use the plugin tool chosen in Edit › Plugins"),
         Tool::Tile => Some("Click or drag to place the tile  ·  Right-click empties a cell  ·  Alt+click picks a cell's tile"),
         Tool::Slice => Some("Drag to draw a slice  ·  drag inside to move it  ·  drag its corner to resize  ·  double-click to edit"),
         Tool::Polygon => {
@@ -5532,9 +5612,24 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         restore_session: app.restore_session,
         custom_title_bar: app.custom_title_bar,
     };
+    // A plugin's settings dialog is named after the plugin and lists its own settings.
+    let (plugin_title, plugin_labels, plugin_notes) = match app.modal.as_ref().map(|m| &m.kind) {
+        Some(ModalKind::PluginSettings(p)) => match app.plugins.get(*p) {
+            Some(pl) => (
+                format!("{} Settings", pl.name),
+                pl.settings.iter().map(|s| s.field_label()).collect::<Vec<_>>(),
+                vec![pl.description.clone()],
+            ),
+            None => (String::new(), Vec::new(), Vec::new()),
+        },
+        _ => (String::new(), Vec::new(), Vec::new()),
+    };
     let Some(m) = app.modal.as_mut() else { return };
 
     let (title, labels, buttons): (&str, Vec<&str>, Vec<&str>) = match &m.kind {
+        ModalKind::PluginSettings(_) => {
+            (plugin_title.as_str(), plugin_labels.iter().map(String::as_str).collect(), vec!["Save", "Cancel"])
+        }
         ModalKind::NewSprite => ("New Sprite", vec!["Width (px)", "Height (px)"], vec!["Create", "Cancel"]),
         ModalKind::CanvasSize => ("Canvas Size", vec!["Width (px)", "Height (px)"], vec!["Resize", "Cancel"]),
         ModalKind::ResizeSprite => ("Resize Sprite", vec!["Width (px)", "Height (px)"], vec!["Resize", "Cancel"]),
@@ -5670,6 +5765,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
     };
     let steps: Vec<String> = app.pipeline.iter().enumerate().map(|(i, f)| format!("{}. {}", i + 1, f.name())).collect();
     let body_lines: Vec<String> = match &m.kind {
+        ModalKind::PluginSettings(_) => plugin_notes.clone(),
         ModalKind::Pipeline if steps.is_empty() => {
             vec!["No steps yet. Add filters from Edit › Filters › Pipeline.".into()]
         }

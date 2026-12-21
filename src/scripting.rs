@@ -9,6 +9,7 @@ use crate::app::App;
 use crate::core::{IRect, Rgba};
 use mlua::{HookTriggers, Lua, LuaOptions, StdLib, Value, VmState};
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -47,6 +48,20 @@ pub fn list_scripts(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// Makes a new script in `dir`, "Script 1.lua" or the first number not taken, with a short example to start from.
+pub fn new_script_file(dir: &Path) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("Could not make the scripts folder: {e}"))?;
+    let path = (1..1000)
+        .map(|n| dir.join(format!("Script {n}.lua")))
+        .find(|p| !p.exists())
+        .ok_or("There are too many new scripts in the folder")?;
+    let template = "-- A Sprixel script. The Scripting section of the README lists the sprixel API.\n\
+                    local w, h = sprixel.size()\n\
+                    print(\"The sprite is \" .. w .. \" by \" .. h)\n";
+    std::fs::write(&path, template).map_err(|e| format!("Could not write the script: {e}"))?;
+    Ok(path)
+}
+
 /// The name shown for a script: its file name without `.lua`.
 pub fn script_label(path: &Path) -> String {
     path.file_stem().and_then(|s| s.to_str()).unwrap_or("Script").to_string()
@@ -70,50 +85,168 @@ impl App {
         }
     }
 
+    /// Makes a new script in the scripts folder and opens it in the system's text editor.
+    pub(crate) fn new_script(&mut self) {
+        let made =
+            scripts_dir().ok_or("There is no folder to keep scripts in".to_string()).and_then(|d| new_script_file(&d));
+        match made {
+            Ok(path) => {
+                let name = script_label(&path);
+                self.last_script = Some(path.clone());
+                match crate::platform::open_with_default_app(&path) {
+                    Ok(()) => self.set_status(format!("Made {name}: save it, then File › Scripts › Run Last Script")),
+                    Err(e) => self.set_status(format!("Made {name}, but could not open it: {e}")),
+                }
+            }
+            Err(e) => self.set_status(e),
+        }
+    }
+
+    /// Opens the last script run in the system's text editor.
+    pub(crate) fn edit_last_script(&mut self) {
+        match self.last_script.clone() {
+            Some(path) => {
+                if let Err(e) = crate::platform::open_with_default_app(&path) {
+                    self.set_status(format!("Could not open the script: {e}"));
+                }
+            }
+            None => self.set_status("No script has been run yet"),
+        }
+    }
+
     /// Runs Lua `source` against the open document as one undo step, and returns what it printed. On an error
     /// the document, palette, colours and selection go back to how they were, and no step is left behind.
     pub(crate) fn run_script(&mut self, source: &str, name: &str) -> Result<String, String> {
+        let settings = HashMap::new();
+        self.guarded("Run Script", |app| {
+            run_sandboxed(app, Perms::ALL, &settings, |lua| lua.load(source).set_name(format!("={name}")).exec())
+        })
+    }
+
+    /// Runs `run` as one undo step named `label`, palette included. If it fails, the document, palette, current
+    /// layer and frame, selection and colours go back to how they were, and no step is left behind.
+    pub(crate) fn guarded(
+        &mut self,
+        label: &'static str,
+        run: impl FnOnce(&mut App) -> Result<String, String>,
+    ) -> Result<String, String> {
         self.commit_floating();
-        let before = (
-            self.doc.clone(),
-            self.palette.clone(),
-            (self.layer, self.frame),
-            (self.selection, self.selection_mask.clone()),
-            (self.primary, self.secondary),
-            self.dirty,
-        );
-        self.step_label = "Run Script";
+        let saved = Saved::take(self);
+        self.step_label = label;
         self.begin_transaction();
         // The step keeps the palette too, since a script may change it.
         self.push_undo_with_palette();
-        let result = run_lua(self, source, name);
+        let result = run(self);
         self.end_transaction();
-        self.layer = self.layer.min(self.doc.layers.len() - 1);
-        self.frame = self.frame.min(self.doc.frames.len() - 1);
+        self.settle();
         if result.is_err() {
-            let (doc, palette, (layer, frame), (selection, mask), (primary, secondary), dirty) = before;
-            self.doc = doc;
-            self.palette = palette;
-            (self.layer, self.frame) = (layer, frame);
-            (self.selection, self.selection_mask) = (selection, mask);
-            (self.primary, self.secondary) = (primary, secondary);
-            self.dirty = dirty;
+            saved.put_back(self);
             self.discard_undo_step();
         }
-        self.palette_sel = self.palette_sel.min(self.palette.len().saturating_sub(1));
         result
+    }
+
+    /// Keeps the current layer, frame and swatch in range after a script changed the document.
+    pub(crate) fn settle(&mut self) {
+        self.layer = self.layer.min(self.doc.layers.len() - 1);
+        self.frame = self.frame.min(self.doc.frames.len() - 1);
+        self.palette_sel = self.palette_sel.min(self.palette.len().saturating_sub(1));
     }
 }
 
 /// `set_pixel`'s arguments: x, y, red, green, blue, then alpha, frame and layer, which may be left out.
 type SetPixelArgs = (i32, i32, i64, i64, i64, Option<i64>, Option<i64>, Option<i64>);
 
+/// What a run of Lua may change. Reading is always allowed. Scripts the user runs may change everything; a plugin
+/// only what it declares.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Perms {
+    pub pixels: bool,
+    /// Layers, frames, tags, and which layer and frame are current.
+    pub layers: bool,
+    /// The palette and the primary and secondary colours.
+    pub palette: bool,
+    pub selection: bool,
+}
+
+impl Perms {
+    pub const ALL: Perms = Perms { pixels: true, layers: true, palette: true, selection: true };
+
+    /// The permission names a plugin may declare, with what each allows.
+    pub const NAMES: [(&'static str, &'static str); 4] = [
+        ("pixels", "change pixels"),
+        ("layers", "change layers, frames and tags"),
+        ("palette", "change the palette and colours"),
+        ("selection", "change the selection"),
+    ];
+
+    /// Adds the permission called `name`. False if there is no such permission.
+    pub fn grant(&mut self, name: &str) -> bool {
+        match name {
+            "pixels" => self.pixels = true,
+            "layers" => self.layers = true,
+            "palette" => self.palette = true,
+            "selection" => self.selection = true,
+            _ => return false,
+        }
+        true
+    }
+
+    /// The names of the permissions given, for showing to the user.
+    pub fn names(self) -> Vec<&'static str> {
+        let on = [self.pixels, self.layers, self.palette, self.selection];
+        Perms::NAMES.iter().zip(on).filter(|(_, on)| *on).map(|((name, _), _)| *name).collect()
+    }
+}
+
+/// Refuses a change the run has no permission for.
+fn need(allowed: bool, what: &str) -> mlua::Result<()> {
+    if allowed {
+        Ok(())
+    } else {
+        Err(fail(format!("this plugin has no permission to {what}")))
+    }
+}
+
+/// What a script can change, kept so a failed run can be put back exactly.
+pub(crate) struct Saved {
+    doc: crate::doc::Sprite,
+    palette: Vec<Rgba>,
+    place: (usize, usize),
+    selection: (Option<IRect>, Option<crate::selection::SelectionMask>),
+    colours: (Rgba, Rgba),
+    dirty: bool,
+}
+
+impl Saved {
+    pub(crate) fn take(app: &App) -> Saved {
+        Saved {
+            doc: app.doc.clone(),
+            palette: app.palette.clone(),
+            place: (app.layer, app.frame),
+            selection: (app.selection, app.selection_mask.clone()),
+            colours: (app.primary, app.secondary),
+            dirty: app.dirty,
+        }
+    }
+
+    pub(crate) fn put_back(self, app: &mut App) {
+        app.doc = self.doc;
+        app.palette = self.palette;
+        (app.layer, app.frame) = self.place;
+        (app.selection, app.selection_mask) = self.selection;
+        (app.primary, app.secondary) = self.colours;
+        app.dirty = self.dirty;
+        app.settle();
+    }
+}
+
 fn fail(msg: impl Into<String>) -> mlua::Error {
     mlua::Error::runtime(msg.into())
 }
 
 /// A colour from Lua numbers, each clamped to 0–255.
-fn colour(r: i64, g: i64, b: i64, a: Option<i64>) -> Rgba {
+pub(crate) fn colour(r: i64, g: i64, b: i64, a: Option<i64>) -> Rgba {
     let c = |v: i64| v.clamp(0, 255) as u8;
     [c(r), c(g), c(b), c(a.unwrap_or(255))]
 }
@@ -150,8 +283,9 @@ fn palette_unlocked(app: &App) -> mlua::Result<()> {
     }
 }
 
-/// Runs `source` in a fresh sandboxed Lua with the `sprixel` table bound to `app`.
-fn run_lua(app: &mut App, source: &str, name: &str) -> Result<String, String> {
+/// A fresh Lua with only the string, table, math, utf8 and coroutine libraries, no way to load code or reach
+/// files, a memory limit, and a stop after the time limit.
+pub(crate) fn sandbox() -> Result<Lua, String> {
     let libs = StdLib::STRING | StdLib::TABLE | StdLib::MATH | StdLib::UTF8 | StdLib::COROUTINE;
     let lua = Lua::new_with(libs, LuaOptions::new()).map_err(|e| e.to_string())?;
     let globals = lua.globals();
@@ -168,7 +302,18 @@ fn run_lua(app: &mut App, source: &str, name: &str) -> Result<String, String> {
         }
     })
     .map_err(|e| e.to_string())?;
+    Ok(lua)
+}
 
+/// Runs `body` in a fresh sandbox with the `sprixel` table bound to `app`, allowing the changes in `perms`.
+/// `settings` are a plugin's setting values, read with `sprixel.setting(key)`. Returns what was printed.
+pub(crate) fn run_sandboxed(
+    app: &mut App,
+    perms: Perms,
+    settings: &HashMap<String, f64>,
+    body: impl FnOnce(&Lua) -> mlua::Result<()>,
+) -> Result<String, String> {
+    let lua = sandbox()?;
     let app = RefCell::new(app);
     let output = RefCell::new(String::new());
     let result = lua.scope(|scope| {
@@ -188,6 +333,7 @@ fn run_lua(app: &mut App, source: &str, name: &str) -> Result<String, String> {
         api.set(
             "set_current_layer",
             scope.create_function(|_, i: i64| {
+                need(perms.layers, "change which layer is current")?;
                 let mut a = app.borrow_mut();
                 let n = a.doc.layers.len();
                 a.layer = index(Some(i), 0, n, "layer")?;
@@ -197,6 +343,7 @@ fn run_lua(app: &mut App, source: &str, name: &str) -> Result<String, String> {
         api.set(
             "set_current_frame",
             scope.create_function(|_, i: i64| {
+                need(perms.layers, "change which frame is current")?;
                 let mut a = app.borrow_mut();
                 let n = a.doc.frames.len();
                 a.frame = index(Some(i), 0, n, "frame")?;
@@ -217,6 +364,7 @@ fn run_lua(app: &mut App, source: &str, name: &str) -> Result<String, String> {
         api.set(
             "set_pixel",
             scope.create_function(|_, (x, y, r, g, b, al, f, l): SetPixelArgs| {
+                need(perms.pixels, "change pixels")?;
                 let mut a = app.borrow_mut();
                 let fi = index(f, a.frame, a.doc.frames.len(), "frame")?;
                 let li = index(l, a.layer, a.doc.layers.len(), "layer")?;
@@ -237,6 +385,7 @@ fn run_lua(app: &mut App, source: &str, name: &str) -> Result<String, String> {
         api.set(
             "set_layer_name",
             scope.create_function(|_, (i, name): (i64, String)| {
+                need(perms.layers, "change layers")?;
                 let mut a = app.borrow_mut();
                 let li = index(Some(i), 0, a.doc.layers.len(), "layer")?;
                 a.doc.layers[li].name = name.chars().take(100).collect();
@@ -254,6 +403,7 @@ fn run_lua(app: &mut App, source: &str, name: &str) -> Result<String, String> {
         api.set(
             "set_layer_visible",
             scope.create_function(|_, (i, v): (i64, bool)| {
+                need(perms.layers, "change layers")?;
                 let mut a = app.borrow_mut();
                 let li = index(Some(i), 0, a.doc.layers.len(), "layer")?;
                 a.doc.layers[li].visible = v;
@@ -271,6 +421,7 @@ fn run_lua(app: &mut App, source: &str, name: &str) -> Result<String, String> {
         api.set(
             "set_layer_opacity",
             scope.create_function(|_, (i, v): (i64, i64)| {
+                need(perms.layers, "change layers")?;
                 let mut a = app.borrow_mut();
                 let li = index(Some(i), 0, a.doc.layers.len(), "layer")?;
                 a.doc.layers[li].opacity = v.clamp(0, 255) as u8;
@@ -280,6 +431,7 @@ fn run_lua(app: &mut App, source: &str, name: &str) -> Result<String, String> {
         api.set(
             "add_layer",
             scope.create_function(|_, name: Option<String>| {
+                need(perms.layers, "add layers")?;
                 let mut a = app.borrow_mut();
                 if a.doc.layers.len() >= 256 {
                     return Err(fail("a sprite can have at most 256 layers"));
@@ -295,6 +447,7 @@ fn run_lua(app: &mut App, source: &str, name: &str) -> Result<String, String> {
         api.set(
             "add_frame",
             scope.create_function(|_, ()| {
+                need(perms.layers, "add frames")?;
                 let mut a = app.borrow_mut();
                 if a.doc.frames.len() >= 10_000 {
                     return Err(fail("a sprite can have at most 10000 frames"));
@@ -315,6 +468,7 @@ fn run_lua(app: &mut App, source: &str, name: &str) -> Result<String, String> {
         api.set(
             "set_frame_duration",
             scope.create_function(|_, (i, ms): (i64, i64)| {
+                need(perms.layers, "change frames")?;
                 let mut a = app.borrow_mut();
                 let fi = index(Some(i), 0, a.doc.frames.len(), "frame")?;
                 if !(1..=60_000).contains(&ms) {
@@ -337,6 +491,7 @@ fn run_lua(app: &mut App, source: &str, name: &str) -> Result<String, String> {
         api.set(
             "add_tag",
             scope.create_function(|_, (name, first, last): (String, i64, i64)| {
+                need(perms.layers, "add tags")?;
                 let mut a = app.borrow_mut();
                 let n = a.doc.frames.len();
                 let from = index(Some(first), 0, n, "frame")?;
@@ -363,6 +518,7 @@ fn run_lua(app: &mut App, source: &str, name: &str) -> Result<String, String> {
         api.set(
             "set_palette_colour",
             scope.create_function(|_, (i, r, g, b, al): (i64, i64, i64, i64, Option<i64>)| {
+                need(perms.palette, "change the palette")?;
                 let mut a = app.borrow_mut();
                 palette_unlocked(&a)?;
                 let pi = index(Some(i), 0, a.palette.len(), "palette colour")?;
@@ -373,6 +529,7 @@ fn run_lua(app: &mut App, source: &str, name: &str) -> Result<String, String> {
         api.set(
             "add_palette_colour",
             scope.create_function(|_, (r, g, b, al): (i64, i64, i64, Option<i64>)| {
+                need(perms.palette, "change the palette")?;
                 let mut a = app.borrow_mut();
                 palette_unlocked(&a)?;
                 if a.palette.len() >= 256 {
@@ -393,6 +550,7 @@ fn run_lua(app: &mut App, source: &str, name: &str) -> Result<String, String> {
         api.set(
             "set_primary",
             scope.create_function(|_, (r, g, b, al): (i64, i64, i64, Option<i64>)| {
+                need(perms.palette, "change the colours")?;
                 app.borrow_mut().primary = colour(r, g, b, al);
                 Ok(())
             })?,
@@ -407,6 +565,7 @@ fn run_lua(app: &mut App, source: &str, name: &str) -> Result<String, String> {
         api.set(
             "set_secondary",
             scope.create_function(|_, (r, g, b, al): (i64, i64, i64, Option<i64>)| {
+                need(perms.palette, "change the colours")?;
                 app.borrow_mut().secondary = colour(r, g, b, al);
                 Ok(())
             })?,
@@ -423,6 +582,7 @@ fn run_lua(app: &mut App, source: &str, name: &str) -> Result<String, String> {
         api.set(
             "select",
             scope.create_function(|_, (x, y, w, h): (i32, i32, i32, i32)| {
+                need(perms.selection, "change the selection")?;
                 let mut a = app.borrow_mut();
                 let r = IRect::new(x, y, w, h).intersect(&a.doc.bounds());
                 if r.w <= 0 || r.h <= 0 {
@@ -436,12 +596,14 @@ fn run_lua(app: &mut App, source: &str, name: &str) -> Result<String, String> {
         api.set(
             "deselect",
             scope.create_function(|_, ()| {
+                need(perms.selection, "change the selection")?;
                 let mut a = app.borrow_mut();
                 a.selection = None;
                 a.selection_mask = None;
                 Ok(())
             })?,
         )?;
+        api.set("setting", scope.create_function(|_, key: String| Ok(settings.get(&key).copied()))?)?;
         lua.globals().set("sprixel", api)?;
         // `print` adds to what the status bar shows when the script ends.
         lua.globals().set(
@@ -471,7 +633,7 @@ fn run_lua(app: &mut App, source: &str, name: &str) -> Result<String, String> {
                 Ok(())
             })?,
         )?;
-        lua.load(source).set_name(format!("={name}")).exec()
+        body(&lua)
     });
     result.map_err(|e| e.to_string())?;
     Ok(output.into_inner())
@@ -596,6 +758,18 @@ mod tests {
         assert_eq!(out, format!("drew {} pixels", w.min(h)));
         assert_eq!(app.cel().get(2, 2), [255, 0, 0, 255]);
         assert_eq!(app.doc.layers[app.layer].name, "Diagonal");
+    }
+
+    #[test]
+    fn a_new_script_gets_the_first_free_name_and_runs() {
+        let dir = std::env::temp_dir().join(format!("sprixel-new-script-{}", std::process::id()));
+        let first = new_script_file(&dir).unwrap();
+        let second = new_script_file(&dir).unwrap();
+        assert_eq!((script_label(&first), script_label(&second)), ("Script 1".to_string(), "Script 2".to_string()));
+        let source = std::fs::read_to_string(&first).unwrap();
+        let out = App::new().run_script(&source, "Script 1").unwrap();
+        assert!(out.starts_with("The sprite is "), "the template runs: {out}");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

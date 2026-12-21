@@ -22,6 +22,7 @@ mod icons;
 mod layers;
 mod palette;
 mod platform;
+mod plugins;
 mod renderer;
 mod scripting;
 mod selection;
@@ -219,6 +220,7 @@ impl platform::Program for Editors {
         app.apply_settings(&self.settings);
         app.brush_presets = brushes::load_library();
         app.palette_presets = palette::load_presets();
+        app.load_plugins();
         app.autosave = true;
         // Recovery files are named after the window, so windows don't share them.
         app.recovery_tag = format!("{}-{slot}", std::process::id());

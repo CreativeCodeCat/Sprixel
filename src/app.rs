@@ -407,6 +407,26 @@ pub enum Cmd {
     RunLastScript,
     /// Opens the scripts folder in the file manager, making it first if need be.
     OpenScriptsFolder,
+    /// Makes a new script in the scripts folder and opens it in the system's text editor.
+    NewScript,
+    /// Opens the last script run in the system's text editor.
+    EditLastScript,
+    /// Turns a plugin on or off.
+    PluginToggle(usize),
+    /// Finds the plugins in the plugins folder again.
+    PluginReload,
+    /// Opens the plugins folder in the file manager, making it first if need be.
+    OpenPluginsFolder,
+    /// Opens a plugin's settings dialog.
+    PluginSettings(usize),
+    /// Opens a plugin's README.
+    PluginDocs(usize),
+    /// Runs a plugin's command: (plugin, command).
+    PluginCommand(usize, usize),
+    /// Applies a plugin's effect to the selection: (plugin, effect).
+    PluginEffect(usize, usize),
+    /// Chooses a plugin's tool for the canvas: (plugin, tool).
+    PluginTool(usize, usize),
     /// Asks for a TrueType, OpenType or BDF font file, copies it into Sprixel's font folder and uses it.
     ImportFont,
     /// Sets how text sits on the point it is placed at, and restyles the text being typed.
@@ -691,6 +711,8 @@ pub enum ModalKind {
     ColourBalance,
     Dither,
     Convolve,
+    /// The settings of the plugin at this index.
+    PluginSettings(usize),
     /// Lists the effect pipeline's steps; Run applies them.
     Pipeline,
     /// Skew (`centred` false) or shear (`centred` true) the whole sprite by whole pixels.
@@ -940,6 +962,12 @@ pub enum PopupKind {
     EditHistory,
     /// The scripts in the scripts folder, and running a script, under File.
     FileScripts,
+    /// The plugin manager, under File: turning plugins on and off, and their settings.
+    FilePlugins,
+    /// The commands and tools of the enabled plugins, under Edit.
+    EditPlugins,
+    /// The effects of the enabled plugins, under Edit › Filters.
+    PluginEffects,
     /// Grayscale and indexed modes, under Sprite.
     SpriteColourMode,
     /// The canvas and crop commands, under Sprite.
@@ -1195,6 +1223,13 @@ pub struct App {
     pub text_align: crate::tools::TextAlign,
     /// The script run last, for File › Scripts › Run Last Script.
     pub(crate) last_script: Option<PathBuf>,
+    /// The plugins found, which are enabled and their settings, and where that is saved (None in tests).
+    pub(crate) plugins: Vec<crate::plugins::Plugin>,
+    pub(crate) plugin_state: crate::plugins::PluginState,
+    pub(crate) plugin_state_path: Option<PathBuf>,
+    /// The plugin tool in use, as (plugin, tool), and its press-to-release in progress.
+    pub(crate) plugin_tool: Option<(usize, usize)>,
+    pub(crate) plugin_gesture: Option<crate::plugins::Gesture>,
     pub text_background: bool,
     /// The outline font the text tool draws with, or None for the built-in pixel font.
     pub text_font: Option<std::path::PathBuf>,
@@ -1462,6 +1497,11 @@ impl App {
             text_size: 1,
             text_align: Default::default(),
             last_script: None,
+            plugins: Vec::new(),
+            plugin_state: Default::default(),
+            plugin_state_path: None,
+            plugin_tool: None,
+            plugin_gesture: None,
             text_background: false,
             text_font: None,
             fonts: crate::fonts::Library::discover(),
@@ -4322,6 +4362,34 @@ impl App {
                 Some(path) => self.run_script_file(&path),
                 None => self.set_status("No script has been run yet"),
             },
+            NewScript => self.new_script(),
+            EditLastScript => self.edit_last_script(),
+            PluginToggle(p) => self.toggle_plugin(p),
+            PluginReload => {
+                let enabled = self.plugin_state.enabled.clone();
+                self.load_plugins();
+                if self.plugin_state_path.is_none() {
+                    self.plugin_state.enabled = enabled;
+                }
+                let n = self.plugins.len();
+                self.set_status(format!("Found {n} plugin{}", if n == 1 { "" } else { "s" }));
+            }
+            OpenPluginsFolder => match crate::plugins::plugins_dir() {
+                Some(dir) => {
+                    let opened = std::fs::create_dir_all(&dir)
+                        .map_err(|e| e.to_string())
+                        .and_then(|_| platform::open_with_default_app(&dir));
+                    if let Err(e) = opened {
+                        self.set_status(format!("Could not open the plugins folder: {e}"));
+                    }
+                }
+                None => self.set_status("There is no folder to keep plugins in"),
+            },
+            PluginSettings(p) => self.open_plugin_settings(p),
+            PluginDocs(p) => self.open_plugin_readme(p),
+            PluginCommand(p, c) => self.run_plugin_command(p, c),
+            PluginEffect(p, e) => self.run_plugin_effect(p, e),
+            PluginTool(p, t) => self.use_plugin_tool(p, t),
             OpenScriptsFolder => match crate::scripting::scripts_dir() {
                 Some(dir) => {
                     let opened = std::fs::create_dir_all(&dir)
@@ -5078,6 +5146,7 @@ impl App {
                 self.run_pipeline();
                 Ok(())
             }
+            ModalKind::PluginSettings(p) => self.apply_plugin_settings(p, &m.fields),
             kind @ (ModalKind::AdjustColours(_)
             | ModalKind::Noise
             | ModalKind::Dither

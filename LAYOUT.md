@@ -55,7 +55,7 @@ src/
 | `fonts.rs` | exists | fonts for the text tool: installed outline fonts, BDF bitmap fonts and imported fonts; none are bundled |
 | `settings.rs` | exists | |
 | `scripting.rs` | exists | the Lua script engine and the `sprixel` API; the scripts folder and File › Scripts |
-| `plugins.rs` | planned | |
+| `plugins.rs` | exists | plugin folders and `plugin.lua` tables, permissions, settings and `plugins.json`, running plugin commands, effects and tools |
 | `renderer.rs` | exists | |
 | `canvas.rs` | exists | |
 | `icons.rs` | exists | |

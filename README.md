@@ -83,9 +83,10 @@ Website: [sprixel.org](https://sprixel.org/)
   - New and Open use a new tab. An untouched blank sprite is replaced instead, and opening a file that's already open switches to its tab.
   - Close (`Ctrl+W`) asks about unsaved changes. Reopen Closed (`Ctrl+Shift+T`) brings back the last 10 closed tabs as they were, undo history included.
   - Middle-click a tab to close it. Sprite › Duplicate Sprite opens a copy in a new tab.
-- **Scripts:** File › Scripts runs Lua scripts against the open sprite. It lists the scripts in your scripts folder, and has Run Script… for any `.lua` file, Run Last Script, and Open Scripts Folder. A run is one undo step; a script that fails leaves the sprite as it was and shows its error and line in the status bar. See [Scripting](#scripting).
+- **Scripts:** File › Scripts runs Lua scripts against the open sprite. It lists the scripts in your scripts folder, and has Run Script… for any `.lua` file, Run Last Script, and Open Scripts Folder. A run is one undo step; a script that fails leaves the sprite as it was and shows its error and line in the status bar. See [Scripting](#scripting). New Script makes a script from a short example and opens it in your text editor, and Edit Last Script opens the last one run.
+- **Plugins:** a plugin adds commands (Edit › Plugins), effects (Edit › Filters › Plugin Effects) and canvas tools (Edit › Plugins › Tool: …) written in Lua. File › Plugins lists them with what each may change, turns them on and off, opens their settings and their own help, and reloads the plugins folder. Plugins start turned off. See [Plugins](#plugins).
 - **Command search** (`Ctrl+K`): type part of any menu command or tool name, then press `Enter` to run it. It shows each command's shortcut. Commands in a menu's submenus are included, shown as Menu › Submenu › Command.
-- **Menus:** the long menus group related commands into submenus, marked with `›`: File has Open Recent, Export and Scripts; Edit has Selection (including Fill Selection, Stroke Selection and Selection to New Layer), Transform Selection, Colours and Filters; Sprite has Colour Mode, Canvas, Flips and Turns, and Skew and Shear; Layer has Layer Type (background, reference and tilemap), Arrange (move, merge and flatten), Blend Mode and Align Layer; Frame has Navigate; View has Zoom, Grid and Rulers, Pixel Aspect, Show (split view, transparency and the onion skin), Panels, Interface and Theme; Window has Tabs, Dock or Float Panel and Layouts.
+- **Menus:** the long menus group related commands into submenus, marked with `›`: File has Open Recent, Export, Scripts and Plugins; Edit has Selection (including Fill Selection, Stroke Selection and Selection to New Layer), Transform Selection, Colours, Filters, History and Plugins; Sprite has Colour Mode, Canvas, Flips and Turns, and Skew and Shear; Layer has Layer Type (background, reference and tilemap), Arrange (move, merge and flatten), Blend Mode and Align Layer; Frame has Navigate; View has Zoom, Grid and Rulers, Pixel Aspect, Show (split view, transparency and the onion skin), Panels, Interface and Theme; Window has Tabs, Dock or Float Panel and Layouts.
 
 ### Interface and settings
 
@@ -221,6 +222,8 @@ Closing the window with its title-bar button can't show the save prompt. Sprixel
 | Palette presets you add | `.gpl` or `.hex` files in `~/.local/share/sprixel/palettes/`. Sprixel also looks in `/usr/share/sprixel/palettes/` and `/usr/local/share/sprixel/palettes/`; the built-in ones are in `data/palettes/` |
 | Fonts you import | `~/.local/share/sprixel/fonts/` |
 | Your scripts, listed in File › Scripts | `.lua` files in `~/.local/share/sprixel/scripts/` |
+| Plugins | one folder each in `~/.local/share/sprixel/plugins/`, holding `plugin.lua` |
+| Which plugins are on, and their settings | `~/.config/sprixel/plugins.json` |
 | Recovery copies of unsaved work | `~/.local/state/sprixel/recovery-PID-WINDOW-N.sprixel`, each with a `.txt` file beside it naming the file it came from (or `$XDG_STATE_HOME/sprixel/`) |
 
 On Windows these are in `%APPDATA%\Sprixel`, and presets are also read from a `palettes` folder beside the program. The settings file holds plain `key = value` lines and is rewritten when Sprixel exits.
@@ -278,6 +281,64 @@ sprixel.set_layer_name(sprixel.current_layer(), "Diagonal")
 print("drew " .. math.min(w, h) .. " pixels")
 ```
 
+## Plugins
+
+A plugin is a folder in `~/.local/share/sprixel/plugins/` holding a `plugin.lua` that returns a table. It runs in the same sandbox as scripts and uses the same `sprixel` API, but it may only change what its `permissions` list: `pixels`, `layers` (layers, frames, tags, and which layer and frame are current), `palette` (the palette and the primary and secondary colours) and `selection`. Reading is always allowed. A plugin that tries anything else is stopped with a message, and what it did is put back. Plugins start turned off; File › Plugins shows each one's permissions and turns it on. A broken `plugin.lua` is listed as broken, with nothing added.
+
+| Field | What it is |
+|---|---|
+| `name` | Required. Shown in the menus. |
+| `version`, `description` | Optional text. The description is shown in the settings dialog. |
+| `permissions` | A list of the permission names above. |
+| `settings` | A list of `{ key, label, default, min, max }`. File › Plugins › *Name* Settings… sets them, and the plugin reads them with `sprixel.setting(key)`. |
+| `commands` | A list of `{ name, run = function() … end }`, in Edit › Plugins. Each run is one undo step. |
+| `effects` | A list of `{ name, pixel = function(r, g, b, a, x, y) return r, g, b, a end }`, in Edit › Filters › Plugin Effects, applied to each selected pixel (or the whole cel) as one undo step. Returning nothing leaves the pixel as it was. Effects need the `pixels` permission. |
+| `tools` | A list of `{ name, on_press, on_drag, on_release }`, in Edit › Plugins as Tool: *name*. Each function gets `(x, y, previous x, previous y, start x, start y)`; a press to its release is one undo step. |
+
+A `README.md` in the plugin's folder is listed as File › Plugins › *Name* Help. An example:
+
+```lua
+-- plugin.lua
+return {
+  name = "Starter kit",
+  version = "1.0",
+  description = "An inverting effect, a checkerboard command and a dot tool",
+  permissions = { "pixels" },
+  settings = {
+    { key = "cell", label = "Checker size", default = 4, min = 1, max = 64 },
+  },
+  commands = {
+    {
+      name = "Checkerboard",
+      run = function()
+        local w, h = sprixel.size()
+        local cell = sprixel.setting("cell")
+        local n = 0
+        for y = 0, h - 1 do
+          for x = 0, w - 1 do
+            if (x // cell + y // cell) % 2 == 0 then
+              sprixel.set_pixel(x, y, 0, 0, 0)
+              n = n + 1
+            end
+          end
+        end
+        print(n .. " pixels drawn")
+      end,
+    },
+  },
+  effects = {
+    { name = "Invert", pixel = function(r, g, b, a) return 255 - r, 255 - g, 255 - b, a end },
+  },
+  tools = {
+    {
+      name = "Dots",
+      on_press = function(x, y) sprixel.set_pixel(x, y, sprixel.primary()) end,
+      on_drag = function(x, y) sprixel.set_pixel(x, y, sprixel.primary()) end,
+    },
+  },
+}
+```
+
 ## File format
 
 A `.sprixel` file has three parts:
@@ -319,7 +380,8 @@ The code follows the module plan in [LAYOUT.md](LAYOUT.md), which also lists the
 | [settings.rs](src/settings.rs) | Settings file, history file (recent and open files), recovery files, theme files. |
 | [renderer.rs](src/renderer.rs) | Software renderer with UI scaling: clipping, rounded panels, text, icons. |
 | [fonts.rs](src/fonts.rs) | Fonts for the text tool: the TrueType and OpenType fonts installed on the system, BDF bitmap fonts, and fonts imported into Sprixel's font folder. |
-| [scripting.rs](src/scripting.rs) | The Lua script engine: the sandbox, the `sprixel` API, the scripts folder. |
+| [scripting.rs](src/scripting.rs) | The Lua script engine: the sandbox, the `sprixel` API and its permissions, the scripts folder. |
+| [plugins.rs](src/plugins.rs) | Plugins: finding and checking them, their permissions, settings and saved state, and running their commands, effects and tools. |
 | [canvas.rs](src/canvas.rs) | The sprite viewport: zoom, pan, drawing the sprite and its overlays, canvas input. |
 | [icons.rs](src/icons.rs) | Icons as small vector drawings, rasterised with anti-aliasing at any size. |
 | [ui.rs](src/ui.rs) | Themes, the workspace layout, widgets, panels, menus, popups and dialogs. |

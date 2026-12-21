@@ -551,7 +551,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Lua scripting
 - [x] Script manager
 - [x] Script execution
-- [ ] Script editor
+- [x] Script editor
 - [x] Script API
 - [x] Document API
 - [x] Layer API
@@ -560,14 +560,14 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Pixel API
 - [x] Selection API
 - [x] Animation API
-- [ ] Custom commands
-- [ ] Custom tools
-- [ ] Custom effects
-- [ ] Extension system
-- [ ] Plugin manager
-- [ ] Plugin settings
-- [ ] Plugin permissions
-- [ ] Plugin documentation
+- [x] Custom commands
+- [x] Custom tools
+- [x] Custom effects
+- [x] Extension system
+- [x] Plugin manager
+- [x] Plugin settings
+- [x] Plugin permissions
+- [x] Plugin documentation
 
 ## 20. Command line interface
 

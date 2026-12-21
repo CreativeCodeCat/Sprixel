@@ -47,6 +47,9 @@ pub enum Tool {
     Tile,
     /// Draws, selects, moves and resizes slices.
     Slice,
+    /// A tool added by a plugin; which one is `App::plugin_tool`. It is chosen from Edit › Plugins, not the
+    /// tool column.
+    Plugin,
 }
 
 impl Tool {
@@ -124,6 +127,7 @@ impl Tool {
             Tool::Dither => "",
             Tool::Tile => "",
             Tool::Slice => "",
+            Tool::Plugin => "",
             Tool::Eraser => "E",
             Tool::Fill => "G",
             Tool::Picker => "I",
@@ -163,6 +167,7 @@ impl Tool {
             Tool::Dither => Icon::Dither,
             Tool::Tile => Icon::Tile,
             Tool::Slice => Icon::Slice,
+            Tool::Plugin => Icon::Presets,
             Tool::Eraser => Icon::Eraser,
             Tool::Fill => Icon::Fill,
             Tool::Picker => Icon::Picker,
@@ -202,6 +207,7 @@ impl Tool {
             Tool::Dither => "Dither",
             Tool::Tile => "Tile",
             Tool::Slice => "Slice",
+            Tool::Plugin => "Plugin tool",
             Tool::Eraser => "Eraser (E)",
             Tool::Fill => "Fill (G)",
             Tool::Picker => "Eyedropper (I)",
@@ -988,6 +994,7 @@ impl App {
         match tool {
             Tool::Tile => self.tile_press(p, button, inp.alt),
             Tool::Slice => self.slice_press(p, button, inp.double),
+            Tool::Plugin => self.plugin_tool_event(crate::plugins::Phase::Press, p),
             Tool::Pencil | Tool::Eraser => {
                 if self.layer_blocked() {
                     return;
@@ -1242,6 +1249,10 @@ impl App {
     }
 
     pub fn canvas_drag(&mut self, p: (i32, i32), mouse: (i32, i32), shift: bool) {
+        if self.tool == Tool::Plugin {
+            self.plugin_tool_event(crate::plugins::Phase::Drag, p);
+            return;
+        }
         if let Some(draft) = self.transform.as_mut() {
             if draft.grab.is_some() {
                 draft.drag(cell_centre(p));
@@ -2097,6 +2108,10 @@ impl App {
     }
 
     pub fn canvas_release(&mut self) {
+        if self.tool == Tool::Plugin {
+            self.plugin_release();
+            return;
+        }
         if let Some(draft) = self.transform.as_mut() {
             draft.grab = None;
         }
