@@ -64,21 +64,25 @@ impl Sprite {
             return;
         }
         let (opacity, mode) = (self.layers[at].opacity, self.layers[at].blend);
-        for f in &mut self.frames {
-            let mut top = f.cels[at].clone();
+        for f in 0..self.frames.len() {
+            // Both cels are merged as they are shown, so effects on either layer are baked into the result.
+            let mut merged = self.shown_cel(f, at - 1).into_owned();
+            let mut top = self.shown_cel(f, at).into_owned();
             for p in &mut top.px {
                 *p = with_opacity(*p, opacity);
             }
             if mode == crate::core::BlendMode::Normal {
-                f.cels[at - 1].stamp(&top, 0, 0);
+                merged.stamp(&top, 0, 0);
             } else {
-                for (d, s) in f.cels[at - 1].px.iter_mut().zip(&top.px) {
+                for (d, s) in merged.px.iter_mut().zip(&top.px) {
                     if s[3] > 0 {
                         *d = crate::core::blend(*d, *s, mode);
                     }
                 }
             }
+            self.frames[f].cels[at - 1] = merged;
         }
+        self.layers[at - 1].effects.clear();
         self.remove_layer(at);
     }
 
@@ -504,6 +508,20 @@ mod tests {
         s.insert_layer(1, Layer { depth: 1, ..Layer::new("Child") }, None);
         s.insert_layer(2, Layer::folder("F"), None);
         s
+    }
+
+    #[test]
+    fn merging_down_bakes_both_layers_effects_into_the_result() {
+        use crate::effects::Filter;
+        let mut s = Sprite::new(3, 1);
+        s.insert_layer(1, Layer::new("Top"), None);
+        s.frames[0].cels[0].set(1, 0, [200, 0, 0, 255]);
+        s.layers[0].effects = vec![Filter::Pixelate(2)];
+        let shown = s.shown_cel(0, 0).into_owned();
+        s.merge_down(1);
+        assert_eq!(s.layers.len(), 1);
+        assert_eq!(s.frames[0].cels[0].px, shown.px, "the merged pixels are what the lower layer showed");
+        assert!(s.layers[0].effects.is_empty(), "the effects are now in the pixels");
     }
 
     #[test]

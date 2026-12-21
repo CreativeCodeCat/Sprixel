@@ -1928,6 +1928,22 @@ enum Item {
 /// The names of the tag colours, in the order of `doc::TAG_COLOURS`.
 const TAG_COLOUR_NAMES: [&str; 8] = ["Red", "Orange", "Yellow", "Green", "Teal", "Blue", "Purple", "Pink"];
 
+/// The menu rows that add each filter with its default settings. `add` makes the command for a filter.
+fn add_filter_items(app: &App, add: fn(crate::effects::Filter) -> Cmd) -> Vec<Item> {
+    use crate::effects::Filter;
+    vec![
+        act("Add Sharpen", "", add(Filter::Sharpen), true),
+        act("Add Blur", "", add(Filter::Blur), true),
+        act("Add Outline", "", add(Filter::Outline(app.primary)), true),
+        act("Add Drop Shadow", "", add(Filter::DropShadow), true),
+        act("Add Glow", "", add(Filter::Glow(app.primary)), true),
+        act("Add Gradient Map", "", add(Filter::GradientMap(app.primary, app.secondary)), true),
+        act("Add Noise (20)", "", add(Filter::Noise(20)), true),
+        act("Add Dither (4 levels)", "", add(Filter::Dither(4)), true),
+        act("Add Pixelate (8 pixels)", "", add(Filter::Pixelate(8)), true),
+    ]
+}
+
 fn act(label: &str, key: &'static str, cmd: Cmd, enabled: bool) -> Item {
     Item::Act { label: label.into(), key, cmd, enabled, checked: None }
 }
@@ -2058,24 +2074,27 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Colour Balance…", "", Cmd::ColourBalance, true),
         ],
         PopupKind::EditPipeline => {
-            use crate::effects::Filter;
             let empty = app.pipeline.is_empty();
-            vec![
-                act("Add Sharpen", "", Cmd::PipelineAdd(Filter::Sharpen), true),
-                act("Add Blur", "", Cmd::PipelineAdd(Filter::Blur), true),
-                act("Add Outline", "", Cmd::PipelineAdd(Filter::Outline(app.primary)), true),
-                act("Add Drop Shadow", "", Cmd::PipelineAdd(Filter::DropShadow), true),
-                act("Add Glow", "", Cmd::PipelineAdd(Filter::Glow(app.primary)), true),
-                act("Add Gradient Map", "", Cmd::PipelineAdd(Filter::GradientMap(app.primary, app.secondary)), true),
-                act("Add Noise (20)", "", Cmd::PipelineAdd(Filter::Noise(20)), true),
-                act("Add Dither (4 levels)", "", Cmd::PipelineAdd(Filter::Dither(4)), true),
-                act("Add Pixelate (8 pixels)", "", Cmd::PipelineAdd(Filter::Pixelate(8)), true),
+            let mut items = add_filter_items(app, Cmd::PipelineAdd);
+            items.extend([
                 Sep,
                 act("Show Pipeline…", "", Cmd::PipelineShow, true),
                 act("Run Pipeline", "", Cmd::PipelineRun, !empty),
                 act("Remove Last Step", "", Cmd::PipelineRemoveLast, !empty),
                 act("Clear Pipeline", "", Cmd::PipelineClear, !empty),
-            ]
+            ]);
+            items
+        }
+        PopupKind::LayerEffects => {
+            let has = !app.doc.layers[app.layer].effects.is_empty();
+            let mut items = add_filter_items(app, Cmd::LayerEffectAdd);
+            items.extend([
+                Sep,
+                act("Remove Last Effect", "", Cmd::LayerEffectRemoveLast, has),
+                act("Clear Layer Effects", "", Cmd::LayerEffectClear, has),
+                act("Apply Layer Effects to Pixels", "", Cmd::LayerEffectApply, has),
+            ]);
+            items
         }
         PopupKind::EditFilters => vec![
             act("Sharpen", "", Cmd::Sharpen, true),
@@ -2236,6 +2255,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             Item::Submenu { label: "Layer Type", kind: PopupKind::LayerType },
             Item::Submenu { label: "Arrange", kind: PopupKind::LayerArrange },
             Item::Submenu { label: "Blend Mode", kind: PopupKind::LayerBlend },
+            Item::Submenu { label: "Effects", kind: PopupKind::LayerEffects },
             Item::Submenu { label: "Align Layer", kind: PopupKind::LayerAlign },
             Item::Submenu { label: "Import & Export", kind: PopupKind::LayerFiles },
         ],

@@ -93,6 +93,14 @@ pub enum Cmd {
     PipelineClear,
     /// Opens the dialog that lists the effect pipeline's steps.
     PipelineShow,
+    /// Adds a filter to the current layer's effects, which are drawn over every frame of the layer.
+    LayerEffectAdd(crate::effects::Filter),
+    /// Removes the last of the current layer's effects.
+    LayerEffectRemoveLast,
+    /// Removes all of the current layer's effects, without changing its pixels.
+    LayerEffectClear,
+    /// Applies the current layer's effects to its pixels in every frame, and removes them.
+    LayerEffectApply,
     /// Maps each colour's brightness onto a ramp from the primary colour to the secondary colour.
     GradientMap,
     /// Asks for a number of levels per channel, then dithers the selected pixels to them.
@@ -911,6 +919,8 @@ pub enum PopupKind {
     EditFilters,
     /// Adding, running and clearing the effect pipeline, under Edit › Filters.
     EditPipeline,
+    /// Filters drawn over the current layer, under Layer.
+    LayerEffects,
     /// Grayscale and indexed modes, under Sprite.
     SpriteColourMode,
     /// The canvas and crop commands, under Sprite.
@@ -1948,6 +1958,18 @@ impl App {
         Ok(())
     }
 
+    /// Why effects can't be added to the current layer, if they can't: folders and tilemaps have no pixels to draw on.
+    fn layer_effects_unavailable(&self) -> Option<&'static str> {
+        let layer = &self.doc.layers[self.layer];
+        if layer.folder {
+            Some("A folder has no pixels for effects")
+        } else if layer.tilemap {
+            Some("Effects can't be added to a tilemap layer")
+        } else {
+            None
+        }
+    }
+
     /// Runs the effect pipeline on the selection (or the whole cel) as one undo step.
     pub(crate) fn run_pipeline(&mut self) {
         if self.pipeline.is_empty() {
@@ -2603,7 +2625,7 @@ impl App {
                 .map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' || c == '_' { c } else { '_' })
                 .collect();
             let file = dir.join(format!("{stem}-{:02}-{}.{ext}", li + 1, tidy.trim()));
-            if let Err(e) = formats::save_image(&file, self.doc.cel(self.frame, li)) {
+            if let Err(e) = formats::save_image(&file, &self.doc.shown_cel(self.frame, li)) {
                 self.set_status(format!("Export failed: {e}"));
                 return;
             }
@@ -3245,6 +3267,48 @@ impl App {
                 self.set_status("Cleared the pipeline");
             }
             PipelineShow => self.modal = Some(Modal::new(ModalKind::Pipeline, vec![])),
+            LayerEffectAdd(filter) => {
+                if let Some(msg) = self.layer_effects_unavailable() {
+                    self.set_status(msg);
+                } else {
+                    self.push_undo();
+                    self.doc.layers[self.layer].effects.push(filter);
+                    let n = self.doc.layers[self.layer].effects.len();
+                    self.set_status(format!("Added {} to this layer: {n} effects", filter.name()));
+                }
+            }
+            LayerEffectRemoveLast => match self.doc.layers[self.layer].effects.last().copied() {
+                Some(filter) => {
+                    self.push_undo();
+                    self.doc.layers[self.layer].effects.pop();
+                    self.set_status(format!("Removed {} from this layer", filter.name()));
+                }
+                None => self.set_status("This layer has no effects"),
+            },
+            LayerEffectClear => {
+                if self.doc.layers[self.layer].effects.is_empty() {
+                    self.set_status("This layer has no effects");
+                } else {
+                    self.push_undo();
+                    self.doc.layers[self.layer].effects.clear();
+                    self.set_status("Cleared this layer's effects");
+                }
+            }
+            LayerEffectApply => {
+                let li = self.layer;
+                let effects = self.doc.layers[li].effects.clone();
+                if effects.is_empty() {
+                    self.set_status("This layer has no effects to apply");
+                } else {
+                    self.push_undo();
+                    for f in 0..self.doc.frames.len() {
+                        let baked = crate::effects::run_pipeline(&effects, &self.doc.frames[f].cels[li]);
+                        self.doc.frames[f].cels[li] = baked;
+                    }
+                    self.doc.layers[li].effects.clear();
+                    self.set_status("Applied this layer's effects to its pixels");
+                }
+            }
             GradientMap => {
                 let (dark, light) = (self.primary, self.secondary);
                 self.filter_command(move |img| crate::effects::gradient_map(img, dark, light));
@@ -6575,6 +6639,7 @@ mod tests {
                 reference: false,
                 background: false,
                 tilemap: false,
+                effects: Vec::new(),
             },
             None,
         );

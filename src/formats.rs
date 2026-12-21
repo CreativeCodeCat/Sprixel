@@ -17,6 +17,8 @@
 //! and version 5 has no hidden layers. Version 9 adds each layer's onion skin flag (u8) after its
 //! frame mode; older layers are all in the onion skin. Version 10 adds, after the animations, a
 //! colour profile flag (u8) and, if it is 1, the profile name (u32 length, UTF-8).
+//! Version 27 adds, after the slices, each layer's effects: a count (u32), then each effect as a tag byte and
+//! its settings (see `put_filter`).
 
 use crate::core::{Rgba, CLEAR};
 use crate::doc::{Animation, Frame, FrameMode, Guide, Image, Layer, Sprite, Tag};
@@ -24,7 +26,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 const MAGIC: &[u8; 4] = b"SPRX";
-const VERSION: u32 = 26;
+const VERSION: u32 = 27;
 const MAX_SIDE: u32 = 8192;
 /// Guides past this count in a file are ignored.
 const MAX_GUIDES: u32 = 4096;
@@ -270,6 +272,14 @@ pub fn save_project(path: &Path, sprite: &Sprite, palette: &[Rgba]) -> Result<()
         }
     }
 
+    // Version 27: each layer's effects, in layer order.
+    for layer in &sprite.layers {
+        put(&mut body, layer.effects.len() as u32);
+        for f in &layer.effects {
+            put_filter(&mut body, f);
+        }
+    }
+
     let mut out = Vec::new();
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&VERSION.to_le_bytes());
@@ -356,6 +366,7 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
             reference: false,
             background: false,
             tilemap: false,
+            effects: Vec::new(),
         });
     }
     let nf = r.u32()? as usize;
@@ -690,6 +701,14 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
             slices.push(crate::doc::Slice { name, rect, pivot, centre });
         }
     }
+    // Version 27: each layer's effects.
+    if version >= 27 {
+        for layer in &mut layers {
+            for _ in 0..r.u32()? {
+                layer.effects.push(read_filter(&mut r)?);
+            }
+        }
+    }
     Ok((
         Sprite {
             w,
@@ -714,6 +733,71 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
         // A tilemap whose grid doesn't match its pixels is kept as an ordinary layer.
         sprite.fix_tilemaps(None);
         (sprite, palette)
+    })
+}
+
+/// Writes one effect: a tag byte, then its settings. `read_filter` reads it back.
+fn put_filter(out: &mut Vec<u8>, f: &crate::effects::Filter) {
+    use crate::effects::Filter;
+    match *f {
+        Filter::Sharpen => out.push(0),
+        Filter::Blur => out.push(1),
+        Filter::Outline(c) => {
+            out.push(2);
+            out.extend_from_slice(&c);
+        }
+        Filter::DropShadow => out.push(3),
+        Filter::Glow(c) => {
+            out.push(4);
+            out.extend_from_slice(&c);
+        }
+        Filter::GradientMap(dark, light) => {
+            out.push(5);
+            out.extend_from_slice(&dark);
+            out.extend_from_slice(&light);
+        }
+        Filter::Noise(amount) => {
+            out.push(6);
+            out.extend_from_slice(&(amount as u32).to_le_bytes());
+        }
+        Filter::Dither(levels) => {
+            out.push(7);
+            out.extend_from_slice(&(levels as u32).to_le_bytes());
+        }
+        Filter::Pixelate(block) => {
+            out.push(8);
+            out.extend_from_slice(&(block as u32).to_le_bytes());
+        }
+    }
+}
+
+/// Reads one effect written by `put_filter`. Settings out of range are refused, not used.
+fn read_filter(r: &mut Reader) -> Result<crate::effects::Filter, String> {
+    use crate::effects::Filter;
+    fn colour(r: &mut Reader) -> Result<Rgba, String> {
+        let b = r.bytes(4)?;
+        Ok([b[0], b[1], b[2], b[3]])
+    }
+    Ok(match r.u8()? {
+        0 => Filter::Sharpen,
+        1 => Filter::Blur,
+        2 => Filter::Outline(colour(r)?),
+        3 => Filter::DropShadow,
+        4 => Filter::Glow(colour(r)?),
+        5 => Filter::GradientMap(colour(r)?, colour(r)?),
+        6 => match r.u32()? as i32 {
+            amount @ 1..=100 => Filter::Noise(amount),
+            _ => return Err("A noise effect's amount is out of range".into()),
+        },
+        7 => match r.u32()? as i32 {
+            levels @ 2..=16 => Filter::Dither(levels),
+            _ => return Err("A dither effect's levels are out of range".into()),
+        },
+        8 => match r.u32()? as usize {
+            block @ 2..=64 => Filter::Pixelate(block),
+            _ => return Err("A pixelate effect's block size is out of range".into()),
+        },
+        _ => return Err("A layer has an effect this version does not know".into()),
     })
 }
 
@@ -1483,6 +1567,7 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
             folder: l.group,
             collapsed: false,
             tilemap: false,
+            effects: Vec::new(),
         });
     }
     if out_layers.is_empty() {
@@ -2227,6 +2312,40 @@ mod tests {
     }
 
     #[test]
+    fn layer_effects_are_saved_and_loaded() {
+        use crate::effects::Filter;
+        let mut s = Sprite::new(2, 2);
+        s.layers[0].effects = vec![Filter::Outline([1, 2, 3, 255]), Filter::Pixelate(4), Filter::Noise(7)];
+        let path = std::env::temp_dir().join(format!("sprixel-effects-{}.sprixel", std::process::id()));
+        save_project(&path, &s, &[]).unwrap();
+        let (loaded, _) = load_project(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_eq!(loaded.layers[0].effects, s.layers[0].effects);
+    }
+
+    #[test]
+    fn version_26_files_load_with_no_layer_effects() {
+        let mut s = Sprite::new(2, 2);
+        s.insert_layer(1, Layer::new("Top"), None);
+        let path = std::env::temp_dir().join(format!("sprixel-v26-{}.sprixel", std::process::id()));
+        save_project(&path, &s, &[]).unwrap();
+        // Rewrite it as version 26: take out the effects section, which is one count per layer at the end.
+        let raw = std::fs::read(&path).unwrap();
+        let mut body = Vec::new();
+        flate2::read::ZlibDecoder::new(&raw[8..]).read_to_end(&mut body).unwrap();
+        body.truncate(body.len() - 4 * s.layers.len());
+        let mut bytes = MAGIC.to_vec();
+        bytes.extend_from_slice(&26u32.to_le_bytes());
+        let mut z = flate2::write::ZlibEncoder::new(bytes, flate2::Compression::default());
+        z.write_all(&body).unwrap();
+        std::fs::write(&path, z.finish().unwrap()).unwrap();
+        let (loaded, _) = load_project(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_eq!(loaded.layers.len(), 2);
+        assert!(loaded.layers.iter().all(|l| l.effects.is_empty()));
+    }
+
+    #[test]
     fn version_8_files_load_with_every_layer_in_the_onion_skin() {
         let mut s = Sprite::new(2, 2);
         s.insert_layer(1, Layer::new("Top"), None);
@@ -2304,6 +2423,7 @@ mod tests {
                 reference: false,
                 background: false,
                 tilemap: false,
+                effects: Vec::new(),
             },
             None,
         );
@@ -2348,6 +2468,7 @@ mod tests {
                 reference: false,
                 background: false,
                 tilemap: false,
+                effects: Vec::new(),
             },
             None,
         );
@@ -2482,6 +2603,7 @@ mod tests {
                 reference: false,
                 background: false,
                 tilemap: false,
+                effects: Vec::new(),
             },
             None,
         );

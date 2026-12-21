@@ -512,7 +512,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Convolution filters
 - [x] Custom effect pipeline
 - [x] Effect preview
-- [ ] Non-destructive effects
+- [x] Non-destructive effects
 
 ## 17. History and editing
 

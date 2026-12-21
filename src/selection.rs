@@ -1788,6 +1788,35 @@ mod colour_tests {
     }
 
     #[test]
+    fn layer_effects_show_without_changing_pixels_and_apply_as_one_undo_step() {
+        use crate::effects::Filter;
+        let mut app = App::new();
+        app.doc.cel_mut(0, 0).set(1, 1, [255, 255, 255, 255]);
+        app.run(Cmd::LayerEffectAdd(Filter::Blur));
+        assert_eq!(app.doc.shown_cel(0, 0).get(1, 0)[3], 32, "the effect shows");
+        assert_eq!(app.cel().get(1, 0), CLEAR, "the pixels are untouched");
+        app.run(Cmd::Undo);
+        assert!(app.doc.layers[0].effects.is_empty(), "adding an effect can be undone");
+        app.run(Cmd::LayerEffectAdd(Filter::Blur));
+        app.run(Cmd::LayerEffectApply);
+        assert!(app.doc.layers[0].effects.is_empty());
+        assert_eq!(app.cel().get(1, 0)[3], 32, "applying bakes the effect into the pixels");
+        app.run(Cmd::Undo);
+        assert_eq!(app.cel().get(1, 0), CLEAR, "applying can be undone");
+        assert_eq!(app.doc.layers[0].effects, vec![Filter::Blur]);
+    }
+
+    #[test]
+    fn layer_effects_are_refused_for_folders() {
+        use crate::effects::Filter;
+        let mut app = App::new();
+        app.doc.layers[0].folder = true;
+        app.run(Cmd::LayerEffectAdd(Filter::Sharpen));
+        assert!(app.doc.layers[0].effects.is_empty());
+        assert!(app.status.contains("folder"), "the reason is shown");
+    }
+
+    #[test]
     fn pixelate_asks_for_a_block_size_and_then_pixelates_the_selection() {
         use crate::app::ModalKind;
         let mut app = App::new();

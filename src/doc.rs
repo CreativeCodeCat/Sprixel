@@ -308,6 +308,9 @@ pub struct Layer {
     /// A tilemap layer's pixels are a grid of tiles from the sprite's tileset (see `Frame::grids`), so
     /// painting on one copy of a tile changes every copy.
     pub tilemap: bool,
+    /// Effects drawn over every frame of this layer, in order. They change what is shown and exported, not
+    /// the cels' pixels, until they are applied.
+    pub effects: Vec<crate::effects::Filter>,
 }
 
 impl Layer {
@@ -326,6 +329,7 @@ impl Layer {
             reference: false,
             background: false,
             tilemap: false,
+            effects: Vec::new(),
         }
     }
 
@@ -874,6 +878,17 @@ impl Sprite {
         self.composite_where(frame, |_| true)
     }
 
+    /// The cel of layer `li` in `frame` as it is shown: with the layer's effects applied.
+    pub fn shown_cel(&self, frame: usize, li: usize) -> std::borrow::Cow<'_, Image> {
+        let cel = &self.frames[frame].cels[li];
+        match self.layers.get(li) {
+            Some(layer) if !layer.effects.is_empty() => {
+                std::borrow::Cow::Owned(crate::effects::run_pipeline(&layer.effects, cel))
+            }
+            _ => std::borrow::Cow::Borrowed(cel),
+        }
+    }
+
     /// The layers the onion skin shows for `frame`: the visible ones that are marked for it.
     /// `only` limits the skin to one layer, for the current layer only.
     pub fn onion_composite(&self, frame: usize, only: Option<usize>) -> Image {
@@ -898,7 +913,7 @@ impl Sprite {
             if !keep(li) {
                 continue;
             }
-            let cel = &self.frames[frame].cels[li];
+            let cel = self.shown_cel(frame, li);
             let cel_alpha = self.frames[frame].cel_alpha(li);
             let opacity = (self.layer_opacity(li) as u32 * cel_alpha as u32 / 255) as u8;
             let mode = self.layers[li].blend;
