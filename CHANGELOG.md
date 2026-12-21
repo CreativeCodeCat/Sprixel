@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* move layers out of folders by dropping on folder edges and add layers outside folders ([fb31868](https://github.com/Sprixel-Org/Sprixel/commit/fb31868))
 * copy a frame and paste it as a new frame ([de513e0](https://github.com/Sprixel-Org/Sprixel/commit/de513e0))
 * drag layers left to take them out of their folder ([295e539](https://github.com/Sprixel-Org/Sprixel/commit/295e539))
 * the Tile tool copies tiles onto ordinary layers ([49be7fd](https://github.com/Sprixel-Org/Sprixel/commit/49be7fd))
@@ -18,7 +19,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 * bump to 0.4.3 ([07442de](https://github.com/Sprixel-Org/Sprixel/commit/07442de))
 
-## [Sprixel 0.4.2](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.2) - (21, December 2026)
+## [v0.4.2](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.2) - (21, December 2026)
 
 ### :sparkles: Enhancements:
 
@@ -87,7 +88,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 * point repository links at Sprixel-Org ([466c05c](https://github.com/Sprixel-Org/Sprixel/commit/466c05c))
 
-## [Sprixel 0.4.1](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.1) - (20, December 2026)
+## [v0.4.1](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.1) - (20, December 2026)
 
 ### :sparkles: Enhancements:
 
@@ -128,7 +129,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 * bump to 0.4.1 ([43ed5db](https://github.com/Sprixel-Org/Sprixel/commit/43ed5db))
 
-## [Sprixel 0.4.0](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.0) - (18, December 2026)
+## [v0.4.0](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.0) - (18, December 2026)
 
 ### :sparkles: Enhancements:
 
