@@ -166,6 +166,8 @@ pub enum Cmd {
     FramePick(usize),
     /// Adds a layer to the selection, or takes it out again (Ctrl-click in the Layers panel).
     LayerPick(usize),
+    /// Adds the cel of layer `.1` in frame `.0` to the picked cels, or takes it out (Ctrl-click in the grid).
+    CelPick(usize, usize),
     /// Continues the selected frames for each layer, by the layer's mode.
     ContinueFrames,
     FrameNew,
@@ -1011,6 +1013,8 @@ pub struct App {
     pub frame_picks: BTreeSet<usize>,
     /// Layers picked with Ctrl-click, besides the current layer. See `selected_layers`.
     pub layer_picks: BTreeSet<usize>,
+    /// Cels picked with Ctrl-click in the Advanced grid, as (frame, layer), besides the current cel.
+    pub cel_picks: BTreeSet<(usize, usize)>,
     /// The tag playback plays, if one was chosen. Selecting frames by hand clears it.
     pub play_tag: Option<usize>,
     /// A submenu open beside the popup menu.
@@ -1210,6 +1214,7 @@ impl App {
             frame_anchor: 0,
             frame_picks: BTreeSet::new(),
             layer_picks: BTreeSet::new(),
+            cel_picks: BTreeSet::new(),
             play_tag: None,
             panels: PanelState::default(),
             hover_px: None,
@@ -2872,6 +2877,7 @@ impl App {
                 self.layer = i.min(last_layer);
             }
             LayerPick(i) => self.pick_layer(i),
+            CelPick(f, li) => self.pick_cel(f, li),
             LayerDrop(from, at, depth) => self.drop_layers(from, at, depth),
             FrameMove(from, to) => {
                 // Frames only move within their own animation.
@@ -3722,6 +3728,7 @@ impl App {
             cmd,
             FrameExtend(_)
                 | FramePick(_)
+                | CelPick(..)
                 | ContinueFrames
                 | TagSelect(_)
                 | TagPlay(_)
@@ -3740,12 +3747,15 @@ impl App {
         ) {
             self.frame_anchor = self.frame;
             // Picked frames last until a command that moves the selection; a layer change keeps them.
-            if !matches!(cmd, LayerSelect(_) | LayerPick(_)) {
+            if !matches!(cmd, LayerSelect(_) | LayerPick(_) | CelPick(..)) {
                 self.frame_picks.clear();
             }
             // Picked layers last through frame and layer picking, and are dropped by other commands.
-            if !matches!(cmd, LayerPick(_) | FramePick(_) | FrameSelect(_) | FrameExtend(_)) {
+            if !matches!(cmd, LayerPick(_) | FramePick(_) | FrameSelect(_) | FrameExtend(_) | CelPick(..)) {
                 self.layer_picks.clear();
+            }
+            if !matches!(cmd, CelPick(..) | CelDelete) {
+                self.cel_picks.clear();
             }
         }
         // Edits to a linked cel are made on the current frame; copy them to the others it is linked with.
@@ -3862,6 +3872,7 @@ impl App {
         if i != self.layer && self.layer_picks.remove(&i) {
             return;
         }
+        self.cel_picks.clear();
         self.layer_picks.insert(self.layer);
         self.layer_picks.insert(i);
         self.layer = i;
@@ -3876,6 +3887,7 @@ impl App {
         if i != self.frame && self.frame_picks.remove(&i) {
             return;
         }
+        self.cel_picks.clear();
         self.frame_picks.extend(self.frame_range());
         self.frame_picks.insert(i);
         self.frame = i;

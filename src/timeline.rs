@@ -208,6 +208,7 @@ impl App {
                 let n = self.doc.duplicate_cels(li, frames);
                 self.set_status(format!("Duplicated {n} cels"));
             }
+            Cmd::CelDelete if !self.cel_picks.is_empty() => self.delete_picked_cels(),
             Cmd::CelDelete => {
                 let Some((li, frames)) = self.cel_selection(true) else { return };
                 self.push_undo();
@@ -306,6 +307,47 @@ impl App {
         self.panels.cel_drag = Some(CelDrag { layer: d.layer, frame: cur, changed });
         self.frame = cur;
         self.frame_anchor = cur;
+    }
+
+    /// Ctrl-click on the cel of layer `li` in frame `f`: picks it, or takes it out again if it was a pick
+    /// other than the current cel. The current frame and layer move to it. Frame and layer picks are dropped.
+    pub(crate) fn pick_cel(&mut self, f: usize, li: usize) {
+        if f >= self.doc.frames.len() || li >= self.doc.layers.len() {
+            return;
+        }
+        if (f, li) != (self.frame, self.layer) && self.cel_picks.remove(&(f, li)) {
+            return;
+        }
+        self.frame_picks.clear();
+        self.layer_picks.clear();
+        self.cel_picks.insert((self.frame, self.layer));
+        self.cel_picks.insert((f, li));
+        self.frame = f;
+        self.frame_anchor = f;
+        self.layer = li;
+    }
+
+    /// Deletes every picked cel, and the current one. A folder, a tilemap or a locked layer keeps its cels.
+    /// One undo step covers them all.
+    pub(crate) fn delete_picked_cels(&mut self) {
+        let mut picked: Vec<(usize, usize)> = self.cel_picks.iter().copied().collect();
+        picked.push((self.frame, self.layer));
+        picked.sort_unstable();
+        picked.dedup();
+        picked.retain(|&(_, li)| {
+            let layer = &self.doc.layers[li];
+            !layer.folder && !layer.tilemap && !self.doc.layer_locked(li)
+        });
+        self.cel_picks.clear();
+        if picked.is_empty() {
+            self.set_status("No cels to delete on these layers");
+            return;
+        }
+        self.push_undo();
+        for &(f, li) in &picked {
+            self.doc.delete_cels(li, f..f + 1);
+        }
+        self.set_status(format!("Deleted {} cels", picked.len()));
     }
 
     /// Starts dragging the edge of tag `tag`: its first frame if `left`, else its last.
@@ -534,6 +576,28 @@ mod tests {
         assert_eq!(span(&app), (1, 3));
         app.drag_tag_edge(0);
         assert_eq!(span(&app), (1, 1), "the last frame stops at the first");
+    }
+
+    #[test]
+    fn ctrl_click_picks_cels_and_delete_takes_them_all() {
+        let mut app = app_with(3);
+        app.run(Cmd::CelPick(0, 0));
+        assert_eq!(app.cel_picks.len(), 2, "the current cel and the picked one");
+        app.run(Cmd::CelDelete);
+        let alpha = |app: &App, f: usize| app.doc.cel(f, 0).get(0, 0)[3];
+        assert_eq!((alpha(&app, 0), alpha(&app, 2)), (0, 0), "the picked cels are cleared");
+        assert_eq!(app.doc.cel(1, 0).get(0, 0)[0], 2, "the cel between them is left alone");
+        assert!(app.cel_picks.is_empty());
+        app.run(Cmd::Undo);
+        assert_eq!(app.doc.cel(0, 0).get(0, 0)[0], 1, "one undo step brings them back");
+    }
+
+    #[test]
+    fn a_plain_frame_click_drops_the_picked_cels() {
+        let mut app = app_with(3);
+        app.run(Cmd::CelPick(0, 0));
+        app.run(Cmd::FrameSelect(1));
+        assert!(app.cel_picks.is_empty());
     }
 
     #[test]

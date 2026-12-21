@@ -4242,6 +4242,9 @@ fn frames_timeline(app: &mut App, c: &mut Ctx, area: Rect) {
             } else if hov || range_sel.contains(&fi) {
                 c.cv.fill_round(hit, 3, th.button_hover);
             }
+            if app.cel_picks.contains(&(fi, li)) {
+                c.cv.fill_round(hit, 3, th.accent);
+            }
             // At a larger zoom each cell shows its cel's picture, with the eye still over its middle.
             if !folder && fw >= 40 && row_h >= 30 {
                 thumbnail(c, hit.inset(3), &app.doc, app.pixel_aspect, fi, Some(li));
@@ -4280,14 +4283,13 @@ fn frames_timeline(app: &mut App, c: &mut Ctx, area: Rect) {
             if eye_clicked {
                 c.cmds.push(Cmd::FrameLayerToggle(fi, li));
             } else if c.click(hit) {
-                c.cmds.push(if c.inp.shift {
-                    Cmd::FrameExtend(fi)
-                } else if c.inp.ctrl {
-                    Cmd::FramePick(fi)
+                // Ctrl-click picks this cel; Shift-click and a plain click select frames as before.
+                if c.inp.ctrl {
+                    c.cmds.push(Cmd::CelPick(fi, li));
                 } else {
-                    Cmd::FrameSelect(fi)
-                });
-                c.cmds.push(Cmd::LayerSelect(li));
+                    c.cmds.push(if c.inp.shift { Cmd::FrameExtend(fi) } else { Cmd::FrameSelect(fi) });
+                    c.cmds.push(Cmd::LayerSelect(li));
+                }
                 // Pressing a cell and moving it along the row drags its cel to another frame.
                 if !c.inp.shift && !c.inp.ctrl {
                     app.begin_cel_drag(li, fi);
@@ -4533,7 +4535,7 @@ fn status_bar(app: &mut App, c: &mut Ctx, r: Rect) {
 
 // ------------------------------------------------------------------ dialogs
 
-const SHORTCUTS: [(&str, &str); 51] = [
+const SHORTCUTS: [(&str, &str); 52] = [
     ("New sprite", "Ctrl+N"),
     ("Open", "Ctrl+O"),
     ("Save / Save as", "Ctrl+S / Ctrl+Shift+S"),
@@ -4576,6 +4578,7 @@ const SHORTCUTS: [(&str, &str); 51] = [
     ("Delete frame", "Alt+Del"),
     ("Pick / unpick frames", "Ctrl+click frame"),
     ("Pick / unpick layers", "Ctrl+click layer"),
+    ("Pick / unpick cels", "Ctrl+click cell"),
     ("Previous / Next frame", ", / ."),
     ("First / Last frame", "Home / End"),
     ("Play / Pause", "Enter"),
