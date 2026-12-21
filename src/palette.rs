@@ -226,7 +226,14 @@ fn parse_gpl(text: &str) -> Result<Vec<Rgba>, String> {
         }
         let nums: Vec<u8> = line.split_whitespace().take(3).filter_map(|t| t.parse().ok()).collect();
         if let [r, g, b] = nums[..] {
-            v.push([r, g, b, 255]);
+            // The hex column after the colour keeps alpha (see `format_gpl`); the GIMP format has none of its own.
+            let alpha = line
+                .split('\t')
+                .nth(1)
+                .and_then(|t| parse_hex(t.trim()))
+                .filter(|c| c[..3] == [r, g, b])
+                .map_or(255, |c| c[3]);
+            v.push([r, g, b, alpha]);
         }
     }
     Ok(v)
@@ -882,6 +889,16 @@ mod tests {
             let (h, s, v) = rgb_to_hsv(c);
             assert_eq!(hsv_to_rgb(h, s, v, c[3]), c);
         }
+    }
+
+    #[test]
+    fn gpl_palettes_keep_each_swatch_alpha() {
+        let colours = vec![[10, 20, 30, 255], [200, 100, 50, 128], [0, 0, 0, 0]];
+        let path = std::env::temp_dir().join(format!("sprixel-alpha-{}.gpl", std::process::id()));
+        save_palette(&path, &colours).unwrap();
+        let back = load_palette(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(back, colours);
     }
 
     #[test]

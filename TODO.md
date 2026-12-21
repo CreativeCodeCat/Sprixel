@@ -254,7 +254,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Palette editor sliders — RGB, HSV, hex and alpha
 - [x] Palette colour replacement — Palette ▾ › Swatch › Replace Swatch with Primary recolours the sprite's pixels to match
 - [x] Palette transparency
-- [ ] Palette entry alpha values
+- [x] Palette entry alpha values — each swatch keeps its alpha in the sprite file, in `.hex` files, and in `.gpl` files (in the hex column after each colour)
 - [x] Palette locking — Palette ▾ › Lock Palette refuses palette changes for the session (not saved in the file)
 - [x] Palette cycling — Palette ▾ › Animation ▸ Add Cycle…; plays in the Preview panel and in GIF and sprite-sheet exports, saved in the sprite file (format version 16)
 - [x] Palette animation — Palette ▾ › Animation ▸ recolours swatches per frame; the Preview and GIF and sprite-sheet exports show them (format version 17)
