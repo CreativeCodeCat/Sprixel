@@ -5563,6 +5563,7 @@ struct Prefs {
     restore_session: bool,
     custom_title_bar: bool,
     wheel_scrolls: bool,
+    pressure_size: bool,
     middle_button: crate::tools::ButtonAction,
     right_button: crate::tools::ButtonAction,
 }
@@ -5661,6 +5662,14 @@ fn prefs_section(c: &mut Ctx, p: &Prefs, r: Rect, y0: i32, draw: bool) -> i32 {
     let names: Vec<String> = ButtonAction::RIGHT.iter().map(|a| a.name().to_string()).collect();
     if let Some(i) = button_rows(c, &mut y, &names, ButtonAction::RIGHT.iter().position(|&a| a == p.right_button)) {
         c.cmds.push(Cmd::SetRightButton(ButtonAction::RIGHT[i]));
+    }
+    if draw {
+        c.cv.text(left, y + 12, "Pen pressure", FS_SMALL, th.dim);
+    }
+    y += 20;
+    let pressure = ["Off".to_string(), "Sets the Brush size".to_string()];
+    if let Some(i) = button_rows(c, &mut y, &pressure, Some(p.pressure_size as usize)) {
+        c.cmds.push(Cmd::SetPressureSize(i == 1));
     }
 
     if draw {
@@ -5895,6 +5904,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         restore_session: app.restore_session,
         custom_title_bar: app.custom_title_bar,
         wheel_scrolls: app.wheel_scrolls,
+        pressure_size: app.pressure_size,
         middle_button: app.middle_button,
         right_button: app.right_button,
     };

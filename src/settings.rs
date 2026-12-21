@@ -349,6 +349,8 @@ pub struct Settings {
     pub restore_session: bool,
     /// The mouse wheel scrolls the canvas instead of zooming it.
     pub wheel_scrolls: bool,
+    /// A pen or touch that reports pressure sets the Brush's size from it.
+    pub pressure_size: bool,
     /// What the middle and right mouse buttons do on the canvas.
     pub middle_button: crate::tools::ButtonAction,
     pub right_button: crate::tools::ButtonAction,
@@ -394,6 +396,7 @@ impl Default for Settings {
             undo_limit: 200,
             restore_session: true,
             wheel_scrolls: false,
+            pressure_size: false,
             middle_button: crate::tools::ButtonAction::Pan,
             right_button: crate::tools::ButtonAction::Secondary,
             last_file: None,
@@ -495,6 +498,7 @@ impl Settings {
                 }
                 "restore_session" => s.restore_session = flag,
                 "wheel" => s.wheel_scrolls = v == "scroll",
+                "pressure_size" => s.pressure_size = flag,
                 "middle_button" => {
                     let choice = crate::tools::ButtonAction::from_key(v);
                     if let Some(a) = choice.filter(|a| crate::tools::ButtonAction::MIDDLE.contains(a)) {
@@ -557,6 +561,7 @@ impl Settings {
         kv("undo_steps", self.undo_limit.to_string());
         kv("restore_session", self.restore_session.to_string());
         kv("wheel", if self.wheel_scrolls { "scroll" } else { "zoom" }.to_string());
+        kv("pressure_size", self.pressure_size.to_string());
         kv("middle_button", self.middle_button.key().to_string());
         kv("right_button", self.right_button.key().to_string());
         kv("custom_title_bar", self.custom_title_bar.to_string());
@@ -685,6 +690,7 @@ impl App {
         self.undo_limit = s.undo_limit;
         self.restore_session = s.restore_session;
         self.wheel_scrolls = s.wheel_scrolls;
+        self.pressure_size = s.pressure_size;
         self.middle_button = s.middle_button;
         self.right_button = s.right_button;
         self.custom_title_bar = s.custom_title_bar;
@@ -723,6 +729,7 @@ impl App {
             undo_limit: self.undo_limit,
             restore_session: self.restore_session,
             wheel_scrolls: self.wheel_scrolls,
+            pressure_size: self.pressure_size,
             middle_button: self.middle_button,
             right_button: self.right_button,
             last_file: self.file.clone(),
@@ -942,17 +949,20 @@ mod tests {
         use crate::tools::ButtonAction;
         let s = Settings {
             wheel_scrolls: true,
+            pressure_size: true,
             middle_button: ButtonAction::Pick,
             right_button: ButtonAction::Erase,
             ..Settings::default()
         };
         let back = Settings::parse(&s.to_text());
         assert!(back.wheel_scrolls);
+        assert!(back.pressure_size);
         assert_eq!((back.middle_button, back.right_button), (ButtonAction::Pick, ButtonAction::Erase));
         let odd = Settings::parse("middle_button = erase\nright_button = pan\nwheel = sideways\n");
         assert_eq!(odd.middle_button, ButtonAction::Pan, "erase is not a middle button choice");
         assert_eq!(odd.right_button, ButtonAction::Secondary);
         assert!(!odd.wheel_scrolls);
+        assert!(!odd.pressure_size, "pressure is off unless it is switched on");
     }
 
     #[test]

@@ -476,8 +476,18 @@ pub fn dab_angle(base: f32, rotation: i32, rnd: u32) -> f32 {
 impl App {
     /// How far the pen travels between dabs of the Brush tool, in pixels.
     pub(crate) fn brush_interval(&self) -> f64 {
-        let size = self.brush_tip.as_ref().map_or(self.brush, |t| t.w.max(t.h) as i32);
+        let size = self.brush_tip.as_ref().map_or(self.brush_size_now(), |t| t.w.max(t.h) as i32);
         (size as f64 * self.brush_spacing as f64 / 100.0).max(1.0)
+    }
+
+    /// The Brush's size for the next dab: the set size, or with pen pressure setting the size, that
+    /// size times the pressure (never below 1 pixel).
+    pub(crate) fn brush_size_now(&self) -> i32 {
+        if self.pressure_size {
+            ((self.brush as f32 * self.pen_pressure).round() as i32).max(1)
+        } else {
+            self.brush
+        }
     }
 
     /// Moves one Brush setting by `steps` notches, within its range.
@@ -496,7 +506,7 @@ impl App {
     pub fn brush_shape(&self, angle: f32) -> Vec<(i32, i32, f32)> {
         match &self.brush_tip {
             Some(t) => t.offsets(),
-            None => nib_offsets(self.brush, angle, self.brush_hardness as f32 / 100.0),
+            None => nib_offsets(self.brush_size_now(), angle, self.brush_hardness as f32 / 100.0),
         }
     }
 
@@ -688,5 +698,22 @@ mod tests {
         assert_eq!(brush_offsets(3).len(), 5);
         assert!(!brush_offsets(3).contains(&(-1, -1)));
         assert_eq!(brush_offsets(4).len(), 12);
+    }
+
+    #[test]
+    fn pen_pressure_sets_the_brush_size_only_when_it_is_switched_on() {
+        let mut app = crate::app::App::new();
+        app.brush = 10;
+        let full = app.brush_shape(0.0).len();
+        app.pen_pressure = 0.5;
+        assert_eq!(app.brush_size_now(), 10, "pressure is ignored while the setting is off");
+        assert_eq!(app.brush_shape(0.0).len(), full);
+        app.pressure_size = true;
+        assert_eq!(app.brush_size_now(), 5);
+        assert!(app.brush_shape(0.0).len() < full, "a lighter press paints a smaller footprint");
+        app.pen_pressure = 0.01;
+        assert_eq!(app.brush_size_now(), 1, "a very light press still paints one pixel");
+        app.pen_pressure = 1.0;
+        assert_eq!(app.brush_size_now(), 10);
     }
 }

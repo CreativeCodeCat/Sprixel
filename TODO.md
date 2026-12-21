@@ -614,14 +614,14 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 
 - [x] Mouse input
 - [x] Keyboard input
-- [ ] Pen tablet input
-- [ ] Pressure sensitivity
+- [~] Pen tablet input — pen contact arrives as the left button, with pressure where the system reports it; no tablet-specific API yet
+- [~] Pressure sensitivity — Preferences › Pen pressure sets the Brush's size; other tools and opacity don't follow it yet
 - [ ] Pen tilt
 - [ ] Pen rotation
 - [ ] Stylus eraser
-- [ ] Touch input
+- [~] Touch input — a finger acts as the left button
 - [ ] Configurable input mappings
-- [ ] Custom mouse bindings
+- [~] Custom mouse bindings — the middle and right buttons (left is fixed)
 
 ## 23. Data safety
 

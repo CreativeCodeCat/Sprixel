@@ -15,7 +15,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
-use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{ElementState, Force, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
 use winit::window::{CursorIcon, Fullscreen, Icon, ResizeDirection, Window, WindowId};
@@ -191,6 +191,9 @@ pub struct Input {
     pub preview_key: bool,
     /// Set once a widget has claimed this frame's mouse press.
     pub used: bool,
+    /// How hard a pen or finger presses, from 0 to 1, while it touches the window. None for a mouse,
+    /// and for a touch whose system reports no pressure.
+    pub contact_pressure: Option<f32>,
     /// Files dropped on the window since the last frame.
     pub dropped: Vec<std::path::PathBuf>,
     /// Where they were dropped, in physical pixels, when the window system says (Wayland does). The
@@ -510,8 +513,16 @@ struct Gathered {
     held: HashSet<Key>,
     mods: ModifiersState,
     last_click: Option<(f64, i32, i32)>,
+    contact: Option<f32>,
     dropped: Vec<std::path::PathBuf>,
     drop_at: Option<(i32, i32)>,
+}
+
+/// The pressure of a touch as 0 to 1. A system that reports no pressure gives 0 (or an unusable
+/// value), and that is read as no pressure data, so the stroke is not made thinner.
+fn contact_pressure(force: Option<Force>) -> Option<f32> {
+    let v = force?.normalized() as f32;
+    (v.is_finite() && v > 0.0).then(|| v.min(1.0))
 }
 
 impl Gathered {
@@ -519,6 +530,23 @@ impl Gathered {
         match event {
             WindowEvent::CursorMoved { position, .. } => self.mouse = (position.x as i32, position.y as i32),
             WindowEvent::CursorLeft { .. } => self.mouse = (-1, -1),
+            // A finger or pen on the window acts as the left button. Systems that also send mouse
+            // events for it set the same button state twice, which is harmless.
+            WindowEvent::Touch(touch) => {
+                self.mouse = (touch.location.x as i32, touch.location.y as i32);
+                self.contact = contact_pressure(touch.force);
+                match touch.phase {
+                    TouchPhase::Started => {
+                        self.down[0] = true;
+                        self.pressed[0] = true;
+                    }
+                    TouchPhase::Moved => {}
+                    TouchPhase::Ended | TouchPhase::Cancelled => {
+                        self.down[0] = false;
+                        self.contact = None;
+                    }
+                }
+            }
             WindowEvent::DroppedFile(path) => self.dropped.push(path),
             WindowEvent::MouseInput { state, button, .. } => {
                 let i = match button {
@@ -577,6 +605,7 @@ impl Gathered {
                 // Releases that happen elsewhere never reach us.
                 self.held.clear();
                 self.down = [false; 3];
+                self.contact = None;
                 self.mods = ModifiersState::empty();
             }
             _ => {}
@@ -604,6 +633,7 @@ impl Gathered {
             used: false,
             dropped: std::mem::take(&mut self.dropped),
             drop_at: self.drop_at.take(),
+            contact_pressure: self.contact,
         }
     }
 }
@@ -995,5 +1025,22 @@ mod chord_tests {
         assert_eq!(Chord::parse("Ctrl+Pause"), None);
         assert_eq!(Chord::parse(""), None);
         assert_eq!(Chord::parse("Ctrl+"), None);
+    }
+}
+
+#[cfg(test)]
+mod pressure_tests {
+    use super::*;
+
+    #[test]
+    fn a_touch_pressure_is_scaled_to_0_1_and_missing_pressure_is_none() {
+        assert_eq!(contact_pressure(None), None, "a mouse or a system with no pressure");
+        assert_eq!(contact_pressure(Some(Force::Normalized(0.0))), None, "zero means no pressure data");
+        assert_eq!(contact_pressure(Some(Force::Normalized(0.5))), Some(0.5));
+        let calibrated = Force::Calibrated { force: 2.0, max_possible_force: 4.0, altitude_angle: None };
+        assert_eq!(contact_pressure(Some(calibrated)), Some(0.5));
+        assert_eq!(contact_pressure(Some(Force::Normalized(1.5))), Some(1.0), "clamped to 1");
+        let no_maximum = Force::Calibrated { force: 1.0, max_possible_force: 0.0, altitude_angle: None };
+        assert_eq!(contact_pressure(Some(no_maximum)), None, "no maximum means no scale");
     }
 }

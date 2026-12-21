@@ -166,6 +166,7 @@ fn canvas_pane(app: &mut App, c: &mut Ctx, area: Rect, inactive: bool) {
     // Input.
     let (mx, my) = (c.inp.pmx, c.inp.pmy);
     let p = app.screen_to_doc(mx, my);
+    app.pen_pressure = c.inp.contact_pressure.unwrap_or(1.0);
     // Guides: press a ruler to pull a guide out, drag it, and release it off the sprite to remove it.
     if rulers && app.guide_drag.is_none() && !c.inp.used && c.inp.pressed[0] {
         let top = Rect::new(view.x + RULER, view.y, view.w - RULER, RULER);
