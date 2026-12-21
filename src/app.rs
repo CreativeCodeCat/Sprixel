@@ -276,6 +276,9 @@ pub enum Cmd {
     PreviewWindow,
     ToggleGrid,
     ToggleSnapGrid,
+    /// Turns tiled drawing on for one axis or both, or off again when that one is already on.
+    SetTiling(Tiling),
+    ToggleTilePreview,
     ToggleSplitView,
     ToggleRulers,
     ClearGuides,
@@ -722,6 +725,31 @@ pub struct Popup {
     pub y: i32,
 }
 
+/// Tiled drawing: how strokes wrap around the sprite's edges.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tiling {
+    #[default]
+    Off,
+    /// Strokes that leave one side come back in at the other, across the sprite's width.
+    Horizontal,
+    /// Likewise across its height.
+    Vertical,
+    /// Both: a stroke that leaves a side or a corner comes back in across the sprite, so it is seamless.
+    Both,
+}
+
+impl Tiling {
+    /// Whether strokes wrap across the sprite's width.
+    pub fn wraps_x(self) -> bool {
+        matches!(self, Tiling::Horizontal | Tiling::Both)
+    }
+
+    /// Whether strokes wrap across the sprite's height.
+    pub fn wraps_y(self) -> bool {
+        matches!(self, Tiling::Vertical | Tiling::Both)
+    }
+}
+
 /// A layer row or frame tile being dragged to a new position.
 #[derive(Clone, Copy, Debug)]
 pub struct Reorder {
@@ -882,6 +910,10 @@ pub struct App {
     /// Custom mirror lines: the sum of a column and its mirror (None is the centre).
     pub mirror_axis_x: Option<i32>,
     pub mirror_axis_y: Option<i32>,
+    /// Tiled drawing: strokes wrap across the sprite's edges (see `mirrored`).
+    pub tiling: Tiling,
+    /// Shows the sprite's picture faded in the eight places around it, to check a tile's edges.
+    pub tile_preview: bool,
     /// Outline tool: draw inside the shapes' edges instead of outside.
     pub outline_inner: bool,
     pub fill_shapes: bool,
@@ -1135,6 +1167,8 @@ impl App {
             mirror_y: false,
             mirror_axis_x: None,
             mirror_axis_y: None,
+            tiling: Tiling::Off,
+            tile_preview: false,
             outline_inner: false,
             fill_shapes: false,
             contiguous: true,
@@ -2448,6 +2482,8 @@ impl App {
                 | SetZoom(_)
                 | SetUiScale(_)
                 | ToggleGrid
+                | SetTiling(_)
+                | ToggleTilePreview
                 | ToggleSnapGrid
                 | ToggleSplitView
                 | ToggleRulers
@@ -3399,6 +3435,8 @@ impl App {
             }
             ToggleGrid => self.show_grid = !self.show_grid,
             ToggleSnapGrid => self.snap_to_grid = !self.snap_to_grid,
+            SetTiling(t) => self.tiling = if self.tiling == t { Tiling::Off } else { t },
+            ToggleTilePreview => self.tile_preview = !self.tile_preview,
             ToggleSplitView => {
                 self.split_view = !self.split_view;
                 if self.split_view {

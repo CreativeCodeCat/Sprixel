@@ -67,6 +67,7 @@ Website: [sprixel.org](https://sprixel.org/)
   - View › Pixel Aspect shows pixels 1:1, 2:1 or 3:1 (wide) in the editor and previews, for display only: the pixels in a file are never changed, and the setting is not saved in the file.
   - A pixel grid, with a stronger line every 8 pixels by default. Change the spacing in View › Grid Size (2–64 pixels). The sprite has a thin outline.
   - View › Split View shows the sprite in two panes with their own zoom and pan; hovering a pane makes it the one you work in.
+  - Tiled drawing, in View › Grid and Rulers: Tile Horizontally, Tile Vertically or Tile Both Ways makes each stroke that goes off one edge come back in at the other, so a texture can be painted seamlessly. A line marks each edge that wraps. Tile Preview (3 × 3) shows the sprite's picture faded in the eight places around it, so a seam shows as you paint.
   - View › Rulers adds sprite-pixel rulers along the top and left edges. Press a ruler and drag to pull out a guide, or press near an existing guide to move it; drag it off the sprite to remove it, and clear them all from View › Clear Guides. View › Snap to Grid (`Ctrl+Shift+G`) snaps guides to grid lines and moves a selection in grid steps. Guides are saved in the file.
   - The transparency checkerboard can be turned off.
   - Interface scale of 100%, 125%, 150% or 200% for high-DPI screens (View menu or Preferences). The sprite itself always maps to whole screen pixels.

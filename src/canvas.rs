@@ -148,6 +148,7 @@ fn canvas_pane(app: &mut App, c: &mut Ctx, area: Rect, inactive: bool) {
 
     let old = c.cv.push_clip(content.inset(1));
     draw_sprite(app, c, view_p);
+    draw_tiling(app, c, view_p);
     c.cv.pop_clip(old);
     if rulers {
         draw_rulers(app, c, view, content);
@@ -258,6 +259,61 @@ fn draw_rulers(app: &App, c: &mut Ctx, view: Rect, content: Rect) {
 }
 
 /// Draws the sprite in physical pixels (`view` is physical too).
+/// Tiled drawing's marks, drawn over the sprite: a line along each edge that strokes wrap across, and,
+/// when the tile preview is on, the sprite's picture faded in the eight places around it.
+fn draw_tiling(app: &App, c: &mut Ctx, view: Rect) {
+    let th = c.th;
+    let (ox, oy) = app.origin();
+    let (w, h) = (app.doc.w as i32, app.doc.h as i32);
+    let sx = |d: i32| ox + (d as f32 * app.pixel_scale_x()).floor() as i32;
+    let sy = |d: i32| oy + (d as f32 * app.zoom).floor() as i32;
+    let (x0, x1, y0, y1) = (sx(0), sx(w), sy(0), sy(h));
+    if app.tiling.wraps_x() {
+        for x in [x0, x1 - 2] {
+            c.cv.blend_fill_p(Rect::new(x, y0, 2, y1 - y0).intersect(&view), th.accent, 200);
+        }
+    }
+    if app.tiling.wraps_y() {
+        for y in [y0, y1 - 2] {
+            c.cv.blend_fill_p(Rect::new(x0, y, x1 - x0, 2).intersect(&view), th.accent, 200);
+        }
+    }
+    if !app.tile_preview {
+        return;
+    }
+    // Each copy is the composite drawn at its offset, one sprite pixel at a time, and only the pixels in view.
+    let comp = app.doc.composite(app.frame);
+    let (bw, bh) = (x1 - x0, y1 - y0);
+    for dy in -1..=1 {
+        for dx in -1..=1 {
+            if (dx, dy) == (0, 0) {
+                continue;
+            }
+            let (bx, by) = (x0 + dx * bw, y0 + dy * bh);
+            let area = Rect::new(bx, by, bw, bh).intersect(&view);
+            if area.is_empty() {
+                continue;
+            }
+            let px0 = (((area.x - bx) as f32) / app.pixel_scale_x()).floor().max(0.0) as i32;
+            let px1 = ((((area.right() - bx) as f32) / app.pixel_scale_x()).ceil() as i32).min(w);
+            let py0 = (((area.y - by) as f32) / app.zoom).floor().max(0.0) as i32;
+            let py1 = ((((area.bottom() - by) as f32) / app.zoom).ceil() as i32).min(h);
+            for y in py0..py1 {
+                for x in px0..px1 {
+                    let p = comp.get(x, y);
+                    if p[3] == 0 {
+                        continue;
+                    }
+                    let (l, r) = (bx + sx(x) - x0, bx + sx(x + 1) - x0);
+                    let (t, b) = (by + sy(y) - y0, by + sy(y + 1) - y0);
+                    let cell = Rect::new(x0 + l, y0 + t, (r - l).max(1), (b - t).max(1)).intersect(&view);
+                    c.cv.blend_fill_p(cell, rgba_to_u32(p), (p[3] as u32 * 110 / 255).max(1));
+                }
+            }
+        }
+    }
+}
+
 fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
     let th = c.th;
     let z = app.zoom;

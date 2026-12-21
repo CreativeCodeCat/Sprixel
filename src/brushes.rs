@@ -1,7 +1,7 @@
 //! Brushes: brush shapes and sizes, mirroring, and applying strokes
 //! (including pixel-perfect mode) to the current cel.
 
-use crate::app::App;
+use crate::app::{App, Tiling};
 use crate::core::Rgba;
 use crate::doc::Image;
 use crate::tools::Tool;
@@ -582,7 +582,20 @@ impl App {
         if self.mirror_x && self.mirror_y {
             v.push((sx - x, sy - y));
         }
-        v
+        if self.tiling == Tiling::Off {
+            return v;
+        }
+        // Tiled drawing: a point off the sprite comes back in at the other side, as it would in the repeated picture.
+        let (w, h) = (self.doc.w as i32, self.doc.h as i32);
+        let mut out: Vec<(i32, i32)> = Vec::with_capacity(v.len());
+        for (px, py) in v {
+            let px = if self.tiling.wraps_x() { px.rem_euclid(w) } else { px };
+            let py = if self.tiling.wraps_y() { py.rem_euclid(h) } else { py };
+            if !out.contains(&(px, py)) {
+                out.push((px, py));
+            }
+        }
+        out
     }
 
     /// One pixel, mirrored.

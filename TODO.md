@@ -415,14 +415,14 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 
 ## 13. Tiled drawing mode
 
-- [ ] Horizontal tiling
-- [ ] Vertical tiling
-- [ ] Both-axis tiling
-- [ ] 3x3 tiled preview
-- [ ] Seamless texture preview
-- [ ] Pattern editing
-- [ ] Seamless brush strokes
-- [ ] Tile boundary guides
+- [x] Horizontal tiling — View › Grid and Rulers › Tile Horizontally: strokes wrap across the width
+- [x] Vertical tiling — View › Grid and Rulers › Tile Vertically: strokes wrap across the height
+- [x] Both-axis tiling — Tile Both Ways: strokes wrap across both, so a stroke off a corner comes back in at the far corner
+- [x] 3x3 tiled preview — View › Grid and Rulers › Tile Preview (3 × 3): the picture faded in the eight places around the sprite
+- [x] Seamless texture preview — the 3 × 3 preview shows the seams between edges
+- [x] Pattern editing — the 3 × 3 preview redraws as you paint, and the tiling modes paint the pattern across its edges
+- [x] Seamless brush strokes — in a tiling mode, brush and pencil strokes that leave the sprite come back in at the other side
+- [x] Tile boundary guides — a line along each edge that strokes wrap across
 
 ## 14. Slices and sprite sheets
 

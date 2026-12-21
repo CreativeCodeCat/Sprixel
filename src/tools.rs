@@ -2667,6 +2667,24 @@ mod tests {
     }
 
     #[test]
+    fn tiled_strokes_wrap_across_the_sprite() {
+        use crate::app::Tiling;
+        let mut app = App::new();
+        let (w, h) = (app.doc.w as i32, app.doc.h as i32);
+        assert_eq!(app.mirrored(-1, 2), vec![(-1, 2)], "without tiling, a stroke off the sprite stays off it");
+        app.tiling = Tiling::Horizontal;
+        assert_eq!(app.mirrored(-1, 2), vec![(w - 1, 2)]);
+        assert_eq!(app.mirrored(w, 2), vec![(0, 2)]);
+        assert_eq!(app.mirrored(-1, -1), vec![(w - 1, -1)], "only the width wraps");
+        app.tiling = Tiling::Vertical;
+        assert_eq!(app.mirrored(2, -1), vec![(2, h - 1)]);
+        app.tiling = Tiling::Both;
+        assert_eq!(app.mirrored(-1, -1), vec![(w - 1, h - 1)], "a corner wraps to the far corner");
+        app.mirror_x = true;
+        assert_eq!(app.mirrored(0, 0).len(), 2, "mirror copies still come with the wrapped stroke");
+    }
+
+    #[test]
     fn mirror_and_brush_size() {
         let mut app = App::new();
         app.mirror_x = true;
