@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* flip and rotate tiles (format version 24) ([2d96d39](https://github.com/Sprixel-Org/Sprixel/commit/2d96d39))
 * import a tile sheet as the tileset ([db05e97](https://github.com/Sprixel-Org/Sprixel/commit/db05e97))
 * multi-cel selection with Ctrl-click ([fc10686](https://github.com/Sprixel-Org/Sprixel/commit/fc10686))
 * multi-layer selection with Ctrl-click ([497a94e](https://github.com/Sprixel-Org/Sprixel/commit/497a94e))
