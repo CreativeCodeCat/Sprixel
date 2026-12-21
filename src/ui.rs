@@ -1379,6 +1379,51 @@ fn preview_panel(app: &mut App, c: &mut Ctx, r: Rect) {
     }
 }
 
+/// A Preview in its own window (Window › Preview in New Window): the sprite of the window it came from,
+/// fitted to this window and played by `own`. Play and pause sit in the header.
+pub fn draw_preview_window(own: &mut App, src: &App, c: &mut Ctx) {
+    c.th = src.theme();
+    let th = c.th;
+    c.cv.clear(th.background);
+    c.cursor = CursorStyle::Arrow;
+    c.tooltip = None;
+    let full = c.cv.bounds().inset(6);
+    c.cv.panel(full, 6, th.panel, th.border);
+    let head = Rect::new(full.x, full.y, full.w, HEAD);
+    c.cv.icon(Icon::Play, head.x + 12, head.y + (HEAD - 18) / 2, 18, th.text);
+    c.cv.text_mid(head.x + 40, head, "Preview", FS_TITLE, th.text);
+    let play = Rect::new(head.right() - 34, head.y + 6, 26, HEAD - 12);
+    let (tip, icon) = if own.preview_playing { ("Pause preview", Icon::Pause) } else { ("Play preview", Icon::Play) };
+    if flat_button(c, play, icon, 16, true, tip) {
+        own.toggle_preview_window(src);
+    }
+    let well = Rect::new(full.x + 8, head.bottom() + 8, full.w - 16, full.bottom() - head.bottom() - 16);
+    if well.w > 8 && well.h > 8 {
+        c.cv.panel(well, 4, th.canvas, th.border);
+        let inner = well.inset(6);
+        let (dw, dh) = ((src.doc.w as u32 * src.pixel_aspect) as f32, src.doc.h as f32);
+        let fit = (inner.w as f32 / dw).min(inner.h as f32 / dh);
+        let (w, h) = (((dw * fit) as i32).max(1), ((dh * fit) as i32).max(1));
+        let dest = Rect::new(inner.x + (inner.w - w) / 2, inner.y + (inner.h - h) / 2, w, h);
+        let last = src.doc.frames.len() - 1;
+        let shown = if own.preview_playing { own.preview_frame.min(last) } else { src.frame.min(last) };
+        // The frame's own recolours come first, then the colour cycles, as in the Preview panel.
+        let mut map = crate::palette::recolour_map(&src.palette, &src.doc.frames[shown].recolours);
+        if src.cycles_playing {
+            for (from, to) in crate::palette::cycle_map(&src.palette, &src.doc.palette_cycles, src.cycle_clock) {
+                map.entry(from).or_insert(to);
+            }
+        }
+        let map = (!map.is_empty()).then_some(map);
+        let old = c.cv.push_clip(inner);
+        thumbnail_mapped(c, dest, &src.doc, src.pixel_aspect, shown, None, map.as_ref());
+        c.cv.pop_clip(old);
+    }
+    if let Some((text, x, y)) = c.tooltip.take() {
+        tooltip(c, &text, x, y);
+    }
+}
+
 /// Floating panels: drawn over everything else, with a resize grip.
 fn floating_panels(app: &mut App, c: &mut Ctx, lay: &Layout) {
     let th = c.th;
@@ -2171,6 +2216,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             .collect(),
         PopupKind::Menu(6) => vec![
             act("New Window", "", Cmd::NewWindow, true),
+            act("Preview in New Window", "", Cmd::PreviewWindow, true),
             Sep,
             Item::Submenu { label: "Tabs", kind: PopupKind::WindowTabs },
             Item::Submenu { label: "Dock or Float Panel", kind: PopupKind::WindowPanels },
@@ -5266,6 +5312,18 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_preview_window_draws_the_source_sprite() {
+        let mut src = editing_app();
+        src.doc.cel_mut(0, 0).set(0, 0, [255, 0, 0, 255]);
+        let mut own = App::new();
+        own.preview_source = Some(0);
+        let mut c = Ctx::new(Canvas::new(480, 360));
+        draw_preview_window(&mut own, &src, &mut c);
+        let red = c.cv.buf.iter().any(|&p| (p >> 16) & 0xff > 200 && (p >> 8) & 0xff < 60 && p & 0xff < 60);
+        assert!(red, "the source's red pixel shows in the window");
+    }
+
     /// An app with a sprite open, so the editor's panels and tab bar are laid out.
     fn editing_app() -> App {
         let mut app = App::new();

@@ -78,7 +78,7 @@ fn main() {
         decorations: !settings.custom_title_bar,
         icon: Some(ui::logo_icon()),
     };
-    let editors = Editors { settings, startup, slots: Vec::new() };
+    let editors = Editors { settings, startup, slots: Vec::new(), pending_preview: None };
     if let Err(e) = platform::run(opts, editors) {
         eprintln!("sprixel: {e}");
         std::process::exit(1);
@@ -93,6 +93,8 @@ struct Editors {
     startup: Vec<std::path::PathBuf>,
     /// `None` once a window has closed.
     slots: Vec<Option<Editor>>,
+    /// The editor a preview window is being opened for, set just before the window is requested.
+    pending_preview: Option<usize>,
 }
 
 struct Editor {
@@ -100,9 +102,60 @@ struct Editor {
     ctx: ui::Ctx,
 }
 
+impl Editors {
+    /// Whether `slot` is a preview window rather than an editor.
+    fn is_preview(&self, slot: usize) -> bool {
+        self.slots.get(slot).and_then(|e| e.as_ref()).is_some_and(|e| e.app.preview_source.is_some())
+    }
+
+    /// Draws a preview window: the sprite of the editor in slot `src`, played by the window in `slot`.
+    /// The two are borrowed out of the slots separately, so the sprite is shown without being copied. The
+    /// window closes when its source has gone.
+    fn frame_preview(
+        &mut self,
+        slot: usize,
+        src: usize,
+        f: &mut platform::Frame,
+        mut input: platform::Input,
+        time: f64,
+        dt_ms: f64,
+    ) {
+        let (lo, hi) = self.slots.split_at_mut(slot.max(src));
+        let (own, source) =
+            if slot < src { (lo[slot].as_mut(), hi[0].as_ref()) } else { (hi[0].as_mut(), lo[src].as_ref()) };
+        let (Some(editor), Some(source)) = (own, source) else {
+            f.exit();
+            return;
+        };
+        let (w, h) = f.size();
+        let ctx = &mut editor.ctx;
+        ctx.cv.resize(w, h);
+        ctx.cv.scale = source.app.ui_scale;
+        input.mx = (input.pmx as f32 / ctx.cv.scale).floor() as i32;
+        input.my = (input.pmy as f32 / ctx.cv.scale).floor() as i32;
+        ctx.inp = input;
+        ctx.time = time;
+        editor.app.advance_preview_window(&source.app, dt_ms);
+        ui::draw_preview_window(&mut editor.app, &source.app, &mut editor.ctx);
+        f.present(&editor.ctx.cv.buf);
+        f.set_title(&format!("Preview: {}", source.app.title()));
+        f.set_cursor(editor.ctx.cursor);
+    }
+}
+
 impl platform::Program for Editors {
     fn open_window(&mut self, first: bool) -> usize {
         let slot = self.slots.len();
+        if let Some(src) = self.pending_preview.take() {
+            // A preview window has no document of its own: it draws the sprite of its source window.
+            let mut app = app::App::new();
+            app.themes = settings::load_themes();
+            app.apply_settings(&self.settings);
+            app.preview_source = Some(src);
+            let (w, h) = self.settings.window;
+            self.slots.push(Some(Editor { app, ctx: ui::Ctx::new(renderer::Canvas::new(w, h)) }));
+            return slot;
+        }
         let mut app = app::App::new();
         app.themes = settings::load_themes();
         app.apply_settings(&self.settings);
@@ -124,6 +177,10 @@ impl platform::Program for Editors {
     }
 
     fn frame(&mut self, slot: usize, f: &mut platform::Frame, mut input: platform::Input, time: f64, dt_ms: f64) {
+        if let Some(src) = self.slots[slot].as_ref().and_then(|e| e.app.preview_source) {
+            self.frame_preview(slot, src, f, input, time, dt_ms);
+            return;
+        }
         let Some(editor) = self.slots[slot].as_mut() else { return };
         let (app, ctx) = (&mut editor.app, &mut editor.ctx);
         let (w, h) = f.size();
@@ -134,6 +191,7 @@ impl platform::Program for Editors {
         ctx.inp = input;
         ctx.time = time;
 
+        let open_preview = std::mem::take(&mut app.open_preview_window);
         app.handle_keys(&ctx.inp);
         app.tick(dt_ms);
         ui::draw(app, ctx);
@@ -158,9 +216,16 @@ impl platform::Program for Editors {
         if app.quit {
             f.exit();
         }
+        if open_preview {
+            self.pending_preview = Some(slot);
+            f.request(platform::WindowRequest::OpenWindow);
+        }
     }
 
     fn close_requested(&mut self, slot: usize) -> bool {
+        if self.is_preview(slot) {
+            return true;
+        }
         let Some(editor) = self.slots[slot].as_mut() else { return true };
         if editor.app.any_dirty() {
             // Same as File › Quit: asks about unsaved changes first.
@@ -172,6 +237,11 @@ impl platform::Program for Editors {
     }
 
     fn window_closed(&mut self, slot: usize, size: (usize, usize)) {
+        // A preview window keeps no recovery or settings of its own.
+        if self.is_preview(slot) {
+            self.slots[slot] = None;
+            return;
+        }
         let Some(editor) = self.slots[slot].take() else { return };
         let app = &editor.app;
         // Anything still unsaved (for example after a crash of the desktop

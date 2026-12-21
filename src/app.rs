@@ -251,6 +251,8 @@ pub enum Cmd {
     TogglePanelFloat(PanelKind),
     TogglePanelVisible(PanelKind),
     NewWindow,
+    /// Opens the Preview in a window of its own, which plays the sprite of this window.
+    PreviewWindow,
     ToggleGrid,
     ToggleSnapGrid,
     ToggleSplitView,
@@ -906,6 +908,10 @@ pub struct App {
     pub preview_back: bool,
     /// Zoom of the Preview panel, relative to fitting the frame in it (1.0 = fit).
     pub preview_zoom: f32,
+    /// Set by Window › Preview in New Window; the window code opens the window and clears it.
+    pub open_preview_window: bool,
+    /// For a preview window: the window it previews, by its slot. None for an editor window.
+    pub preview_source: Option<usize>,
     /// The sprite sheet export options, kept between dialogs.
     pub sheet: sheet::SheetOptions,
     /// The sheet built for `sheet` options, rebuilt when they change.
@@ -1108,6 +1114,8 @@ impl App {
             preview_frame: 0,
             preview_acc: 0.0,
             preview_zoom: 1.0,
+            open_preview_window: false,
+            preview_source: None,
             sheet: sheet::SheetOptions::default(),
             sheet_cache: None,
             preview_pan: (0, 0),
@@ -2365,6 +2373,7 @@ impl App {
                 | ToggleTitleBar
                 | TogglePanelFloat(_)
                 | NewWindow
+                | PreviewWindow
                 | Preferences
                 | OnionSkinSettings
                 | ResetLayout
@@ -2396,6 +2405,7 @@ impl App {
             ToggleMaximize => self.window_requests.push(WindowRequest::ToggleMaximize),
             Minimize => self.window_requests.push(WindowRequest::Minimize),
             NewWindow => self.window_requests.push(WindowRequest::OpenWindow),
+            PreviewWindow => self.open_preview_window = true,
             TogglePanelFloat(k) => {
                 let l = &mut self.panels.layout;
                 if matches!(l.dock_of(k), Dock::Floating(_)) {

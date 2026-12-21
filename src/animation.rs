@@ -220,6 +220,45 @@ impl App {
 }
 
 impl App {
+    /// Starts or stops a preview window's playback. It starts from the frame the source window shows.
+    pub(crate) fn toggle_preview_window(&mut self, src: &App) {
+        self.preview_playing = !self.preview_playing;
+        self.preview_frame = src.frame.min(src.doc.frames.len().saturating_sub(1));
+        self.preview_acc = 0.0;
+        self.preview_back = false;
+    }
+
+    /// Advances a preview window's playback by `dt_ms` through the sprite of `src`. It plays the source's
+    /// playing tag, or else the animation section the frame is in, in the source's direction and speed.
+    pub(crate) fn advance_preview_window(&mut self, src: &App, dt_ms: f64) {
+        if !self.preview_playing {
+            self.preview_back = false;
+            return;
+        }
+        let doc = &src.doc;
+        self.preview_frame = self.preview_frame.min(doc.frames.len().saturating_sub(1));
+        let dt_ms = dt_ms * src.play_speed as f64 / 100.0;
+        let dir = src.play_direction();
+        let range = match src.play_tag.and_then(|i| doc.tag_range(i)) {
+            Some(tag) if tag.contains(&self.preview_frame) => tag,
+            _ => doc.frames_of(self.preview_frame),
+        };
+        let looping = doc.loops_at(self.preview_frame);
+        if !step(
+            doc,
+            &mut self.preview_frame,
+            &mut self.preview_acc,
+            &mut self.preview_back,
+            dt_ms,
+            (looping, dir),
+            range,
+        ) {
+            self.preview_playing = false;
+        }
+    }
+}
+
+impl App {
     /// Turns the Loop setting of the animation section the current frame is in on or off. Playback and the
     /// onion skin wrap round the ends of a looping section, and stop at them otherwise.
     pub(crate) fn toggle_loop(&mut self) {
@@ -419,6 +458,59 @@ mod tests {
         assert!(app.doc.loops_at(0), "the first is left alone");
         app.run(Cmd::Undo);
         assert!(app.doc.loops_at(2), "undo puts it back");
+    }
+
+    #[test]
+    fn a_preview_window_plays_the_source_sprite_at_its_speed() {
+        let mut src = App::new();
+        src.run(Cmd::FrameNew);
+        src.run(Cmd::FrameNew);
+        src.frame = 0;
+        let mut own = App::new();
+        own.toggle_preview_window(&src);
+        assert!(own.preview_playing);
+        assert_eq!(own.preview_frame, 0, "it starts from the frame the source shows");
+        own.advance_preview_window(&src, 150.0);
+        assert_eq!(own.preview_frame, 1);
+        src.play_speed = 200;
+        own.preview_frame = 0;
+        own.preview_acc = 0.0;
+        own.advance_preview_window(&src, 60.0);
+        assert_eq!(own.preview_frame, 1, "at 200% speed, 60 ms is 120 ms of frames");
+    }
+
+    #[test]
+    fn a_preview_window_stops_at_the_end_of_a_section_that_does_not_loop() {
+        let mut src = App::new();
+        src.run(Cmd::FrameNew);
+        src.doc.animations[0].looping = false;
+        let mut own = App::new();
+        own.toggle_preview_window(&src);
+        own.advance_preview_window(&src, 150.0);
+        own.advance_preview_window(&src, 150.0);
+        assert!(!own.preview_playing, "it plays once and stops on the last frame");
+        assert_eq!(own.preview_frame, 1);
+    }
+
+    #[test]
+    fn a_preview_window_plays_the_source_tag_when_one_is_playing() {
+        let mut src = App::new();
+        for _ in 0..3 {
+            src.run(Cmd::FrameNew);
+        }
+        src.run(Cmd::TagAdd);
+        src.frame = 2;
+        src.frame_anchor = 2;
+        src.doc.tags[0].from = 2;
+        src.doc.tags[0].to = 3;
+        src.play_tag = Some(0);
+        let mut own = App::new();
+        own.preview_frame = 2;
+        own.preview_playing = true;
+        for _ in 0..3 {
+            own.advance_preview_window(&src, 150.0);
+            assert!((2..4).contains(&own.preview_frame), "it stays in the tag: {}", own.preview_frame);
+        }
     }
 
     #[test]
