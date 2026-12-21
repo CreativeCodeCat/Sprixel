@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* History panel and transactions ([a846d14](https://github.com/Sprixel-Org/Sprixel/commit/a846d14))
 * branching undo history with named steps ([a6138b8](https://github.com/Sprixel-Org/Sprixel/commit/a6138b8))
 * unlimited undo history option ([9f4cbc0](https://github.com/Sprixel-Org/Sprixel/commit/9f4cbc0))
 * non-destructive layer effects (format version 27) ([5a0edd7](https://github.com/Sprixel-Org/Sprixel/commit/5a0edd7))
