@@ -412,6 +412,14 @@ pub enum Cmd {
     ToggleCanvasOnly,
     /// Puts every shortcut back to its built-in one.
     ResetShortcuts,
+    /// Starts changing the shortcut of rebindable command number `i` in `REBINDABLE`: the next key press is it.
+    ShortcutChange(usize),
+    /// Asks for a name and saves the current shortcuts as a profile.
+    SaveShortcutProfile,
+    /// Uses the saved shortcut profile at this index in the list.
+    UseShortcutProfile(usize),
+    /// Deletes the saved shortcut profile at this index in the list.
+    DeleteShortcutProfile(usize),
     /// Goes back to the tool used before this one.
     PreviousTool,
     /// Sets whether the mouse wheel scrolls (true) or zooms (false).
@@ -725,6 +733,8 @@ pub enum ModalKind {
     Convolve,
     /// The settings of the plugin at this index.
     PluginSettings(usize),
+    /// The name of a shortcut profile to save.
+    SaveShortcutProfile,
     /// Lists the effect pipeline's steps; Run applies them.
     Pipeline,
     /// Skew (`centred` false) or shear (`centred` true) the whole sprite by whole pixels.
@@ -982,6 +992,14 @@ pub enum PopupKind {
     EditPlugins,
     /// The effects of the enabled plugins, under Edit › Filters.
     PluginEffects,
+    /// Keyboard shortcuts, under Edit: changing them and the saved profiles.
+    EditShortcuts,
+    /// The commands whose shortcuts can be changed, one row each.
+    ShortcutRows,
+    /// The saved shortcut profiles, and saving the current ones.
+    ShortcutProfiles,
+    /// The saved profiles, to delete one.
+    ShortcutProfileDelete,
     /// Grayscale and indexed modes, under Sprite.
     SpriteColourMode,
     /// The canvas and crop commands, under Sprite.
@@ -1251,6 +1269,11 @@ pub struct App {
     pub middle_button: crate::tools::ButtonAction,
     /// Shortcuts changed from their built-in ones, by the names in `REBINDABLE`.
     pub shortcut_overrides: Vec<(String, Chord)>,
+    /// The command whose shortcut the next key press changes, as its index in `REBINDABLE`.
+    pub(crate) shortcut_change: Option<usize>,
+    /// The saved shortcut profiles (names), and the folder they are kept in (None in tests, so none is written).
+    pub(crate) shortcut_profiles: Vec<String>,
+    pub shortcut_profile_dir: Option<PathBuf>,
     pub right_button: crate::tools::ButtonAction,
     /// The plugins found, which are enabled and their settings, and where that is saved (None in tests).
     pub(crate) plugins: Vec<crate::plugins::Plugin>,
@@ -1533,6 +1556,9 @@ impl App {
             recent_brushes: Vec::new(),
             wheel_scrolls: false,
             shortcut_overrides: Vec::new(),
+            shortcut_change: None,
+            shortcut_profiles: Vec::new(),
+            shortcut_profile_dir: None,
             middle_button: crate::tools::ButtonAction::Pan,
             right_button: crate::tools::ButtonAction::Secondary,
             plugins: Vec::new(),
@@ -3112,7 +3138,7 @@ impl App {
     pub fn shortcut_of(&self, id: &str) -> Option<Chord> {
         match self.shortcut_overrides.iter().find(|(i, _)| i == id) {
             Some((_, c)) => Some(*c),
-            None => REBINDABLE.iter().find(|(i, _, _)| *i == id).map(|(_, _, c)| *c),
+            None => REBINDABLE.iter().find(|(i, _, _, _)| *i == id).map(|(_, _, _, c)| *c),
         }
     }
 
@@ -3120,28 +3146,27 @@ impl App {
     /// this chord; `Some(None)` does nothing, since the chord was the built-in shortcut of a command that moved;
     /// `None` leaves the key to the built-in shortcuts.
     pub(crate) fn rebound_command(&self, chord: Chord) -> Option<Option<Cmd>> {
-        let now = REBINDABLE.iter().find(|(id, _, _)| self.shortcut_of(id) == Some(chord));
-        if let Some((_, cmd, _)) = now {
+        let now = REBINDABLE.iter().find(|(id, _, _, _)| self.shortcut_of(id) == Some(chord));
+        if let Some((_, _, cmd, _)) = now {
             return Some(Some(*cmd));
         }
         let moved = REBINDABLE
             .iter()
-            .any(|(id, _, default)| *default == chord && self.shortcut_overrides.iter().any(|(i, _)| i == id));
+            .any(|(id, _, _, default)| *default == chord && self.shortcut_overrides.iter().any(|(i, _)| i == id));
         moved.then_some(None)
     }
 
     /// Gives command `id` the shortcut `chord`. Refused when the key cannot be shown, or when another command
-    /// already has it; the built-in shortcut of a command is restored by setting that again. Only the shortcut
-    /// editor, which is not built yet, changes shortcuts this way, so outside the tests nothing calls it.
-    #[cfg(test)]
+    /// already has it; the built-in shortcut of a command is restored by setting that again.
     pub fn set_shortcut(&mut self, id: &str, chord: Chord) -> Result<(), String> {
-        let Some((_, _, default)) = REBINDABLE.iter().find(|(i, _, _)| *i == id) else {
+        let Some((_, _, _, default)) = REBINDABLE.iter().find(|(i, _, _, _)| *i == id) else {
             return Err(format!("there is no command called {id}"));
         };
         if chord.key.name().is_none() {
             return Err("that key cannot be used in a shortcut".into());
         }
-        if let Some((other, _, _)) = REBINDABLE.iter().find(|(i, _, _)| *i != id && self.shortcut_of(i) == Some(chord))
+        if let Some((other, _, _, _)) =
+            REBINDABLE.iter().find(|(i, _, _, _)| *i != id && self.shortcut_of(i) == Some(chord))
         {
             return Err(format!("{} is already used by another command ({other})", chord.text()));
         }
@@ -3151,6 +3176,146 @@ impl App {
         }
         self.settings_dirty = true;
         Ok(())
+    }
+
+    /// Starts changing the shortcut of rebindable command `i`: the next key that can be a shortcut becomes it.
+    pub(crate) fn begin_shortcut_change(&mut self, i: usize) {
+        match REBINDABLE.get(i) {
+            Some((_, label, _, _)) => {
+                self.shortcut_change = Some(i);
+                self.set_status(format!(
+                    "Press the new shortcut for {label}  ·  Backspace restores it  ·  Esc cancels"
+                ));
+            }
+            None => self.set_status("There is no such command"),
+        }
+    }
+
+    /// Takes the key presses while a shortcut is being changed. The first key that can be a shortcut becomes it;
+    /// Esc cancels, and Backspace puts the built-in shortcut back. A shortcut another command has is not taken, and
+    /// the change stays open so another key can be tried.
+    fn shortcut_change_keys(&mut self, inp: &Input) {
+        let Some(i) = self.shortcut_change else { return };
+        let Some((id, label, _, _)) = REBINDABLE.get(i).copied() else {
+            self.shortcut_change = None;
+            return;
+        };
+        for &k in &inp.keys {
+            if k == Key::Escape {
+                self.shortcut_change = None;
+                self.set_status("Shortcut change cancelled");
+                return;
+            }
+            if k == Key::Backspace {
+                self.shortcut_change = None;
+                self.shortcut_overrides.retain(|(x, _)| x != id);
+                self.settings_dirty = true;
+                self.set_status(format!("{label} is back to its built-in shortcut"));
+                return;
+            }
+            if k.name().is_none() {
+                continue;
+            }
+            let chord = Chord::new(k, inp.ctrl, inp.shift, inp.alt);
+            match self.set_shortcut(id, chord) {
+                Ok(()) => {
+                    self.shortcut_change = None;
+                    self.set_status(format!("{label} is now {}", chord.text()));
+                    return;
+                }
+                Err(e) => self.set_status(e),
+            }
+        }
+    }
+
+    /// Reads the saved shortcut profiles again from their folder.
+    pub(crate) fn refresh_shortcut_profiles(&mut self) {
+        self.shortcut_profiles =
+            self.shortcut_profile_dir.as_deref().map(crate::settings::list_shortcut_profiles).unwrap_or_default();
+    }
+
+    fn shortcut_profile_path(&self, name: &str) -> Option<PathBuf> {
+        self.shortcut_profile_dir.as_ref().map(|d| d.join(format!("{name}.txt")))
+    }
+
+    /// Saves every rebindable command's current shortcut, changed or not, as the profile `name`.
+    pub(crate) fn save_shortcut_profile(&mut self, name: &str) -> Result<(), String> {
+        let name = name.trim().to_string();
+        if !crate::settings::valid_profile_name(&name) {
+            return Err("Use 1 to 40 letters, digits, spaces, dashes or underscores for the profile's name".into());
+        }
+        let path = self.shortcut_profile_path(&name).ok_or("there is no folder to keep shortcut profiles in")?;
+        let entries: Vec<(String, Chord)> =
+            REBINDABLE.iter().filter_map(|(id, _, _, _)| self.shortcut_of(id).map(|c| (id.to_string(), c))).collect();
+        crate::settings::write_shortcut_profile(&path, &entries)?;
+        self.refresh_shortcut_profiles();
+        self.set_status(format!("Saved the shortcut profile {name}"));
+        Ok(())
+    }
+
+    /// Makes saved profile `i` the current shortcuts. A profile whose shortcuts clash with each other is refused,
+    /// and the current shortcuts are kept.
+    pub(crate) fn use_shortcut_profile(&mut self, i: usize) {
+        let Some(name) = self.shortcut_profiles.get(i).cloned() else { return };
+        let Some(path) = self.shortcut_profile_path(&name) else { return };
+        let saved = match crate::settings::read_shortcut_profile(&path) {
+            Ok(saved) => saved,
+            Err(e) => {
+                self.set_status(e);
+                return;
+            }
+        };
+        let effective: Vec<(String, Chord)> = REBINDABLE
+            .iter()
+            .map(|(id, _, _, default)| {
+                let chord = saved.iter().find(|(x, _)| x == id).map(|(_, c)| *c).unwrap_or(*default);
+                (id.to_string(), chord)
+            })
+            .collect();
+        if let Some(j) = (0..effective.len()).find(|&j| effective[..j].iter().any(|(_, c)| *c == effective[j].1)) {
+            let text = effective[j].1.text();
+            self.set_status(format!("The profile {name} gives two commands {text}; it was not used"));
+            return;
+        }
+        self.shortcut_overrides = effective
+            .into_iter()
+            .filter(|(id, c)| REBINDABLE.iter().any(|(x, _, _, d)| *x == id.as_str() && d != c))
+            .collect();
+        self.settings_dirty = true;
+        self.set_status(format!("Using the shortcut profile {name}"));
+    }
+
+    /// Deletes saved profile `i`.
+    pub(crate) fn delete_shortcut_profile(&mut self, i: usize) {
+        let Some(name) = self.shortcut_profiles.get(i).cloned() else { return };
+        let Some(path) = self.shortcut_profile_path(&name) else { return };
+        match std::fs::remove_file(&path) {
+            Ok(()) => {
+                self.refresh_shortcut_profiles();
+                self.set_status(format!("Deleted the shortcut profile {name}"));
+            }
+            Err(e) => self.set_status(format!("Could not delete the profile {name}: {e}")),
+        }
+    }
+
+    /// The shortcut the command `cmd` answers to, if it is one of the rebindable commands.
+    pub(crate) fn shortcut_for_cmd(&self, cmd: Cmd) -> Option<Chord> {
+        let (id, _, _, _) = REBINDABLE.iter().find(|(_, _, c, _)| *c == cmd)?;
+        self.shortcut_of(id)
+    }
+
+    /// The shortcut text a menu row shows: a rebindable command's current one, a row that changes a shortcut shows
+    /// the one it is changing, and anything else keeps the text the row was made with.
+    pub(crate) fn shortcut_text(&self, cmd: Cmd, built_in: &str) -> String {
+        if let Cmd::ShortcutChange(i) = cmd {
+            if let Some((id, _, _, _)) = REBINDABLE.get(i) {
+                return self.shortcut_of(id).map(|c| c.text()).unwrap_or_default();
+            }
+        }
+        match self.shortcut_for_cmd(cmd) {
+            Some(chord) => chord.text(),
+            None => built_in.to_string(),
+        }
     }
 
     /// Puts every rebindable command back to its built-in shortcut.
@@ -4470,6 +4635,12 @@ impl App {
                 None => self.set_status("No script has been run yet"),
             },
             NewScript => self.new_script(),
+            ShortcutChange(i) => self.begin_shortcut_change(i),
+            SaveShortcutProfile => {
+                self.modal = Some(Modal::new(ModalKind::SaveShortcutProfile, vec!["My shortcuts".into()]));
+            }
+            UseShortcutProfile(i) => self.use_shortcut_profile(i),
+            DeleteShortcutProfile(i) => self.delete_shortcut_profile(i),
             ResetShortcuts => {
                 self.reset_shortcuts();
                 self.set_status("Shortcuts are back to the built-in ones");
@@ -5286,6 +5457,7 @@ impl App {
                 Ok(())
             }
             ModalKind::PluginSettings(p) => self.apply_plugin_settings(p, &m.fields),
+            ModalKind::SaveShortcutProfile => self.save_shortcut_profile(&m.fields[0]),
             kind @ (ModalKind::AdjustColours(_)
             | ModalKind::Noise
             | ModalKind::Dither
@@ -5764,6 +5936,11 @@ impl App {
     }
 
     fn handle_keys_inner(&mut self, inp: &Input) {
+        // While a shortcut is being changed, the keys are its new shortcut and nothing else runs.
+        if self.shortcut_change.is_some() {
+            self.shortcut_change_keys(inp);
+            return;
+        }
         if let Some(m) = &mut self.modal {
             for &ch in &inp.chars {
                 if m.fields.is_empty() || ch.is_control() {
@@ -6051,45 +6228,45 @@ pub fn parse_corners(text: &str) -> Option<[(f64, f64); 4]> {
 
 /// The commands whose shortcut can be changed in the shortcut settings: a stable name (saved in settings), the
 /// command, and its built-in shortcut. Other keys keep their built-in meaning.
-pub const REBINDABLE: &[(&str, Cmd, Chord)] = &[
-    ("new", Cmd::New, Chord::new(Key::N, true, false, false)),
-    ("open", Cmd::Open, Chord::new(Key::O, true, false, false)),
-    ("save", Cmd::Save, Chord::new(Key::S, true, false, false)),
-    ("save_as", Cmd::SaveAs, Chord::new(Key::S, true, true, false)),
-    ("export_png", Cmd::ExportPng, Chord::new(Key::E, true, true, false)),
-    ("quit", Cmd::Quit, Chord::new(Key::Q, true, false, false)),
-    ("undo", Cmd::Undo, Chord::new(Key::Z, true, false, false)),
-    ("redo", Cmd::Redo, Chord::new(Key::Z, true, true, false)),
-    ("cut", Cmd::Cut, Chord::new(Key::X, true, false, false)),
-    ("copy", Cmd::Copy, Chord::new(Key::C, true, false, false)),
-    ("paste", Cmd::Paste, Chord::new(Key::V, true, false, false)),
-    ("select_all", Cmd::SelectAll, Chord::new(Key::A, true, false, false)),
-    ("deselect", Cmd::Deselect, Chord::new(Key::D, true, false, false)),
-    ("toggle_grid", Cmd::ToggleGrid, Chord::new(Key::G, true, false, false)),
-    ("toggle_snap_grid", Cmd::ToggleSnapGrid, Chord::new(Key::G, true, true, false)),
-    ("zoom_fit", Cmd::ZoomFit, Chord::new(Key::Key0, true, false, false)),
-    ("zoom_actual", Cmd::ZoomActual, Chord::new(Key::Key1, true, false, false)),
-    ("zoom_in", Cmd::ZoomIn, Chord::new(Key::Equal, false, false, false)),
-    ("zoom_out", Cmd::ZoomOut, Chord::new(Key::Minus, false, false, false)),
-    ("command_search", Cmd::CommandSearch, Chord::new(Key::K, true, false, false)),
-    ("preferences", Cmd::Preferences, Chord::new(Key::Comma, true, false, false)),
-    ("shortcuts", Cmd::Shortcuts, Chord::new(Key::F1, false, false, false)),
-    ("fullscreen", Cmd::ToggleFullscreen, Chord::new(Key::F11, false, false, false)),
-    ("toggle_onion", Cmd::ToggleOnion, Chord::new(Key::F3, false, false, false)),
-    ("layer_rename", Cmd::LayerRename, Chord::new(Key::F2, false, false, false)),
-    ("layer_new", Cmd::LayerNew, Chord::new(Key::N, true, true, false)),
-    ("layer_duplicate", Cmd::LayerDuplicate, Chord::new(Key::J, true, false, false)),
-    ("layer_merge_down", Cmd::LayerMergeDown, Chord::new(Key::E, true, false, false)),
-    ("layer_up", Cmd::LayerUp, Chord::new(Key::RightBracket, true, false, false)),
-    ("layer_down", Cmd::LayerDown, Chord::new(Key::LeftBracket, true, false, false)),
-    ("frame_new", Cmd::FrameNew, Chord::new(Key::N, false, false, true)),
-    ("frame_duplicate", Cmd::FrameDuplicate, Chord::new(Key::D, false, false, true)),
-    ("frame_delete", Cmd::FrameDelete, Chord::new(Key::Delete, false, false, true)),
-    ("close_tab", Cmd::CloseTab, Chord::new(Key::W, true, false, false)),
-    ("reopen_closed", Cmd::ReopenClosed, Chord::new(Key::T, true, true, false)),
-    ("next_tab", Cmd::NextTab, Chord::new(Key::Tab, true, false, false)),
-    ("prev_tab", Cmd::PrevTab, Chord::new(Key::Tab, true, true, false)),
-    ("swap_colours", Cmd::SwapColors, Chord::new(Key::X, false, false, false)),
+pub const REBINDABLE: &[(&str, &str, Cmd, Chord)] = &[
+    ("new", "New sprite", Cmd::New, Chord::new(Key::N, true, false, false)),
+    ("open", "Open", Cmd::Open, Chord::new(Key::O, true, false, false)),
+    ("save", "Save", Cmd::Save, Chord::new(Key::S, true, false, false)),
+    ("save_as", "Save as", Cmd::SaveAs, Chord::new(Key::S, true, true, false)),
+    ("export_png", "Export image", Cmd::ExportPng, Chord::new(Key::E, true, true, false)),
+    ("quit", "Quit", Cmd::Quit, Chord::new(Key::Q, true, false, false)),
+    ("undo", "Undo", Cmd::Undo, Chord::new(Key::Z, true, false, false)),
+    ("redo", "Redo", Cmd::Redo, Chord::new(Key::Z, true, true, false)),
+    ("cut", "Cut", Cmd::Cut, Chord::new(Key::X, true, false, false)),
+    ("copy", "Copy", Cmd::Copy, Chord::new(Key::C, true, false, false)),
+    ("paste", "Paste", Cmd::Paste, Chord::new(Key::V, true, false, false)),
+    ("select_all", "Select all", Cmd::SelectAll, Chord::new(Key::A, true, false, false)),
+    ("deselect", "Deselect", Cmd::Deselect, Chord::new(Key::D, true, false, false)),
+    ("toggle_grid", "Show grid", Cmd::ToggleGrid, Chord::new(Key::G, true, false, false)),
+    ("toggle_snap_grid", "Snap to grid", Cmd::ToggleSnapGrid, Chord::new(Key::G, true, true, false)),
+    ("zoom_fit", "Zoom to fit", Cmd::ZoomFit, Chord::new(Key::Key0, true, false, false)),
+    ("zoom_actual", "Zoom to 100%", Cmd::ZoomActual, Chord::new(Key::Key1, true, false, false)),
+    ("zoom_in", "Zoom in", Cmd::ZoomIn, Chord::new(Key::Equal, false, false, false)),
+    ("zoom_out", "Zoom out", Cmd::ZoomOut, Chord::new(Key::Minus, false, false, false)),
+    ("command_search", "Command search", Cmd::CommandSearch, Chord::new(Key::K, true, false, false)),
+    ("preferences", "Preferences", Cmd::Preferences, Chord::new(Key::Comma, true, false, false)),
+    ("shortcuts", "Keyboard shortcuts", Cmd::Shortcuts, Chord::new(Key::F1, false, false, false)),
+    ("fullscreen", "Fullscreen", Cmd::ToggleFullscreen, Chord::new(Key::F11, false, false, false)),
+    ("toggle_onion", "Onion skin", Cmd::ToggleOnion, Chord::new(Key::F3, false, false, false)),
+    ("layer_rename", "Rename layer", Cmd::LayerRename, Chord::new(Key::F2, false, false, false)),
+    ("layer_new", "New layer", Cmd::LayerNew, Chord::new(Key::N, true, true, false)),
+    ("layer_duplicate", "Duplicate layer", Cmd::LayerDuplicate, Chord::new(Key::J, true, false, false)),
+    ("layer_merge_down", "Merge down", Cmd::LayerMergeDown, Chord::new(Key::E, true, false, false)),
+    ("layer_up", "Move layer up", Cmd::LayerUp, Chord::new(Key::RightBracket, true, false, false)),
+    ("layer_down", "Move layer down", Cmd::LayerDown, Chord::new(Key::LeftBracket, true, false, false)),
+    ("frame_new", "New frame", Cmd::FrameNew, Chord::new(Key::N, false, false, true)),
+    ("frame_duplicate", "Duplicate frame", Cmd::FrameDuplicate, Chord::new(Key::D, false, false, true)),
+    ("frame_delete", "Delete frame", Cmd::FrameDelete, Chord::new(Key::Delete, false, false, true)),
+    ("close_tab", "Close tab", Cmd::CloseTab, Chord::new(Key::W, true, false, false)),
+    ("reopen_closed", "Reopen closed tab", Cmd::ReopenClosed, Chord::new(Key::T, true, true, false)),
+    ("next_tab", "Next tab", Cmd::NextTab, Chord::new(Key::Tab, true, false, false)),
+    ("prev_tab", "Previous tab", Cmd::PrevTab, Chord::new(Key::Tab, true, true, false)),
+    ("swap_colours", "Swap colours", Cmd::SwapColors, Chord::new(Key::X, false, false, false)),
 ];
 
 /// Puts `name` at the front of a list of recent names, keeping at most `keep`.

@@ -404,6 +404,8 @@ impl platform::Program for Editors {
         app.brush_presets = brushes::load_library();
         app.palette_presets = palette::load_presets();
         app.load_plugins();
+        app.shortcut_profile_dir = settings::shortcut_profiles_dir();
+        app.refresh_shortcut_profiles();
         app.autosave = true;
         // Recovery files are named after the window, so windows don't share them.
         app.recovery_tag = format!("{}-{slot}", std::process::id());

@@ -1836,6 +1836,88 @@ mod colour_tests {
         assert_eq!(app.cel().get(1, 1), CLEAR, "after a reset Ctrl+Z is undo again");
     }
 
+    fn rebindable_index(id: &str) -> usize {
+        crate::app::REBINDABLE.iter().position(|(name, _, _, _)| *name == id).unwrap()
+    }
+
+    #[test]
+    fn the_shortcut_editor_takes_the_next_key_and_can_be_cancelled_or_reset() {
+        use crate::platform::{Chord, Input, Key};
+        let mut app = App::new();
+        app.start_page = false;
+        app.run(Cmd::ShortcutChange(rebindable_index("undo")));
+        assert!(app.status.contains("Undo"), "{}", app.status);
+        // A key with nothing to show (Ctrl itself) does not end the change.
+        app.handle_keys(&Input { keys: vec![Key::LeftCtrl], ..Input::default() });
+        assert!(app.shortcut_change.is_some());
+        app.handle_keys(&Input { keys: vec![Key::U], ctrl: true, ..Input::default() });
+        assert!(app.shortcut_change.is_none(), "the chord was taken");
+        assert_eq!(app.shortcut_of("undo"), Some(Chord::new(Key::U, true, false, false)));
+        assert_eq!(app.shortcut_text(Cmd::Undo, "Ctrl+Z"), "Ctrl+U", "menus show the new shortcut");
+        // Esc cancels without a change.
+        app.run(Cmd::ShortcutChange(rebindable_index("redo")));
+        app.handle_keys(&Input { keys: vec![Key::Escape], ..Input::default() });
+        assert!(app.shortcut_change.is_none());
+        assert_eq!(app.shortcut_of("redo"), Some(Chord::new(Key::Z, true, true, false)));
+        // Backspace puts the built-in shortcut back.
+        app.run(Cmd::ShortcutChange(rebindable_index("undo")));
+        app.handle_keys(&Input { keys: vec![Key::Backspace], ..Input::default() });
+        assert_eq!(app.shortcut_of("undo"), Some(Chord::new(Key::Z, true, false, false)));
+        assert!(app.shortcut_overrides.is_empty());
+    }
+
+    #[test]
+    fn a_key_another_command_uses_is_not_taken_and_the_change_stays_open() {
+        use crate::platform::{Input, Key};
+        let mut app = App::new();
+        app.start_page = false;
+        app.run(Cmd::ShortcutChange(rebindable_index("redo")));
+        // Ctrl+Z is undo's shortcut.
+        app.handle_keys(&Input { keys: vec![Key::Z], ctrl: true, ..Input::default() });
+        assert!(app.shortcut_change.is_some(), "still waiting for a key");
+        assert!(app.status.contains("already used"), "{}", app.status);
+        assert_eq!(app.shortcut_of("redo").unwrap().key, Key::Z, "redo is unchanged");
+        app.handle_keys(&Input { keys: vec![Key::Escape], ..Input::default() });
+    }
+
+    #[test]
+    fn shortcut_profiles_are_saved_used_and_deleted_and_bad_ones_are_refused() {
+        use crate::platform::{Chord, Key};
+        let dir = std::env::temp_dir().join(format!("sprixel-profiles-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        let mut app = App::new();
+        app.shortcut_profile_dir = Some(dir.clone());
+        app.refresh_shortcut_profiles();
+        assert!(app.shortcut_profiles.is_empty());
+        app.set_shortcut("undo", Chord::new(Key::U, true, false, false)).unwrap();
+        app.save_shortcut_profile("My keys").unwrap();
+        assert_eq!(app.shortcut_profiles, ["My keys"]);
+        assert!(app.save_shortcut_profile("bad/name").is_err(), "a slash is not allowed in a name");
+        app.reset_shortcuts();
+        assert!(app.shortcut_overrides.is_empty());
+        app.use_shortcut_profile(0);
+        assert_eq!(app.shortcut_of("undo"), Some(Chord::new(Key::U, true, false, false)), "the profile is used");
+        // A file whose shortcuts clash is refused, and the current ones are kept.
+        std::fs::write(dir.join("Clash.txt"), "undo|Ctrl+K\nredo|Ctrl+K\n").unwrap();
+        app.refresh_shortcut_profiles();
+        let clash = app.shortcut_profiles.iter().position(|n| n == "Clash").unwrap();
+        app.use_shortcut_profile(clash);
+        assert!(app.status.contains("not used"), "{}", app.status);
+        assert_eq!(app.shortcut_of("undo"), Some(Chord::new(Key::U, true, false, false)));
+        let mine = app.shortcut_profiles.iter().position(|n| n == "My keys").unwrap();
+        app.delete_shortcut_profile(mine);
+        assert_eq!(app.shortcut_profiles, ["Clash"]);
+        assert!(!dir.join("My keys.txt").exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn with_no_profile_folder_nothing_is_written() {
+        let mut app = App::new();
+        assert!(app.save_shortcut_profile("Anything").is_err());
+        assert!(app.shortcut_profiles.is_empty());
+    }
+
     #[test]
     fn a_shortcut_already_in_use_is_refused_and_the_key_must_have_a_name() {
         use crate::platform::{Chord, Key};

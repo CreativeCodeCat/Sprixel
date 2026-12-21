@@ -2190,6 +2190,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             Item::Submenu { label: "Filters", kind: PopupKind::EditFilters },
             Item::Submenu { label: "History", kind: PopupKind::EditHistory },
             Item::Submenu { label: "Plugins", kind: PopupKind::EditPlugins },
+            Item::Submenu { label: "Keyboard Shortcuts", kind: PopupKind::EditShortcuts },
             Sep,
             act("Preferences…", "Ctrl+,", Cmd::Preferences, true),
         ],
@@ -2367,6 +2368,38 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             }
             v
         }
+        PopupKind::EditShortcuts => vec![
+            Item::Submenu { label: "Change a Shortcut", kind: PopupKind::ShortcutRows },
+            Item::Submenu { label: "Profiles", kind: PopupKind::ShortcutProfiles },
+            Sep,
+            act("Reset All Shortcuts", "", Cmd::ResetShortcuts, !app.shortcut_overrides.is_empty()),
+        ],
+        PopupKind::ShortcutRows => crate::app::REBINDABLE
+            .iter()
+            .enumerate()
+            .map(|(i, (_, label, _, _))| act(label, "", Cmd::ShortcutChange(i), true))
+            .collect(),
+        PopupKind::ShortcutProfiles => {
+            let mut v =
+                vec![act("Save Current as Profile…", "", Cmd::SaveShortcutProfile, app.shortcut_profile_dir.is_some())];
+            if !app.shortcut_profiles.is_empty() {
+                v.push(Sep);
+                for (i, name) in app.shortcut_profiles.iter().enumerate() {
+                    v.push(act(name, "", Cmd::UseShortcutProfile(i), true));
+                }
+                v.push(Sep);
+                v.push(Item::Submenu { label: "Delete a Profile", kind: PopupKind::ShortcutProfileDelete });
+            } else {
+                v.push(act("No saved profiles", "", Cmd::ResetShortcuts, false));
+            }
+            v
+        }
+        PopupKind::ShortcutProfileDelete => app
+            .shortcut_profiles
+            .iter()
+            .enumerate()
+            .map(|(i, name)| act(name, "", Cmd::DeleteShortcutProfile(i), true))
+            .collect(),
         PopupKind::EditHistory => {
             const SHOWN: usize = 30;
             // Newest first, as the list grows downwards from the step just made.
@@ -3203,9 +3236,17 @@ fn draw_menu(app: &mut App, c: &mut Ctx, p: Popup, parent: Option<Rect>) -> (Rec
                     c.cv.icon(Icon::Check, row.x + 8, row.y + 7, 14, fg);
                 }
                 c.cv.text_mid(row.x + 30, row, &label, FS, fg);
-                if !key.is_empty() {
-                    let kw = c.cv.measure(key, FS_SMALL);
-                    c.cv.text_mid(row.right() - 12 - kw, row, key, FS_SMALL, if hov { th.on_accent } else { th.dim });
+                // The shortcut shown is the current one, so a changed shortcut shows here too.
+                let shown = app.shortcut_text(cmd, key);
+                if !shown.is_empty() {
+                    let kw = c.cv.measure(&shown, FS_SMALL);
+                    c.cv.text_mid(
+                        row.right() - 12 - kw,
+                        row,
+                        &shown,
+                        FS_SMALL,
+                        if hov { th.on_accent } else { th.dim },
+                    );
                 }
                 if enabled && c.click(row) {
                     app.popup = None;
@@ -5532,8 +5573,18 @@ fn command_list(app: &App) -> Vec<Entry> {
 fn push_menu_entries(app: &App, kind: PopupKind, path: &str, out: &mut Vec<Entry>) {
     for item in menu_items(app, kind) {
         match item {
-            // Panel show/hide checkboxes stay in the View menu, out of command search.
-            Item::Act { label, key, cmd, enabled, .. } if !matches!(cmd, Cmd::TogglePanelVisible(_)) => {
+            // Panel show/hide checkboxes stay in the View menu, and the shortcut editor's rows and profile
+            // choices stay in Edit › Keyboard Shortcuts, all out of command search.
+            Item::Act { label, key, cmd, enabled, .. }
+                if !matches!(
+                    cmd,
+                    Cmd::TogglePanelVisible(_)
+                        | Cmd::ShortcutChange(_)
+                        | Cmd::UseShortcutProfile(_)
+                        | Cmd::DeleteShortcutProfile(_)
+                        | Cmd::SaveShortcutProfile
+                ) =>
+            {
                 out.push(Entry { label: format!("{path} › {label}"), key, cmd, enabled });
             }
             Item::Submenu { label, kind } => push_menu_entries(app, kind, &format!("{path} › {label}"), out),
@@ -5731,6 +5782,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
     let Some(m) = app.modal.as_mut() else { return };
 
     let (title, labels, buttons): (&str, Vec<&str>, Vec<&str>) = match &m.kind {
+        ModalKind::SaveShortcutProfile => ("Save Shortcut Profile", vec!["Profile name"], vec!["Save", "Cancel"]),
         ModalKind::PluginSettings(_) => {
             (plugin_title.as_str(), plugin_labels.iter().map(String::as_str).collect(), vec!["Save", "Cancel"])
         }
@@ -5916,6 +5968,9 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
             vec!["Turns every frame and layer. Edges are smoothed; colours stay the same.".into()]
         }
         ModalKind::Noise => vec!["Adds random grain to the opaque pixels, in the selection or cel.".into()],
+        ModalKind::SaveShortcutProfile => {
+            vec!["Saves every shortcut, changed or not, so the set can be used again from Edit › Keyboard Shortcuts.".into()]
+        }
         ModalKind::Dither => vec!["Reduces each channel to this many levels, with an ordered pattern that keeps the average colour.".into()],
         ModalKind::Convolve => vec!["Each pixel becomes the weighted sum of itself and its neighbours, divided by the divisor. Edges repeat the nearest pixel.".into()],
         ModalKind::ColourBalance => {

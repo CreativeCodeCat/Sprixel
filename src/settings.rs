@@ -128,6 +128,59 @@ pub fn state_dir() -> Option<PathBuf> {
     base_dir("XDG_STATE_HOME", ".local/state")
 }
 
+/// The folder of saved shortcut profiles: `shortcuts` in the config folder.
+pub fn shortcut_profiles_dir() -> Option<PathBuf> {
+    config_dir().map(|d| d.join("shortcuts"))
+}
+
+/// Whether `name` can name a shortcut profile: 1 to 40 letters, digits, spaces, dashes or underscores.
+pub fn valid_profile_name(name: &str) -> bool {
+    let t = name.trim();
+    !t.is_empty() && t.chars().count() <= 40 && t.chars().all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_'))
+}
+
+/// The names of the saved shortcut profiles in `dir` (the `.txt` files), sorted.
+pub fn list_shortcut_profiles(dir: &std::path::Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut names: Vec<String> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "txt"))
+        .filter_map(|p| p.file_stem().and_then(|s| s.to_str()).map(String::from))
+        .filter(|n| valid_profile_name(n))
+        .collect();
+    names.sort_by_key(|n| n.to_lowercase());
+    names.truncate(200);
+    names
+}
+
+/// Reads a shortcut profile: one `command|chord` line per command. Unknown commands and chords that cannot be read
+/// are skipped.
+pub fn read_shortcut_profile(path: &std::path::Path) -> Result<Vec<(String, crate::platform::Chord)>, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("could not read the profile: {e}"))?;
+    Ok(text
+        .lines()
+        .filter_map(|line| {
+            let (id, chord) = line.split_once('|')?;
+            let known = crate::app::REBINDABLE.iter().any(|(name, _, _, _)| *name == id.trim());
+            let chord = crate::platform::Chord::parse(chord)?;
+            known.then(|| (id.trim().to_string(), chord))
+        })
+        .collect())
+}
+
+/// Writes a shortcut profile, creating its folder if need be.
+pub fn write_shortcut_profile(
+    path: &std::path::Path,
+    entries: &[(String, crate::platform::Chord)],
+) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("could not make the profiles folder: {e}"))?;
+    }
+    let text: String = entries.iter().map(|(id, c)| format!("{id}|{}\n", c.text())).collect();
+    std::fs::write(path, text).map_err(|e| format!("could not save the profile: {e}"))
+}
+
 /// The files Sprixel remembers between sessions, kept in `history.json`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct History {
@@ -389,7 +442,7 @@ impl Settings {
                 }
                 "shortcut" => {
                     let parsed = v.split_once('|').and_then(|(id, chord)| {
-                        let known = crate::app::REBINDABLE.iter().any(|(name, _, _)| *name == id);
+                        let known = crate::app::REBINDABLE.iter().any(|(name, _, _, _)| *name == id);
                         let chord = crate::platform::Chord::parse(chord)?;
                         known.then(|| (id.to_string(), chord))
                     });
@@ -851,6 +904,15 @@ pub fn parse_theme(text: &str, fallback_name: &str) -> Result<(String, Theme), S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn profile_names_are_checked() {
+        assert!(valid_profile_name("My keys 2"));
+        assert!(valid_profile_name("dark-mode_v2"));
+        assert!(!valid_profile_name("   "));
+        assert!(!valid_profile_name("../escape"));
+        assert!(!valid_profile_name(&"x".repeat(41)));
+    }
 
     #[test]
     fn a_shortcut_written_by_hand_in_settings_lua_loads() {
