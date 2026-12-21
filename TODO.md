@@ -312,7 +312,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Move frame
 - [x] Copy frame — Frame › Copy Frame copies the current frame with every layer's cel
 - [x] Paste frame — Frame › Paste Frame adds the copied frame after the current one, unlinked; it works across tabs of the same layer count and size
-- [ ] Reverse frames
+- [x] Reverse frames — Frame › Reverse Frames flips the order of the selected frames, within one animation; each frame keeps its duration
 - [x] Reorder frames
 - [x] Frame duration
 - [ ] Frame rate

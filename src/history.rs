@@ -882,6 +882,31 @@ mod tests {
     }
 
     #[test]
+    fn reversing_frames_flips_the_selection_and_undoes() {
+        let mut app = App::new();
+        app.run(Cmd::FrameNew);
+        app.run(Cmd::FrameNew);
+        for f in 0..3 {
+            app.doc.cel_mut(f, 0).set(0, 0, [f as u8 + 1, 0, 0, 255]);
+        }
+        app.doc.frames[0].duration = 50;
+        app.frame = 0;
+        app.frame_anchor = 0;
+        app.frame = 2;
+        app.run(Cmd::FrameReverse);
+        assert_eq!(app.doc.cel(0, 0).get(0, 0), [3, 0, 0, 255], "the last frame is now first");
+        assert_eq!(app.doc.cel(2, 0).get(0, 0), [1, 0, 0, 255]);
+        assert_eq!(app.doc.frames[2].duration, 50, "durations go with their frames");
+        assert_eq!(app.frame, 0, "the frame you were on stays selected");
+        app.run(Cmd::Undo);
+        assert_eq!(app.doc.cel(0, 0).get(0, 0), [1, 0, 0, 255], "one undo restores the order");
+        app.frame_anchor = 1;
+        app.frame = 1;
+        app.run(Cmd::FrameReverse);
+        assert!(app.status.starts_with("Select two"), "{}", app.status);
+    }
+
+    #[test]
     fn removing_unused_tiles_keeps_the_chosen_tile_and_undoes() {
         let mut app = App::new();
         app.doc = crate::doc::Sprite::new(4, 2);

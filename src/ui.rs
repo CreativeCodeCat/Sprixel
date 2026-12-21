@@ -2061,6 +2061,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             chk("Loop", "", Cmd::LoopToggle, app.looping),
             act("Frame Duration…", "", Cmd::FrameDuration, true),
             act("Continue Frames", "", Cmd::ContinueFrames, app.frame_range().len() > 1),
+            act("Reverse Frames", "", Cmd::FrameReverse, app.frame_range().len() > 1),
             act("Add Tag from Selection", "", Cmd::TagAdd, true),
             Sep,
             Item::Submenu { label: "Navigate", kind: PopupKind::FrameNavigate },

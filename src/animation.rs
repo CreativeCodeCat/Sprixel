@@ -76,6 +76,12 @@ impl Sprite {
         let f = self.frames.remove(from);
         self.frames.insert(to, f);
     }
+
+    /// Reverses the order of the frames in `range`, which must lie in one animation. Each frame keeps its
+    /// own duration and picture, so the animation's length and tags stay as they are.
+    pub fn reverse_frames(&mut self, range: Range<usize>) {
+        self.frames[range].reverse();
+    }
 }
 
 impl App {

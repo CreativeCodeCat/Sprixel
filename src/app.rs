@@ -169,6 +169,8 @@ pub enum Cmd {
     FrameCopy,
     /// Pastes the frame clipboard as a new frame after the current one.
     FramePaste,
+    /// Reverses the order of the selected frames, within one animation.
+    FrameReverse,
     FrameDelete,
     FramePrev,
     FrameNext,
@@ -2742,6 +2744,22 @@ impl App {
             FrameCopy => {
                 self.frame_clip = Some(self.doc.frames[self.frame].clone());
                 self.set_status(format!("Copied frame {}", self.frame + 1));
+            }
+            FrameReverse => {
+                let range = self.frame_range();
+                if range.len() < 2 {
+                    self.set_status("Select two or more frames to reverse");
+                } else if self.doc.anim_of(range.start) != self.doc.anim_of(range.end - 1) {
+                    self.set_status("Reverse frames within one animation");
+                } else {
+                    self.push_undo();
+                    self.doc.reverse_frames(range.clone());
+                    // The frame you were on stays selected, in its new place.
+                    let mirror = |i: usize| range.start + range.end - 1 - i;
+                    self.frame = mirror(self.frame);
+                    self.frame_anchor = mirror(self.frame_anchor);
+                    self.set_status(format!("Reversed {} frames", range.len()));
+                }
             }
             FramePaste => match self.frame_clip.clone() {
                 None => self.set_status("Copy a frame first (Frame › Copy Frame)"),
