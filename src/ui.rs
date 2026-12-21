@@ -1948,6 +1948,7 @@ fn file_menu_rest(app: &App) -> Vec<Item> {
         Item::Sep,
         Item::Submenu { label: "Export", kind: PopupKind::FileExport },
         act("Import Slices…", "", Cmd::ImportSlices, true),
+        act("Import Image Sequence…", "", Cmd::ImportSequence, true),
         Item::Sep,
         act("Quit", "Ctrl+Q", Cmd::Quit, true),
     ]
@@ -2017,7 +2018,9 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Selection to New Layer", "", Cmd::SelectionToNewLayer, app.has_selection()),
         ],
         PopupKind::FileExport => vec![
-            act("Export PNG…", "Ctrl+Shift+E", Cmd::ExportPng, true),
+            act("Export Image…", "Ctrl+Shift+E", Cmd::ExportPng, true),
+            act("Export Frames as Images…", "", Cmd::ExportSequence(false), true),
+            act("Export Selected Frames as Images…", "", Cmd::ExportSequence(true), true),
             act("Export Sprite Sheet…", "", Cmd::ExportSheet, true),
             act("Export Animated GIF…", "", Cmd::ExportGif, true),
             act("Export Slices…", "", Cmd::ExportSlices, true),
@@ -2202,6 +2205,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Import Tileset…", "", Cmd::LayerImportTileset, true),
             act("Export Tilemap…", "", Cmd::LayerExportTilemap, app.doc.tileset.is_some()),
             act("Export Layer as PNG…", "", Cmd::LayerExport, !app.doc.layers[app.layer].folder),
+            act("Export Selected Layers as Images…", "", Cmd::LayerExportSelected, !app.doc.layers[app.layer].folder),
         ],
         PopupKind::LayerType => vec![
             Item::Act {
@@ -4702,7 +4706,7 @@ const SHORTCUTS: [(&str, &str); 53] = [
     ("New sprite", "Ctrl+N"),
     ("Open", "Ctrl+O"),
     ("Save / Save as", "Ctrl+S / Ctrl+Shift+S"),
-    ("Export PNG", "Ctrl+Shift+E"),
+    ("Export Image", "Ctrl+Shift+E"),
     ("Undo / Redo", "Ctrl+Z / Ctrl+Y"),
     ("Cut / Copy / Paste", "Ctrl+X / C / V"),
     ("Select all / Deselect", "Ctrl+A / Ctrl+D"),

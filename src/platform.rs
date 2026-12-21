@@ -716,17 +716,17 @@ pub fn run(opts: WindowOptions, program: impl Program) -> Result<(), String> {
 /// system while it is open; a dialog that blocked the main thread would make the desktop report the
 /// program as not responding.
 pub struct FileDialog {
-    reply: std::sync::mpsc::Receiver<Option<PathBuf>>,
+    /// The files chosen, in the order the dialog gives them: none when it was cancelled.
+    reply: std::sync::mpsc::Receiver<Vec<PathBuf>>,
 }
 
 impl FileDialog {
-    /// None while the dialog is still open; then Some(Some(path)) when a file was chosen, or
-    /// Some(None) when it was cancelled.
-    pub fn poll(&self) -> Option<Option<PathBuf>> {
+    /// None while the dialog is still open; then the files chosen (empty when it was cancelled).
+    pub fn poll_all(&self) -> Option<Vec<PathBuf>> {
         match self.reply.try_recv() {
-            Ok(p) => Some(p),
+            Ok(paths) => Some(paths),
             Err(std::sync::mpsc::TryRecvError::Empty) => None,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(None),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(Vec::new()),
         }
     }
 
@@ -734,22 +734,27 @@ impl FileDialog {
     #[cfg(test)]
     pub fn closed(path: Option<PathBuf>) -> Self {
         let (tx, reply) = std::sync::mpsc::channel();
-        let _ = tx.send(path);
+        let _ = tx.send(path.into_iter().collect());
         Self { reply }
     }
 }
 
 /// Native "open file" dialog; `filters` are (name, extensions) pairs.
 pub fn open_file_dialog(title: &str, filters: &[(&str, &[&str])]) -> FileDialog {
-    file_dialog(title, filters, None)
+    file_dialog(title, filters, None, false)
+}
+
+/// Native "open files" dialog, where several files can be chosen at once.
+pub fn open_files_dialog(title: &str, filters: &[(&str, &[&str])]) -> FileDialog {
+    file_dialog(title, filters, None, true)
 }
 
 /// Native "save file" dialog, suggesting `file_name`.
 pub fn save_file_dialog(title: &str, filters: &[(&str, &[&str])], file_name: &str) -> FileDialog {
-    file_dialog(title, filters, Some(file_name))
+    file_dialog(title, filters, Some(file_name), false)
 }
 
-fn file_dialog(title: &str, filters: &[(&str, &[&str])], save_as: Option<&str>) -> FileDialog {
+fn file_dialog(title: &str, filters: &[(&str, &[&str])], save_as: Option<&str>, many: bool) -> FileDialog {
     let title = title.to_string();
     let filters: Vec<(String, Vec<String>)> =
         filters.iter().map(|(n, e)| (n.to_string(), e.iter().map(|x| x.to_string()).collect())).collect();
@@ -760,11 +765,12 @@ fn file_dialog(title: &str, filters: &[(&str, &[&str])], save_as: Option<&str>) 
         for (name, exts) in &filters {
             d = d.add_filter(name, exts);
         }
-        let picked = match save_as {
-            Some(name) => block_on(d.set_file_name(&name).save_file()),
-            None => block_on(d.pick_file()),
+        let paths = match save_as {
+            Some(name) => block_on(d.set_file_name(&name).save_file()).map(|h| vec![h.path().to_path_buf()]),
+            None if many => block_on(d.pick_files()).map(|hs| hs.iter().map(|h| h.path().to_path_buf()).collect()),
+            None => block_on(d.pick_file()).map(|h| vec![h.path().to_path_buf()]),
         };
-        let _ = tx.send(picked.map(|h| h.path().to_path_buf()));
+        let _ = tx.send(paths.unwrap_or_default());
     });
     FileDialog { reply }
 }

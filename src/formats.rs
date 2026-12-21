@@ -717,12 +717,13 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
     })
 }
 
-pub fn load_png(path: &Path) -> Result<Image, String> {
-    load_png_profiled(path).map(|import| import.image)
+/// Reads a still image (see `IMAGE_EXTENSIONS`), without its colour profile.
+pub fn load_image(path: &Path) -> Result<Image, String> {
+    load_image_profiled(path).map(|import| import.image)
 }
 
-/// A PNG as imported: its pixels, and what happened to its embedded colour profile.
-pub struct PngImport {
+/// A still image as imported: its pixels, and what happened to its embedded colour profile.
+pub struct ImageImport {
     pub image: Image,
     /// The name of a profile the pixels are still in, because it could not be converted to sRGB.
     pub profile: Option<String>,
@@ -730,12 +731,22 @@ pub struct PngImport {
     pub converted_from: Option<String>,
 }
 
-/// Reads a PNG. Its embedded colour profile is converted to sRGB when it is a kind `icc` can
-/// handle; otherwise the pixels are kept and the profile's name is returned.
-pub fn load_png_profiled(path: &Path) -> Result<PngImport, String> {
+/// Reads a PNG, BMP, TGA, JPEG or PCX file. An embedded colour profile (PNG and JPEG) is converted to sRGB
+/// when it is a kind `icc` can handle; otherwise the pixels are kept and the profile's name is returned.
+pub fn load_image_profiled(path: &Path) -> Result<ImageImport, String> {
     use image::ImageDecoder;
-    let reader = image::ImageReader::open(path).map_err(|e| e.to_string())?;
-    let reader = reader.with_guessed_format().map_err(|e| e.to_string())?;
+    if extension_of(path) == "pcx" {
+        let image = load_pcx(path)?;
+        return Ok(ImageImport { image, profile: None, converted_from: None });
+    }
+    let mut reader = image::ImageReader::open(path).map_err(|e| e.to_string())?;
+    reader = reader.with_guessed_format().map_err(|e| e.to_string())?;
+    // TGA files have no signature, so the extension is all there is to go on.
+    if reader.format().is_none() {
+        if let Some(format) = image::ImageFormat::from_extension(extension_of(path)) {
+            reader.set_format(format);
+        }
+    }
     let mut decoder = reader.into_decoder().map_err(|e| e.to_string())?;
     let profile = decoder.icc_profile().map_err(|e| e.to_string())?;
     let img = image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?.to_rgba8();
@@ -754,7 +765,7 @@ pub fn load_png_profiled(path: &Path) -> Result<PngImport, String> {
         }
     }
     let image = Image { w: w as usize, h: h as usize, px };
-    Ok(PngImport { image, profile: name, converted_from })
+    Ok(ImageImport { image, profile: name, converted_from })
 }
 
 /// The description text of an ICC profile, such as "sRGB IEC61966-2.1". Reads the 'desc' tag of
@@ -798,6 +809,179 @@ fn to_rgba_image(img: &Image) -> image::RgbaImage {
 
 pub fn save_png(path: &Path, img: &Image) -> Result<(), String> {
     to_rgba_image(img).save_with_format(path, image::ImageFormat::Png).map_err(|e| e.to_string())
+}
+
+// ------------------------------------------------------------ Other still images
+
+/// The extensions (lower case) of the still images Sprixel reads and writes.
+pub const IMAGE_EXTENSIONS: &[&str] = &["png", "bmp", "tga", "jpg", "jpeg", "pcx"];
+
+/// The lower-case extension of `path`, or "" when it has none.
+pub fn extension_of(path: &Path) -> String {
+    path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()
+}
+
+/// Writes `img` in the format its extension names: PNG, BMP, TGA, JPEG or PCX (see `IMAGE_EXTENSIONS`), and
+/// PNG for any other extension. JPEG and PCX have no alpha, so clear pixels are written white.
+pub fn save_image(path: &Path, img: &Image) -> Result<(), String> {
+    use image::ImageEncoder;
+    match extension_of(path).as_str() {
+        "bmp" => to_rgba_image(img).save_with_format(path, image::ImageFormat::Bmp).map_err(|e| e.to_string()),
+        "tga" => to_rgba_image(img).save_with_format(path, image::ImageFormat::Tga).map_err(|e| e.to_string()),
+        "jpg" | "jpeg" => {
+            let raw: Vec<u8> = flatten_on_white(img).concat();
+            let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
+            let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(std::io::BufWriter::new(file), 92);
+            encoder
+                .write_image(&raw, img.w as u32, img.h as u32, image::ExtendedColorType::Rgb8)
+                .map_err(|e| e.to_string())
+        }
+        "pcx" => std::fs::write(path, encode_pcx(img)?).map_err(|e| e.to_string()),
+        _ => save_png(path, img),
+    }
+}
+
+/// Writes each image beside `path` as `NAME-0001.EXT`, `NAME-0002.EXT` and so on, in the format `path`'s
+/// extension names. Returns how many were written.
+pub fn save_sequence(path: &Path, images: &[Image]) -> Result<usize, String> {
+    let dir = path.parent().unwrap_or_else(|| Path::new(""));
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "sprite".into());
+    let ext = extension_of(path);
+    for (i, img) in images.iter().enumerate() {
+        save_image(&dir.join(format!("{stem}-{:04}.{ext}", i + 1)), img)?;
+    }
+    Ok(images.len())
+}
+
+/// The pixels as opaque RGB, with clear pixels taken as white.
+fn flatten_on_white(img: &Image) -> Vec<[u8; 3]> {
+    img.px
+        .iter()
+        .map(|p| {
+            let a = p[3] as u32;
+            let mix = |c: u8| ((c as u32 * a + 255 * (255 - a) + 127) / 255) as u8;
+            [mix(p[0]), mix(p[1]), mix(p[2])]
+        })
+        .collect()
+}
+
+/// Reads a PCX file: 8-bit pixels with a palette at the end of the file, or 24-bit colour in three planes,
+/// either run-length encoded or not. Other depths are refused.
+fn load_pcx(path: &Path) -> Result<Image, String> {
+    let data = std::fs::read(path).map_err(|e| e.to_string())?;
+    decode_pcx(&data)
+}
+
+fn decode_pcx(d: &[u8]) -> Result<Image, String> {
+    let u16_at = |i: usize| u16::from_le_bytes([d[i], d[i + 1]]) as usize;
+    if d.len() < 128 || d[0] != 0x0A {
+        return Err("not a PCX file".into());
+    }
+    let (x0, y0, x1, y1) = (u16_at(4), u16_at(6), u16_at(8), u16_at(10));
+    if x1 < x0 || y1 < y0 {
+        return Err("PCX file has an empty picture".into());
+    }
+    let (w, h) = (x1 - x0 + 1, y1 - y0 + 1);
+    if w > MAX_SIDE as usize || h > MAX_SIDE as usize {
+        return Err(format!("Image is too large ({w} × {h})"));
+    }
+    let (bpp, planes, bpl) = (d[3], d[65] as usize, u16_at(66));
+    if bpp != 8 || (planes != 1 && planes != 3) {
+        return Err(format!("PCX files with {bpp} bits and {planes} planes are not supported"));
+    }
+    if bpl < w {
+        return Err("PCX file has lines shorter than its picture".into());
+    }
+    // Each scanline holds every plane in turn, `bpl` bytes each.
+    let total = bpl * planes * h;
+    let mut lines = Vec::with_capacity(total);
+    let mut pos = 128;
+    while lines.len() < total {
+        let b = *d.get(pos).ok_or("PCX picture data ends early")?;
+        pos += 1;
+        if d[2] == 1 && b & 0xC0 == 0xC0 {
+            let v = *d.get(pos).ok_or("PCX picture data ends early")?;
+            pos += 1;
+            let n = ((b & 0x3F) as usize).min(total - lines.len());
+            lines.extend(std::iter::repeat_n(v, n));
+        } else {
+            lines.push(b);
+        }
+    }
+    let palette = if planes == 1 {
+        // The palette is 256 colours after a 0x0C byte at the end of the file.
+        if d.len() < pos + 769 || d[pos] != 0x0C {
+            return Err("PCX file has no palette".into());
+        }
+        Some(&d[pos + 1..pos + 769])
+    } else {
+        None
+    };
+    let mut px = Vec::with_capacity(w * h);
+    for y in 0..h {
+        let row = &lines[y * bpl * planes..(y + 1) * bpl * planes];
+        for x in 0..w {
+            px.push(match palette {
+                Some(p) => {
+                    let i = row[x] as usize * 3;
+                    [p[i], p[i + 1], p[i + 2], 255]
+                }
+                None => [row[x], row[bpl + x], row[2 * bpl + x], 255],
+            });
+        }
+    }
+    Ok(Image { w, h, px })
+}
+
+/// Encodes `img` as a 24-bit PCX file (version 5, run-length encoded). Clear pixels are written white.
+fn encode_pcx(img: &Image) -> Result<Vec<u8>, String> {
+    if img.w == 0 || img.h == 0 || img.w > u16::MAX as usize || img.h > u16::MAX as usize {
+        return Err("the image is too large for PCX".into());
+    }
+    let (w, h) = (img.w, img.h);
+    let bpl = w + (w & 1); // PCX lines have an even length
+    let rgb = flatten_on_white(img);
+    let mut out = vec![0u8; 128];
+    out[0] = 0x0A;
+    out[1] = 5;
+    out[2] = 1;
+    out[3] = 8;
+    out[8..10].copy_from_slice(&((w - 1) as u16).to_le_bytes());
+    out[10..12].copy_from_slice(&((h - 1) as u16).to_le_bytes());
+    out[12..14].copy_from_slice(&72u16.to_le_bytes());
+    out[14..16].copy_from_slice(&72u16.to_le_bytes());
+    out[65] = 3;
+    out[66..68].copy_from_slice(&(bpl as u16).to_le_bytes());
+    out[68..70].copy_from_slice(&1u16.to_le_bytes());
+    out[70..72].copy_from_slice(&(w as u16).to_le_bytes());
+    out[72..74].copy_from_slice(&(h as u16).to_le_bytes());
+    for y in 0..h {
+        for plane in [0, 1, 2] {
+            let line: Vec<u8> = (0..bpl).map(|x| if x < w { rgb[y * w + x][plane] } else { 0 }).collect();
+            encode_pcx_line(&line, &mut out);
+        }
+    }
+    Ok(out)
+}
+
+/// Run-length encodes one plane of a scanline: a run of 2 to 63 equal bytes, or a single byte that would
+/// look like a run marker (0xC0 or more), is written as a count byte with the 0xC0 bits set, then the value.
+fn encode_pcx_line(line: &[u8], out: &mut Vec<u8>) {
+    let mut i = 0;
+    while i < line.len() {
+        let v = line[i];
+        let mut run = 1;
+        while i + run < line.len() && run < 63 && line[i + run] == v {
+            run += 1;
+        }
+        if run > 1 || v >= 0xC0 {
+            out.push(0xC0 | run as u8);
+            out.push(v);
+        } else {
+            out.push(v);
+        }
+        i += run;
+    }
 }
 
 /// Whether each present point lies within `rect`'s own size, edges included.
@@ -2688,5 +2872,125 @@ mod tests {
         // A group, its two layers, then a top-level layer: the group goes after its layers.
         let layers = vec![layer(0, true), layer(1, false), layer(1, false), layer(0, false)];
         assert_eq!(ase_stack_order(&layers), vec![1, 2, 0, 3]);
+    }
+}
+
+#[cfg(test)]
+mod still_image_tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("sprixel-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A 5 × 3 picture with a run of equal pixels, bytes that look like PCX run markers, and opaque colours.
+    fn picture() -> Image {
+        let mut img = Image::new(5, 3);
+        for (i, p) in img.px.iter_mut().enumerate() {
+            *p = match i % 7 {
+                0..=2 => [200, 30, 10, 255],
+                3 => [0xC3, 0xC0, 0xFF, 255],
+                _ => [(i * 13) as u8, (i * 29) as u8, (i * 7) as u8, 255],
+            };
+        }
+        img
+    }
+
+    #[test]
+    fn lossless_formats_round_trip_every_pixel() {
+        let dir = temp_dir("lossless");
+        let img = picture();
+        for ext in ["png", "bmp", "tga", "pcx"] {
+            let path = dir.join(format!("round.{ext}"));
+            save_image(&path, &img).unwrap();
+            let back = load_image(&path).unwrap();
+            assert_eq!((back.w, back.h), (img.w, img.h), "{ext} keeps the size");
+            assert_eq!(back.px, img.px, "{ext} keeps every pixel");
+        }
+    }
+
+    #[test]
+    fn jpeg_keeps_the_colours_close_and_writes_clear_pixels_white() {
+        let dir = temp_dir("jpeg");
+        let img = picture();
+        let path = dir.join("picture.jpg");
+        save_image(&path, &img).unwrap();
+        let back = load_image(&path).unwrap();
+        for (a, b) in img.px.iter().zip(&back.px) {
+            for c in 0..3 {
+                assert!((a[c] as i32 - b[c] as i32).abs() <= 24, "{a:?} came back as {b:?}");
+            }
+        }
+        let mut clear = Image::new(2, 2);
+        clear.px[0] = [0, 0, 0, 255];
+        let path = dir.join("clear.jpeg");
+        save_image(&path, &clear).unwrap();
+        let back = load_image(&path).unwrap();
+        assert!(back.px[1][0] > 240, "a clear pixel is written white, not black");
+    }
+
+    #[test]
+    fn an_unknown_extension_is_written_as_png() {
+        let dir = temp_dir("unknown-ext");
+        let img = picture();
+        let path = dir.join("picture.xyz");
+        save_image(&path, &img).unwrap();
+        assert_eq!(&std::fs::read(&path).unwrap()[1..4], b"PNG");
+    }
+
+    #[test]
+    fn a_pcx_file_with_a_palette_decodes_its_indexes() {
+        // A 3 × 1 picture, one plane of 8-bit indexes (line length 4), uncompressed.
+        let mut d = vec![0u8; 128];
+        d[0] = 0x0A;
+        d[1] = 5;
+        d[2] = 0; // not run-length encoded
+        d[3] = 8;
+        d[8..10].copy_from_slice(&2u16.to_le_bytes());
+        d[65] = 1;
+        d[66..68].copy_from_slice(&4u16.to_le_bytes());
+        d.extend_from_slice(&[0, 1, 2, 0]);
+        d.push(0x0C);
+        let mut palette = vec![0u8; 768];
+        palette[0..3].copy_from_slice(&[10, 20, 30]);
+        palette[3..6].copy_from_slice(&[40, 50, 60]);
+        palette[6..9].copy_from_slice(&[70, 80, 90]);
+        d.extend_from_slice(&palette);
+        let img = decode_pcx(&d).unwrap();
+        assert_eq!((img.w, img.h), (3, 1));
+        assert_eq!(img.px, vec![[10, 20, 30, 255], [40, 50, 60, 255], [70, 80, 90, 255]]);
+    }
+
+    #[test]
+    fn a_pcx_file_at_an_unsupported_depth_or_cut_short_fails_with_a_message() {
+        let mut d = vec![0u8; 128];
+        d[0] = 0x0A;
+        d[3] = 1; // one bit per pixel
+        d[65] = 1;
+        d[66..68].copy_from_slice(&2u16.to_le_bytes());
+        d[8] = 0;
+        assert!(decode_pcx(&d).unwrap_err().contains("not supported"));
+        assert!(decode_pcx(&[1, 2, 3]).unwrap_err().contains("not a PCX"));
+        let mut cut = picture_pcx();
+        cut.truncate(140);
+        assert!(decode_pcx(&cut).is_err());
+    }
+
+    /// A 24-bit PCX of `picture()`, for the failure tests.
+    fn picture_pcx() -> Vec<u8> {
+        encode_pcx(&picture()).unwrap()
+    }
+
+    #[test]
+    fn a_sequence_writes_numbered_files_beside_the_chosen_name() {
+        let dir = temp_dir("sequence");
+        let frames = vec![picture(), Image::new(5, 3)];
+        let n = save_sequence(&dir.join("walk.bmp"), &frames).unwrap();
+        assert_eq!(n, 2);
+        assert!(dir.join("walk-0001.bmp").exists());
+        assert!(dir.join("walk-0002.bmp").exists());
+        assert_eq!(load_image(&dir.join("walk-0001.bmp")).unwrap().px, picture().px);
     }
 }

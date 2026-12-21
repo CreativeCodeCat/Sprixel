@@ -470,22 +470,22 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] PNG — import and export
 - [x] Aseprite — import `.ase` and `.aseprite` files: layers, frames, raw, compressed and linked cels, palette and frame durations; group layers are flattened; tilemap layers come in as tilemaps; blend modes come in, apart from the four colour-space ones
 - [~] GIF — animated export only
-- [ ] JPEG
-- [ ] BMP
-- [ ] TGA
-- [ ] PCX
+- [x] JPEG — import and export; no alpha, so clear pixels are written white
+- [x] BMP — import and export
+- [x] TGA — import and export
+- [x] PCX — import of 8-bit palette files and 24-bit files; export is 24-bit
 - [ ] FLI
 - [ ] FLC
 - [x] Sprite sheet PNG
-- [ ] PNG image sequences
-- [ ] JSON metadata
+- [x] PNG image sequences — File › Export › Export Frames as Images… writes NAME-0001.png and so on
+- [x] JSON metadata — sprite sheet, slice and texture atlas metadata
 - [x] Palette formats — .gpl, .hex
 - [ ] Batch conversion
-- [ ] Drag and drop import
-- [ ] Import multiple images
-- [ ] Import image sequences
-- [ ] Export selected frames
-- [ ] Export selected layers
+- [x] Drag and drop import — dropping an image or project on the window opens it
+- [x] Import multiple images — File › Import Image Sequence… takes several files at once, each as a frame
+- [x] Import image sequences — the same command, in file name order
+- [x] Export selected frames — Export Selected Frames as Images…
+- [x] Export selected layers — Layer › Import & Export › Export Selected Layers as Images…
 - [x] Export animations — animated GIF
 - [x] Export sprites — PNG of the current frame
 - [x] Export sprite sheets

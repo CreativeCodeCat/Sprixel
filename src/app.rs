@@ -22,6 +22,8 @@ pub enum Cmd {
     ExportSlices,
     /// Adds the slices of a JSON file written by ExportSlices.
     ImportSlices,
+    /// Adds one frame for each image file chosen, after the current frame.
+    ImportSequence,
     /// Writes a texture atlas of every slice in every frame, as a PNG with JSON beside it.
     ExportAtlas,
     /// Opens the properties of the selected slice.
@@ -35,6 +37,8 @@ pub enum Cmd {
     Save,
     SaveAs,
     ExportPng,
+    /// Every frame as numbered image files, or only the selected frames when the flag is set.
+    ExportSequence(bool),
     ExportSheet,
     ExportGif,
     Quit,
@@ -151,6 +155,8 @@ pub enum Cmd {
     TilemapTurn,
     /// Saves the current layer's cel in the current frame as a PNG.
     LayerExport,
+    /// Saves the cel of each selected layer in the current frame as an image, one file per layer.
+    LayerExportSelected,
     LayerDelete,
     /// Opens or closes a folder's list of layers.
     LayerCollapse(usize),
@@ -435,6 +441,32 @@ pub fn section_name(raw: &str) -> Result<String, String> {
 /// How many replaced palettes the history keeps.
 const PALETTE_HISTORY_MAX: usize = 10;
 
+/// A picture as one frame of a `w` × `h` sprite: shrunk to fit if it is bigger, and centred on a clear cel.
+fn fit_to_sprite(img: &Image, w: usize, h: usize) -> Image {
+    let fitted;
+    let img = if img.w > w || img.h > h {
+        let s = (w as f64 / img.w as f64).min(h as f64 / img.h as f64);
+        let nw = ((img.w as f64 * s).round() as usize).clamp(1, w);
+        let nh = ((img.h as f64 * s).round() as usize).clamp(1, h);
+        fitted = img.shrunk(nw, nh);
+        &fitted
+    } else {
+        img
+    };
+    let mut cel = Image::new(w, h);
+    cel.stamp(img, (w as i32 - img.w as i32) / 2, (h as i32 - img.h as i32) / 2);
+    cel
+}
+
+/// The filters of the image export dialogs. The extension chosen decides the format.
+const IMAGE_FILTERS: &[(&str, &[&str])] = &[
+    ("PNG image", &["png"]),
+    ("BMP image", &["bmp"]),
+    ("TGA image", &["tga"]),
+    ("JPEG image", &["jpg", "jpeg"]),
+    ("PCX image", &["pcx"]),
+];
+
 /// The status shown when a locked palette refuses a change.
 pub const PALETTE_LOCKED_MSG: &str = "The palette is locked (Palette ▾ › Lock Palette unlocks it)";
 
@@ -447,8 +479,12 @@ pub enum DialogFor {
         then: Option<Pending>,
     },
     ExportPng,
+    /// Numbered image files of every frame, or of the selected frames when the flag is set.
+    ExportSequence(bool),
     ExportSheet,
     ExportLayer,
+    /// The cels of the selected layers, one image file each.
+    ExportLayers,
     /// An animated GIF at this scale.
     ExportGif(usize),
     ImportPalette,
@@ -460,6 +496,8 @@ pub enum DialogFor {
     ExportTilemap,
     ExportSlices,
     ImportSlices,
+    /// One frame per image file, after the current frame (see `import_sequence`).
+    ImportSequence,
     ExportAtlas,
     /// A PNG to add as a reference layer.
     ImportReference,
@@ -2118,9 +2156,10 @@ impl App {
 
     fn open_dialog(&mut self) {
         let filters: &[(&str, &[&str])] = &[
-            ("Sprites", &["sprixel", "png", "ase", "aseprite"]),
+            ("Sprites", &["sprixel", "png", "ase", "aseprite", "bmp", "tga", "jpg", "jpeg", "pcx"]),
             ("Sprixel project", &["sprixel"]),
             ("PNG image", &["png"]),
+            ("Other images", &["bmp", "tga", "jpg", "jpeg", "pcx"]),
             ("Aseprite file", &["ase", "aseprite"]),
         ];
         self.ask_file(DialogFor::Open, || platform::open_file_dialog("Open", filters));
@@ -2138,10 +2177,24 @@ impl App {
 
     /// Deals with the file dialog once it has closed.
     pub(crate) fn poll_file_dialog(&mut self) {
-        let Some(result) = self.file_dialog.as_ref().and_then(|(_, d)| d.poll()) else { return };
+        let Some(paths) = self.file_dialog.as_ref().and_then(|(_, d)| d.poll_all()) else { return };
         let Some((purpose, _)) = self.file_dialog.take() else { return };
-        if let Some(path) = result {
-            self.dialog_done(purpose, path);
+        // Only an image sequence takes several files; every other dialog uses the first one chosen.
+        if purpose == DialogFor::ImportSequence {
+            self.import_sequence(&paths);
+        } else if let Some(path) = paths.first() {
+            self.dialog_done(purpose, path.clone());
+        }
+    }
+
+    /// `path` as it is when its extension names an image format (see `formats::IMAGE_EXTENSIONS`), else with
+    /// a .png extension.
+    fn with_image_ext(path: PathBuf) -> PathBuf {
+        let known = formats::IMAGE_EXTENSIONS.contains(&formats::extension_of(&path).as_str());
+        if known {
+            path
+        } else {
+            Self::with_ext(path, "png")
         }
     }
 
@@ -2165,9 +2218,23 @@ impl App {
                 }
             }
             DialogFor::ExportPng => {
-                let p = Self::with_ext(path, "png");
-                let r = formats::save_png(&p, &self.doc.artwork(self.frame));
+                let p = Self::with_image_ext(path);
+                let r = formats::save_image(&p, &self.doc.artwork(self.frame));
                 self.report("Exported", &p, r);
+            }
+            DialogFor::ExportLayers => self.export_layers_to(&Self::with_image_ext(path)),
+            DialogFor::ExportSequence(selected) => {
+                let p = Self::with_image_ext(path);
+                let frames = if selected { self.selected_frames() } else { (0..self.doc.frames.len()).collect() };
+                let images: Vec<Image> = frames.iter().map(|&f| self.doc.artwork(f)).collect();
+                let n = images.len();
+                match formats::save_sequence(&p, &images) {
+                    Ok(_) => {
+                        let s = if n == 1 { "" } else { "s" };
+                        self.set_status(format!("Exported {n} frame{s} as images beside {}", p.display()));
+                    }
+                    Err(e) => self.set_status(format!("Export failed: {e}")),
+                }
             }
             DialogFor::ExportSheet => {
                 self.export_sheet_to(&Self::with_ext(path, "png"));
@@ -2209,6 +2276,7 @@ impl App {
                 self.report("Exported the slices to", &p, r);
             }
             DialogFor::ImportSlices => self.import_slices(&path),
+            DialogFor::ImportSequence => self.import_sequence(std::slice::from_ref(&path)),
             DialogFor::ExportAtlas => self.export_atlas_to(&Self::with_ext(path, "png")),
             DialogFor::ImportReference => self.import_layers_as(&path, true),
             DialogFor::ImportDither => self.import_dither_pattern_from(&path),
@@ -2227,13 +2295,13 @@ impl App {
         }
         let path = path.to_path_buf();
         let ext = |e: &str| path.extension().is_some_and(|x| x.eq_ignore_ascii_case(e));
-        let is_png = ext("png");
-        // Imported files (PNG, Aseprite) have no .sprixel path yet, so Save asks where to put one.
-        let is_import = is_png || ext("ase") || ext("aseprite");
+        let is_image = formats::IMAGE_EXTENSIONS.iter().any(|e| ext(e));
+        // Imported files (images, Aseprite) have no .sprixel path yet, so Save asks where to put one.
+        let is_import = is_image || ext("ase") || ext("aseprite");
         let mut profile = None;
         let mut converted_from = None;
-        let result = if is_png {
-            formats::load_png_profiled(&path).map(|import| {
+        let result = if is_image {
+            formats::load_image_profiled(&path).map(|import| {
                 profile = import.profile;
                 converted_from = import.converted_from;
                 (Sprite::from_image(import.image), None)
@@ -2245,7 +2313,7 @@ impl App {
         };
         match result {
             Ok((mut doc, palette)) => {
-                if is_png {
+                if is_image {
                     doc.colour_profile = profile;
                 }
                 let name = Self::stem(&path);
@@ -2407,6 +2475,85 @@ impl App {
         self.modal = Some(Modal::new(ModalKind::SliceProperties(i), fields));
     }
 
+    /// Writes the cel of each selected layer (folders left out) in the current frame as `NAME-NN-LAYER.EXT`, where
+    /// NN is the layer's place in the stack and LAYER its name with characters that are awkward in file names
+    /// replaced.
+    pub(crate) fn export_layers_to(&mut self, path: &Path) {
+        let dir = path.parent().unwrap_or_else(|| Path::new("")).to_path_buf();
+        let stem = Self::stem(path);
+        let ext = formats::extension_of(path);
+        let layers: Vec<usize> = self.selected_layers().into_iter().filter(|&li| !self.doc.layers[li].folder).collect();
+        if layers.is_empty() {
+            self.set_status("Pick a layer with pixels to export");
+            return;
+        }
+        let mut written = 0;
+        for li in layers {
+            let tidy: String = self.doc.layers[li]
+                .name
+                .chars()
+                .map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' || c == '_' { c } else { '_' })
+                .collect();
+            let file = dir.join(format!("{stem}-{:02}-{}.{ext}", li + 1, tidy.trim()));
+            if let Err(e) = formats::save_image(&file, self.doc.cel(self.frame, li)) {
+                self.set_status(format!("Export failed: {e}"));
+                return;
+            }
+            written += 1;
+        }
+        let s = if written == 1 { "" } else { "s" };
+        self.set_status(format!("Exported {written} layer{s} as images beside {}", path.display()));
+    }
+
+    /// Adds one frame after the current frame for each image in `paths`, in file name order. Each picture goes on
+    /// the current layer, shrunk to fit if it is bigger than the sprite and centred. Nothing changes if a file
+    /// can't be read, or if the current layer is a folder or a tilemap.
+    pub(crate) fn import_sequence(&mut self, paths: &[PathBuf]) {
+        let layer = &self.doc.layers[self.layer];
+        if layer.folder || layer.tilemap {
+            self.set_status("Pick a picture layer to import the frames into");
+            return;
+        }
+        if paths.is_empty() {
+            return;
+        }
+        let mut paths = paths.to_vec();
+        paths.sort();
+        let mut images = Vec::with_capacity(paths.len());
+        for path in &paths {
+            match formats::load_image(path) {
+                Ok(img) => images.push(img),
+                Err(e) => {
+                    self.set_status(format!("Could not import {}: {e}", path.display()));
+                    return;
+                }
+            }
+        }
+        self.push_undo();
+        let (w, h, n_layers) = (self.doc.w, self.doc.h, self.doc.layers.len());
+        let duration = self.doc.frames[self.frame].duration;
+        let first = self.frame + 1;
+        let mut at = self.frame;
+        for img in &images {
+            let mut cels = vec![Image::new(w, h); n_layers];
+            cels[self.layer] = fit_to_sprite(img, w, h);
+            let frame = Frame {
+                duration,
+                cels,
+                hidden: Vec::new(),
+                links: Vec::new(),
+                recolours: Vec::new(),
+                grids: Vec::new(),
+                cel_opacity: Vec::new(),
+            };
+            at = self.doc.insert_frame_after(at, frame);
+        }
+        self.frame = first;
+        let n = images.len();
+        let s = if n == 1 { "" } else { "s" };
+        self.set_status(format!("Imported {n} frame{s} from {} files", paths.len()));
+    }
+
     /// Adds the slices of a JSON file written by Export Slices. Nothing changes if the file is wrong.
     pub(crate) fn import_slices(&mut self, path: &Path) {
         let text = match std::fs::read_to_string(path) {
@@ -2490,7 +2637,7 @@ impl App {
         let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
         let mut note = String::new();
         let items: Result<Vec<crate::layers::StackedLayer>, String> = match ext.as_str() {
-            "png" => formats::load_png(path).map(|mut img| {
+            "png" => formats::load_image(path).map(|mut img| {
                 let (w, h, nf) = (self.doc.w, self.doc.h, self.doc.frames.len());
                 if img.w > w || img.h > h {
                     // Shrink it to fit, keeping its shape.
@@ -2516,7 +2663,7 @@ impl App {
             }),
             "sprixel" => formats::load_project(path).map(|(s, _)| s.copy_layers(0..s.layers.len())),
             "ase" | "aseprite" => formats::load_aseprite(path).map(|(s, _)| s.copy_layers(0..s.layers.len())),
-            _ => Err("layers come from PNG, .sprixel and Aseprite files".into()),
+            _ => Err("layers come from image, .sprixel and Aseprite files".into()),
         };
         match items {
             Ok(items) if !items.is_empty() => {
@@ -2575,7 +2722,7 @@ impl App {
 
     /// Reads a PNG sheet of tiles, then asks for the tile size to cut it into.
     pub(crate) fn import_tileset_sheet(&mut self, path: &Path) {
-        match formats::load_png(path) {
+        match formats::load_image(path) {
             Ok(sheet) => {
                 self.tileset_sheet = Some(sheet);
                 self.modal = Some(Modal::new(ModalKind::TilesetSize, vec!["16".into(), "16".into()]));
@@ -2862,10 +3009,26 @@ impl App {
                 self.save(true, None);
             }
             ExportPng => {
-                self.export_dialog(DialogFor::ExportPng, "Export PNG", "", "png");
+                let name = format!("{}.png", self.name);
+                self.ask_file(DialogFor::ExportPng, || {
+                    platform::save_file_dialog("Export Image", IMAGE_FILTERS, &name)
+                });
+            }
+            ExportSequence(selected) => {
+                let name = format!("{}.png", self.name);
+                let title = "Export Frames as Images";
+                self.ask_file(DialogFor::ExportSequence(selected), || {
+                    platform::save_file_dialog(title, IMAGE_FILTERS, &name)
+                });
             }
             ExportSlices => {
                 self.export_dialog(DialogFor::ExportSlices, "Export Slices", "-slices", "json");
+            }
+            ImportSequence => {
+                let filters: &[(&str, &[&str])] = &[("Images", formats::IMAGE_EXTENSIONS)];
+                self.ask_file(DialogFor::ImportSequence, || {
+                    platform::open_files_dialog("Import Image Sequence", filters)
+                });
             }
             ImportSlices => {
                 let filters: &[(&str, &[&str])] = &[("Slices", &["json"])];
@@ -3157,8 +3320,17 @@ impl App {
                 self.ask_file(DialogFor::ImportTileset, || platform::open_file_dialog("Import Tileset", filters));
             }
             LayerImport => {
-                let filters: &[(&str, &[&str])] = &[("Images and sprites", &["png", "sprixel", "ase", "aseprite"])];
+                let filters: &[(&str, &[&str])] = &[(
+                    "Images and sprites",
+                    &["png", "bmp", "tga", "jpg", "jpeg", "pcx", "sprixel", "ase", "aseprite"],
+                )];
                 self.ask_file(DialogFor::ImportLayers, || platform::open_file_dialog("Import Layers", filters));
+            }
+            LayerExportSelected => {
+                let name = format!("{}.png", self.name);
+                self.ask_file(DialogFor::ExportLayers, || {
+                    platform::save_file_dialog("Export Selected Layers", IMAGE_FILTERS, &name)
+                });
             }
             LayerExport => {
                 if self.doc.layers[self.layer].folder {
@@ -6336,6 +6508,72 @@ mod tests {
         app.run(Cmd::ExportPng);
         assert_eq!(app.status, "A file dialog is already open");
         assert!(matches!(app.file_dialog, Some((DialogFor::Open, _))));
+    }
+
+    #[test]
+    fn an_image_sequence_adds_a_frame_per_file_in_name_order() {
+        let dir = std::env::temp_dir().join(format!("sprixel-sequence-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut blue = Image::new(4, 4);
+        blue.px.iter_mut().for_each(|p| *p = [0, 0, 255, 255]);
+        let mut red = Image::new(4, 4);
+        red.px.iter_mut().for_each(|p| *p = [255, 0, 0, 255]);
+        // Given out of order: the file names decide the order.
+        let (b, a) = (dir.join("b.bmp"), dir.join("a.bmp"));
+        formats::save_image(&b, &red).unwrap();
+        formats::save_image(&a, &blue).unwrap();
+        let mut app = App::new();
+        app.doc = Sprite::from_image(Image::new(4, 4));
+        app.frame = 0;
+        app.layer = 0;
+        app.import_sequence(&[b, a]);
+        assert_eq!(app.doc.frames.len(), 3);
+        assert_eq!(app.frame, 1, "the first imported frame is selected");
+        assert_eq!(app.doc.cel(1, 0).px[0], [0, 0, 255, 255]);
+        assert_eq!(app.doc.cel(2, 0).px[0], [255, 0, 0, 255]);
+        assert!(app.can_undo(), "one undo step covers the whole import");
+    }
+
+    #[test]
+    fn each_selected_layer_is_exported_as_its_own_image() {
+        let dir = std::env::temp_dir().join(format!("sprixel-layers-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = App::new();
+        app.doc = Sprite::from_image(Image::new(2, 2));
+        app.doc.layers.push(Layer::new("Ink & Shade"));
+        app.doc.frames[0].cels.push(Image::new(2, 2));
+        app.doc.cel_mut(0, 1).px[0] = [0, 255, 0, 255];
+        app.layer = 0;
+        app.layer_picks = [1].into_iter().collect();
+        app.export_layers_to(&dir.join("sheet.bmp"));
+        assert!(dir.join("sheet-01-Layer 1.bmp").exists(), "{}", app.status);
+        let back = formats::load_image(&dir.join("sheet-02-Ink _ Shade.bmp")).unwrap();
+        assert_eq!(back.px[0], [0, 255, 0, 255]);
+    }
+
+    #[test]
+    fn a_sequence_picture_bigger_than_the_sprite_is_shrunk_and_a_smaller_one_centred() {
+        let big = Image::new(8, 8);
+        let cel = fit_to_sprite(&big, 4, 4);
+        assert_eq!((cel.w, cel.h), (4, 4));
+        let mut small = Image::new(2, 2);
+        small.px.iter_mut().for_each(|p| *p = [9, 9, 9, 255]);
+        let cel = fit_to_sprite(&small, 6, 6);
+        assert_eq!(cel.px[2 * 6 + 2], [9, 9, 9, 255], "centred");
+        assert_eq!(cel.px[0], CLEAR, "the rest is clear");
+    }
+
+    #[test]
+    fn a_sequence_import_refuses_a_bad_file_and_changes_nothing() {
+        let dir = std::env::temp_dir().join(format!("sprixel-sequence-bad-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bad = dir.join("broken.pcx");
+        std::fs::write(&bad, b"not an image").unwrap();
+        let mut app = App::new();
+        app.doc = Sprite::from_image(Image::new(4, 4));
+        app.import_sequence(&[bad]);
+        assert_eq!(app.doc.frames.len(), 1);
+        assert!(app.status.starts_with("Could not import"), "{}", app.status);
     }
 
     #[test]

@@ -179,7 +179,7 @@ const MAX_COLORS: usize = 256;
 pub fn load_palette(path: &Path) -> Result<Vec<Rgba>, String> {
     let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     let colors = if ext == "png" {
-        let img = crate::formats::load_png(path)?;
+        let img = crate::formats::load_image(path)?;
         let mut v: Vec<Rgba> = Vec::new();
         for &p in &img.px {
             if p[3] > 0 && !v.contains(&p) {
