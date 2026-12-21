@@ -246,6 +246,7 @@ pub enum Cmd {
     BackgroundColour,
     ToggleTransparent,
     ToggleOnion,
+    ToggleOnionCurrentOnly,
     AdjustOnionBefore(i32),
     AdjustOnionAfter(i32),
     /// Moves the onion skin opacity one step up or down, to the next multiple of `ONION_OPACITY_STEP`.
@@ -895,6 +896,8 @@ pub struct App {
     pub play_speed: u32,
     /// The colour the onion skin frames are tinted, or None for their own colours.
     pub onion_tint: Option<Rgba>,
+    /// Whether the onion skin shows only the current layer.
+    pub onion_current_only: bool,
     pub selection: Option<IRect>,
     /// Ramp shading: the Shading tool steps pixels along a colour ramp rather than by a fixed amount.
     pub shade_ink: bool,
@@ -1081,6 +1084,7 @@ impl App {
             play_mode: crate::doc::TagDirection::Forward,
             play_speed: 100,
             onion_tint: None,
+            onion_current_only: false,
             preview_back: false,
             play_acc: 0.0,
             selection: None,
@@ -2271,6 +2275,7 @@ impl App {
                 | ToggleRulers
                 | ToggleTransparent
                 | ToggleOnion
+                | ToggleOnionCurrentOnly
                 | AdjustOnionBefore(_)
                 | AdjustOnionAfter(_)
                 | AdjustOnionOpacity(_)
@@ -3183,6 +3188,10 @@ impl App {
             }
             ToggleTransparent => self.show_transparent = !self.show_transparent,
             ToggleOnion => self.onion = !self.onion,
+            ToggleOnionCurrentOnly => {
+                self.onion_current_only = !self.onion_current_only;
+                self.settings_dirty = true;
+            }
             AdjustOnionBefore(d) => {
                 self.onion_before = (self.onion_before + d).clamp(0, ONION_MAX);
                 self.settings_dirty = true;
@@ -5072,6 +5081,16 @@ mod tests {
         app.onion_opacity = 2;
         app.run(Cmd::AdjustOnionOpacity(-1));
         assert_eq!(app.onion_opacity, 0);
+    }
+
+    #[test]
+    fn the_onion_skin_can_show_only_the_current_layer() {
+        let mut app = App::new();
+        assert!(!app.onion_current_only);
+        app.run(Cmd::ToggleOnionCurrentOnly);
+        assert!(app.onion_current_only);
+        app.run(Cmd::ToggleOnionCurrentOnly);
+        assert!(!app.onion_current_only);
     }
 
     #[test]

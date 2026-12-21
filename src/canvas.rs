@@ -291,7 +291,8 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
         shown
             .into_iter()
             .map(|(f, strength)| {
-                let mut ghost = app.doc.onion_composite(f);
+                let only = app.onion_current_only.then_some(app.layer);
+                let mut ghost = app.doc.onion_composite(f, only);
                 // A tint replaces the ghost's colours, keeping its shape and opacity.
                 if let Some(t) = app.onion_tint {
                     for p in ghost.px.iter_mut().filter(|p| p[3] > 0) {

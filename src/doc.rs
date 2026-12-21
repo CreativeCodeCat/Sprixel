@@ -773,8 +773,11 @@ impl Sprite {
     }
 
     /// The layers the onion skin shows for `frame`: the visible ones that are marked for it.
-    pub fn onion_composite(&self, frame: usize) -> Image {
-        self.composite_where(frame, |li| self.layers[li].onion && !self.layers[li].reference)
+    /// `only` limits the skin to one layer, for the current layer only.
+    pub fn onion_composite(&self, frame: usize, only: Option<usize>) -> Image {
+        self.composite_where(frame, |li| {
+            only.is_none_or(|o| o == li) && self.layers[li].onion && !self.layers[li].reference
+        })
     }
 
     /// The artwork of `frame`: its visible layers without the reference layers.
@@ -1377,7 +1380,7 @@ mod tests {
         assert_eq!(s.artwork(0).get(1, 0)[3], 0);
         assert_eq!(s.exported(0).get(1, 0)[3], 0, "exports leave it out");
         assert_eq!(s.exported_with_layers(0, true, &[]).get(1, 0)[3], 0, "even with hidden layers included");
-        assert_eq!(s.onion_composite(0).get(1, 0)[3], 0, "the onion skin leaves it out");
+        assert_eq!(s.onion_composite(0, None).get(1, 0)[3], 0, "the onion skin leaves it out");
         assert_eq!(s.sample_artwork(0, 1, 0)[3], 0, "thumbnails leave it out");
         assert!(s.layer_locked(1), "it can't be painted on");
         s.flatten();
@@ -1458,10 +1461,13 @@ mod tests {
         s.insert_layer(1, Layer::new("Top"), None);
         s.cel_mut(0, 0).set(0, 0, [255, 0, 0, 255]);
         s.cel_mut(0, 1).set(1, 1, [0, 255, 0, 255]);
-        assert_eq!(s.onion_composite(0).get(0, 0)[3], 255, "both layers are marked by default");
+        assert_eq!(s.onion_composite(0, None).get(0, 0)[3], 255, "both layers are marked by default");
         s.layers[0].onion = false;
-        assert_eq!(s.onion_composite(0).get(0, 0)[3], 0, "the bottom layer is left out");
-        assert_eq!(s.onion_composite(0).get(1, 1)[3], 255, "the top layer still shows");
+        assert_eq!(s.onion_composite(0, None).get(0, 0)[3], 0, "the bottom layer is left out");
+        s.layers[0].onion = true;
+        assert_eq!(s.onion_composite(0, Some(1)).get(0, 0)[3], 0, "only the layer given is shown");
+        assert_eq!(s.onion_composite(0, Some(1)).get(1, 1)[3], 255, "and it is shown");
+        assert_eq!(s.onion_composite(0, None).get(1, 1)[3], 255, "the top layer still shows");
         assert_eq!(s.composite(0).get(0, 0)[3], 255, "the frame itself still shows every layer");
     }
 }

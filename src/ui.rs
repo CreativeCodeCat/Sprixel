@@ -2094,6 +2094,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             chk("Split View", "", Cmd::ToggleSplitView, app.split_view),
             chk("Show Transparent", "", Cmd::ToggleTransparent, app.show_transparent),
             chk("Onion Skin", "F3", Cmd::ToggleOnion, app.onion),
+            chk("Onion Skin, Current Layer Only", "", Cmd::ToggleOnionCurrentOnly, app.onion_current_only),
         ],
         PopupKind::ViewZoom => vec![
             act("Zoom In", "+", Cmd::ZoomIn, true),
@@ -3422,7 +3423,7 @@ fn onion_dialog(app: &mut App, c: &mut Ctx) {
     let th = c.th;
     let full = c.cv.bounds();
     let width = 440;
-    let height = 266;
+    let height = 306;
     let r = Rect::new((full.w - width) / 2, ((full.h - height) / 2).max(8), width, height);
     c.cv.blend_fill(Rect::new(r.x + 4, r.y + 6, r.w, r.h), 0, 100);
     c.cv.panel(r, 8, th.panel, th.border);
@@ -3438,9 +3439,14 @@ fn onion_dialog(app: &mut App, c: &mut Ctx) {
         c.cmds.push(Cmd::AdjustOnionAfter(d.signum()));
     }
     onion_opacity_slider(app, c, row(2));
+    let (hit, _) = checkbox(c, left, row(3), "Current layer only", app.onion_current_only);
+    if hit {
+        c.cmds.push(Cmd::ToggleOnionCurrentOnly);
+    }
+    c.tip(row(3), "Show the onion skin of the current layer alone");
     c.cv.text(
         left,
-        r.y + 56 + 3 * 40 + 14,
+        r.y + 56 + 4 * 40 + 14,
         "Shown while the onion skin is on. Selected frames show instead.",
         FS_SMALL,
         th.dim,

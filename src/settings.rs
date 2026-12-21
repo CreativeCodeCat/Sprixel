@@ -70,7 +70,9 @@ fn category(key: &str) -> &'static str {
         "autosave_seconds" | "restore_session" => "files",
         "custom_title_bar" | "theme" | "ui_scale" | "window" => "interface",
         "layout" | "saved_layout" => "layout",
-        "onion_after" | "onion_before" | "onion_opacity" | "onion_skin" | "onion_tint" => "onion_skin",
+        "onion_after" | "onion_before" | "onion_current_only" | "onion_opacity" | "onion_skin" | "onion_tint" => {
+            "onion_skin"
+        }
         "default_palette" => "palette",
         _ => "other",
     }
@@ -260,6 +262,8 @@ pub struct Settings {
     /// Onion skin frames before and after the current one (0 to 5).
     pub onion_before: i32,
     pub onion_after: i32,
+    /// Whether the onion skin shows only the current layer.
+    pub onion_current_only: bool,
     /// How strong the onion skin is for a frame next to the current one, in percent.
     pub onion_opacity: i32,
     /// The colour the onion skin frames are tinted, or None for their own colours.
@@ -303,6 +307,7 @@ impl Default for Settings {
             onion: false,
             onion_before: 1,
             onion_after: 1,
+            onion_current_only: false,
             onion_opacity: 50,
             onion_tint: None,
             looping: true,
@@ -347,6 +352,7 @@ impl Settings {
                 "onion_skin" => s.onion = flag,
                 "onion_before" => s.onion_before = v.parse::<i32>().unwrap_or(1).clamp(0, crate::app::ONION_MAX),
                 "onion_after" => s.onion_after = v.parse::<i32>().unwrap_or(1).clamp(0, crate::app::ONION_MAX),
+                "onion_current_only" => s.onion_current_only = flag,
                 "onion_opacity" => s.onion_opacity = v.parse::<i32>().unwrap_or(50).clamp(0, 100),
                 "onion_tint" => s.onion_tint = parse_hex(v.trim()),
                 "loop" => s.looping = flag,
@@ -429,6 +435,7 @@ impl Settings {
         kv("onion_skin", self.onion.to_string());
         kv("onion_before", self.onion_before.to_string());
         kv("onion_after", self.onion_after.to_string());
+        kv("onion_current_only", self.onion_current_only.to_string());
         kv("onion_opacity", self.onion_opacity.to_string());
         kv("onion_tint", self.onion_tint.map_or("natural".to_string(), hex));
         kv("loop", self.looping.to_string());
@@ -552,6 +559,7 @@ impl App {
         self.onion = s.onion;
         self.onion_before = s.onion_before;
         self.onion_after = s.onion_after;
+        self.onion_current_only = s.onion_current_only;
         self.onion_opacity = s.onion_opacity;
         self.onion_tint = s.onion_tint;
         self.looping = s.looping;
@@ -582,6 +590,7 @@ impl App {
             onion: self.onion,
             onion_before: self.onion_before,
             onion_after: self.onion_after,
+            onion_current_only: self.onion_current_only,
             onion_opacity: self.onion_opacity,
             onion_tint: self.onion_tint,
             looping: self.looping,
@@ -1076,6 +1085,13 @@ mod tests {
         assert_eq!(Settings::parse(&text).default_palette, s.default_palette);
         assert!(Settings::parse("default_palette = #FF0000,nope,#00FF00").default_palette.len() == 2);
         assert!(!Settings::default().to_text().contains("default_palette"), "the built-in palette is not written");
+    }
+
+    #[test]
+    fn the_onion_current_layer_only_is_saved() {
+        assert!(!Settings::default().onion_current_only);
+        let s = Settings { onion_current_only: true, ..Settings::default() };
+        assert!(Settings::parse(&s.to_text()).onion_current_only);
     }
 
     #[test]
