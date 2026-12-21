@@ -44,6 +44,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :bug: Bug Fixes:
 
+* refuse --convert over the input under another path ([f936c43](https://github.com/Sprixel-Org/Sprixel/commit/f936c43))
 * keep palette swatch alpha when reading GIMP .gpl files ([45d6e51](https://github.com/Sprixel-Org/Sprixel/commit/45d6e51))
 * replace anchor tag with Link component for navigation ([eaa2ce1](https://github.com/Sprixel-Org/Sprixel/commit/eaa2ce1))
 * remove unused formatDate import from release handling ([a69efea](https://github.com/Sprixel-Org/Sprixel/commit/a69efea))
@@ -51,6 +52,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :books: Documentation:
 
+* remove FLI and FLC from the TODO ([31ab1b2](https://github.com/Sprixel-Org/Sprixel/commit/31ab1b2))
 * add contributing guide and code of conduct CONTRIBUTING.md covers reporting bugs, the clean-room rule, the checks CI runs, commit types and pull requests. CODE_OF_CONDUCT.md adapts the Contributor Covenant 2.1 (CC BY 4.0). ([110d7a5](https://github.com/Sprixel-Org/Sprixel/commit/110d7a5))
 * blog post for Sprixel 0.4.2 ([221ee58](https://github.com/Sprixel-Org/Sprixel/commit/221ee58))
 
