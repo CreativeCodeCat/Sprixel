@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* text alignment and moving text while typing ([20923be](https://github.com/Sprixel-Org/Sprixel/commit/20923be))
 * History panel and transactions ([a846d14](https://github.com/Sprixel-Org/Sprixel/commit/a846d14))
 * branching undo history with named steps ([a6138b8](https://github.com/Sprixel-Org/Sprixel/commit/a6138b8))
 * unlimited undo history option ([9f4cbc0](https://github.com/Sprixel-Org/Sprixel/commit/9f4cbc0))
