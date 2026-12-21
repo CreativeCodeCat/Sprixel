@@ -58,6 +58,8 @@ pub(crate) struct History {
     /// A step that has begun: its name and whether it changes the palette. Its result is taken when the next
     /// step begins, or before an undo, a redo or a jump.
     pending: Option<(&'static str, bool)>,
+    /// While a transaction is open, the step it began takes in every edit, until it ends.
+    in_transaction: bool,
 }
 
 /// One row of the history list: a state, its step's name, how deep it is in the tree, and whether the
@@ -287,9 +289,28 @@ impl App {
         self.push_step(true);
     }
 
+    /// Begins a transaction: one undo step that takes in every edit until `end_transaction`, however many
+    /// steps those edits would record on their own. Beginning one that is already open does nothing.
+    pub(crate) fn begin_transaction(&mut self) {
+        if !self.history.in_transaction {
+            self.push_undo();
+            self.history.in_transaction = true;
+        }
+    }
+
+    /// Ends the transaction; later edits record their own steps again.
+    pub(crate) fn end_transaction(&mut self) {
+        self.history.in_transaction = false;
+    }
+
     /// Begins a step named after the command or tool that is running. The state now is the one undo goes back
     /// to; the state after is taken when the next step begins, or before an undo, a redo or a jump.
     fn push_step(&mut self, with_palette: bool) {
+        if self.history.in_transaction {
+            // The transaction's step already holds the state before it, and takes in this edit.
+            self.history.pending = self.history.pending.map(|(label, p)| (label, p || with_palette));
+            return;
+        }
         self.commit_pending();
         if self.history.root.is_none() {
             let start = self.snapshot_with_palette();
@@ -302,12 +323,18 @@ impl App {
 
     /// Forgets the step that has just begun, for an edit that turned out to change nothing.
     pub(crate) fn discard_undo_step(&mut self) {
+        if self.history.in_transaction {
+            return;
+        }
         self.history.pending = None;
     }
 
     /// Records a step after its edit is made, from `before`, the state taken before the edit: for an edit that
     /// only finds out afterwards whether it changed anything. The edit must leave the palette alone.
     pub(crate) fn push_snapshot(&mut self, before: Snapshot) {
+        if self.history.in_transaction {
+            return;
+        }
         let before = Snapshot { palette: Some(self.palette.clone()), ..before };
         // The step that was running ended in the state before this edit.
         self.commit_pending_as(before.clone());
@@ -355,7 +382,10 @@ impl App {
     /// nothing is not left in the undo history.
     pub(crate) fn drop_undo_if_no_slice_change(&mut self) {
         let before = self.history.nodes.get(self.history.cursor).and_then(|n| n.snap.as_ref());
-        if self.history.pending.is_some() && before.is_some_and(|s| s.doc.slices == self.doc.slices) {
+        if !self.history.in_transaction
+            && self.history.pending.is_some()
+            && before.is_some_and(|s| s.doc.slices == self.doc.slices)
+        {
             self.history.pending = None;
         }
     }
@@ -371,6 +401,7 @@ impl App {
     }
 
     pub(crate) fn undo(&mut self) {
+        self.history.in_transaction = false;
         self.commit_pending();
         if let Some(p) = self.history.parent(self.history.cursor) {
             self.go_to_state(p, "Undo");
@@ -378,6 +409,7 @@ impl App {
     }
 
     pub(crate) fn redo(&mut self) {
+        self.history.in_transaction = false;
         self.commit_pending();
         let next = self.history.nodes.get(self.history.cursor).and_then(|n| n.active);
         if let Some(c) = next.filter(|&c| self.history.alive(c)) {
@@ -388,6 +420,7 @@ impl App {
     /// Goes to any state in the history, on this branch or another: the steps between are undone back to
     /// where the branches meet, then redone forward to `target`.
     pub(crate) fn go_to_state(&mut self, target: usize, status: &str) {
+        self.history.in_transaction = false;
         self.commit_pending();
         let h = &self.history;
         if target == h.cursor || !h.alive(target) {
@@ -1593,6 +1626,26 @@ mod tests {
         let c = app.history.entries(30).into_iter().find(|e| e.label == "C").unwrap();
         app.go_to_state(c.node, "History");
         assert_eq!((app.cel().get(1, 0)[3], app.cel().get(2, 0)), (0, blue), "and back to C");
+    }
+
+    #[test]
+    fn a_transaction_is_one_step_however_many_edits_it_takes_in() {
+        let mut app = App::new();
+        step(&mut app, "A", 0, [1, 1, 1, 255]);
+        app.step_label = "Group";
+        app.begin_transaction();
+        app.begin_transaction();
+        step(&mut app, "inner 1", 1, [2, 2, 2, 255]);
+        app.discard_undo_step();
+        step(&mut app, "inner 2", 2, [3, 3, 3, 255]);
+        app.end_transaction();
+        let labels: Vec<&str> = app.history.entries(30).iter().map(|e| e.label).collect();
+        assert_eq!(labels, ["Open", "A", "Group"], "the group is one named step");
+        app.undo();
+        assert_eq!((app.cel().get(1, 0)[3], app.cel().get(2, 0)[3]), (0, 0), "one undo takes back the whole group");
+        assert_eq!(app.cel().get(0, 0), [1, 1, 1, 255]);
+        step(&mut app, "B", 3, [4, 4, 4, 255]);
+        assert_eq!(app.history.entries(30).last().map(|e| e.label), Some("B"), "after it, edits record steps again");
     }
 
     #[test]

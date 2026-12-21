@@ -1071,6 +1071,8 @@ pub struct PanelState {
     pub cel_drag: Option<CelDrag>,
     /// The first row of tiles the Tiles panel shows, when the tileset is taller than the panel.
     pub tiles_scroll: usize,
+    /// The first row shown in the History panel, counted from the newest step.
+    pub history_scroll: usize,
 }
 
 impl PanelState {
@@ -1320,8 +1322,6 @@ pub struct App {
     pub selection_mask: Option<crate::selection::SelectionMask>,
     /// Index of the guide being dragged out of a ruler.
     pub guide_drag: Option<usize>,
-    /// Whether the guide drag in progress has been recorded in undo history.
-    pub guide_undo: bool,
     pub(crate) floating: Option<Floating>,
     /// The cel as the open filter dialog would leave it, drawn on the canvas until the dialog closes.
     pub(crate) preview: Option<Preview>,
@@ -1524,7 +1524,6 @@ impl App {
             shade_ramp: Vec::new(),
             selection_mask: None,
             guide_drag: None,
-            guide_undo: false,
             floating: None,
             preview: None,
             pipeline: Vec::new(),
@@ -4773,14 +4772,13 @@ impl App {
         });
         if let Some(i) = near {
             self.guide_drag = Some(i);
-            self.guide_undo = false;
             return;
         }
-        self.push_undo();
+        // A new guide and the drag that places it are one undo step.
+        self.begin_transaction();
         let guide = if horizontal { Guide::Horizontal(p.1) } else { Guide::Vertical(p.0) };
         self.doc.guides.push(guide);
         self.guide_drag = Some(self.doc.guides.len() - 1);
-        self.guide_undo = true;
         self.dirty = true;
     }
 
@@ -4796,12 +4794,9 @@ impl App {
         if !moved {
             return;
         }
-        // Record the guide's position before the first real move, so undo returns it.
-        if !self.guide_undo {
-            self.push_undo();
-            self.guide_undo = true;
-            self.dirty = true;
-        }
+        // The whole drag is one undo step, begun before the first real move so undo returns the guide.
+        self.begin_transaction();
+        self.dirty = true;
         if let Some(g) = self.doc.guides.get_mut(i) {
             *g = match *g {
                 Guide::Horizontal(_) => Guide::Horizontal(p.1),
@@ -4813,7 +4808,6 @@ impl App {
     /// Ends a guide drag. A guide released off the sprite is removed.
     pub fn guide_release(&mut self) {
         let Some(i) = self.guide_drag.take() else { return };
-        self.guide_undo = false;
         let off = match self.doc.guides.get(i) {
             Some(Guide::Horizontal(y)) => !(0..=self.doc.h as i32).contains(y),
             Some(Guide::Vertical(x)) => !(0..=self.doc.w as i32).contains(x),
@@ -4822,6 +4816,7 @@ impl App {
         if off && i < self.doc.guides.len() {
             self.doc.guides.remove(i);
         }
+        self.end_transaction();
     }
 
     /// Read-only summary of layer `li`, shown under the fields of the Layer Properties dialog.

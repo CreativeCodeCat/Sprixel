@@ -389,11 +389,18 @@ pub enum PanelKind {
     Palette,
     Preview,
     Tiles,
+    History,
 }
 
 impl PanelKind {
-    pub const ALL: [PanelKind; 5] =
-        [PanelKind::Layers, PanelKind::Frames, PanelKind::Palette, PanelKind::Preview, PanelKind::Tiles];
+    pub const ALL: [PanelKind; 6] = [
+        PanelKind::Layers,
+        PanelKind::Frames,
+        PanelKind::Palette,
+        PanelKind::Preview,
+        PanelKind::Tiles,
+        PanelKind::History,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -402,6 +409,7 @@ impl PanelKind {
             PanelKind::Palette => "Palette",
             PanelKind::Preview => "Preview",
             PanelKind::Tiles => "Tiles",
+            PanelKind::History => "History",
         }
     }
 
@@ -430,6 +438,7 @@ impl PanelKind {
             PanelKind::Palette => (RIGHT_W, 200),
             PanelKind::Preview => (240, 220),
             PanelKind::Tiles => (RIGHT_W, TILES_H),
+            PanelKind::History => (RIGHT_W, HISTORY_H),
         }
     }
 }
@@ -465,16 +474,19 @@ pub struct WorkspaceLayout {
     pub tiles_collapsed: bool,
     /// Height of the Tiles panel when docked.
     pub tiles_h: i32,
+    pub history_collapsed: bool,
+    /// Height of the History panel when docked.
+    pub history_h: i32,
     /// Height of the row of panels docked at the bottom.
     pub bottom_h: i32,
     /// Panels that are hidden, indexed by `PanelKind`. A hidden panel keeps its dock.
-    pub hidden: [bool; 5],
+    pub hidden: [bool; 6],
     /// Height of the Preview panel when docked.
     pub preview_h: i32,
     /// Where each panel is, indexed by `PanelKind`.
-    pub dock: [Dock; 5],
+    pub dock: [Dock; 6],
     /// Top-to-bottom order of panels within their columns.
-    pub order: [PanelKind; 5],
+    pub order: [PanelKind; 6],
 }
 
 impl Default for WorkspaceLayout {
@@ -490,11 +502,21 @@ impl Default for WorkspaceLayout {
             preview_collapsed: false,
             tiles_collapsed: false,
             tiles_h: TILES_H,
+            history_collapsed: false,
+            history_h: HISTORY_H,
             bottom_h: BOTTOM_H,
-            hidden: [false; 5],
+            // History starts hidden; View › Panels shows it.
+            hidden: [false, false, false, false, false, true],
             preview_h: PREVIEW_H,
             // Preview floats in the canvas's top-left corner by default, clear of the row under the canvas.
-            dock: [Dock::Right, Dock::Bottom, Dock::Right, Dock::Floating(Rect::new(72, 200, 210, 220)), Dock::Right],
+            dock: [
+                Dock::Right,
+                Dock::Bottom,
+                Dock::Right,
+                Dock::Floating(Rect::new(72, 200, 210, 220)),
+                Dock::Right,
+                Dock::Right,
+            ],
             order: PanelKind::ALL,
         }
     }
@@ -508,6 +530,7 @@ impl WorkspaceLayout {
             PanelKind::Palette => self.palette_collapsed,
             PanelKind::Preview => self.preview_collapsed,
             PanelKind::Tiles => self.tiles_collapsed,
+            PanelKind::History => self.history_collapsed,
         }
     }
 
@@ -518,6 +541,7 @@ impl WorkspaceLayout {
             PanelKind::Palette => &mut self.palette_collapsed,
             PanelKind::Preview => &mut self.preview_collapsed,
             PanelKind::Tiles => &mut self.tiles_collapsed,
+            PanelKind::History => &mut self.history_collapsed,
         };
         *c = !*c;
     }
@@ -552,9 +576,10 @@ impl WorkspaceLayout {
     }
 
     /// `272,166,0,01000,272,R;R;F:400:160:272:280,LFPV,200,200,11111,240`: right width, frames
-    /// height, palette height, a digit per collapsed panel (layers, frames, palette, preview, tiles), left
-    /// width, where each panel is (`R`, `L`, `B` or `F:x:y:w:h`), the panel order, the bottom row height,
-    /// the Preview height, a digit per hidden panel, and the Tiles height. Older settings have fewer parts.
+    /// height, palette height, a digit per collapsed panel (layers, frames, palette, preview, tiles, history),
+    /// left width, where each panel is (`R`, `L`, `B` or `F:x:y:w:h`), the panel order, the bottom row height,
+    /// the Preview height, a digit per hidden panel, the Tiles height and the History height. Older settings have
+    /// fewer parts.
     pub fn to_text(self) -> String {
         let flag = |b: bool| if b { '1' } else { '0' };
         let dock = |d: Dock| match d {
@@ -564,7 +589,7 @@ impl WorkspaceLayout {
             Dock::Floating(r) => format!("F:{}:{}:{}:{}", r.x, r.y, r.w, r.h),
         };
         format!(
-            "{},{},{},{}{}{}{}{},{},{},{},{},{},{},{}",
+            "{},{},{},{}{}{}{}{}{},{},{},{},{},{},{},{},{}",
             self.right_w,
             self.frames_h,
             self.palette_h,
@@ -573,6 +598,7 @@ impl WorkspaceLayout {
             flag(self.palette_collapsed),
             flag(self.preview_collapsed),
             flag(self.tiles_collapsed),
+            flag(self.history_collapsed),
             self.left_w,
             self.dock.map(dock).join(";"),
             self.order.iter().map(|k| k.letter()).collect::<String>(),
@@ -580,22 +606,24 @@ impl WorkspaceLayout {
             self.preview_h,
             self.hidden.map(flag).iter().collect::<String>(),
             self.tiles_h,
+            self.history_h,
         )
     }
 
     pub fn parse(s: &str) -> Option<Self> {
         let parts: Vec<&str> = s.trim().split(',').collect();
-        // Four parts, or seven to eleven: each newer part is added at the end.
+        // Four parts, or seven to twelve: each newer part is added at the end.
         let (w, f, p, flags) = match parts[..] {
-            [w, f, p, flags, ..] if matches!(parts.len(), 4 | 7 | 8 | 9 | 10 | 11) => (w, f, p, flags),
+            [w, f, p, flags, ..] if matches!(parts.len(), 4 | 7..=12) => (w, f, p, flags),
             _ => return None,
         };
-        // Three flags in layouts saved before Preview existed, four before Tiles, five after.
+        // Three flags in layouts saved before Preview existed, four before Tiles, five before History, six after.
         let flags: Vec<bool> = flags.chars().map(|c| c == '1').collect();
-        let (layers, frames, palette, preview, tiles) = match flags[..] {
-            [a, b, c] => (a, b, c, false, false),
-            [a, b, c, d] => (a, b, c, d, false),
-            [a, b, c, d, e] => (a, b, c, d, e),
+        let (layers, frames, palette, preview, tiles, history) = match flags[..] {
+            [a, b, c] => (a, b, c, false, false, false),
+            [a, b, c, d] => (a, b, c, d, false, false),
+            [a, b, c, d, e] => (a, b, c, d, e, false),
+            [a, b, c, d, e, f] => (a, b, c, d, e, f),
             _ => return None,
         };
         let mut l = Self {
@@ -607,6 +635,7 @@ impl WorkspaceLayout {
             palette_collapsed: palette,
             preview_collapsed: preview,
             tiles_collapsed: tiles,
+            history_collapsed: history,
             ..Self::default()
         };
         if let Some(b) = parts.get(7) {
@@ -617,15 +646,22 @@ impl WorkspaceLayout {
         }
         if let Some(h) = parts.get(9) {
             let mut flags: Vec<bool> = h.chars().map(|c| c == '1').collect();
-            // Layouts saved before Tiles existed have one flag fewer.
+            // Layouts saved before Tiles or History existed have fewer flags; the missing panels take their
+            // defaults, so History stays hidden until it is turned on.
             if flags.len() > PanelKind::ALL.len() {
                 return None;
             }
-            flags.resize(PanelKind::ALL.len(), false);
+            let defaults = Self::default().hidden;
+            while flags.len() < PanelKind::ALL.len() {
+                flags.push(defaults[flags.len()]);
+            }
             l.hidden = flags.try_into().ok()?;
         }
         if let Some(t) = parts.get(10) {
             l.tiles_h = t.parse().ok()?;
+        }
+        if let Some(t) = parts.get(11) {
+            l.history_h = t.parse().ok()?;
         }
         if let [_, _, _, _, left, docks, order, ..] = parts[..] {
             l.left_w = left.parse().ok()?;
@@ -689,6 +725,7 @@ pub struct SplitDrag {
     pub bottom_h: i32,
     pub preview_h: i32,
     pub tiles_h: i32,
+    pub history_h: i32,
 }
 
 /// A panel header being dragged (to dock or float the panel) or a floating
@@ -747,6 +784,10 @@ const LAYERS_MIN: i32 = HEAD + 70 + 40;
 const TILES_H: i32 = 240;
 const TILES_MIN: i32 = HEAD + 80;
 const TILES_MAX: i32 = 720;
+/// Height of the History panel when docked, and its limits.
+const HISTORY_H: i32 = 220;
+const HISTORY_MIN: i32 = HEAD + 60;
+const HISTORY_MAX: i32 = 720;
 const TAB_H: i32 = 32;
 /// The bottom row of panels: default and smallest height.
 const BOTTOM_H: i32 = 200;
@@ -951,6 +992,7 @@ fn stack_panels(
             (PanelKind::Palette, false) => lay.palette_h.clamp(pal_min, pal_max),
             (PanelKind::Preview, false) => lay.preview_h.clamp(HEAD + 60, PREVIEW_MAX),
             (PanelKind::Tiles, false) => lay.tiles_h.clamp(TILES_MIN, TILES_MAX),
+            (PanelKind::History, false) => lay.history_h.clamp(HISTORY_MIN, HISTORY_MAX),
         })
         .collect();
     let avail = col.h - 8 * (ps.len() as i32 - 1).max(0);
@@ -960,6 +1002,7 @@ fn stack_panels(
         (PanelKind::Frames, FRAMES_MIN),
         (PanelKind::Preview, HEAD + 60),
         (PanelKind::Tiles, TILES_MIN),
+        (PanelKind::History, HISTORY_MIN),
     ] {
         if let Some(i) = ps.iter().position(|&k| k == kind && !lay.collapsed(k)) {
             if over > 0 {
@@ -1084,6 +1127,7 @@ fn splitters(app: &mut App, c: &mut Ctx, lay: &Layout) {
                             PanelKind::Palette => l.palette_h = (d.palette_h + delta).max(1),
                             PanelKind::Preview => l.preview_h = (d.preview_h + delta).clamp(HEAD + 60, PREVIEW_MAX),
                             PanelKind::Tiles => l.tiles_h = (d.tiles_h + delta).clamp(TILES_MIN, TILES_MAX),
+                            PanelKind::History => l.history_h = (d.history_h + delta).clamp(HISTORY_MIN, HISTORY_MAX),
                             PanelKind::Layers => {}
                         }
                     }
@@ -1117,6 +1161,7 @@ fn splitters(app: &mut App, c: &mut Ctx, lay: &Layout) {
                         l.palette_h = 0;
                         l.preview_h = PREVIEW_H;
                         l.tiles_h = TILES_H;
+                        l.history_h = HISTORY_H;
                     }
                 }
                 app.settings_dirty = true;
@@ -1132,6 +1177,7 @@ fn splitters(app: &mut App, c: &mut Ctx, lay: &Layout) {
                     bottom_h: lay.bottom.map(|r| r.h).unwrap_or(l.bottom_h),
                     preview_h: height(PanelKind::Preview),
                     tiles_h: height(PanelKind::Tiles),
+                    history_h: height(PanelKind::History),
                 });
             }
         }
@@ -1399,6 +1445,71 @@ fn tiles_panel(app: &mut App, c: &mut Ctx, r: Rect) {
     }
 }
 
+/// The History panel: the undo history, newest first. The current state is highlighted, steps on a branch
+/// that was left are marked ↳ and dimmed, and clicking a step goes to it.
+fn history_panel(app: &mut App, c: &mut Ctx, r: Rect) {
+    let th = c.th;
+    let collapsed = app.panels.layout.history_collapsed;
+    let (h, b, _, _) = panel_header_extras(
+        c,
+        r,
+        Icon::Undo,
+        "History",
+        if collapsed { Icon::Plus } else { Icon::Minus },
+        if collapsed { "Expand" } else { "Collapse" },
+        &[],
+    );
+    if b {
+        app.panels.layout.toggle_collapsed(PanelKind::History);
+    } else if h {
+        begin_panel_drag(app, c, PanelKind::History, r);
+    }
+    if collapsed {
+        return;
+    }
+    let body = Rect::new(r.x + 6, r.y + HEAD + 6, r.w - 12, (r.h - HEAD - 12).max(0));
+    let rows: Vec<crate::history::HistoryEntry> = app.history.entries(usize::MAX).into_iter().rev().collect();
+    if rows.is_empty() {
+        let line = Rect::new(body.x + 2, body.y, body.w, 18);
+        c.cv.text_mid(line.x, line, "No steps yet", FS_SMALL, th.dim);
+        return;
+    }
+    const ROW: i32 = 20;
+    let visible = (body.h / ROW).max(1) as usize;
+    let last = rows.len().saturating_sub(visible);
+    let wheel = c.take_wheel(body);
+    if wheel != 0.0 {
+        let by: i32 = if wheel > 0.0 { -1 } else { 1 };
+        app.panels.history_scroll = (app.panels.history_scroll as i32 + by).clamp(0, last as i32) as usize;
+    }
+    app.panels.history_scroll = app.panels.history_scroll.min(last);
+    for (n, e) in rows.iter().skip(app.panels.history_scroll).take(visible).enumerate() {
+        let row = Rect::new(body.x, body.y + n as i32 * ROW, body.w, ROW - 2);
+        let can_go = !e.current && e.node != usize::MAX;
+        if e.current {
+            c.cv.fill_round(row, 4, th.accent);
+        } else if can_go && c.hover(row) {
+            c.cv.fill_round(row, 4, th.button_hover);
+        }
+        let colour = if e.current {
+            th.on_accent
+        } else if e.off_path {
+            th.dim
+        } else {
+            th.text
+        };
+        let indent = e.depth.min(10) as i32 * 4;
+        let text = if e.off_path { format!("↳ {}", e.label) } else { e.label.to_string() };
+        c.cv.text_mid(row.x + 6 + indent, row, &text, FS_SMALL, colour);
+        if can_go {
+            c.tip(row, "Go to this step");
+            if c.click(row) {
+                c.cmds.push(Cmd::HistoryGoto(e.node));
+            }
+        }
+    }
+}
+
 fn draw_panel(app: &mut App, c: &mut Ctx, kind: PanelKind, r: Rect) {
     match kind {
         PanelKind::Layers => layers_panel(app, c, r),
@@ -1406,6 +1517,7 @@ fn draw_panel(app: &mut App, c: &mut Ctx, kind: PanelKind, r: Rect) {
         PanelKind::Palette => palette_panel(app, c, r),
         PanelKind::Preview => preview_panel(app, c, r),
         PanelKind::Tiles => tiles_panel(app, c, r),
+        PanelKind::History => history_panel(app, c, r),
     }
 }
 
@@ -5807,7 +5919,7 @@ mod tests {
         assert_eq!(old.dock[..3], [Dock::Right, Dock::Bottom, Dock::Right]);
         assert_eq!(old.dock[3], WorkspaceLayout::default().dock[3], "Preview takes its floating default");
         assert_eq!(old.order[3], PanelKind::Preview, "Preview is added to an older order");
-        assert_eq!(old.order.last(), Some(&PanelKind::Tiles), "Tiles is added after it");
+        assert_eq!(old.order[4..], [PanelKind::Tiles, PanelKind::History], "Tiles and History are added after it");
     }
 
     #[test]
@@ -5831,7 +5943,12 @@ mod tests {
         // A layout from before Tiles has four docks, four order letters and four hidden flags.
         let older = WorkspaceLayout::parse("300,180,0,0100,272,R;B;R;F:72:200:210:220,LFPV,200,200,0000").unwrap();
         assert_eq!(older.dock[PanelKind::Tiles.index()], Dock::Right, "Tiles takes its default dock");
-        assert_eq!(older.order.last(), Some(&PanelKind::Tiles), "Tiles is added to the end of an older order");
+        assert_eq!(
+            older.order[4..],
+            [PanelKind::Tiles, PanelKind::History],
+            "they are added to the end of an older order"
+        );
+        assert!(older.is_hidden(PanelKind::History), "History stays hidden in an older layout");
         assert!(!older.is_hidden(PanelKind::Tiles));
         assert!(!older.tiles_collapsed);
         assert_eq!(older.tiles_h, TILES_H);
@@ -5983,17 +6100,45 @@ mod tests {
     }
 
     #[test]
+    fn the_history_panel_starts_hidden_and_its_state_is_saved() {
+        let mut l = WorkspaceLayout::default();
+        assert!(l.is_hidden(PanelKind::History), "a new panel does not crowd existing columns");
+        l.toggle_hidden(PanelKind::History);
+        l.toggle_collapsed(PanelKind::History);
+        l.history_h = 300;
+        let back = WorkspaceLayout::parse(&l.to_text()).unwrap();
+        assert!(!back.is_hidden(PanelKind::History));
+        assert!(back.collapsed(PanelKind::History));
+        assert_eq!(back.history_h, 300);
+        assert_eq!(PanelKind::from_letter('H'), Some(PanelKind::History));
+    }
+
+    #[test]
     fn dock_order_and_floating() {
         let mut l = WorkspaceLayout::default();
         l.dock_panel(PanelKind::Palette, Dock::Right, 0);
         assert_eq!(
             l.order,
-            [PanelKind::Palette, PanelKind::Layers, PanelKind::Frames, PanelKind::Preview, PanelKind::Tiles]
+            [
+                PanelKind::Palette,
+                PanelKind::Layers,
+                PanelKind::Frames,
+                PanelKind::Preview,
+                PanelKind::Tiles,
+                PanelKind::History
+            ]
         );
         l.dock_panel(PanelKind::Palette, Dock::Right, 99);
         assert_eq!(
             l.order,
-            [PanelKind::Layers, PanelKind::Frames, PanelKind::Preview, PanelKind::Tiles, PanelKind::Palette],
+            [
+                PanelKind::Layers,
+                PanelKind::Frames,
+                PanelKind::Preview,
+                PanelKind::Tiles,
+                PanelKind::History,
+                PanelKind::Palette
+            ],
             "Palette docks below the last panel in the column"
         );
 

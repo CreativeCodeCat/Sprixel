@@ -373,6 +373,8 @@ pub(crate) fn bitmap_glyph(ch: char) -> [u8; 7] {
         '•' => [0, 0, 12, 12, 0, 0, 0],
         '●' => [0, 14, 31, 31, 31, 14, 0],
         '›' => [0, 8, 4, 2, 4, 8, 0],
+        // Down then right, with the arrowhead on the right: marks a branch.
+        '↳' => [16, 16, 18, 31, 2, 0, 0],
         ' ' => [0; 7],
         _ => [31, 17, 5, 4, 4, 0, 4],
     }
