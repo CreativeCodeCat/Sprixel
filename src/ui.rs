@@ -2102,6 +2102,8 @@ fn file_menu_rest(app: &App) -> Vec<Item> {
         act("Import Slices…", "", Cmd::ImportSlices, true),
         act("Import Image Sequence…", "", Cmd::ImportSequence, true),
         Item::Sep,
+        Item::Submenu { label: "Scripts", kind: PopupKind::FileScripts },
+        Item::Sep,
         act("Quit", "Ctrl+Q", Cmd::Quit, true),
     ]
 }
@@ -2221,6 +2223,25 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
                 act("Clear Pipeline", "", Cmd::PipelineClear, !empty),
             ]);
             items
+        }
+        PopupKind::FileScripts => {
+            let dir = crate::scripting::scripts_dir();
+            let scripts = dir.as_deref().map(crate::scripting::list_scripts).unwrap_or_default();
+            let mut v: Vec<Item> = scripts
+                .iter()
+                .enumerate()
+                .map(|(i, p)| act(&crate::scripting::script_label(p), "", Cmd::RunScript(i), true))
+                .collect();
+            if v.is_empty() {
+                v.push(act("No scripts in the scripts folder", "", Cmd::RunLastScript, false));
+            }
+            v.extend([
+                Sep,
+                act("Run Script…", "", Cmd::RunScriptFile, true),
+                act("Run Last Script", "", Cmd::RunLastScript, app.last_script.is_some()),
+                act("Open Scripts Folder", "", Cmd::OpenScriptsFolder, true),
+            ]);
+            v
         }
         PopupKind::EditHistory => {
             const SHOWN: usize = 30;

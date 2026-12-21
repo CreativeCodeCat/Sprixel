@@ -399,6 +399,14 @@ pub enum Cmd {
     ToggleTextBackground,
     /// Index 0 is the built-in pixel font; index i is `fonts.files[i - 1]`.
     SetTextFont(usize),
+    /// Runs the script at this place in the scripts folder's list.
+    RunScript(usize),
+    /// Asks for a Lua script file and runs it.
+    RunScriptFile,
+    /// Runs the last script run again.
+    RunLastScript,
+    /// Opens the scripts folder in the file manager, making it first if need be.
+    OpenScriptsFolder,
     /// Asks for a TrueType, OpenType or BDF font file, copies it into Sprixel's font folder and uses it.
     ImportFont,
     /// Sets how text sits on the point it is placed at, and restyles the text being typed.
@@ -534,6 +542,7 @@ pub enum DialogFor {
     ExportGif(usize),
     ImportPalette,
     ImportFont,
+    RunScript,
     ExportPalette,
     ImportLayers,
     /// A PNG sheet of tiles, to cut into the tileset.
@@ -929,6 +938,8 @@ pub enum PopupKind {
     LayerEffects,
     /// The undo history, under Edit: every state, on every branch.
     EditHistory,
+    /// The scripts in the scripts folder, and running a script, under File.
+    FileScripts,
     /// Grayscale and indexed modes, under Sprite.
     SpriteColourMode,
     /// The canvas and crop commands, under Sprite.
@@ -1182,6 +1193,8 @@ pub struct App {
     pub text_size: i32,
     /// How new text sits on the point it is placed at.
     pub text_align: crate::tools::TextAlign,
+    /// The script run last, for File › Scripts › Run Last Script.
+    pub(crate) last_script: Option<PathBuf>,
     pub text_background: bool,
     /// The outline font the text tool draws with, or None for the built-in pixel font.
     pub text_font: Option<std::path::PathBuf>,
@@ -1448,6 +1461,7 @@ impl App {
             brush_presets: Vec::new(),
             text_size: 1,
             text_align: Default::default(),
+            last_script: None,
             text_background: false,
             text_font: None,
             fonts: crate::fonts::Library::discover(),
@@ -2390,6 +2404,7 @@ impl App {
             }
             DialogFor::ImportPalette => self.import_palette_from(&path),
             DialogFor::ImportFont => self.import_font_from(&path),
+            DialogFor::RunScript => self.run_script_file(&path),
             DialogFor::ExportPalette => {
                 let mut p = path;
                 if p.extension().is_none_or(|e| e != "gpl" && e != "hex") {
@@ -4290,6 +4305,34 @@ impl App {
             ToggleFilled => self.fill_shapes = !self.fill_shapes,
             TogglePixelPerfect => self.pixel_perfect = !self.pixel_perfect,
             ToggleContiguous => self.contiguous = !self.contiguous,
+            RunScript(i) => {
+                let path =
+                    crate::scripting::scripts_dir().and_then(|d| crate::scripting::list_scripts(&d).get(i).cloned());
+                match path {
+                    Some(path) => self.run_script_file(&path),
+                    None => self.set_status("That script is no longer in the scripts folder"),
+                }
+            }
+            RunScriptFile => {
+                self.ask_file(DialogFor::RunScript, || {
+                    platform::open_file_dialog("Run Script", &[("Lua scripts", &["lua"])])
+                });
+            }
+            RunLastScript => match self.last_script.clone() {
+                Some(path) => self.run_script_file(&path),
+                None => self.set_status("No script has been run yet"),
+            },
+            OpenScriptsFolder => match crate::scripting::scripts_dir() {
+                Some(dir) => {
+                    let opened = std::fs::create_dir_all(&dir)
+                        .map_err(|e| e.to_string())
+                        .and_then(|_| platform::open_with_default_app(&dir));
+                    if let Err(e) = opened {
+                        self.set_status(format!("Could not open the scripts folder: {e}"));
+                    }
+                }
+                None => self.set_status("There is no folder to keep scripts in"),
+            },
             SetTextAlign(align) => {
                 self.text_align = align;
                 self.restyle_text();

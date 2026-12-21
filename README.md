@@ -83,8 +83,9 @@ Website: [sprixel.org](https://sprixel.org/)
   - New and Open use a new tab. An untouched blank sprite is replaced instead, and opening a file that's already open switches to its tab.
   - Close (`Ctrl+W`) asks about unsaved changes. Reopen Closed (`Ctrl+Shift+T`) brings back the last 10 closed tabs as they were, undo history included.
   - Middle-click a tab to close it. Sprite › Duplicate Sprite opens a copy in a new tab.
+- **Scripts:** File › Scripts runs Lua scripts against the open sprite. It lists the scripts in your scripts folder, and has Run Script… for any `.lua` file, Run Last Script, and Open Scripts Folder. A run is one undo step; a script that fails leaves the sprite as it was and shows its error and line in the status bar. See [Scripting](#scripting).
 - **Command search** (`Ctrl+K`): type part of any menu command or tool name, then press `Enter` to run it. It shows each command's shortcut. Commands in a menu's submenus are included, shown as Menu › Submenu › Command.
-- **Menus:** the long menus group related commands into submenus, marked with `›`: File has Open Recent and Export; Edit has Selection (including Fill Selection, Stroke Selection and Selection to New Layer), Transform Selection, Colours and Filters; Sprite has Colour Mode, Canvas, Flips and Turns, and Skew and Shear; Layer has Layer Type (background, reference and tilemap), Arrange (move, merge and flatten), Blend Mode and Align Layer; Frame has Navigate; View has Zoom, Grid and Rulers, Pixel Aspect, Show (split view, transparency and the onion skin), Panels, Interface and Theme; Window has Tabs, Dock or Float Panel and Layouts.
+- **Menus:** the long menus group related commands into submenus, marked with `›`: File has Open Recent, Export and Scripts; Edit has Selection (including Fill Selection, Stroke Selection and Selection to New Layer), Transform Selection, Colours and Filters; Sprite has Colour Mode, Canvas, Flips and Turns, and Skew and Shear; Layer has Layer Type (background, reference and tilemap), Arrange (move, merge and flatten), Blend Mode and Align Layer; Frame has Navigate; View has Zoom, Grid and Rulers, Pixel Aspect, Show (split view, transparency and the onion skin), Panels, Interface and Theme; Window has Tabs, Dock or Float Panel and Layouts.
 
 ### Interface and settings
 
@@ -218,6 +219,8 @@ Closing the window with its title-bar button can't show the save prompt. Sprixel
 | Recent files, open tabs and the last file | `~/.local/state/sprixel/history.json`, a JSON file (or `$XDG_STATE_HOME/sprixel/`) |
 | Custom themes | `~/.config/sprixel/themes/*.theme` |
 | Palette presets you add | `.gpl` or `.hex` files in `~/.local/share/sprixel/palettes/`. Sprixel also looks in `/usr/share/sprixel/palettes/` and `/usr/local/share/sprixel/palettes/`; the built-in ones are in `data/palettes/` |
+| Fonts you import | `~/.local/share/sprixel/fonts/` |
+| Your scripts, listed in File › Scripts | `.lua` files in `~/.local/share/sprixel/scripts/` |
 | Recovery copies of unsaved work | `~/.local/state/sprixel/recovery-PID-WINDOW-N.sprixel`, each with a `.txt` file beside it naming the file it came from (or `$XDG_STATE_HOME/sprixel/`) |
 
 On Windows these are in `%APPDATA%\Sprixel`, and presets are also read from a `palettes` folder beside the program. The settings file holds plain `key = value` lines and is rewritten when Sprixel exits.
@@ -247,6 +250,33 @@ canvas = #d9cfc0
   - **Other:** `border`, and `checker_light` and `checker_dark` (the transparency checkerboard).
 
 A theme file with a mistake is skipped, and Sprixel prints the problem and its line number when it starts.
+
+## Scripting
+
+Scripts are written in Lua 5.5 and run against the open sprite. They can use Lua's `string`, `table`, `math`, `utf8` and `coroutine` libraries, but not files, other programs or the network (`io`, `os`, `require`, `load` and `dofile` are not there). A script may use up to 256 MB and is stopped after 10 seconds. Everything a script does is one undo step, and if it fails the sprite, palette, colours and selection go back to how they were. `print` shows its text in the status bar when the script ends.
+
+Everything is in the `sprixel` table. Layers, frames, palette colours and tags count from 1, as Lua does; pixel coordinates count from 0, from the top-left corner. Where a frame or layer can be left out, the current one is used. Colour values are 0–255 (out-of-range values are clamped), and alpha defaults to 255.
+
+| Area | Functions |
+|---|---|
+| Document | `size()` → width, height · `layer_count()` · `frame_count()` · `current_layer()` · `current_frame()` · `set_current_layer(i)` · `set_current_frame(i)` |
+| Pixels | `get_pixel(x, y [, frame, layer])` → r, g, b, a · `set_pixel(x, y, r, g, b [, a, frame, layer])` (refused on a locked layer, a folder or a tilemap; pixels off the sprite are ignored) |
+| Layers | `layer_name(i)` · `set_layer_name(i, name)` · `layer_visible(i)` · `set_layer_visible(i, on)` · `layer_opacity(i)` · `set_layer_opacity(i, 0–255)` · `add_layer([name])` → index, added at the top and made current |
+| Frames and animation | `add_frame()` → index, after the current frame and made current · `frame_duration([i])` · `set_frame_duration(i, ms)` (1–60000) · `tag_count()` · `tag(i)` → name, first, last · `add_tag(name, first, last)` → index |
+| Palette | `palette_size()` · `palette_colour(i)` → r, g, b, a · `set_palette_colour(i, r, g, b [, a])` · `add_palette_colour(r, g, b [, a])` → index (up to 256; refused while the palette is locked) |
+| Colours | `primary()` · `set_primary(r, g, b [, a])` · `secondary()` · `set_secondary(r, g, b [, a])` |
+| Selection | `selection()` → x, y, w, h, or nil with none · `select(x, y, w, h)` · `deselect()` |
+
+For example, this draws a red diagonal and names the layer:
+
+```lua
+local w, h = sprixel.size()
+for i = 0, math.min(w, h) - 1 do
+  sprixel.set_pixel(i, i, 255, 0, 0)
+end
+sprixel.set_layer_name(sprixel.current_layer(), "Diagonal")
+print("drew " .. math.min(w, h) .. " pixels")
+```
 
 ## File format
 
@@ -289,6 +319,7 @@ The code follows the module plan in [LAYOUT.md](LAYOUT.md), which also lists the
 | [settings.rs](src/settings.rs) | Settings file, history file (recent and open files), recovery files, theme files. |
 | [renderer.rs](src/renderer.rs) | Software renderer with UI scaling: clipping, rounded panels, text, icons. |
 | [fonts.rs](src/fonts.rs) | Fonts for the text tool: the TrueType and OpenType fonts installed on the system, BDF bitmap fonts, and fonts imported into Sprixel's font folder. |
+| [scripting.rs](src/scripting.rs) | The Lua script engine: the sandbox, the `sprixel` API, the scripts folder. |
 | [canvas.rs](src/canvas.rs) | The sprite viewport: zoom, pan, drawing the sprite and its overlays, canvas input. |
 | [icons.rs](src/icons.rs) | Icons as small vector drawings, rasterised with anti-aliasing at any size. |
 | [ui.rs](src/ui.rs) | Themes, the workspace layout, widgets, panels, menus, popups and dialogs. |

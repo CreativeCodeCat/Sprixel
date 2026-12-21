@@ -23,6 +23,7 @@ mod layers;
 mod palette;
 mod platform;
 mod renderer;
+mod scripting;
 mod selection;
 mod settings;
 mod sheet;
