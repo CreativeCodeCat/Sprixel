@@ -39,6 +39,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :bug: Bug Fixes:
 
+* remove unused formatDate import from release handling ([a69efea](https://github.com/Sprixel-Org/Sprixel/commit/a69efea))
 * erased tilemap cells show the empty tile ([2f10862](https://github.com/Sprixel-Org/Sprixel/commit/2f10862))
 
 ### :books: Documentation:
