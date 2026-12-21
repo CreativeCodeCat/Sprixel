@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* multi-frame selection with Ctrl-click ([fc4caa1](https://github.com/Sprixel-Org/Sprixel/commit/fc4caa1))
 * timeline zoom, cel and tag edge dragging, cel thumbnails in the grid ([5b991b7](https://github.com/Sprixel-Org/Sprixel/commit/5b991b7))
 * preview in its own window ([f1894c4](https://github.com/Sprixel-Org/Sprixel/commit/f1894c4))
 * cel editing, animation sections, per-section loop and tag colours ([fff55f6](https://github.com/Sprixel-Org/Sprixel/commit/fff55f6))
