@@ -198,6 +198,8 @@ pub enum Cmd {
     FrameDuration,
     /// Sets the frames per second of the selected frames, which sets each one's duration.
     FrameRate,
+    /// Opens the dialog for the playback speed.
+    PlaySpeed,
     SetDuration(u32),
     ZoomIn,
     ZoomOut,
@@ -444,6 +446,8 @@ pub enum ModalKind {
     DeletePreset(usize),
     /// Confirms deleting the folder at this index, and the layers inside it.
     DeleteFolder(usize),
+    /// The playback speed as a percentage of the frames' own durations.
+    PlaySpeed,
     /// The frames per second for the selected frames.
     FrameRate,
     /// The name for a new palette section.
@@ -542,6 +546,7 @@ impl Modal {
                 | ModalKind::RotateAngle
                 | ModalKind::Duration
                 | ModalKind::FrameRate
+                | ModalKind::PlaySpeed
                 | ModalKind::GifScale
                 | ModalKind::Preferences
                 | ModalKind::AdjustColours(_)
@@ -876,6 +881,8 @@ pub struct App {
     pub play_start: usize,
     /// How the whole animation plays when no tag is playing: forwards, backwards or ping-pong.
     pub play_mode: crate::doc::TagDirection,
+    /// Playback speed as a percentage: 100 plays at the frames' own durations.
+    pub play_speed: u32,
     pub selection: Option<IRect>,
     /// Ramp shading: the Shading tool steps pixels along a colour ramp rather than by a fixed amount.
     pub shade_ink: bool,
@@ -1060,6 +1067,7 @@ impl App {
             play_back: false,
             play_start: 0,
             play_mode: crate::doc::TagDirection::Forward,
+            play_speed: 100,
             preview_back: false,
             play_acc: 0.0,
             selection: None,
@@ -3050,6 +3058,9 @@ impl App {
                 let d = self.doc.frames[self.frame].duration.to_string();
                 self.modal = Some(Modal::new(ModalKind::Duration, vec![d]));
             }
+            PlaySpeed => {
+                self.modal = Some(Modal::new(ModalKind::PlaySpeed, vec![self.play_speed.to_string()]));
+            }
             FrameRate => {
                 // The current frame's rate, rounded to whole frames per second.
                 let ms = self.doc.frames[self.frame].duration.max(1);
@@ -3523,7 +3534,10 @@ impl App {
             self.playing = false;
         }
         // Any command other than Shift-click starts a new selection at the current frame.
-        if !matches!(cmd, FrameExtend(_) | ContinueFrames | TagSelect(_) | TagPlay(_) | FrameDuration | FrameRate) {
+        if !matches!(
+            cmd,
+            FrameExtend(_) | ContinueFrames | TagSelect(_) | TagPlay(_) | FrameDuration | FrameRate | PlaySpeed
+        ) {
             self.frame_anchor = self.frame;
         }
         // Edits to a linked cel are made on the current frame; copy them to the others it is linked with.
@@ -4078,6 +4092,14 @@ impl App {
                     Ok(())
                 }
             }
+            ModalKind::PlaySpeed => match num(&m.fields[0]) {
+                Some(p @ 10..=400) => {
+                    self.play_speed = p as u32;
+                    self.set_status(format!("Playback at {p}% speed"));
+                    Ok(())
+                }
+                _ => Err("Playback speed must be 10–400%".into()),
+            },
             ModalKind::FrameRate => match num(&m.fields[0]) {
                 Some(fps @ 1..=1000) => {
                     // Each frame's duration is the time of one frame at this rate, in whole milliseconds.

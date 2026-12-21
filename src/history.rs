@@ -991,6 +991,30 @@ mod tests {
     }
 
     #[test]
+    fn playback_speed_scales_how_far_playback_advances() {
+        let mut app = App::new();
+        app.run(Cmd::FrameNew);
+        app.run(Cmd::FrameNew);
+        for frame in app.doc.frames.iter_mut() {
+            frame.duration = 100;
+        }
+        app.looping = false;
+        app.frame = 0;
+        app.run(Cmd::PlayToggle);
+        app.run(Cmd::PlaySpeed);
+        app.modal.as_mut().unwrap().fields[0] = "200".into();
+        app.modal_accept(0);
+        assert_eq!(app.play_speed, 200);
+        app.advance_playback(100.0);
+        assert_eq!(app.frame, 2, "at double speed, 100 ms moves two frames");
+        app.run(Cmd::PlaySpeed);
+        app.modal.as_mut().unwrap().fields[0] = "1000".into();
+        app.modal_accept(0);
+        assert_eq!(app.play_speed, 200, "a speed out of range is refused");
+        app.modal = None;
+    }
+
+    #[test]
     fn removing_unused_tiles_keeps_the_chosen_tile_and_undoes() {
         let mut app = App::new();
         app.doc = crate::doc::Sprite::new(4, 2);

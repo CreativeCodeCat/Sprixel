@@ -2062,6 +2062,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             chk("Play Forwards", "", Cmd::SetPlayMode(TagDirection::Forward), app.play_mode == TagDirection::Forward),
             chk("Play Backwards", "", Cmd::SetPlayMode(TagDirection::Reverse), app.play_mode == TagDirection::Reverse),
             chk("Ping-Pong", "", Cmd::SetPlayMode(TagDirection::PingPong), app.play_mode == TagDirection::PingPong),
+            act("Playback Speed…", "", Cmd::PlaySpeed, true),
             chk("Loop", "", Cmd::LoopToggle, app.looping),
             act("Frame Duration…", "", Cmd::FrameDuration, true),
             act("Frame Rate…", "", Cmd::FrameRate, true),
@@ -4917,6 +4918,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::Rename => ("Rename Layer", vec!["Name"], vec!["Rename", "Cancel"]),
         ModalKind::RenameTag(_) => ("Rename Tag", vec!["Name"], vec!["Rename", "Cancel"]),
         ModalKind::Duration => ("Frame Duration", vec!["Duration (ms)"], vec!["Apply", "Cancel"]),
+        ModalKind::PlaySpeed => ("Playback Speed", vec!["Speed (10–400%)"], vec!["Apply", "Cancel"]),
         ModalKind::FrameRate => ("Frame Rate", vec!["Frames per second (1–1000)"], vec!["Apply", "Cancel"]),
         ModalKind::ReduceColours => ("Reduce Colours", vec!["Colours (2–256)"], vec!["Reduce", "Cancel"]),
         ModalKind::PaletteFromSprite => {

@@ -101,6 +101,7 @@ impl App {
 
     /// Advances the Frames playback by `dt_ms`.
     pub(crate) fn advance_playback(&mut self, dt_ms: f64) {
+        let dt_ms = dt_ms * self.play_speed as f64 / 100.0;
         let (range, dir) = (self.play_range(), self.play_direction());
         if !self.playing {
             self.play_back = false;
@@ -114,6 +115,7 @@ impl App {
 
     /// Advances the Preview's own playback by `dt_ms`. It has its own frame, so it doesn't move the Frames.
     pub(crate) fn advance_preview(&mut self, dt_ms: f64) {
+        let dt_ms = dt_ms * self.play_speed as f64 / 100.0;
         let (range, dir) = (self.play_range(), self.play_direction());
         if !self.preview_playing {
             self.preview_back = false;
