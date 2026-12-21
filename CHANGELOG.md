@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* copy a frame and paste it as a new frame ([de513e0](https://github.com/Sprixel-Org/Sprixel/commit/de513e0))
 * drag layers left to take them out of their folder ([295e539](https://github.com/Sprixel-Org/Sprixel/commit/295e539))
 * the Tile tool copies tiles onto ordinary layers ([49be7fd](https://github.com/Sprixel-Org/Sprixel/commit/49be7fd))
 
