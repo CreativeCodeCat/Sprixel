@@ -164,6 +164,8 @@ pub enum Cmd {
     FrameExtend(usize),
     /// Adds a frame to the selection, or takes it out again (Ctrl-click).
     FramePick(usize),
+    /// Adds a layer to the selection, or takes it out again (Ctrl-click in the Layers panel).
+    LayerPick(usize),
     /// Continues the selected frames for each layer, by the layer's mode.
     ContinueFrames,
     FrameNew,
@@ -1007,6 +1009,8 @@ pub struct App {
     pub frame_anchor: usize,
     /// Frames picked with Ctrl-click, besides the contiguous range. See `selected_frames`.
     pub frame_picks: BTreeSet<usize>,
+    /// Layers picked with Ctrl-click, besides the current layer. See `selected_layers`.
+    pub layer_picks: BTreeSet<usize>,
     /// The tag playback plays, if one was chosen. Selecting frames by hand clears it.
     pub play_tag: Option<usize>,
     /// A submenu open beside the popup menu.
@@ -1205,6 +1209,7 @@ impl App {
             frames_advanced: false,
             frame_anchor: 0,
             frame_picks: BTreeSet::new(),
+            layer_picks: BTreeSet::new(),
             play_tag: None,
             panels: PanelState::default(),
             hover_px: None,
@@ -2759,6 +2764,21 @@ impl App {
                     self.dirty = true;
                 }
             }
+            LayerDelete if self.selected_layers().len() > 1 => {
+                // Several layers go at once, from the top down. A folder is left out of that, since it
+                // takes the layers inside it and asks first when it is deleted alone.
+                let picked = self.selected_layers();
+                if picked.iter().any(|&li| self.doc.layers[li].folder) {
+                    self.set_status("Delete folders one at a time");
+                } else if self.doc.layers.len() > picked.len() {
+                    self.push_undo();
+                    for &li in picked.iter().rev() {
+                        self.doc.delete_block(li..li + 1);
+                    }
+                    self.layer = picked[0].min(self.doc.layers.len() - 1);
+                    self.layer_picks.clear();
+                }
+            }
             LayerDelete => {
                 // A folder goes with the layers inside it, after a question, and at least one layer is kept.
                 let block = self.doc.block(self.layer);
@@ -2847,7 +2867,11 @@ impl App {
                     self.layer -= 1;
                 }
             }
-            LayerSelect(i) => self.layer = i.min(last_layer),
+            LayerSelect(i) => {
+                self.layer_picks.clear();
+                self.layer = i.min(last_layer);
+            }
+            LayerPick(i) => self.pick_layer(i),
             LayerDrop(from, at, depth) => self.drop_layers(from, at, depth),
             FrameMove(from, to) => {
                 // Frames only move within their own animation.
@@ -3716,8 +3740,12 @@ impl App {
         ) {
             self.frame_anchor = self.frame;
             // Picked frames last until a command that moves the selection; a layer change keeps them.
-            if !matches!(cmd, LayerSelect(_)) {
+            if !matches!(cmd, LayerSelect(_) | LayerPick(_)) {
                 self.frame_picks.clear();
+            }
+            // Picked layers last through frame and layer picking, and are dropped by other commands.
+            if !matches!(cmd, LayerPick(_) | FramePick(_) | FrameSelect(_) | FrameExtend(_)) {
+                self.layer_picks.clear();
             }
         }
         // Edits to a linked cel are made on the current frame; copy them to the others it is linked with.
@@ -3816,6 +3844,27 @@ impl App {
         let mut set: BTreeSet<usize> = self.frame_picks.clone();
         set.extend(self.frame_range());
         set.into_iter().collect()
+    }
+
+    /// The layers selected in the Layers panel, in order: the current layer and the layers picked with Ctrl-click.
+    pub fn selected_layers(&self) -> Vec<usize> {
+        let mut set = self.layer_picks.clone();
+        set.insert(self.layer);
+        set.into_iter().collect()
+    }
+
+    /// Ctrl-click on layer `i`: adds it to the picks, or takes it out again if it was a pick other than the
+    /// current layer. The current layer moves to `i`, and the layer it left stays selected.
+    pub fn pick_layer(&mut self, i: usize) {
+        if i >= self.doc.layers.len() {
+            return;
+        }
+        if i != self.layer && self.layer_picks.remove(&i) {
+            return;
+        }
+        self.layer_picks.insert(self.layer);
+        self.layer_picks.insert(i);
+        self.layer = i;
     }
 
     /// Ctrl-click on frame `i`. The current selection is kept as picks, then `i` is added to them, or
@@ -5144,6 +5193,28 @@ mod tests {
         assert!(!app.split_view);
         assert_eq!(app.active_pane, 0);
         assert_eq!(app.zoom, 8.0, "the active pane's view stays when split is turned off");
+    }
+
+    #[test]
+    fn ctrl_click_picks_layers_and_delete_takes_them_all() {
+        let mut app = App::new();
+        app.run(Cmd::LayerNew);
+        app.run(Cmd::LayerNew);
+        assert_eq!(app.doc.layers.len(), 3);
+        app.run(Cmd::LayerSelect(0));
+        app.run(Cmd::LayerPick(2));
+        assert_eq!(app.selected_layers(), vec![0, 2]);
+        app.run(Cmd::LayerPick(0));
+        assert_eq!(app.selected_layers(), vec![2], "a pick that isn't the current layer comes off again");
+        app.run(Cmd::LayerPick(1));
+        assert_eq!(app.selected_layers(), vec![1, 2]);
+        app.run(Cmd::FrameNew);
+        assert_eq!(app.selected_layers(), vec![1], "a frame command drops the layer picks");
+        app.run(Cmd::LayerPick(2));
+        assert_eq!(app.selected_layers(), vec![1, 2]);
+        app.run(Cmd::LayerDelete);
+        assert_eq!(app.doc.layers.len(), 1, "deleting removes every selected layer");
+        assert_eq!((app.layer, app.selected_layers()), (0, vec![0]));
     }
 
     #[test]

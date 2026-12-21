@@ -3268,7 +3268,7 @@ fn layers_panel(app: &mut App, c: &mut Ctx, r: Rect) {
         if vis.is_empty() {
             continue;
         }
-        let sel = li == app.layer;
+        let sel = app.selected_layers().contains(&li);
         let hov = c.hover(vis);
         if sel {
             c.cv.fill_round(rr, 5, th.accent);
@@ -3358,6 +3358,8 @@ fn layers_panel(app: &mut App, c: &mut Ctx, r: Rect) {
             c.cmds.push(Cmd::LayerToggle(li));
         } else if folder && c.click(expander) {
             c.cmds.push(Cmd::LayerCollapse(li));
+        } else if c.inp.ctrl && c.click(vis) {
+            c.cmds.push(Cmd::LayerPick(li));
         } else if c.click(vis) {
             c.cmds.push(Cmd::LayerSelect(li));
             if c.inp.double {
@@ -3901,11 +3903,13 @@ fn frames_panel(app: &mut App, c: &mut Ctx, r: Rect) {
         c.cv.text_center(label, &(i + 1).to_string(), FS_SMALL, if sel { th.text } else { th.dim });
         let hit = Rect::new(tile.x, tile.y, tile_size, tile_size + 20).intersect(&strip);
         c.tip(hit, &format!("Frame {} — {} ms", i + 1, app.doc.frames[f].duration));
-        if c.click(hit) && c.inp.shift {
+        // A press is consumed by the first test, so it is taken once and each modifier picks its branch.
+        let pressed = c.click(hit);
+        if pressed && c.inp.shift {
             c.cmds.push(Cmd::FrameExtend(f));
-        } else if c.click(hit) && c.inp.ctrl {
+        } else if pressed && c.inp.ctrl {
             c.cmds.push(Cmd::FramePick(f));
-        } else if c.click(hit) {
+        } else if pressed {
             c.cmds.push(Cmd::FrameSelect(f));
             if c.inp.double {
                 c.cmds.push(Cmd::FrameDuration);
@@ -4151,7 +4155,7 @@ fn frames_timeline(app: &mut App, c: &mut Ctx, area: Rect) {
         if name_r.is_empty() && row_cells.is_empty() {
             continue;
         }
-        let sel = li == app.layer;
+        let sel = app.selected_layers().contains(&li);
         let folder = app.doc.layers[li].folder;
         let indent = app.doc.layers[li].depth as i32 * 14;
         let shown_now = if folder { app.doc.layers[li].visible } else { app.doc.layer_shown(app.frame, li) };
@@ -4529,7 +4533,7 @@ fn status_bar(app: &mut App, c: &mut Ctx, r: Rect) {
 
 // ------------------------------------------------------------------ dialogs
 
-const SHORTCUTS: [(&str, &str); 50] = [
+const SHORTCUTS: [(&str, &str); 51] = [
     ("New sprite", "Ctrl+N"),
     ("Open", "Ctrl+O"),
     ("Save / Save as", "Ctrl+S / Ctrl+Shift+S"),
@@ -4571,6 +4575,7 @@ const SHORTCUTS: [(&str, &str); 50] = [
     ("New / Duplicate frame", "Alt+N / Alt+D"),
     ("Delete frame", "Alt+Del"),
     ("Pick / unpick frames", "Ctrl+click frame"),
+    ("Pick / unpick layers", "Ctrl+click layer"),
     ("Previous / Next frame", ", / ."),
     ("First / Last frame", "Home / End"),
     ("Play / Pause", "Enter"),
