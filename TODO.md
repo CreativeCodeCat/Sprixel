@@ -373,7 +373,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Timeline scrolling
 - [x] Frame selection
 - [x] Layer selection
-- [ ] Multi-frame selection
+- [x] Multi-frame selection — Ctrl-click picks frames apart from the range; Frame Rate and Delete Frame act on every selected frame
 - [ ] Multi-layer selection
 - [ ] Multi-cel selection
 - [x] Drag and drop frames

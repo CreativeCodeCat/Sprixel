@@ -11,6 +11,7 @@ use crate::selection::{Floating, SelOp};
 use crate::sheet::{self, Sheet};
 use crate::tools::{Drag, Tool};
 use crate::ui::{Dock, PanelDrag, PanelKind, SplitDrag, Theme, WorkspaceLayout};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 pub const MAX_SIDE: usize = 2048;
@@ -161,6 +162,8 @@ pub enum Cmd {
     LayerModeSet(usize, FrameMode),
     /// Selects the frames from the anchor to this one (Shift-click).
     FrameExtend(usize),
+    /// Adds a frame to the selection, or takes it out again (Ctrl-click).
+    FramePick(usize),
     /// Continues the selected frames for each layer, by the layer's mode.
     ContinueFrames,
     FrameNew,
@@ -1002,6 +1005,8 @@ pub struct App {
     pub frames_advanced: bool,
     /// The frame where the current selection started; Shift-click extends from it.
     pub frame_anchor: usize,
+    /// Frames picked with Ctrl-click, besides the contiguous range. See `selected_frames`.
+    pub frame_picks: BTreeSet<usize>,
     /// The tag playback plays, if one was chosen. Selecting frames by hand clears it.
     pub play_tag: Option<usize>,
     /// A submenu open beside the popup menu.
@@ -1199,6 +1204,7 @@ impl App {
             placed_texts: Vec::new(),
             frames_advanced: false,
             frame_anchor: 0,
+            frame_picks: BTreeSet::new(),
             play_tag: None,
             panels: PanelState::default(),
             hover_px: None,
@@ -1676,6 +1682,7 @@ impl App {
         self.layer = d.layer;
         self.frame = d.frame;
         self.frame_anchor = d.frame;
+        self.frame_picks.clear();
         self.play_tag = None;
         self.palette = d.palette;
         self.palette_sel = d.palette_sel;
@@ -2906,7 +2913,17 @@ impl App {
                 }
             },
             FrameDelete => {
-                if self.doc.frames.len() > 1 {
+                let picked = self.selected_frames();
+                if picked.len() > 1 && self.doc.frames.len() > picked.len() {
+                    // Several frames: remove them from the last one back, so each index stays valid.
+                    self.push_undo();
+                    for &idx in picked.iter().rev() {
+                        self.doc.remove_frame(idx);
+                    }
+                    self.frame = picked[0].min(self.doc.frames.len() - 1);
+                    self.frame_anchor = self.frame;
+                    self.frame_picks.clear();
+                } else if self.doc.frames.len() > 1 {
                     self.push_undo();
                     let idx = self.frame;
                     let anim = self.doc.anim_of(idx);
@@ -2938,8 +2955,10 @@ impl App {
             }
             FrameExtend(i) => {
                 self.play_tag = None;
+                self.frame_picks.clear();
                 self.frame = i.min(last_frame);
             }
+            FramePick(i) => self.pick_frame(i),
             TagAdd => {
                 self.push_undo();
                 let r = self.frame_range();
@@ -3678,6 +3697,7 @@ impl App {
         if !matches!(
             cmd,
             FrameExtend(_)
+                | FramePick(_)
                 | ContinueFrames
                 | TagSelect(_)
                 | TagPlay(_)
@@ -3695,6 +3715,10 @@ impl App {
                 | CelProperties
         ) {
             self.frame_anchor = self.frame;
+            // Picked frames last until a command that moves the selection; a layer change keeps them.
+            if !matches!(cmd, LayerSelect(_)) {
+                self.frame_picks.clear();
+            }
         }
         // Edits to a linked cel are made on the current frame; copy them to the others it is linked with.
         self.doc.sync_links(self.frame);
@@ -3784,6 +3808,29 @@ impl App {
     /// The frames playback runs over: the chosen tag, or else the animation of the current frame.
     pub fn play_range(&self) -> std::ops::Range<usize> {
         self.play_tag.and_then(|i| self.doc.tag_range(i)).unwrap_or_else(|| self.doc.frames_of(self.frame))
+    }
+
+    /// The frames selected in the Frames panel, in order: the contiguous range (see `frame_range`) and the
+    /// frames picked with Ctrl-click.
+    pub fn selected_frames(&self) -> Vec<usize> {
+        let mut set: BTreeSet<usize> = self.frame_picks.clone();
+        set.extend(self.frame_range());
+        set.into_iter().collect()
+    }
+
+    /// Ctrl-click on frame `i`. The current selection is kept as picks, then `i` is added to them, or
+    /// taken out again if it was a pick other than the current frame. The current frame moves to `i`.
+    pub fn pick_frame(&mut self, i: usize) {
+        if i >= self.doc.frames.len() {
+            return;
+        }
+        if i != self.frame && self.frame_picks.remove(&i) {
+            return;
+        }
+        self.frame_picks.extend(self.frame_range());
+        self.frame_picks.insert(i);
+        self.frame = i;
+        self.frame_anchor = i;
     }
 
     /// The frames selected in the Frames panel: from the anchor to the current frame, inclusive.
@@ -4282,8 +4329,8 @@ impl App {
                 Some(fps @ 1..=1000) => {
                     // Each frame's duration is the time of one frame at this rate, in whole milliseconds.
                     let ms = ((1000 + fps / 2) / fps).clamp(1, 60_000) as u32;
-                    let range = self.frame_range();
-                    if range.clone().any(|f| self.doc.frames[f].duration != ms) {
+                    let range = self.selected_frames();
+                    if range.iter().any(|&f| self.doc.frames[f].duration != ms) {
                         self.push_undo();
                         for f in range {
                             self.doc.frames[f].duration = ms;
@@ -5100,6 +5147,28 @@ mod tests {
     }
 
     #[test]
+    fn ctrl_click_picks_frames_and_delete_takes_them_all() {
+        let mut app = App::new();
+        for _ in 1..4 {
+            app.run(Cmd::FrameNew);
+        }
+        app.run(Cmd::FrameSelect(0));
+        app.run(Cmd::FramePick(2));
+        assert_eq!(app.selected_frames(), vec![0, 2], "the range and the picked frame are both selected");
+        app.run(Cmd::FramePick(0));
+        assert_eq!(app.selected_frames(), vec![2], "a pick that isn't the current frame comes off again");
+        app.run(Cmd::FramePick(1));
+        app.run(Cmd::FramePick(3));
+        assert_eq!(app.selected_frames(), vec![1, 2, 3]);
+        app.run(Cmd::LayerSelect(0));
+        assert_eq!(app.selected_frames(), vec![1, 2, 3], "changing layer keeps the picked frames");
+        app.run(Cmd::FrameDelete);
+        assert_eq!(app.doc.frames.len(), 1, "deleting removes every selected frame");
+        assert_eq!(app.frame, 0);
+        assert!(app.frame_picks.is_empty());
+    }
+
+    #[test]
     fn a_new_frame_joins_linked_and_copied_layers() {
         let mut app = App::new();
         app.run(Cmd::FrameNew);
@@ -5283,6 +5352,7 @@ mod tests {
         app.run(Cmd::FrameNew);
         assert_eq!((app.frame, app.doc.anim_range(1)), (3, 2..4));
         app.frame = 0;
+        app.frame_anchor = 0;
         assert_eq!(app.frame, 0);
         app.run(Cmd::FrameLast);
         assert_eq!(app.frame, 1);
@@ -5290,6 +5360,7 @@ mod tests {
         app.run(Cmd::FrameDelete);
         assert_eq!((app.frame, app.doc.frames.len()), (0, 3));
         app.frame = app.doc.anim_range(1).start;
+        app.frame_anchor = app.frame;
         assert_eq!(app.frame, 1);
         app.run(Cmd::FrameDelete);
         assert_eq!((app.frame, app.doc.anim_range(1)), (1, 1..2));

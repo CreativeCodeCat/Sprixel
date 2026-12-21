@@ -3831,7 +3831,7 @@ fn frames_panel(app: &mut App, c: &mut Ctx, r: Rect) {
         return;
     }
     let (start, n) = (range.start, range.len());
-    let range_sel = app.frame_range();
+    let range_sel = app.selected_frames();
     // The tag bars take rows above the tiles.
     let lanes_h = tag_lanes_height(&app.doc.tags);
     let bars = Rect::new(strip.x, strip.y, strip.w, lanes_h);
@@ -3903,6 +3903,8 @@ fn frames_panel(app: &mut App, c: &mut Ctx, r: Rect) {
         c.tip(hit, &format!("Frame {} — {} ms", i + 1, app.doc.frames[f].duration));
         if c.click(hit) && c.inp.shift {
             c.cmds.push(Cmd::FrameExtend(f));
+        } else if c.click(hit) && c.inp.ctrl {
+            c.cmds.push(Cmd::FramePick(f));
         } else if c.click(hit) {
             c.cmds.push(Cmd::FrameSelect(f));
             if c.inp.double {
@@ -4061,7 +4063,7 @@ fn frames_timeline(app: &mut App, c: &mut Ctx, area: Rect) {
     let view = Rect::new(area.x + name_w, top.y, (area.w - name_w).max(0), top.h);
     let view_body = Rect::new(view.x, body.y, view.w, body.h);
     let total = app.doc.frames.len() as i32;
-    let range_sel = app.frame_range();
+    let range_sel = app.selected_frames();
 
     // The header scrolls sideways with the wheel, and keeps the selected frame in view.
     let max_x = (total * fw + 28 - view.w).max(0);
@@ -4125,7 +4127,13 @@ fn frames_timeline(app: &mut App, c: &mut Ctx, area: Rect) {
         }
         c.cv.text_center(r, &(f + 1).to_string(), FS_SMALL, if sel { th.on_accent } else { th.dim });
         if c.click(r) {
-            c.cmds.push(if c.inp.shift { Cmd::FrameExtend(f as usize) } else { Cmd::FrameSelect(f as usize) });
+            c.cmds.push(if c.inp.shift {
+                Cmd::FrameExtend(f as usize)
+            } else if c.inp.ctrl {
+                Cmd::FramePick(f as usize)
+            } else {
+                Cmd::FrameSelect(f as usize)
+            });
         } else if c.rclick(r) {
             c.cmds.push(Cmd::FrameSelect(f as usize));
             app.popup = Some(Popup { kind: PopupKind::FrameCtx, x: c.inp.mx, y: c.inp.my });
@@ -4268,10 +4276,16 @@ fn frames_timeline(app: &mut App, c: &mut Ctx, area: Rect) {
             if eye_clicked {
                 c.cmds.push(Cmd::FrameLayerToggle(fi, li));
             } else if c.click(hit) {
-                c.cmds.push(if c.inp.shift { Cmd::FrameExtend(fi) } else { Cmd::FrameSelect(fi) });
+                c.cmds.push(if c.inp.shift {
+                    Cmd::FrameExtend(fi)
+                } else if c.inp.ctrl {
+                    Cmd::FramePick(fi)
+                } else {
+                    Cmd::FrameSelect(fi)
+                });
                 c.cmds.push(Cmd::LayerSelect(li));
                 // Pressing a cell and moving it along the row drags its cel to another frame.
-                if !c.inp.shift {
+                if !c.inp.shift && !c.inp.ctrl {
                     app.begin_cel_drag(li, fi);
                 }
             } else if c.rclick(hit) {
@@ -4515,7 +4529,7 @@ fn status_bar(app: &mut App, c: &mut Ctx, r: Rect) {
 
 // ------------------------------------------------------------------ dialogs
 
-const SHORTCUTS: [(&str, &str); 49] = [
+const SHORTCUTS: [(&str, &str); 50] = [
     ("New sprite", "Ctrl+N"),
     ("Open", "Ctrl+O"),
     ("Save / Save as", "Ctrl+S / Ctrl+Shift+S"),
@@ -4556,6 +4570,7 @@ const SHORTCUTS: [(&str, &str); 49] = [
     ("Layer up / down", "Ctrl+] / Ctrl+["),
     ("New / Duplicate frame", "Alt+N / Alt+D"),
     ("Delete frame", "Alt+Del"),
+    ("Pick / unpick frames", "Ctrl+click frame"),
     ("Previous / Next frame", ", / ."),
     ("First / Last frame", "Home / End"),
     ("Play / Pause", "Enter"),
