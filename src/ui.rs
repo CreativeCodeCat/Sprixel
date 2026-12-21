@@ -1945,8 +1945,13 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
                 .map(|&d| chk(d.name(), "", Cmd::SetTagDirection(i, d), current == Some(d)))
                 .collect()
         }
+        PopupKind::NewLayer => vec![
+            act("New Layer Inside Folder", "", Cmd::LayerNew, true),
+            act("New Layer Outside Folder", "", Cmd::LayerNewOutside, true),
+        ],
         PopupKind::Menu(3) | PopupKind::LayerCtx => vec![
             act("New Layer", "Ctrl+Shift+N", Cmd::LayerNew, true),
+            act("New Layer Outside Folder", "", Cmd::LayerNewOutside, true),
             act("New Folder", "", Cmd::LayerNewFolder, true),
             act("Duplicate Layer", "Ctrl+J", Cmd::LayerDuplicate, true),
             act("Copy Layer", "", Cmd::LayerCopy, true),
@@ -3128,7 +3133,12 @@ fn layers_panel(app: &mut App, c: &mut Ctx, r: Rect) {
     for (i, (icon, cmd, on, tip)) in buttons.into_iter().enumerate() {
         let br = Rect::new(bar.x + i as i32 * 42, bar.y, 38, bar.h);
         if icon_button(c, br, icon, false, on, tip) {
-            c.cmds.push(cmd);
+            // + on a selected folder asks whether the new layer goes inside it or outside.
+            if cmd == Cmd::LayerNew && app.doc.layers[app.layer].folder {
+                app.popup = Some(Popup { kind: PopupKind::NewLayer, x: br.x, y: br.bottom() + 2 });
+            } else {
+                c.cmds.push(cmd);
+            }
         }
     }
 
@@ -3145,15 +3155,20 @@ fn layers_panel(app: &mut App, c: &mut Ctx, r: Rect) {
     let row_at = |my: i32, scroll: i32| rows[(my - list.y + scroll).div_euclid(ROW).clamp(0, nr - 1) as usize];
     // Each layer's depth and whether it is a folder, by index, for working out the depth a drop takes.
     let layer_depths: Vec<(u8, bool)> = app.doc.layers.iter().map(|l| (l.depth, l.folder)).collect();
-    // Where a layer's thumbnail sits at each depth. Dropping at a row's own depth keeps the layer as it
-    // is placed; dragging the pointer left of that takes it one level shallower per 14 pixels.
-    let depth_at = |mx: i32, target: usize| -> u8 {
+    // Where a layer dragged over a row goes, from the pointer's place in the row. The top and bottom
+    // quarters of a folder's row put the layer above or below the folder, outside it; the middle puts it
+    // inside. Any other row takes the layer below it, at its own depth.
+    // The lower quarter of the last row, or the empty space under it, is the bottom of the stack: a
+    // layer dropped there goes at the root, below every folder (None).
+    let side_at = |my: i32, scroll: i32, target: usize| -> Option<(bool, u8)> {
+        if my >= list.y + (nr - 1).max(0) * ROW - scroll + ROW * 3 / 4 {
+            return None;
+        }
         let (d, folder) = layer_depths[target];
-        let base = if folder { d.saturating_add(1) } else { d };
-        let back = ((list.x + 38 + base as i32 * 14 - mx).max(0) / 14).min(255) as u8;
-        base.saturating_sub(back)
+        let row_top = list.y + (my - list.y + scroll).div_euclid(ROW) * ROW - scroll;
+        Some(drop_side(my - row_top, ROW, d, folder))
     };
-    let reorder = track_reorder(app, c, false, |_, my, scroll| row_at(my, scroll), depth_at);
+    let reorder = track_reorder(app, c, false, |_, my, scroll| row_at(my, scroll), side_at);
     let old = c.cv.push_clip(list);
     for (row, &li) in rows.iter().enumerate() {
         let rr = Rect::new(list.x, list.y + row as i32 * ROW - app.panels.layer_scroll, list.w, ROW - 2);
@@ -3242,12 +3257,6 @@ fn layers_panel(app: &mut App, c: &mut Ctx, r: Rect) {
         let name = layer.name.clone();
         c.cv.text_mid(name_x, rr, &name, FS, if sel || layer.visible { th.text } else { th.dim });
         c.cv.pop_clip(name_clip);
-        if reorder.is_some_and(|ro| ro.active && ro.target == li && ro.from != li) {
-            // Insertion marker below the target row, indented to the depth the dropped layer takes.
-            let depth = reorder.map_or(0, |ro| ro.depth as i32);
-            let x = rr.x + 2 + depth * 14;
-            c.cv.fill(Rect::new(x, rr.bottom() - 1, (rr.right() - 2 - x).max(0), 3), th.accent_hover);
-        }
 
         if c.click(lock) {
             c.cmds.push(Cmd::LayerLockToggle(li));
@@ -3268,6 +3277,7 @@ fn layers_panel(app: &mut App, c: &mut Ctx, r: Rect) {
                     target: li,
                     start: (c.inp.mx, c.inp.my),
                     active: false,
+                    slot: 0,
                     depth: 0,
                 });
             }
@@ -3276,7 +3286,28 @@ fn layers_panel(app: &mut App, c: &mut Ctx, r: Rect) {
             app.popup = Some(Popup { kind: PopupKind::LayerCtx, x: c.inp.mx, y: c.inp.my });
         }
     }
+    // The insertion line: between the rows where a dragged layer would go, indented to its depth.
+    if let Some(ro) = reorder.filter(|ro| ro.active && app.doc.drop_allowed(app.doc.block(ro.from), ro.slot)) {
+        let k = rows.iter().take_while(|&&li| li >= ro.slot).count() as i32;
+        let y = list.y + k * ROW - app.panels.layer_scroll;
+        let x = list.x + 38 + ro.depth as i32 * 14;
+        c.cv.fill(Rect::new(x, y - 2, (list.right() - 6 - x).max(0), 3), th.accent_hover);
+    }
     c.cv.pop_clip(old);
+}
+
+/// Where a layer dragged over a row of height `h` goes, from the pointer's height `y` in the row: above
+/// the row, below it, or inside it for a folder's middle. `depth` is the row's own depth.
+fn drop_side(y: i32, h: i32, depth: u8, folder: bool) -> (bool, u8) {
+    if !folder {
+        (false, depth)
+    } else if y < h / 4 {
+        (true, depth)
+    } else if y >= h * 3 / 4 {
+        (false, depth)
+    } else {
+        (false, depth.saturating_add(1))
+    }
 }
 
 /// Follows a layer/frame drag started by a click. `target_at(mx, my, scroll)`
@@ -3287,7 +3318,7 @@ fn track_reorder(
     c: &mut Ctx,
     frames: bool,
     target_at: impl Fn(i32, i32, i32) -> usize,
-    depth_at: impl Fn(i32, usize) -> u8,
+    side_at: impl Fn(i32, i32, usize) -> Option<(bool, u8)>,
 ) -> Option<Reorder> {
     let mut ro = app.panels.reorder.filter(|r| r.frames == frames)?;
     let scroll = if frames { app.panels.frame_scroll } else { app.panels.layer_scroll };
@@ -3298,17 +3329,24 @@ fn track_reorder(
         }
         if ro.active {
             ro.target = target_at(c.inp.mx, c.inp.my, scroll);
-            ro.depth = depth_at(c.inp.mx, ro.target);
+            if !frames {
+                (ro.slot, ro.depth) = match side_at(c.inp.my, scroll, ro.target) {
+                    Some((above, depth)) => app.doc.insertion(ro.target, above, depth),
+                    // The bottom of the stack: index 0, at the root.
+                    None => app.doc.insertion(0, false, 0),
+                };
+            }
             c.cursor = if frames { CursorStyle::ResizeLeftRight } else { CursorStyle::ResizeUpDown };
         }
         app.panels.reorder = Some(ro);
         Some(ro)
     } else {
-        if ro.active && ro.target != ro.from {
+        // A layer drop onto its own row is still a drop: it may take the layer out of its folder.
+        if ro.active && (!frames || ro.target != ro.from) {
             c.cmds.push(if frames {
                 Cmd::FrameMove(ro.from, ro.target)
             } else {
-                Cmd::LayerDrop(ro.from, ro.target, ro.depth)
+                Cmd::LayerDrop(ro.from, ro.slot, ro.depth)
             });
         }
         app.panels.reorder = None;
@@ -3671,7 +3709,7 @@ fn frames_panel(app: &mut App, c: &mut Ctx, r: Rect) {
         c,
         true,
         |mx, _my, scroll| start + ((mx - strip.x + scroll).div_euclid(pitch)).clamp(0, n as i32 - 1) as usize,
-        |_, _| 0,
+        |_, _, _| Some((false, 0)),
     );
     let old = c.cv.push_clip(strip);
     for i in 0..=n {
@@ -3725,6 +3763,7 @@ fn frames_panel(app: &mut App, c: &mut Ctx, r: Rect) {
                     target: f,
                     start: (c.inp.mx, c.inp.my),
                     active: false,
+                    slot: 0,
                     depth: 0,
                 });
             }
@@ -5112,6 +5151,14 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn a_folder_row_splits_into_above_inside_and_below() {
+        assert_eq!(drop_side(2, 32, 1, true), (true, 1), "top quarter: above the folder, at its depth");
+        assert_eq!(drop_side(16, 32, 1, true), (false, 2), "middle: inside the folder");
+        assert_eq!(drop_side(28, 32, 1, true), (false, 1), "bottom quarter: below it, outside");
+        assert_eq!(drop_side(2, 32, 1, false), (false, 1), "other rows always take the layer below");
     }
 
     #[test]

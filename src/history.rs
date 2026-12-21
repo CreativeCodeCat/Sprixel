@@ -533,7 +533,8 @@ mod tests {
         app.layer = 1;
         app.run(Cmd::LayerDown);
         assert_eq!(app.doc.layers[1].name, "Layer 1", "nothing goes below the background");
-        app.run(Cmd::LayerDrop(1, 0, u8::MAX));
+        let (at, depth) = app.doc.insertion(0, false, u8::MAX);
+        app.run(Cmd::LayerDrop(1, at, depth));
         assert!(app.doc.layers[0].background);
         app.layer = 0;
         app.run(Cmd::LayerBlend(crate::core::BlendMode::Multiply));
@@ -756,9 +757,9 @@ mod tests {
         app.run(Cmd::Undo);
         assert_eq!(app.doc.layers[1].depth, 1, "one undo puts it back in the folder");
         // A layer dropped onto itself is refused, and nothing changes.
-        app.run(Cmd::LayerDrop(1, 1, 0));
+        app.run(Cmd::LayerDrop(1, 1, 1));
         assert_eq!(app.doc.layers[1].name, "Child");
-        assert_eq!(app.doc.layers[1].depth, 1);
+        assert_eq!(app.doc.layers[1].depth, 1, "a drop onto its own place does nothing");
     }
 
     #[test]
@@ -792,6 +793,69 @@ mod tests {
         app.run(Cmd::FramePaste);
         assert!(app.status.contains("another size"), "{}", app.status);
         assert_eq!(app.doc.frames.len(), 1);
+    }
+
+    #[test]
+    fn a_layer_leaves_a_folder_through_the_top_or_bottom_edge_of_its_folders_row() {
+        use crate::doc::Layer;
+        // Bottom to top, as in the Layers list: Layer 58 inside SKINS, with the layers 4, 3, 2 and 1
+        // above it, then SKINS, and the collapsed folders EYES and CLOTHERS.
+        let mut base = App::new();
+        base.doc.layers[0].name = "Layer 58".into();
+        base.doc.layers[0].depth = 1;
+        for (i, n) in ["4", "3", "2", "1"].iter().enumerate() {
+            base.doc.insert_layer(i + 1, Layer { depth: 1, ..Layer::new(*n) }, None);
+        }
+        base.doc.insert_layer(5, Layer::folder("SKINS"), None);
+        base.doc.insert_layer(6, Layer::folder("EYES"), None);
+        base.doc.insert_layer(7, Layer::folder("CLOTHERS"), None);
+        base.doc.layers[6].collapsed = true;
+        base.doc.layers[7].collapsed = true;
+        // Dropped on the top or bottom edge of any folder's row, Layer 58 comes out at depth 0, and the
+        // drop is one undo step.
+        for row in [5usize, 6, 7] {
+            for above in [true, false] {
+                let mut app = App::new();
+                app.doc = base.doc.clone();
+                let (at, depth) = app.doc.insertion(row, above, 0);
+                app.run(Cmd::LayerDrop(0, at, depth));
+                let i = app.doc.layers.iter().position(|l| l.name == "Layer 58").unwrap();
+                assert_eq!(app.doc.layers[i].depth, 0, "row {row}, above {above}: out of the folder");
+                assert_eq!(app.doc.frames.len(), 1);
+                app.run(Cmd::Undo);
+                assert_eq!(app.doc.layers[0].name, "Layer 58", "row {row}: one undo puts it back");
+            }
+        }
+        // The bottom of the stack, below every folder, is index 0 at the root.
+        let mut app = App::new();
+        app.doc = base.doc.clone();
+        let (at, depth) = app.doc.insertion(0, false, 0);
+        assert_eq!((at, depth), (0, 0));
+        app.run(Cmd::LayerDrop(0, at, depth));
+        assert_eq!(app.doc.layers[0].depth, 0, "the bottom of the stack takes it out of SKINS");
+    }
+
+    #[test]
+    fn a_new_layer_outside_a_folder_goes_at_the_root_above_the_outer_folder() {
+        use crate::doc::Layer;
+        // [Layer 1, Child, F]: "Child" is inside F.
+        let mut app = App::new();
+        app.doc.insert_layer(1, Layer { depth: 1, ..Layer::new("Child") }, None);
+        app.doc.insert_layer(2, Layer::folder("F"), None);
+        app.layer = 1;
+        app.run(Cmd::LayerNewOutside);
+        let names: Vec<_> = app.doc.layers.iter().map(|l| l.name.clone()).collect();
+        assert_eq!(names, vec!["Layer 1", "Child", "F", "Layer 4"]);
+        assert_eq!(app.doc.layers[3].depth, 0, "outside every folder");
+        assert_eq!(app.doc.folder_children(2), 1..2, "the folder keeps its layer");
+        assert_eq!(app.layer, 3);
+        app.run(Cmd::Undo);
+        assert_eq!(app.doc.layers.len(), 3, "one undo removes it");
+        // Selected at the root, the new layer goes above that layer.
+        app.layer = 0;
+        app.run(Cmd::LayerNewOutside);
+        assert_eq!(app.doc.layers[1].depth, 0);
+        assert_eq!(app.layer, 1);
     }
 
     #[test]

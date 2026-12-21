@@ -113,6 +113,8 @@ pub enum Cmd {
     /// Opens the dialog that asks for an angle and rotates every cel by it.
     RotateAngle,
     LayerNew,
+    /// Adds a layer at the root, above the outermost folder the current layer is in.
+    LayerNewOutside,
     /// Adds a folder above the current layer, at its depth.
     LayerNewFolder,
     LayerDuplicate,
@@ -333,8 +335,8 @@ pub enum Cmd {
     Nudge(i32, i32),
     OpenRecent(usize),
     ClearRecent,
-    /// A layer or folder dropped below the layer at the second index, at a depth (see `Sprite::drop_slot`).
-    /// A depth of 255 takes the depth the row allows.
+    /// A layer or folder dropped before the index in the second field, at the depth in the third (see
+    /// `Sprite::insertion`).
     LayerDrop(usize, usize, u8),
     FrameMove(usize, usize),
 }
@@ -554,6 +556,8 @@ pub enum PopupKind {
     PaletteAnimation,
     /// Resetting the palette and its defaults, under Palette ▾.
     PaletteDefaults,
+    /// The + button of the Layers panel, when a folder is selected: a new layer inside it or outside.
+    NewLayer,
     /// The recent files, under File.
     Recent,
     /// The selection commands, under Edit.
@@ -639,8 +643,9 @@ pub struct Reorder {
     pub start: (i32, i32),
     /// Becomes true once the pointer has moved far enough to count as a drag.
     pub active: bool,
-    /// The depth a layer drop would take at `target`, from how far left of the row's own indent the
-    /// pointer is. Unused for frames.
+    /// Where a layer drop would go: the index it is inserted before, and the depth it takes (see
+    /// `Sprite::insertion`). Unused for frames.
+    pub slot: usize,
     pub depth: u8,
 }
 
@@ -2544,6 +2549,20 @@ impl App {
                 self.doc.insert_layer(at, layer, None);
                 self.layer = at;
             }
+            LayerNewOutside => {
+                self.push_undo();
+                let li = self.layer;
+                let outer = if self.doc.layers[li].depth == 0 {
+                    li
+                } else {
+                    self.doc.ancestors(li).last().copied().unwrap_or(li)
+                };
+                let (at, depth) = self.doc.insertion(outer, true, 0);
+                let mut layer = Layer::new(self.doc.unique_layer_name());
+                layer.depth = depth;
+                self.doc.insert_layer(at, layer, None);
+                self.layer = at;
+            }
             LayerNewFolder => {
                 self.push_undo();
                 let depth = self.doc.layers[self.layer].depth;
@@ -2690,7 +2709,7 @@ impl App {
                 }
             }
             LayerSelect(i) => self.layer = i.min(last_layer),
-            LayerDrop(from, to, depth) => self.drop_layers(from, to, depth),
+            LayerDrop(from, at, depth) => self.drop_layers(from, at, depth),
             FrameMove(from, to) => {
                 // Frames only move within their own animation.
                 if from != to
@@ -3459,18 +3478,23 @@ impl App {
         }
     }
 
-    /// Moves the layer or folder at `from` below the layer at `to`, at `depth` (capped as the sprite
-    /// allows). It is one undo step, and the moved layer becomes the current one.
-    fn drop_layers(&mut self, from: usize, to: usize, depth: u8) {
+    /// Moves the layer or folder at `from` before index `at`, at `depth` (see `Sprite::insertion`). It is
+    /// one undo step, and the moved layer becomes the current one. A drop onto its own place at the same
+    /// depth does nothing.
+    fn drop_layers(&mut self, from: usize, at: usize, depth: u8) {
         if from >= self.doc.layers.len() {
             return;
         }
         let block = self.doc.block(from);
-        if self.doc.drop_slot(block.clone(), to, depth).is_none() {
+        if !self.doc.drop_allowed(block.clone(), at) {
+            return;
+        }
+        let top = block.end - 1;
+        if (at == block.start || at == block.end) && depth == self.doc.layers[top].depth {
             return;
         }
         self.push_undo();
-        if let Some(top) = self.doc.drop_block(block, to, depth) {
+        if let Some(top) = self.doc.drop_block(block, at, depth) {
             self.layer = top;
         }
     }
@@ -3483,10 +3507,7 @@ impl App {
         match cmd {
             Cmd::LayerUp => self.layer == 0,
             Cmd::LayerDown => self.doc.block(self.layer).start == 1,
-            Cmd::LayerDrop(from, to, depth) => {
-                let block = self.doc.block(from);
-                from == 0 || self.doc.drop_slot(block, to, depth).is_some_and(|(p, _)| p == 0)
-            }
+            Cmd::LayerDrop(from, at, _) => from == 0 || at == 0,
             _ => false,
         }
     }

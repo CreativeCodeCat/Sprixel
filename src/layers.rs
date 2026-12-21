@@ -306,44 +306,53 @@ impl Sprite {
     /// block at the top of the stack, at depth 0. Returns the new index of the block's top layer, or
     /// None when the move isn't possible (onto itself or its own contents).
     pub fn move_block(&mut self, block: Range<usize>, row: usize) -> Option<usize> {
-        self.drop_block(block, row, u8::MAX)
-    }
-
-    /// Where `block` goes when dropped below the layer at index `row` at `depth`: the array index it
-    /// is inserted before, and the depth it takes. `depth` is capped at what that row allows: a folder
-    /// row takes one level deeper, any other row its own level. A shallower depth takes the block out
-    /// of the folders above `row`: the rows below `row` that are deeper than the new depth belong to
-    /// those folders, so the block goes below them. None when the block would land inside itself.
-    pub fn drop_slot(&self, block: Range<usize>, row: usize, depth: u8) -> Option<(usize, u8)> {
-        let n = self.layers.len();
-        if block.contains(&row) || row > n {
+        if block.contains(&row) {
             return None;
         }
-        let (p, depth) = if row == n {
-            (n, 0)
+        let (at, depth) = self.insertion(row, false, u8::MAX);
+        self.drop_block(block, at, depth)
+    }
+
+    /// Where a layer dropped on the layer at index `row` goes: the index it is inserted before, and the
+    /// depth it takes. Dropped above, it goes directly over the row, at the row's own depth. Dropped below
+    /// (`above` false), it goes under the row, and when the layer is shallower than the rows under the
+    /// row, it goes past those rows, so a folder's contents stay with their folder. `depth` is capped at
+    /// what the row allows: a folder row takes one level deeper below it, and otherwise the row's own
+    /// level. `row` equal to the layer count puts it at the top of the stack, at depth 0.
+    pub fn insertion(&self, row: usize, above: bool, depth: u8) -> (usize, u8) {
+        let n = self.layers.len();
+        if row >= n {
+            return (n, 0);
+        }
+        let t = &self.layers[row];
+        let max = if t.folder && !above { t.depth.saturating_add(1) } else { t.depth };
+        let depth = depth.min(max);
+        if above {
+            // Directly above the row: a folder above it keeps its contents, which stay between it and this one.
+            (row + 1, depth)
         } else {
-            let t = &self.layers[row];
-            let max = if t.folder { t.depth.saturating_add(1) } else { t.depth };
-            let depth = depth.min(max);
             let mut p = row;
             while p > 0 && self.layers[p - 1].depth > depth {
                 p -= 1;
             }
             (p, depth)
-        };
-        if block.start < p && p < block.end {
-            return None;
         }
-        Some((p, depth))
     }
 
-    /// Moves `block` as `drop_slot` places it, at `depth`. Returns the new index of the block's top
-    /// layer, or None when the move isn't possible.
-    pub fn drop_block(&mut self, block: Range<usize>, row: usize, depth: u8) -> Option<usize> {
-        let (p, depth) = self.drop_slot(block.clone(), row, depth)?;
+    /// Whether `block` may be inserted before index `at`: not into the middle of itself.
+    pub fn drop_allowed(&self, block: Range<usize>, at: usize) -> bool {
+        !(block.start < at && at < block.end)
+    }
+
+    /// Moves `block` to sit before index `at`, at `depth`, as `insertion` works out. Returns the new
+    /// index of the block's top layer, or None when the block can't go there.
+    pub fn drop_block(&mut self, block: Range<usize>, at: usize, depth: u8) -> Option<usize> {
+        if at > self.layers.len() || !self.drop_allowed(block.clone(), at) {
+            return None;
+        }
         let len = block.len();
         let top = block.end - 1;
-        let at = if p >= block.end { p - len } else { p };
+        let at = if at >= block.end { at - len } else { at };
         let delta = depth as i32 - self.layers[top].depth as i32;
         let mut items = self.take_layers(block);
         for it in &mut items {
@@ -565,8 +574,8 @@ mod tests {
         assert_eq!(names(&s), vec!["Child", "C", "F", "A"]);
         // Dropped onto "C" at depth 0, "A" goes below the folder's contents, out of the folder: the rows
         // under "C" that are still inside the folder are passed over.
-        assert_eq!(s.drop_slot(3..4, 1, 0), Some((0, 0)));
-        assert_eq!(s.drop_block(3..4, 1, 0), Some(0));
+        assert_eq!(s.insertion(1, false, 0), (0, 0));
+        assert_eq!(s.drop_block(3..4, 0, 0), Some(0));
         assert_eq!(names(&s), vec!["A", "Child", "C", "F"]);
         assert_eq!(s.layers[0].depth, 0, "A is outside the folder");
         assert_eq!(s.folder_children(3), 1..3, "the folder keeps its two layers");
@@ -576,10 +585,26 @@ mod tests {
     fn dropping_at_the_folder_depth_puts_a_layer_inside_and_a_capped_depth_is_respected() {
         let mut s = with_folder();
         // A depth above what the row allows is capped: "A" onto the folder row goes in as its top layer.
-        assert_eq!(s.drop_block(0..1, 2, 9), Some(1));
+        let (at, depth) = s.insertion(2, false, 9);
+        assert_eq!(s.drop_block(0..1, at, depth), Some(1));
         assert_eq!(names(&s), vec!["Child", "A", "F"]);
         assert_eq!(s.layers[1].depth, 1);
         assert_eq!(s.folder_children(2), 0..2);
+    }
+
+    #[test]
+    fn dropping_on_a_folders_top_edge_puts_the_layer_above_it_and_its_bottom_edge_below_its_contents() {
+        // [A, Child, F]: "A" is outside, under the folder.
+        let mut s = with_folder();
+        let (at, depth) = s.insertion(2, true, 0);
+        assert_eq!(s.drop_block(0..1, at, depth), Some(2));
+        assert_eq!(names(&s), vec!["Child", "F", "A"], "above the folder, outside it");
+        assert_eq!(s.layers[2].depth, 0);
+        let mut s = with_folder();
+        let (at, depth) = s.insertion(2, false, 0);
+        assert_eq!(s.drop_block(0..1, at, depth), Some(0), "below the contents: a no-op position");
+        assert_eq!(s.layers[0].depth, 0, "but outside the folder");
+        assert_eq!(s.folder_children(2), 1..2, "the folder keeps Child");
     }
 
     #[test]
