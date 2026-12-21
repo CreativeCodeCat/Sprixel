@@ -399,6 +399,8 @@ pub enum Cmd {
     ToggleTextBackground,
     /// Index 0 is the built-in pixel font; index i is `fonts.files[i - 1]`.
     SetTextFont(usize),
+    /// Sets how text sits on the point it is placed at, and restyles the text being typed.
+    SetTextAlign(crate::tools::TextAlign),
     ToggleContiguous,
     PaletteAdd,
     /// Adds the colours of a harmony for the primary colour to the palette.
@@ -1175,6 +1177,8 @@ pub struct App {
     /// Text tool options: pixels per font pixel (1 to 3), and whether text gets a background.
     /// Pixel font: pixels per font pixel. Outline font: size in pixels.
     pub text_size: i32,
+    /// How new text sits on the point it is placed at.
+    pub text_align: crate::tools::TextAlign,
     pub text_background: bool,
     /// The outline font the text tool draws with, or None for the built-in pixel font.
     pub text_font: Option<std::path::PathBuf>,
@@ -1440,6 +1444,7 @@ impl App {
             brush_tip: None,
             brush_presets: Vec::new(),
             text_size: 1,
+            text_align: Default::default(),
             text_background: false,
             text_font: None,
             fonts: crate::fonts::Library::discover(),
@@ -3068,6 +3073,7 @@ impl App {
                 | TextBigger
                 | ToggleTextBackground
                 | SetTextFont(_)
+                | SetTextAlign(_)
                 | SetTheme(_)
                 | ToggleRestoreSession
                 | ToggleFullscreen
@@ -4249,6 +4255,10 @@ impl App {
             ToggleFilled => self.fill_shapes = !self.fill_shapes,
             TogglePixelPerfect => self.pixel_perfect = !self.pixel_perfect,
             ToggleContiguous => self.contiguous = !self.contiguous,
+            SetTextAlign(align) => {
+                self.text_align = align;
+                self.restyle_text();
+            }
             TextSmaller => {
                 let outline = self.text_font.is_some();
                 let min = if outline { crate::tools::OUTLINE_SIZE_MIN } else { 1 };
@@ -5559,6 +5569,17 @@ impl App {
                 }
                 Key::Delete if self.text_draft.is_some() => {
                     self.text_delete();
+                    None
+                }
+                // Alt and the arrow keys move the text being typed, a pixel at a time.
+                Key::Left | Key::Right | Key::Up | Key::Down if a && self.text_draft.is_some() => {
+                    let (dx, dy) = match k {
+                        Key::Left => (-1, 0),
+                        Key::Right => (1, 0),
+                        Key::Up => (0, -1),
+                        _ => (0, 1),
+                    };
+                    self.text_move(dx, dy);
                     None
                 }
                 Key::Left if self.text_draft.is_some() => {

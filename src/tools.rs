@@ -414,10 +414,44 @@ pub(crate) fn next_rand(seed: &mut u32) -> u32 {
     *seed
 }
 
+/// How text sits on the point it was placed at: starting there, centred on it, or ending there.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum TextAlign {
+    #[default]
+    Left,
+    Centre,
+    Right,
+}
+
+impl TextAlign {
+    pub const ALL: [TextAlign; 3] = [TextAlign::Left, TextAlign::Centre, TextAlign::Right];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            TextAlign::Left => "Left",
+            TextAlign::Centre => "Centre",
+            TextAlign::Right => "Right",
+        }
+    }
+
+    /// How far left of the placing point a text `width` pixels wide starts.
+    pub fn offset(self, width: i32) -> i32 {
+        match self {
+            TextAlign::Left => 0,
+            TextAlign::Centre => width / 2,
+            TextAlign::Right => width,
+        }
+    }
+}
+
 /// Text being typed onto the canvas: where it starts, what has been typed, and
 /// the picture from before it started.
 pub struct TextDraft {
+    /// The top-left corner of the text box, worked out from `anchor` and `align` on each redraw.
     pub at: (i32, i32),
+    /// The point the text was placed at, which Alt and the arrow keys move.
+    pub anchor: (i32, i32),
+    pub align: TextAlign,
     pub text: String,
     /// Where typing goes, counted in characters (0 is before the first one).
     pub caret: usize,
@@ -465,6 +499,8 @@ pub struct PlacedText {
     pub frame: usize,
     pub layer: usize,
     pub at: (i32, i32),
+    pub anchor: (i32, i32),
+    pub align: TextAlign,
     pub text: String,
     pub color: Rgba,
     pub size: i32,
@@ -1083,6 +1119,8 @@ impl App {
                 let base = self.cel().clone();
                 self.text_draft = Some(TextDraft {
                     at: p,
+                    anchor: p,
+                    align: self.text_align,
                     text: String::new(),
                     caret: 0,
                     base,
@@ -1597,6 +1635,7 @@ impl App {
         let Some(mut draft) = self.text_draft.take() else { return };
         let (font, layout) = self.text_layout(&draft.font, draft.size, &draft.text);
         draft.layout = layout;
+        draft.at = (draft.anchor.0 - draft.align.offset(draft.layout.width()), draft.anchor.1);
         *self.cel_mut() = draft.base.clone();
         let (ax, ay) = draft.at;
         let (w, h) = (draft.layout.width(), draft.layout.height);
@@ -1662,7 +1701,9 @@ impl App {
     /// Applies the current font, size and background to the text being typed, and redraws it.
     pub(crate) fn restyle_text(&mut self) {
         let back = self.text_back_colour();
+        let align = self.text_align;
         if let Some(draft) = self.text_draft.as_mut() {
+            draft.align = align;
             draft.size = self.text_size;
             draft.font = self.text_font.clone();
             draft.back = back;
@@ -1702,6 +1743,14 @@ impl App {
                 let byte = draft.text.char_indices().nth(draft.caret).map_or(0, |(i, _)| i);
                 draft.text.remove(byte);
             }
+        }
+        self.redraw_text();
+    }
+
+    /// Moves the text being typed by `dx`, `dy` pixels before it is placed.
+    pub(crate) fn text_move(&mut self, dx: i32, dy: i32) {
+        if let Some(draft) = self.text_draft.as_mut() {
+            draft.anchor = (draft.anchor.0 + dx, draft.anchor.1 + dy);
         }
         self.redraw_text();
     }
@@ -1756,6 +1805,8 @@ impl App {
             frame,
             layer,
             at: draft.at,
+            anchor: draft.anchor,
+            align: draft.align,
             text: draft.text,
             color: draft.color,
             size: draft.size,
@@ -1812,6 +1863,8 @@ impl App {
         let caret = orig.text.chars().count();
         self.text_draft = Some(TextDraft {
             at: orig.at,
+            anchor: orig.anchor,
+            align: orig.align,
             text: orig.text.clone(),
             caret,
             base,
@@ -2477,6 +2530,58 @@ mod tests {
         app.handle_keys(&enter);
         assert!(app.text_draft.is_none());
         assert_eq!(app.doc.cel(0, 0).get(1, 1), app.primary, "the text is placed");
+    }
+
+    fn type_text(app: &mut App, s: &str) {
+        let mut typed = input();
+        typed.chars = s.chars().collect();
+        app.handle_keys(&typed);
+    }
+
+    #[test]
+    fn text_alignment_sets_where_the_text_sits_on_the_click() {
+        use crate::tools::TextAlign;
+        // The box is two letters and the gap after each: 12 pixels.
+        for (align, left) in [(TextAlign::Left, 20), (TextAlign::Centre, 20 - 6), (TextAlign::Right, 20 - 12)] {
+            let mut app = sketch_app();
+            app.tool = Tool::Text;
+            app.text_align = align;
+            app.canvas_press(0, (20, 2), (0, 0), &input());
+            type_text(&mut app, "HI");
+            let draft = app.text_draft.as_ref().unwrap();
+            assert_eq!(draft.layout.width(), 12);
+            assert_eq!(draft.at, (left, 2), "{} alignment", align.name());
+        }
+    }
+
+    #[test]
+    fn changing_the_alignment_moves_the_text_being_typed() {
+        use crate::tools::TextAlign;
+        let mut app = sketch_app();
+        app.tool = Tool::Text;
+        app.canvas_press(0, (20, 2), (0, 0), &input());
+        type_text(&mut app, "HI");
+        app.run(Cmd::SetTextAlign(TextAlign::Right));
+        assert_eq!(app.text_draft.as_ref().unwrap().at, (8, 2), "the box now ends at the click");
+        assert_eq!(app.doc.cel(0, 0).get(8, 2), app.primary, "the H's stem is redrawn there");
+        assert_eq!(app.doc.cel(0, 0).get(20, 2), CLEAR, "and the old place is cleared");
+    }
+
+    #[test]
+    fn alt_and_the_arrow_keys_move_the_text_before_it_is_placed() {
+        use crate::platform::Key;
+        let mut app = sketch_app();
+        app.tool = Tool::Text;
+        app.canvas_press(0, (1, 1), (0, 0), &input());
+        type_text(&mut app, "H");
+        let mut nudge = input();
+        nudge.alt = true;
+        nudge.keys = vec![Key::Right, Key::Right, Key::Down];
+        app.handle_keys(&nudge);
+        assert_eq!(app.text_draft.as_ref().unwrap().at, (3, 2));
+        assert_eq!(app.doc.cel(0, 0).get(1, 1), CLEAR, "the old place is cleared");
+        assert_eq!(app.doc.cel(0, 0).get(3, 2), app.primary, "the H is drawn at the new place");
+        assert_eq!(app.text_draft.as_ref().unwrap().caret, 1, "the caret stays where it was");
     }
 
     #[test]

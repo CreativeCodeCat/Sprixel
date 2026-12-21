@@ -3341,6 +3341,27 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
                 _ => {}
             }
             x += w + 22;
+            // How the text sits on the point it was placed at.
+            for align in crate::tools::TextAlign::ALL {
+                let b = Rect::new(x, r.y + 7, 58, r.h - 14);
+                c.tip(
+                    b,
+                    &format!(
+                        "{} align: the text {}",
+                        align.name(),
+                        match align {
+                            crate::tools::TextAlign::Left => "starts at the click",
+                            crate::tools::TextAlign::Centre => "is centred on the click",
+                            crate::tools::TextAlign::Right => "ends at the click",
+                        }
+                    ),
+                );
+                if text_button(c, b, align.name(), app.text_align == align) {
+                    c.cmds.push(Cmd::SetTextAlign(align));
+                }
+                x = b.right() + 4;
+            }
+            x += 18;
             toggle(
                 c,
                 &mut x,
@@ -3381,7 +3402,7 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
         Tool::ColourReplace => {
             Some("Press on a colour to paint its matching pixels  ·  right button uses the secondary colour")
         }
-        Tool::Text => Some("Click, then type  ·  Enter places the text  ·  Esc cancels"),
+        Tool::Text => Some("Click, then type  ·  Alt+arrows move the text  ·  Enter places it  ·  Esc cancels"),
         Tool::Tile => Some("Click or drag to place the tile  ·  Right-click empties a cell  ·  Alt+click picks a cell's tile"),
         Tool::Slice => Some("Drag to draw a slice  ·  drag inside to move it  ·  drag its corner to resize  ·  double-click to edit"),
         Tool::Polygon => {
@@ -4900,7 +4921,7 @@ fn status_bar(app: &mut App, c: &mut Ctx, r: Rect) {
 
 // ------------------------------------------------------------------ dialogs
 
-const SHORTCUTS: [(&str, &str); 53] = [
+const SHORTCUTS: [(&str, &str); 54] = [
     ("New sprite", "Ctrl+N"),
     ("Open", "Ctrl+O"),
     ("Save / Save as", "Ctrl+S / Ctrl+Shift+S"),
@@ -4923,6 +4944,7 @@ const SHORTCUTS: [(&str, &str); 53] = [
     ("Smudge / Shading", "K / Q"),
     ("Bezier / Colour replace", "W / N"),
     ("Text", "Y"),
+    ("Move text while typing", "Alt+arrows"),
     ("Finish / cancel polygon", "Enter or double-click / Esc"),
     ("Apply / cancel Free Transform or Perspective", "Enter / Esc"),
     ("Brush size", "[ / ]"),
