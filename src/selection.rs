@@ -459,6 +459,24 @@ impl App {
         f: impl Fn(i32, i32, crate::core::Rgba) -> crate::core::Rgba,
     ) -> Result<usize, String> {
         self.commit_floating();
+        let changes = self.selection_changes(f);
+        if changes.is_empty() {
+            return Ok(0);
+        }
+        self.push_undo();
+        let cel = self.cel_mut();
+        for &(x, y, c) in &changes {
+            cel.set(x, y, c);
+        }
+        Ok(changes.len())
+    }
+
+    /// The pixels `f` would change in the selection (or the whole cel with no selection), as `(x, y, new)`,
+    /// blended by feather weight. Reads only; nothing is changed or committed.
+    pub(crate) fn selection_changes(
+        &self,
+        f: impl Fn(i32, i32, crate::core::Rgba) -> crate::core::Rgba,
+    ) -> Vec<(i32, i32, crate::core::Rgba)> {
         let b = self.doc.bounds();
         let area = self.selection.unwrap_or(b).intersect(&b);
         let mut changes = Vec::new();
@@ -474,15 +492,7 @@ impl App {
                 }
             }
         }
-        if changes.is_empty() {
-            return Ok(0);
-        }
-        self.push_undo();
-        let cel = self.cel_mut();
-        for &(x, y, c) in &changes {
-            cel.set(x, y, c);
-        }
-        Ok(changes.len())
+        changes
     }
 
     /// Runs a colour command on the selection and reports how many pixels it changed.
@@ -1737,6 +1747,24 @@ mod colour_tests {
         app.run(Cmd::Outline);
         assert_eq!(app.cel().get(1, 0), [255, 0, 0, 255]);
         assert_eq!(app.cel().get(1, 2), CLEAR, "outside the selection nothing is drawn");
+    }
+
+    #[test]
+    fn a_filter_dialog_previews_on_the_canvas_until_it_closes() {
+        use crate::app::{Modal, ModalKind};
+        let mut app = App::new();
+        for (x, y, c) in
+            [(0, 0, [200, 0, 0, 255]), (1, 0, [0, 0, 200, 255]), (0, 1, [200, 0, 0, 255]), (1, 1, [0, 0, 200, 255])]
+        {
+            app.doc.cel_mut(0, 0).set(x, y, c);
+        }
+        app.modal = Some(Modal::new(ModalKind::Pixelate, vec!["2".into()]));
+        app.refresh_preview();
+        assert_eq!(app.display_composite().get(0, 0), [100, 0, 100, 255], "the canvas shows the preview");
+        assert_eq!(app.cel().get(0, 0), [200, 0, 0, 255], "the document is unchanged until Apply");
+        app.modal = None;
+        app.refresh_preview();
+        assert_eq!(app.display_composite().get(0, 0), [200, 0, 0, 255], "Cancel restores the picture");
     }
 
     #[test]

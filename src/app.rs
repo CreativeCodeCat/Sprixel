@@ -1297,6 +1297,8 @@ pub struct App {
     /// Whether the guide drag in progress has been recorded in undo history.
     pub guide_undo: bool,
     pub(crate) floating: Option<Floating>,
+    /// The cel as the open filter dialog would leave it, drawn on the canvas until the dialog closes.
+    pub(crate) preview: Option<Preview>,
     pub(crate) clipboard: Option<(Image, i32, i32)>,
     pub(crate) undo: Vec<Snapshot>,
     pub(crate) redo: Vec<Snapshot>,
@@ -1495,6 +1497,7 @@ impl App {
             guide_drag: None,
             guide_undo: false,
             floating: None,
+            preview: None,
             clipboard: None,
             undo: Vec::new(),
             redo: Vec::new(),
@@ -1926,6 +1929,46 @@ impl App {
         };
         self.set_status(what);
         Ok(())
+    }
+
+    /// Recomputes the preview of the open filter dialog when its values, the cel or the selection changed.
+    /// Cheap when nothing has changed. The preview is skipped while a floating selection is being moved.
+    pub(crate) fn refresh_preview(&mut self) {
+        let Some(m) = &self.modal else {
+            self.preview = None;
+            return;
+        };
+        let key = format!("{:?}|{:?}|{}|{}|{:?}", m.kind, m.fields, self.frame, self.layer, self.selection);
+        if self.preview.as_ref().is_some_and(|p| p.key == key) {
+            return;
+        }
+        let (kind, fields) = (m.kind.clone(), m.fields.clone());
+        self.preview = None;
+        if self.floating.is_some() {
+            return;
+        }
+        let Some(Ok(filter)) = modal_filter(&kind, &fields) else {
+            return;
+        };
+        let filtered = filter(self.cel());
+        let changes = self.selection_changes(|x, y, _| filtered.get(x, y));
+        let mut cel = self.cel().clone();
+        for (x, y, c) in changes {
+            cel.set(x, y, c);
+        }
+        self.preview = Some(Preview { key, frame: self.frame, layer: self.layer, cel });
+    }
+
+    /// The composite the canvas draws: the sprite, with the open dialog's preview in place of its cel.
+    pub(crate) fn display_composite(&self) -> Image {
+        if self.modal.is_some() {
+            if let Some(p) = self.preview.as_ref().filter(|p| p.frame == self.frame && p.layer == self.layer) {
+                let mut doc = self.doc.clone();
+                *doc.cel_mut(p.frame, p.layer) = p.cel.clone();
+                return doc.composite(self.frame);
+            }
+        }
+        self.doc.composite(self.frame)
     }
 
     pub fn cel(&self) -> &Image {
@@ -2876,6 +2919,11 @@ impl App {
     }
 
     pub fn run(&mut self, cmd: Cmd) {
+        self.run_command(cmd);
+        self.refresh_preview();
+    }
+
+    fn run_command(&mut self, cmd: Cmd) {
         use Cmd::*;
         if self.palette_locked && Self::changes_palette(&cmd) {
             self.set_status(PALETTE_LOCKED_MSG);
@@ -4834,67 +4882,19 @@ impl App {
                 Some(d @ 0..=359) => self.rotate_sprite(d as f64),
                 _ => Err("Angle must be 0–359 degrees".into()),
             },
-            ModalKind::Dither => match num(&m.fields[0]) {
-                Some(n @ 2..=16) => {
-                    self.filter_command(move |img| crate::effects::dither(img, n as i32));
+            kind @ (ModalKind::AdjustColours(_)
+            | ModalKind::Noise
+            | ModalKind::Dither
+            | ModalKind::Pixelate
+            | ModalKind::Convolve
+            | ModalKind::ColourBalance) => match modal_filter(&kind, &m.fields) {
+                Some(Ok(filter)) => {
+                    self.filter_command(filter);
                     Ok(())
                 }
-                _ => Err("Levels must be 2 to 16".into()),
+                Some(Err(e)) => Err(e),
+                None => Ok(()),
             },
-            ModalKind::Convolve => {
-                let nums: Vec<Option<i32>> = m.fields.iter().map(|f| f.trim().parse::<i32>().ok()).collect();
-                match nums.as_slice() {
-                    [Some(a), Some(b), Some(c), Some(d), Some(e), Some(f), Some(g), Some(h), Some(i), Some(div)]
-                        if *div != 0 =>
-                    {
-                        let k = [
-                            [*a as f32, *b as f32, *c as f32],
-                            [*d as f32, *e as f32, *f as f32],
-                            [*g as f32, *h as f32, *i as f32],
-                        ];
-                        let kernel = (k, *div as f32);
-                        self.filter_command(move |img| crate::effects::convolve(img, &kernel));
-                        Ok(())
-                    }
-                    _ => Err("Use whole numbers for the kernel, and a divisor that is not zero".into()),
-                }
-            }
-            ModalKind::Noise => match num(&m.fields[0]) {
-                Some(n @ 1..=100) => {
-                    self.filter_command(move |img| crate::effects::noise(img, n as i32));
-                    Ok(())
-                }
-                _ => Err("Amount must be 1 to 100".into()),
-            },
-            ModalKind::ColourBalance => {
-                let parsed: Vec<Option<i32>> = m
-                    .fields
-                    .iter()
-                    .take(3)
-                    .map(|f| f.trim().parse::<i32>().ok().filter(|n| (-100..=100).contains(n)))
-                    .collect();
-                match (parsed.first(), parsed.get(1), parsed.get(2)) {
-                    (Some(Some(r)), Some(Some(g)), Some(Some(b))) => {
-                        let offsets = [*r, *g, *b];
-                        self.adjust_colours(move |c| crate::adjust::balance(c, offsets)).map(|_| ())
-                    }
-                    _ => Err("Use whole numbers from -100 to 100".into()),
-                }
-            }
-            ModalKind::Pixelate => match num(&m.fields[0]) {
-                Some(n @ 2..=64) => {
-                    self.filter_command(move |img| crate::effects::pixelate(img, n));
-                    Ok(())
-                }
-                _ => Err("Block size must be 2 to 64 pixels".into()),
-            },
-            ModalKind::AdjustColours(kind) => {
-                let (lo, hi) = kind.range();
-                match m.fields[0].trim().parse::<i32>() {
-                    Ok(n) if (lo..=hi).contains(&n) => self.adjust_colours(move |c| kind.apply(n, c)).map(|_| ()),
-                    _ => Err(format!("Use a whole number from {lo} to {hi}")),
-                }
-            }
             ModalKind::ReplaceColour => match (parse_hex(&m.fields[0]), parse_hex(&m.fields[1])) {
                 (Some(from), Some(to)) => {
                     match self.adjust_colours(move |c| if c == from { to } else { c }) {
@@ -5354,6 +5354,11 @@ impl App {
     // ------------------------------------------------------------ keyboard
 
     pub fn handle_keys(&mut self, inp: &Input) {
+        self.handle_keys_inner(inp);
+        self.refresh_preview();
+    }
+
+    fn handle_keys_inner(&mut self, inp: &Input) {
         if let Some(m) = &mut self.modal {
             for &ch in &inp.chars {
                 if m.fields.is_empty() || ch.is_control() {
@@ -5619,6 +5624,83 @@ pub fn parse_corners(text: &str) -> Option<[(f64, f64); 4]> {
         })
         .collect::<Option<_>>()?;
     <[(f64, f64); 4]>::try_from(pairs).ok()
+}
+
+/// The cel as an open filter dialog would leave it. `key` records the dialog's values it was made from.
+#[derive(Clone, Debug)]
+pub(crate) struct Preview {
+    pub key: String,
+    pub frame: usize,
+    pub layer: usize,
+    pub cel: Image,
+}
+
+/// A filter, as a function of the cel's image.
+type ModalFilter = Box<dyn Fn(&Image) -> Image>;
+
+fn boxed(f: impl Fn(&Image) -> Image + 'static) -> ModalFilter {
+    Box::new(f)
+}
+
+/// The filter that a filter dialog's values describe. Shared by Apply and the live preview. `None` for a dialog
+/// that is not a filter; `Some(Err)` when its values are not valid.
+pub(crate) fn modal_filter(kind: &ModalKind, fields: &[String]) -> Option<Result<ModalFilter, String>> {
+    let whole = |s: &str| s.trim().parse::<i32>().ok();
+    let count = |s: &str| s.trim().parse::<usize>().ok();
+    let first = fields.first().map_or("", String::as_str);
+    Some(match kind {
+        ModalKind::AdjustColours(adjust) => {
+            let adjust = *adjust;
+            let (lo, hi) = adjust.range();
+            match whole(first) {
+                Some(n) if (lo..=hi).contains(&n) => {
+                    Ok(boxed(move |img| crate::effects::map_pixels(img, |c| adjust.apply(n, c))))
+                }
+                _ => Err(format!("Use a whole number from {lo} to {hi}")),
+            }
+        }
+        ModalKind::Noise => match count(first) {
+            Some(n @ 1..=100) => Ok(boxed(move |img| crate::effects::noise(img, n as i32))),
+            _ => Err("Amount must be 1 to 100".into()),
+        },
+        ModalKind::Dither => match count(first) {
+            Some(n @ 2..=16) => Ok(boxed(move |img| crate::effects::dither(img, n as i32))),
+            _ => Err("Levels must be 2 to 16".into()),
+        },
+        ModalKind::Pixelate => match count(first) {
+            Some(n @ 2..=64) => Ok(boxed(move |img| crate::effects::pixelate(img, n))),
+            _ => Err("Block size must be 2 to 64 pixels".into()),
+        },
+        ModalKind::ColourBalance => {
+            let parsed: Vec<Option<i32>> =
+                fields.iter().take(3).map(|f| whole(f).filter(|n| (-100..=100).contains(n))).collect();
+            match parsed.as_slice() {
+                [Some(r), Some(g), Some(b)] => {
+                    let offsets = [*r, *g, *b];
+                    Ok(boxed(move |img| crate::effects::map_pixels(img, |c| crate::adjust::balance(c, offsets))))
+                }
+                _ => Err("Use whole numbers from -100 to 100".into()),
+            }
+        }
+        ModalKind::Convolve => {
+            let nums: Vec<Option<i32>> = fields.iter().map(|f| whole(f)).collect();
+            match nums.as_slice() {
+                [Some(a), Some(b), Some(c), Some(d), Some(e), Some(f), Some(g), Some(h), Some(i), Some(div)]
+                    if *div != 0 =>
+                {
+                    let k = [
+                        [*a as f32, *b as f32, *c as f32],
+                        [*d as f32, *e as f32, *f as f32],
+                        [*g as f32, *h as f32, *i as f32],
+                    ];
+                    let kernel = (k, *div as f32);
+                    Ok(boxed(move |img| crate::effects::convolve(img, &kernel)))
+                }
+                _ => Err("Use whole numbers for the kernel, and a divisor that is not zero".into()),
+            }
+        }
+        _ => return None,
+    })
 }
 
 #[cfg(test)]

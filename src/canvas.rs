@@ -381,7 +381,7 @@ fn draw_tiling(app: &App, c: &mut Ctx, view: Rect) {
         return;
     }
     // Each copy is the composite drawn at its offset, one sprite pixel at a time, and only the pixels in view.
-    let comp = app.doc.composite(app.frame);
+    let comp = app.display_composite();
     let (bw, bh) = (x1 - x0, y1 - y0);
     for dy in -1..=1 {
         for dx in -1..=1 {
@@ -430,7 +430,7 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
     // Drop shadow under the sprite.
     c.cv.blend_fill_p(Rect::new(ox + 4, oy + 5, sprite.w, sprite.h), 0, 70);
 
-    let comp = app.doc.composite(app.frame);
+    let comp = app.display_composite();
     // The onion skin shows the nearby frames of the same animation, fainter the further away they are.
     // With a frame tag chosen, the frames before and after wrap round within the tag when looping.
     let range = app.doc.frames_of(app.frame);

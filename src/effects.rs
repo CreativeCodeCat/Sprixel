@@ -91,6 +91,11 @@ pub fn pixelate(img: &Image, block: usize) -> Image {
     out
 }
 
+/// Applies `f` to every pixel of `img`, keeping its size.
+pub fn map_pixels(img: &Image, f: impl Fn(Rgba) -> Rgba) -> Image {
+    Image { w: img.w, h: img.h, px: img.px.iter().map(|&p| f(p)).collect() }
+}
+
 /// Adds grain to each opaque pixel: every channel moves by up to `amount` either way (1 to 100).
 /// The grain depends only on the position, so the same picture always gets the same grain.
 pub fn noise(img: &Image, amount: i32) -> Image {
