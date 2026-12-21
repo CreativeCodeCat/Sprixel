@@ -5564,6 +5564,7 @@ struct Prefs {
     custom_title_bar: bool,
     wheel_scrolls: bool,
     pressure_size: bool,
+    pen_nib_angle: bool,
     middle_button: crate::tools::ButtonAction,
     right_button: crate::tools::ButtonAction,
 }
@@ -5664,13 +5665,21 @@ fn prefs_section(c: &mut Ctx, p: &Prefs, r: Rect, y0: i32, draw: bool) -> i32 {
         c.cmds.push(Cmd::SetRightButton(ButtonAction::RIGHT[i]));
     }
     if draw {
-        c.cv.text(left, y + 12, "Pen pressure", FS_SMALL, th.dim);
+        let row = Rect::new(left, y, right - left, 30);
+        let (hit, _) = checkbox(c, left, row, "Pen pressure sets the Brush size", p.pressure_size);
+        if hit {
+            c.cmds.push(Cmd::SetPressureSize(!p.pressure_size));
+        }
     }
-    y += 20;
-    let pressure = ["Off".to_string(), "Sets the Brush size".to_string()];
-    if let Some(i) = button_rows(c, &mut y, &pressure, Some(p.pressure_size as usize)) {
-        c.cmds.push(Cmd::SetPressureSize(i == 1));
+    y += 38;
+    if draw {
+        let row = Rect::new(left, y, right - left, 30);
+        let (hit, _) = checkbox(c, left, row, "Pen tilt and rotation set the nib angle", p.pen_nib_angle);
+        if hit {
+            c.cmds.push(Cmd::SetPenNibAngle(!p.pen_nib_angle));
+        }
     }
+    y += 38;
 
     if draw {
         let home = std::env::var("HOME").unwrap_or_default();
@@ -5905,6 +5914,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         custom_title_bar: app.custom_title_bar,
         wheel_scrolls: app.wheel_scrolls,
         pressure_size: app.pressure_size,
+        pen_nib_angle: app.pen_nib_angle,
         middle_button: app.middle_button,
         right_button: app.right_button,
     };

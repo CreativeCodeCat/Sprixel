@@ -1060,7 +1060,7 @@ impl App {
         }
         let color = if button == 0 { self.primary } else { self.secondary };
         crate::palette::remember(&mut self.recent_colours, color);
-        let tool = if action == ButtonAction::Erase {
+        let tool = if action == ButtonAction::Erase || inp.pen.is_some_and(|p| p.eraser) {
             Tool::Eraser
         } else if inp.alt
             && matches!(
@@ -3446,5 +3446,24 @@ mod tests {
         app.modal.as_mut().unwrap().fields = vec!["#GGGGGG, #000000".into()];
         app.modal_accept(0);
         assert!(app.modal.is_some(), "a bad colour is refused");
+    }
+
+    #[test]
+    fn the_eraser_end_of_a_pen_erases_with_the_left_button() {
+        use crate::platform::{Input, PenInput};
+        let mut app = App::new();
+        app.doc = crate::doc::Sprite::new(4, 2);
+        app.doc.cel_mut(0, 0).set(0, 0, [9, 9, 9, 255]);
+        app.doc.cel_mut(0, 0).set(1, 0, [9, 9, 9, 255]);
+        app.tool = Tool::Pencil;
+        app.primary = [1, 2, 3, 255];
+        let eraser = Input { pen: Some(PenInput { eraser: true, ..Default::default() }), ..Default::default() };
+        app.canvas_press(0, (0, 0), (0, 0), &eraser);
+        app.canvas_release();
+        assert_eq!(app.doc.cel(0, 0).get(0, 0)[3], 0, "the eraser end clears the pixel");
+        let tip = Input { pen: Some(PenInput::default()), ..Default::default() };
+        app.canvas_press(0, (1, 0), (0, 0), &tip);
+        app.canvas_release();
+        assert_eq!(app.doc.cel(0, 0).get(1, 0), [1, 2, 3, 255], "the tip of the pen still paints");
     }
 }

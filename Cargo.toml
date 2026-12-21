@@ -20,3 +20,5 @@ mlua = { version = "0.12", default-features = false, features = ["lua55", "vendo
 [target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dependencies]
 wayland-client = "0.31.10"
 wayland-backend = { version = "0.3.10", features = ["client_system"] }
+# Pen tablets (tilt, rotation, eraser end): the stable tablet protocol. Already in the lock file through rfd.
+wayland-protocols = { version = "0.32", features = ["client"] }

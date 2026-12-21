@@ -480,6 +480,11 @@ impl App {
         (size as f64 * self.brush_spacing as f64 / 100.0).max(1.0)
     }
 
+    /// The nib's angle for the next dab, in degrees: the set angle, or the pen's when it sets it.
+    pub(crate) fn nib_angle(&self) -> f32 {
+        self.pen_nib.unwrap_or(self.brush_angle as f32)
+    }
+
     /// The Brush's size for the next dab: the set size, or with pen pressure setting the size, that
     /// size times the pressure (never below 1 pixel).
     pub(crate) fn brush_size_now(&self) -> i32 {
@@ -530,8 +535,7 @@ impl App {
     /// One dab of the Brush tool centred on `p`: the nib's footprint, with its soft edge and
     /// opacity, blended over what is there (and mirrored like other tools).
     pub(crate) fn brush_dab(&mut self, p: (i32, i32), color: Rgba, seed: &mut u32) {
-        let shape =
-            self.brush_shape(dab_angle(self.brush_angle as f32, self.brush_rotation, crate::tools::next_rand(seed)));
+        let shape = self.brush_shape(dab_angle(self.nib_angle(), self.brush_rotation, crate::tools::next_rand(seed)));
         let opacity = self.brush_opacity as f32 / 100.0;
         let (w, h) = (self.doc.w as i32, self.doc.h as i32);
         for (dx, dy, cov) in shape {
@@ -635,7 +639,7 @@ impl App {
             | Tool::Freehand
             | Tool::Polygon
             | Tool::Dither => brush_offsets(self.brush),
-            Tool::Brush => self.brush_shape(self.brush_angle as f32).into_iter().map(|(x, y, _)| (x, y)).collect(),
+            Tool::Brush => self.brush_shape(self.nib_angle()).into_iter().map(|(x, y, _)| (x, y)).collect(),
             _ => vec![(0, 0)],
         };
         // Fill works on the region under the click only, so its preview is not mirrored.
@@ -686,9 +690,44 @@ impl App {
     }
 }
 
+/// The nib angle a pen sets, in degrees from 0 to 180 (a flat nib is the same turned half a circle).
+/// The pen's turn is used when the tablet reports one; otherwise the direction it leans. None when the
+/// pen is upright and turned to neither, so the Brush keeps its own angle.
+pub fn nib_angle_from_pen(tilt: (f32, f32), rotation: f32) -> Option<f32> {
+    if rotation != 0.0 {
+        return Some(rotation.rem_euclid(180.0));
+    }
+    let (x, y) = tilt;
+    (x.hypot(y) >= 1.0).then(|| y.atan2(x).to_degrees().rem_euclid(180.0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pen_sets_the_nib_angle_from_its_turn_or_its_lean() {
+        assert_eq!(nib_angle_from_pen((0.0, 0.0), 0.0), None, "an upright pen with no turn keeps the angle");
+        assert_eq!(nib_angle_from_pen((0.0, 0.0), 30.0), Some(30.0));
+        assert_eq!(nib_angle_from_pen((0.0, 0.0), 210.0), Some(30.0), "a flat nib is the same turned half a circle");
+        assert_eq!(nib_angle_from_pen((10.0, 0.0), 0.0), Some(0.0), "leaning right");
+        let down = nib_angle_from_pen((0.0, 10.0), 0.0).unwrap();
+        assert!((down - 90.0).abs() < 1e-4, "leaning down");
+        let left = nib_angle_from_pen((-10.0, 0.0), 0.0).unwrap();
+        assert!((left - 0.0).abs() < 1e-4 || (left - 180.0).abs() < 1e-4, "leaning left is a flat nib again");
+        assert_eq!(nib_angle_from_pen((0.4, 0.2), 0.0), None, "a slight lean is ignored");
+    }
+
+    #[test]
+    fn the_brush_uses_the_pens_angle_only_while_one_is_reported() {
+        let mut app = crate::app::App::new();
+        app.brush_angle = 15;
+        assert_eq!(app.nib_angle(), 15.0);
+        app.pen_nib = Some(60.0);
+        assert_eq!(app.nib_angle(), 60.0);
+        app.pen_nib = None;
+        assert_eq!(app.nib_angle(), 15.0);
+    }
 
     #[test]
     fn brush_shapes() {

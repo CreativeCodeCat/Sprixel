@@ -199,6 +199,23 @@ pub struct Input {
     /// Where they were dropped, in physical pixels, when the window system says (Wayland does). The
     /// pointer can't be trusted for this: during a drag it may be reported as having left the window.
     pub drop_at: Option<(i32, i32)>,
+    /// The pen over this window, when a tablet reports one (Wayland only).
+    pub pen: Option<PenInput>,
+}
+
+/// What a pen on a tablet is doing over the window: which end it is using, how it leans and turns.
+/// winit reports none of this, so only the Wayland tablet protocol fills it in.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+#[cfg_attr(not(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android")))), allow(dead_code))]
+pub struct PenInput {
+    /// The eraser end is the one in use.
+    pub eraser: bool,
+    /// How far the pen leans, in degrees, to the right and down.
+    pub tilt: (f32, f32),
+    /// The pen's turn about its own axis, in degrees; 0 when the tablet reports none.
+    pub rotation: f32,
+    /// How hard the tip presses, from 0 to 1, while it touches the tablet; None otherwise.
+    pub pressure: Option<f32>,
 }
 
 impl Input {
@@ -514,6 +531,7 @@ struct Gathered {
     mods: ModifiersState,
     last_click: Option<(f64, i32, i32)>,
     contact: Option<f32>,
+    pen: Option<PenInput>,
     dropped: Vec<std::path::PathBuf>,
     drop_at: Option<(i32, i32)>,
 }
@@ -633,7 +651,8 @@ impl Gathered {
             used: false,
             dropped: std::mem::take(&mut self.dropped),
             drop_at: self.drop_at.take(),
-            contact_pressure: self.contact,
+            contact_pressure: self.contact.or(self.pen.and_then(|p| p.pressure)),
+            pen: self.pen,
         }
     }
 }
@@ -665,6 +684,9 @@ struct Runner<P: Program> {
     /// Drag and drop under Wayland, which winit doesn't handle there.
     #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
     drop_target: Option<crate::wayland_dnd::DropTarget>,
+    /// Pen tablets under Wayland: tilt, rotation, pressure and the eraser end.
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+    pen_target: Option<pen_tablet::PenTarget>,
 }
 
 impl<P: Program> Runner<P> {
@@ -675,6 +697,10 @@ impl<P: Program> Runner<P> {
                 #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
                 if self.drop_target.is_none() {
                     self.drop_target = wayland_drop_target(&win.window);
+                }
+                #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+                if self.pen_target.is_none() {
+                    self.pen_target = pen_tablet::PenTarget::for_window(&win.window);
                 }
                 self.wins.push(win);
             }
@@ -831,6 +857,19 @@ impl<P: Program> ApplicationHandler for Runner<P> {
                 }
             }
         }
+        // The pen over each window, when a tablet reports a change.
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+        if let Some(pen) = &mut self.pen_target {
+            if let Some(report) = pen.poll() {
+                for w in &mut self.wins {
+                    let now = report.filter(|r| r.surface == w.wl_surface).map(|r| r.pen);
+                    if w.input.pen != now {
+                        w.input.pen = now;
+                        w.window.request_redraw();
+                    }
+                }
+            }
+        }
         let next = self.last + FRAME;
         if Instant::now() >= next {
             for w in &self.wins {
@@ -849,6 +888,265 @@ impl<P: Program> ApplicationHandler for Runner<P> {
             self.program.window_closed(w.slot, (size.width as usize, size.height as usize));
         }
     }
+}
+
+/// Pen tablets under Wayland. winit reports the pen's position and touch but not its tilt, rotation,
+/// pressure or eraser end, so this listens for the tablet protocol on winit's own connection, as
+/// `wayland_dnd` does for drops. If the compositor offers no tablets, the pen works as the mouse does.
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+mod pen_tablet {
+    use super::PenInput;
+    use std::collections::HashSet;
+    use wayland_client::backend::Backend;
+    use wayland_client::protocol::wl_registry::{self, WlRegistry};
+    use wayland_client::protocol::wl_seat::WlSeat;
+    use wayland_client::{event_created_child, Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum};
+    use wayland_protocols::wp::tablet::zv2::client::zwp_tablet_manager_v2::ZwpTabletManagerV2;
+    use wayland_protocols::wp::tablet::zv2::client::zwp_tablet_pad_dial_v2::ZwpTabletPadDialV2;
+    use wayland_protocols::wp::tablet::zv2::client::zwp_tablet_pad_group_v2::{self, ZwpTabletPadGroupV2};
+    use wayland_protocols::wp::tablet::zv2::client::zwp_tablet_pad_ring_v2::ZwpTabletPadRingV2;
+    use wayland_protocols::wp::tablet::zv2::client::zwp_tablet_pad_strip_v2::ZwpTabletPadStripV2;
+    use wayland_protocols::wp::tablet::zv2::client::zwp_tablet_pad_v2::{self, ZwpTabletPadV2};
+    use wayland_protocols::wp::tablet::zv2::client::zwp_tablet_seat_v2::{self, ZwpTabletSeatV2};
+    use wayland_protocols::wp::tablet::zv2::client::zwp_tablet_tool_v2::{self, ZwpTabletToolV2};
+    use wayland_protocols::wp::tablet::zv2::client::zwp_tablet_v2::ZwpTabletV2;
+
+    /// The pen over one of our surfaces, at the last frame the tablet sent.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Report {
+        /// The `wl_surface` pointer of the window the pen is over.
+        pub surface: usize,
+        pub pen: PenInput,
+    }
+
+    /// A tool in proximity, with its values as the events since its last frame gave them.
+    #[derive(Clone, Copy)]
+    struct Near {
+        tool: u32,
+        surface: usize,
+        touching: bool,
+        pressure: f32,
+        tilt: (f32, f32),
+        rotation: f32,
+    }
+
+    #[derive(Default)]
+    struct State {
+        manager: Option<ZwpTabletManagerV2>,
+        seats: Vec<WlSeat>,
+        tablet_seats: Vec<ZwpTabletSeatV2>,
+        /// Protocol ids of the tools that are erasers, which the tablet announces by type.
+        erasers: HashSet<u32>,
+        near: Option<Near>,
+        /// The latest frame's report, until the program takes it.
+        report: Option<Option<Report>>,
+    }
+
+    impl State {
+        /// A tablet seat for every seat, once the tablet manager is known.
+        fn make_tablet_seats(&mut self, qh: &QueueHandle<State>) {
+            let Some(manager) = &self.manager else { return };
+            while self.tablet_seats.len() < self.seats.len() {
+                let seat = &self.seats[self.tablet_seats.len()];
+                self.tablet_seats.push(manager.get_tablet_seat(seat, qh, ()));
+            }
+        }
+    }
+
+    /// Listens for pen tablets on the Wayland connection of a window.
+    pub struct PenTarget {
+        conn: Connection,
+        queue: EventQueue<State>,
+        state: State,
+    }
+
+    impl PenTarget {
+        /// Listens for the tablet of the window's Wayland display, if it is a Wayland window and the
+        /// compositor offers the tablet protocol.
+        pub fn for_window(window: &winit::window::Window) -> Option<Self> {
+            use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
+            match window.display_handle().map(|h| h.as_raw()) {
+                // Safety: the display is winit's, and the event loop that owns it outlives the runner.
+                Ok(RawDisplayHandle::Wayland(d)) => unsafe { Self::new(d.display.as_ptr()) },
+                _ => None,
+            }
+        }
+
+        /// # Safety
+        /// `display` must be winit's live `wl_display`, and it must outlive the returned value.
+        unsafe fn new(display: *mut std::ffi::c_void) -> Option<Self> {
+            let backend = unsafe { Backend::from_foreign_display(display.cast()) };
+            let conn = Connection::from_backend(backend);
+            let mut queue = conn.new_event_queue();
+            let qh = queue.handle();
+            conn.display().get_registry(&qh, ());
+            let mut state = State::default();
+            queue.roundtrip(&mut state).ok()?;
+            state.manager.is_some().then_some(Self { conn, queue, state })
+        }
+
+        /// The pen report since the last call, when a tablet has sent one. Some(None) means the pen
+        /// has left the tablet's range.
+        pub fn poll(&mut self) -> Option<Option<Report>> {
+            if self.queue.dispatch_pending(&mut self.state).is_err() {
+                return None;
+            }
+            let _ = self.conn.flush();
+            self.state.report.take()
+        }
+    }
+
+    impl Dispatch<WlRegistry, ()> for State {
+        fn event(
+            state: &mut Self,
+            registry: &WlRegistry,
+            event: wl_registry::Event,
+            _: &(),
+            _: &Connection,
+            qh: &QueueHandle<Self>,
+        ) {
+            if let wl_registry::Event::Global { name, interface, version } = event {
+                match interface.as_str() {
+                    "zwp_tablet_manager_v2" if state.manager.is_none() => {
+                        state.manager = Some(registry.bind(name, version.min(2), qh, ()));
+                    }
+                    "wl_seat" => state.seats.push(registry.bind(name, 1, qh, ())),
+                    _ => return,
+                }
+                state.make_tablet_seats(qh);
+            }
+        }
+    }
+
+    impl Dispatch<ZwpTabletSeatV2, ()> for State {
+        fn event(
+            _: &mut Self,
+            _: &ZwpTabletSeatV2,
+            _: zwp_tablet_seat_v2::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+
+        event_created_child!(State, ZwpTabletSeatV2, [
+            zwp_tablet_seat_v2::EVT_TABLET_ADDED_OPCODE => (ZwpTabletV2, ()),
+            zwp_tablet_seat_v2::EVT_TOOL_ADDED_OPCODE => (ZwpTabletToolV2, ()),
+            zwp_tablet_seat_v2::EVT_PAD_ADDED_OPCODE => (ZwpTabletPadV2, ()),
+        ]);
+    }
+
+    impl Dispatch<ZwpTabletPadV2, ()> for State {
+        fn event(
+            _: &mut Self,
+            _: &ZwpTabletPadV2,
+            _: zwp_tablet_pad_v2::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+
+        event_created_child!(State, ZwpTabletPadV2, [
+            zwp_tablet_pad_v2::EVT_GROUP_OPCODE => (ZwpTabletPadGroupV2, ()),
+        ]);
+    }
+
+    impl Dispatch<ZwpTabletPadGroupV2, ()> for State {
+        fn event(
+            _: &mut Self,
+            _: &ZwpTabletPadGroupV2,
+            _: zwp_tablet_pad_group_v2::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+
+        event_created_child!(State, ZwpTabletPadGroupV2, [
+            zwp_tablet_pad_group_v2::EVT_RING_OPCODE => (ZwpTabletPadRingV2, ()),
+            zwp_tablet_pad_group_v2::EVT_STRIP_OPCODE => (ZwpTabletPadStripV2, ()),
+            zwp_tablet_pad_group_v2::EVT_DIAL_OPCODE => (ZwpTabletPadDialV2, ()),
+        ]);
+    }
+
+    impl Dispatch<ZwpTabletToolV2, ()> for State {
+        fn event(
+            state: &mut Self,
+            tool: &ZwpTabletToolV2,
+            event: zwp_tablet_tool_v2::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            use zwp_tablet_tool_v2::{Event, Type};
+            let id = tool.id().protocol_id();
+            match event {
+                Event::Type { tool_type } => {
+                    if tool_type == WEnum::Value(Type::Eraser) {
+                        state.erasers.insert(id);
+                    }
+                }
+                Event::ProximityIn { surface, .. } => {
+                    state.near = Some(Near {
+                        tool: id,
+                        surface: surface.id().as_ptr() as usize,
+                        touching: false,
+                        pressure: 0.0,
+                        tilt: (0.0, 0.0),
+                        rotation: 0.0,
+                    });
+                }
+                Event::ProximityOut => {
+                    if state.near.is_some_and(|n| n.tool == id) {
+                        state.near = None;
+                    }
+                }
+                Event::Down { .. } | Event::Up => {
+                    if let Some(n) = state.near.as_mut().filter(|n| n.tool == id) {
+                        n.touching = matches!(event, Event::Down { .. });
+                    }
+                }
+                Event::Pressure { pressure } => {
+                    if let Some(n) = state.near.as_mut().filter(|n| n.tool == id) {
+                        n.pressure = pressure as f32 / 65535.0;
+                    }
+                }
+                Event::Tilt { tilt_x, tilt_y } => {
+                    if let Some(n) = state.near.as_mut().filter(|n| n.tool == id) {
+                        n.tilt = (tilt_x as f32, tilt_y as f32);
+                    }
+                }
+                Event::Rotation { degrees } => {
+                    if let Some(n) = state.near.as_mut().filter(|n| n.tool == id) {
+                        n.rotation = degrees as f32;
+                    }
+                }
+                Event::Frame { .. } => {
+                    state.report = Some(state.near.map(|n| Report {
+                        surface: n.surface,
+                        pen: PenInput {
+                            eraser: state.erasers.contains(&n.tool),
+                            tilt: n.tilt,
+                            rotation: n.rotation,
+                            pressure: (n.touching && n.pressure > 0.0).then_some(n.pressure.min(1.0)),
+                        },
+                    }));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Events from these objects don't change the pen state, so they are ignored.
+    macro_rules! ignore {
+        ($($t:ty),*) => {$(
+            impl Dispatch<$t, ()> for State {
+                fn event(_: &mut Self, _: &$t, _: <$t as Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+            }
+        )*};
+    }
+    ignore!(WlSeat, ZwpTabletManagerV2, ZwpTabletV2, ZwpTabletPadRingV2, ZwpTabletPadStripV2, ZwpTabletPadDialV2);
 }
 
 /// The `wl_surface` pointer of a window under Wayland, or 0.
@@ -886,6 +1184,8 @@ pub fn run(opts: WindowOptions, program: impl Program) -> Result<(), String> {
         error: None,
         #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
         drop_target: None,
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+        pen_target: None,
     };
     event_loop.run_app(&mut runner).map_err(|e| e.to_string())?;
     runner.error.map_or(Ok(()), Err)

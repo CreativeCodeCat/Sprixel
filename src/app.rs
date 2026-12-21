@@ -425,6 +425,7 @@ pub enum Cmd {
     /// Sets whether the mouse wheel scrolls (true) or zooms (false).
     SetWheelScrolls(bool),
     SetPressureSize(bool),
+    SetPenNibAngle(bool),
     /// Sets what the middle and right mouse buttons do on the canvas.
     SetMiddleButton(crate::tools::ButtonAction),
     SetRightButton(crate::tools::ButtonAction),
@@ -1270,6 +1271,9 @@ pub struct App {
     /// Whether pen pressure sets the Brush's size, and the pressure of the contact now (1 for a mouse).
     pub pressure_size: bool,
     pub pen_pressure: f32,
+    /// Whether a pen's tilt or rotation sets the Brush's nib angle, and the angle it sets now, if any.
+    pub pen_nib_angle: bool,
+    pub pen_nib: Option<f32>,
     pub middle_button: crate::tools::ButtonAction,
     /// Shortcuts changed from their built-in ones, by the names in `REBINDABLE`.
     pub shortcut_overrides: Vec<(String, Chord)>,
@@ -1561,6 +1565,8 @@ impl App {
             wheel_scrolls: false,
             pressure_size: false,
             pen_pressure: 1.0,
+            pen_nib_angle: false,
+            pen_nib: None,
             shortcut_overrides: Vec::new(),
             shortcut_change: None,
             shortcut_profiles: Vec::new(),
@@ -4675,6 +4681,10 @@ impl App {
             }
             SetPressureSize(on) => {
                 self.pressure_size = on;
+                self.settings_dirty = true;
+            }
+            SetPenNibAngle(on) => {
+                self.pen_nib_angle = on;
                 self.settings_dirty = true;
             }
             SetMiddleButton(a) => {
