@@ -62,6 +62,7 @@ pub enum Icon {
     Unlock,
     Play,
     Pause,
+    Stop,
     First,
     Back,
     Forward,
@@ -463,6 +464,7 @@ fn ops(icon: Icon) -> (Vec<Op>, bool, bool) {
         Icon::Lock => vec![paint(rect(3.0, 7.0, 10.0, 7.0)), paint(Arc((8.0, 6.5), 3.0, -180.0, 0.0, 1.6))],
         Icon::Unlock => vec![paint(rect(3.0, 7.0, 10.0, 7.0)), paint(Arc((8.0, 6.5), 3.0, -180.0, -40.0, 1.6))],
         Icon::Pause => vec![paint(rect(3.8, 2.8, 3.1, 10.4)), paint(rect(9.1, 2.8, 3.1, 10.4))],
+        Icon::Stop => vec![paint(rect(3.6, 3.6, 8.8, 8.8))],
         Icon::First => vec![
             paint(rect(2.2, 3.0, 1.9, 10.0)),
             paint(Poly(vec![(9.0, 3.0), (9.0, 13.0), (4.2, 8.0)])),

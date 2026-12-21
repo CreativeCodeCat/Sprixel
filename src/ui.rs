@@ -2058,6 +2058,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Delete Frame", "Alt+Del", Cmd::FrameDelete, nf > 1),
             Sep,
             act(if app.playing { "Pause" } else { "Play" }, "Enter", Cmd::PlayToggle, nf > 1),
+            act("Stop", "", Cmd::PlayStop, app.playing),
             chk("Loop", "", Cmd::LoopToggle, app.looping),
             act("Frame Duration…", "", Cmd::FrameDuration, true),
             act("Continue Frames", "", Cmd::ContinueFrames, app.frame_range().len() > 1),
@@ -3680,13 +3681,18 @@ fn frames_panel(app: &mut App, c: &mut Ctx, r: Rect) {
             app.playing,
             if app.playing { "Pause (Enter)" } else { "Play (Enter)" },
         ),
+        (Icon::Stop, Cmd::PlayStop, false, "Stop (returns to the frame playback started from)"),
         (Icon::Forward, Cmd::FrameNext, false, "Next frame (.)"),
         (Icon::Last, Cmd::FrameLast, false, "Last frame (End)"),
     ];
     let pitch = 36;
     for (i, (icon, cmd, sel, tip)) in buttons.into_iter().enumerate() {
         let br = Rect::new(ctl.x + i as i32 * pitch, ctl.y, pitch - 4, ctl.h);
-        let enabled = cmd != Cmd::PlayToggle || app.play_range().len() > 1;
+        let enabled = match cmd {
+            Cmd::PlayToggle => app.play_range().len() > 1,
+            Cmd::PlayStop => app.playing,
+            _ => true,
+        };
         if icon_button(c, br, icon, sel, enabled, tip) {
             c.cmds.push(cmd);
         }

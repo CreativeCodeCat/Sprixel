@@ -188,6 +188,8 @@ pub enum Cmd {
     /// Sets how the tag at this index plays: forwards, backwards or ping-pong.
     SetTagDirection(usize, crate::doc::TagDirection),
     PlayToggle,
+    /// Stops the Frames playback and returns to the frame it started from.
+    PlayStop,
     /// Plays or pauses the Preview on its own, without moving the Frames.
     PreviewPlayToggle,
     LoopToggle,
@@ -863,6 +865,8 @@ pub struct App {
     pub(crate) play_acc: f64,
     /// Whether the Frames playback is on the way back of a ping-pong tag.
     pub(crate) play_back: bool,
+    /// The frame the last Frames playback started from; Stop returns to it.
+    pub play_start: usize,
     pub selection: Option<IRect>,
     /// Ramp shading: the Shading tool steps pixels along a colour ramp rather than by a fixed amount.
     pub shade_ink: bool,
@@ -1045,6 +1049,7 @@ impl App {
             preview_drag: None,
             looping: true,
             play_back: false,
+            play_start: 0,
             preview_back: false,
             play_acc: 0.0,
             selection: None,
@@ -2845,6 +2850,7 @@ impl App {
                     self.play_tag = Some(i);
                     self.playing = r.len() > 1;
                     self.play_acc = 0.0;
+                    self.play_start = r.start;
                 }
             }
             TagRename(i) => {
@@ -2890,6 +2896,20 @@ impl App {
                 }
                 self.playing = !self.playing && r.len() > 1;
                 self.play_acc = 0.0;
+                if self.playing {
+                    self.play_start = self.frame;
+                }
+            }
+            PlayStop => {
+                if self.playing {
+                    self.playing = false;
+                    self.play_back = false;
+                    self.play_acc = 0.0;
+                    let r = self.play_range();
+                    if r.contains(&self.play_start) {
+                        self.frame = self.play_start;
+                    }
+                }
             }
             PreviewPlayToggle => {
                 if self.preview_playing {

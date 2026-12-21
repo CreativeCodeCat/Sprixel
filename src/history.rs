@@ -907,6 +907,22 @@ mod tests {
     }
 
     #[test]
+    fn stop_returns_to_the_frame_playback_started_from() {
+        let mut app = App::new();
+        app.run(Cmd::FrameNew);
+        app.run(Cmd::FrameNew);
+        app.frame = 1;
+        app.run(Cmd::PlayToggle);
+        assert!(app.playing);
+        app.frame = 2;
+        app.run(Cmd::PlayStop);
+        assert!(!app.playing);
+        assert_eq!(app.frame, 1, "Stop goes back to where Play started");
+        app.run(Cmd::PlayStop);
+        assert_eq!(app.frame, 1, "Stop does nothing when not playing");
+    }
+
+    #[test]
     fn removing_unused_tiles_keeps_the_chosen_tile_and_undoes() {
         let mut app = App::new();
         app.doc = crate::doc::Sprite::new(4, 2);
