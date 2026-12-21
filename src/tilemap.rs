@@ -304,16 +304,22 @@ impl Sprite {
                     }
                     continue;
                 }
+                // A cell erased to nothing shows the empty tile, as do the other copies that showed the old one.
+                let to = if cell.px.iter().all(|p| p[3] == 0) { 0 } else { t };
                 let old = std::mem::replace(&mut tiles[t as usize], cell.clone());
                 taken.push(t);
-                self.redraw_copies(t, &old, &cell, (frame, li, k));
+                self.redraw_copies(t, &old, &cell, to, (frame, li, k));
+                if let Some(Some(g)) = self.frames[frame].grids.get_mut(li) {
+                    g[k] = to;
+                }
             }
         }
         changed
     }
 
-    /// Redraws every cell that shows tile `t` with its old pixels `old` as `new`, apart from `except`.
-    fn redraw_copies(&mut self, t: u32, old: &Image, new: &Image, except: (usize, usize, usize)) {
+    /// Redraws every cell that shows tile `t` with its old pixels `old` as `new`, apart from `except`. Each
+    /// redrawn cell shows tile `to` from now on.
+    fn redraw_copies(&mut self, t: u32, old: &Image, new: &Image, to: u32, except: (usize, usize, usize)) {
         for f in 0..self.frames.len() {
             for li in 0..self.layers.len() {
                 if !self.layers[li].tilemap {
@@ -327,6 +333,9 @@ impl Sprite {
                     let (x0, y0) = self.cell_origin(k);
                     if cut(&self.frames[f].cels[li], x0, y0, old.w, old.h) == *old {
                         paste(&mut self.frames[f].cels[li], x0, y0, new);
+                        if let Some(Some(g)) = self.frames[f].grids.get_mut(li) {
+                            g[k] = to;
+                        }
                     }
                 }
             }
@@ -371,6 +380,20 @@ mod tests {
         assert_eq!(s.cel(0, 0).get(2, 0), [0, 0, 255, 255], "the other copy follows");
         assert_eq!(s.tileset.as_ref().unwrap().tiles[1].get(0, 0), [0, 0, 255, 255]);
         assert!(!s.sync_tile_edits(0), "nothing more to carry");
+    }
+
+    #[test]
+    fn erasing_one_copy_of_a_tile_erases_every_copy() {
+        let mut s = twin_blocks();
+        s.make_tilemap(0, 2, 2).unwrap();
+        for y in 0..2 {
+            for x in 0..2 {
+                s.cel_mut(0, 0).set(x, y, [0, 0, 0, 0]);
+            }
+        }
+        assert!(s.sync_tile_edits(0));
+        assert_eq!(s.cel(0, 0).get(3, 1)[3], 0, "the other copy is erased too");
+        assert_eq!(s.grid(0, 0), Some(&vec![0, 0]), "both cells are the empty tile");
     }
 
     #[test]

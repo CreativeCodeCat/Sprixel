@@ -391,20 +391,20 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 ## 12. Tilemap editor
 
 - [x] Tilemap layers — see section 09
-- [ ] Tile palette
-- [ ] Tile selection
-- [ ] Tile placement
-- [ ] Tile removal
-- [ ] Tile editing
+- [x] Tile palette — the Tile tool's options bar shows the tileset
+- [x] Tile selection — click a tile in the palette to choose it; Alt+click picks a cell's tile
+- [x] Tile placement — the Tile tool places the chosen tile in cells, and drags across them
+- [x] Tile removal — right-click empties a cell; Remove Unused Tiles drops tiles no cell uses
+- [x] Tile editing — painting one copy of a tile changes every copy
 - [ ] Tile properties
-- [ ] Tile size configuration
-- [ ] Tile grid
-- [ ] Tile snapping
+- [x] Tile size configuration — chosen when a layer is converted to a tilemap (1–256 pixels)
+- [x] Tile grid — the edges of its cells are drawn on a tilemap layer
+- [x] Tile snapping — tiles go in whole cells
 - [ ] Tile flipping
 - [ ] Tile rotation
 - [ ] Tile collision metadata
-- [ ] Tilemap painting
-- [ ] Tilemap erasing
+- [x] Tilemap painting — the Tile tool and the pixel tools both change the tilemap's tiles
+- [x] Tilemap erasing — erasing a cell's pixels empties the cell, and every copy of its tile
 - [ ] Tilemap selection
 - [ ] Tilemap transforms
 - [ ] Tilemap export
