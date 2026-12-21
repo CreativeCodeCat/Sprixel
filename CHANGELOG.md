@@ -69,6 +69,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :books: Documentation:
 
+* bring LAYOUT.md in line with the source tree ([c6eaa41](https://github.com/Sprixel-Org/Sprixel/commit/c6eaa41))
 * remove FLI and FLC from the TODO ([31ab1b2](https://github.com/Sprixel-Org/Sprixel/commit/31ab1b2))
 * add contributing guide and code of conduct CONTRIBUTING.md covers reporting bugs, the clean-room rule, the checks CI runs, commit types and pull requests. CODE_OF_CONDUCT.md adapts the Contributor Covenant 2.1 (CC BY 4.0). ([110d7a5](https://github.com/Sprixel-Org/Sprixel/commit/110d7a5))
 * blog post for Sprixel 0.4.2 ([221ee58](https://github.com/Sprixel-Org/Sprixel/commit/221ee58))
