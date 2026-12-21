@@ -29,6 +29,10 @@ All notable changes to this project will be documented in this file. See [conven
 * drag layers left to take them out of their folder ([295e539](https://github.com/Sprixel-Org/Sprixel/commit/295e539))
 * the Tile tool copies tiles onto ordinary layers ([49be7fd](https://github.com/Sprixel-Org/Sprixel/commit/49be7fd))
 
+### :bug: Bug Fixes:
+
+* erased tilemap cells show the empty tile ([2f10862](https://github.com/Sprixel-Org/Sprixel/commit/2f10862))
+
 ### :books: Documentation:
 
 * blog post for Sprixel 0.4.2 ([221ee58](https://github.com/Sprixel-Org/Sprixel/commit/221ee58))
