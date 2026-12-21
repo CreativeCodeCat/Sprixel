@@ -1011,10 +1011,40 @@ pub fn load_any(path: &Path) -> Result<Sprite, String> {
 /// Converts `input` to the format named by `ext` (a still image format, or `gif`), writing it into `out_dir`
 /// or beside the input. A sprite with several frames writes one numbered image per frame, or one animated GIF.
 /// Returns how many files were written. Refuses to write over the input itself.
+#[cfg(test)]
 pub fn convert_file(input: &Path, ext: &str, out_dir: Option<&Path>) -> Result<usize, String> {
+    let sprite = load_any(input)?;
+    write_converted(input, &sprite, &sprite.colours_used(), ext, out_dir, &crate::sheet::SheetOptions::default())
+}
+
+/// A sprite and its palette as read from `path`: a `.sprixel` project brings its own palette, other files none.
+pub fn load_with_palette(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
+    if extension_of(path) == "sprixel" {
+        load_project(path)
+    } else {
+        load_any(path).map(|s| (s, None))
+    }
+}
+
+/// Writes `sprite`, which came from `input`, as `format`: a still image format (one numbered image per frame
+/// when there are several), `gif` (an animated GIF), `sprixel` (a project with `palette`) or `sheet` (a sprite
+/// sheet, `NAME-sheet.png`, laid out by `sheet`, with `NAME-sheet.json` beside it when `sheet.json` is set). The
+/// files go in `out_dir`, or beside the input, named after it. Returns how many were written. Refuses to write
+/// over the input itself.
+pub fn write_converted(
+    input: &Path,
+    sprite: &Sprite,
+    palette: &[Rgba],
+    format: &str,
+    out_dir: Option<&Path>,
+    sheet: &crate::sheet::SheetOptions,
+) -> Result<usize, String> {
     let stem = input.file_stem().ok_or("the file has no name")?;
     let dir = out_dir.or_else(|| input.parent()).unwrap_or_else(|| Path::new(""));
-    let out = dir.join(stem).with_extension(ext);
+    let out = match format {
+        "sheet" => dir.join(format!("{}-sheet.png", stem.to_string_lossy())),
+        ext => dir.join(stem).with_extension(ext),
+    };
     // Compare where the two files really are, so that `./art.png` and `art.png` count as the same file.
     let same_file = match (std::fs::canonicalize(&out), std::fs::canonicalize(input)) {
         (Ok(a), Ok(b)) => a == b,
@@ -1023,17 +1053,36 @@ pub fn convert_file(input: &Path, ext: &str, out_dir: Option<&Path>) -> Result<u
     if same_file {
         return Err("the output would overwrite the input".into());
     }
-    let sprite = load_any(input)?;
-    if ext == "gif" {
-        save_gif(&out, &sprite, &sprite.colours_used(), 1)?;
-        return Ok(1);
-    }
-    let images: Vec<Image> = (0..sprite.frames.len()).map(|f| sprite.artwork(f)).collect();
-    if images.len() == 1 {
-        save_image(&out, &images[0])?;
-        Ok(1)
-    } else {
-        save_sequence(&out, &images)
+    match format {
+        "gif" => {
+            save_gif(&out, sprite, &sprite.colours_used(), 1)?;
+            Ok(1)
+        }
+        "sprixel" => {
+            save_project(&out, sprite, palette)?;
+            Ok(1)
+        }
+        "sheet" => {
+            // Frames are named after the sprite; the metadata names the image file.
+            let image_name = out.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let built = crate::sheet::build_with_palette(sprite, palette, &stem.to_string_lossy(), sheet);
+            save_png(&out, &built.image)?;
+            if !sheet.json {
+                return Ok(1);
+            }
+            let json = crate::sheet::metadata(&built, sprite, sheet, &image_name);
+            std::fs::write(out.with_extension("json"), json).map_err(|e| e.to_string())?;
+            Ok(2)
+        }
+        _ => {
+            let images: Vec<Image> = (0..sprite.frames.len()).map(|f| sprite.artwork(f)).collect();
+            if images.len() == 1 {
+                save_image(&out, &images[0])?;
+                Ok(1)
+            } else {
+                save_sequence(&out, &images)
+            }
+        }
     }
 }
 

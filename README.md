@@ -121,13 +121,24 @@ cargo run --release              # empty 64 × 64 sprite
 cargo run --release -- art.png   # open a .sprixel project or import a PNG
 ```
 
-To convert files without opening a window, use `--convert`. It writes each file in the format named (`png`, `bmp`, `tga`, `jpg`, `pcx` or `gif`), beside the file or in the folder given with `--out`, and exits with status 1 if a file could not be converted:
+To work on files without opening a window, use `--convert`. Each file is read, any scripts are run on it, it is resized if asked, and then it is written in the format named, beside the file or in the folder given with `--out`:
+
+| Format | Writes |
+|---|---|
+| `png`, `bmp`, `tga`, `jpg`, `pcx` | One image; a sprite with several frames writes one numbered image per frame (`NAME-0001.png` and so on) |
+| `gif` | One animated GIF |
+| `sprixel` | A Sprixel project, keeping a project's palette |
+| `sheet` | A sprite sheet, `NAME-sheet.png`, laid out by `--layout row\|column\|grid\|packed`, `--columns N`, `--padding N`, `--spacing N` and `--trim`; `--json` also writes `NAME-sheet.json` with each frame's place and duration |
+
+`--script FILE.lua` runs a [script](#scripting) on each sprite first; give it more than once to run several, in order, as a small pipeline. `--resize WxH` resizes each sprite, and `--scale N` scales it by a whole number (1–16), keeping pixels sharp. Each file is reported on its own numbered line, `[2/5] art.png: wrote 1 file`, with what its scripts printed, and a total at the end; `--quiet` prints only errors. A file is never written over its own input, and a file whose script fails is not written.
 
 ```bash
 sprixel --convert png --out exported/ art.sprixel anim.gif
+sprixel --convert sheet --layout grid --columns 8 --json walk.sprixel
+sprixel --convert sprixel --script outline.lua --scale 2 --out big/ *.png
 ```
 
-A sprite with several frames writes one numbered image per frame (`NAME-0001.png` and so on), or one animated GIF. A file is never written over its own input.
+The exit status is 0 when every file converted, 1 when one or more could not be, and 2 for a bad command line. `sprixel --help` and `sprixel --convert --help` list everything, and `sprixel --version` prints the version.
 
 ## Install
 

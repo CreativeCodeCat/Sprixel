@@ -571,21 +571,21 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 
 ## 20. Command line interface
 
-- [~] Headless operation — `--screenshot` renders the UI without a window
+- [x] Headless operation — `--convert` reads, scripts, resizes and writes files without a window; `--screenshot` renders the UI without one
 - [x] Open files
-- [ ] Save files
-- [ ] Export PNG
-- [ ] Export GIF
-- [ ] Export sprite sheets
-- [ ] Export image sequences
+- [x] Save files — `--convert sprixel` writes a project
+- [x] Export PNG
+- [x] Export GIF
+- [x] Export sprite sheets — `--convert sheet`, with layout options and `--json`
+- [x] Export image sequences — numbered images, one per frame
 - [x] Batch conversion — `sprixel --convert FORMAT [--out DIR] FILE...`, with a status of 0, 1 or 2
-- [ ] Batch resizing
-- [ ] Batch processing
-- [ ] Script execution
-- [ ] Automation pipelines
-- [x] Command line arguments — file to open, `--screenshot`
-- [ ] Exit codes
-- [ ] Progress reporting
+- [x] Batch resizing — `--resize WxH` and `--scale N`
+- [x] Batch processing
+- [x] Script execution — `--script FILE.lua`
+- [x] Automation pipelines — several `--script`s run in order, then a resize, then the export
+- [x] Command line arguments — file to open, `--convert`, `--screenshot`, `--help`, `--version`
+- [x] Exit codes — 0 success, 1 a file failed, 2 a bad command line
+- [x] Progress reporting — a numbered line per file and a total; `--quiet` for errors only
 
 ## 21. Keyboard and workflow
 
