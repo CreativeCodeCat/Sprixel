@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* command-line pipeline for converting, scripting and resizing ([1241cb1](https://github.com/Sprixel-Org/Sprixel/commit/1241cb1))
 * plugins with permissions, commands, effects and tools ([097c225](https://github.com/Sprixel-Org/Sprixel/commit/097c225))
 * Lua scripting with the sprixel API ([9a7a1e4](https://github.com/Sprixel-Org/Sprixel/commit/9a7a1e4))
 * font preview in the Text tool's options bar ([d58f836](https://github.com/Sprixel-Org/Sprixel/commit/d58f836))
