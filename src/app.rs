@@ -329,7 +329,9 @@ pub enum Cmd {
     Nudge(i32, i32),
     OpenRecent(usize),
     ClearRecent,
-    LayerMove(usize, usize),
+    /// A layer or folder dropped below the layer at the second index, at a depth (see `Sprite::drop_slot`).
+    /// A depth of 255 takes the depth the row allows.
+    LayerDrop(usize, usize, u8),
     FrameMove(usize, usize),
 }
 
@@ -633,6 +635,9 @@ pub struct Reorder {
     pub start: (i32, i32),
     /// Becomes true once the pointer has moved far enough to count as a drag.
     pub active: bool,
+    /// The depth a layer drop would take at `target`, from how far left of the row's own indent the
+    /// pointer is. Unused for frames.
+    pub depth: u8,
 }
 
 /// A palette swatch held down, possibly dragged to another place in the palette.
@@ -2605,7 +2610,7 @@ impl App {
                 let name = self.doc.layers[self.layer].name.clone();
                 self.modal = Some(Modal::new(ModalKind::Rename, vec![name]));
             }
-            LayerUp | LayerDown | LayerMove(..) if self.background_would_move(cmd) => {
+            LayerUp | LayerDown | LayerDrop(..) if self.background_would_move(cmd) => {
                 self.set_status("The background layer stays at the bottom");
             }
             LayerUp => {
@@ -2678,16 +2683,7 @@ impl App {
                 }
             }
             LayerSelect(i) => self.layer = i.min(last_layer),
-            LayerMove(from, to) => {
-                // The layer, or the folder and its layers, go below the layer at `to`.
-                let block = self.doc.block(from);
-                if from <= last_layer && to <= self.doc.layers.len() && !block.contains(&to) {
-                    self.push_undo();
-                    if let Some(top) = self.doc.move_block(block, to) {
-                        self.layer = top;
-                    }
-                }
-            }
+            LayerDrop(from, to, depth) => self.drop_layers(from, to, depth),
             FrameMove(from, to) => {
                 // Frames only move within their own animation.
                 if from != to
@@ -3433,6 +3429,22 @@ impl App {
         }
     }
 
+    /// Moves the layer or folder at `from` below the layer at `to`, at `depth` (capped as the sprite
+    /// allows). It is one undo step, and the moved layer becomes the current one.
+    fn drop_layers(&mut self, from: usize, to: usize, depth: u8) {
+        if from >= self.doc.layers.len() {
+            return;
+        }
+        let block = self.doc.block(from);
+        if self.doc.drop_slot(block.clone(), to, depth).is_none() {
+            return;
+        }
+        self.push_undo();
+        if let Some(top) = self.doc.drop_block(block, to, depth) {
+            self.layer = top;
+        }
+    }
+
     /// Whether a layer command would move the background layer, or put a layer below it.
     fn background_would_move(&self, cmd: Cmd) -> bool {
         if !self.doc.has_background() {
@@ -3441,7 +3453,10 @@ impl App {
         match cmd {
             Cmd::LayerUp => self.layer == 0,
             Cmd::LayerDown => self.doc.block(self.layer).start == 1,
-            Cmd::LayerMove(from, to) => from == 0 || to == 0,
+            Cmd::LayerDrop(from, to, depth) => {
+                let block = self.doc.block(from);
+                from == 0 || self.doc.drop_slot(block, to, depth).is_some_and(|(p, _)| p == 0)
+            }
             _ => false,
         }
     }

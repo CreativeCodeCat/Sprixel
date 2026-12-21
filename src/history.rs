@@ -533,7 +533,7 @@ mod tests {
         app.layer = 1;
         app.run(Cmd::LayerDown);
         assert_eq!(app.doc.layers[1].name, "Layer 1", "nothing goes below the background");
-        app.run(Cmd::LayerMove(1, 0));
+        app.run(Cmd::LayerDrop(1, 0, u8::MAX));
         assert!(app.doc.layers[0].background);
         app.layer = 0;
         app.run(Cmd::LayerBlend(crate::core::BlendMode::Multiply));
@@ -741,6 +741,24 @@ mod tests {
         app.run(Cmd::Undo);
         assert_eq!(app.doc.cel(0, 1).get(2, 0), [0, 0, 0, 0], "one undo removes the copy");
         assert_eq!(app.doc.grid(0, 0), Some(&vec![1, 0]), "the tilemap is left alone");
+    }
+
+    #[test]
+    fn a_layer_dropped_at_a_shallower_depth_leaves_its_folder_and_undoes() {
+        let mut app = App::new();
+        app.doc.insert_layer(1, crate::doc::Layer { depth: 1, ..crate::doc::Layer::new("Child") }, None);
+        app.doc.insert_layer(2, crate::doc::Layer::folder("F"), None);
+        // [Layer 1, Child, F]: "Child" is inside F; dropped onto "Layer 1" at depth 0 it leaves.
+        app.layer = 1;
+        app.run(Cmd::LayerDrop(1, 0, 0));
+        assert_eq!(app.doc.layers[0].depth, 0, "Child is outside the folder");
+        assert_eq!(app.layer, 0, "the moved layer becomes the current one");
+        app.run(Cmd::Undo);
+        assert_eq!(app.doc.layers[1].depth, 1, "one undo puts it back in the folder");
+        // A layer dropped onto itself is refused, and nothing changes.
+        app.run(Cmd::LayerDrop(1, 1, 0));
+        assert_eq!(app.doc.layers[1].name, "Child");
+        assert_eq!(app.doc.layers[1].depth, 1);
     }
 
     #[test]

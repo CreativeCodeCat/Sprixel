@@ -3141,7 +3141,17 @@ fn layers_panel(app: &mut App, c: &mut Ctx, r: Rect) {
     let wheel = c.take_wheel(list);
     app.panels.layer_scroll = (app.panels.layer_scroll - (wheel * ROW as f32) as i32).clamp(0, max_scroll);
     let row_at = |my: i32, scroll: i32| rows[(my - list.y + scroll).div_euclid(ROW).clamp(0, nr - 1) as usize];
-    let reorder = track_reorder(app, c, false, |_, my, scroll| row_at(my, scroll));
+    // Each layer's depth and whether it is a folder, by index, for working out the depth a drop takes.
+    let layer_depths: Vec<(u8, bool)> = app.doc.layers.iter().map(|l| (l.depth, l.folder)).collect();
+    // Where a layer's thumbnail sits at each depth. Dropping at a row's own depth keeps the layer as it
+    // is placed; dragging the pointer left of that takes it one level shallower per 14 pixels.
+    let depth_at = |mx: i32, target: usize| -> u8 {
+        let (d, folder) = layer_depths[target];
+        let base = if folder { d.saturating_add(1) } else { d };
+        let back = ((list.x + 38 + base as i32 * 14 - mx).max(0) / 14).min(255) as u8;
+        base.saturating_sub(back)
+    };
+    let reorder = track_reorder(app, c, false, |_, my, scroll| row_at(my, scroll), depth_at);
     let old = c.cv.push_clip(list);
     for (row, &li) in rows.iter().enumerate() {
         let rr = Rect::new(list.x, list.y + row as i32 * ROW - app.panels.layer_scroll, list.w, ROW - 2);
@@ -3231,9 +3241,8 @@ fn layers_panel(app: &mut App, c: &mut Ctx, r: Rect) {
         c.cv.text_mid(name_x, rr, &name, FS, if sel || layer.visible { th.text } else { th.dim });
         c.cv.pop_clip(name_clip);
         if reorder.is_some_and(|ro| ro.active && ro.target == li && ro.from != li) {
-            // Insertion marker below the target row, indented to the depth the dropped layers take:
-            // the target's depth, or one deeper when the target is a folder.
-            let depth = layer.depth as i32 + i32::from(folder);
+            // Insertion marker below the target row, indented to the depth the dropped layer takes.
+            let depth = reorder.map_or(0, |ro| ro.depth as i32);
             let x = rr.x + 2 + depth * 14;
             c.cv.fill(Rect::new(x, rr.bottom() - 1, (rr.right() - 2 - x).max(0), 3), th.accent_hover);
         }
@@ -3251,8 +3260,14 @@ fn layers_panel(app: &mut App, c: &mut Ctx, r: Rect) {
             if c.inp.double {
                 c.cmds.push(Cmd::LayerRename);
             } else {
-                app.panels.reorder =
-                    Some(Reorder { frames: false, from: li, target: li, start: (c.inp.mx, c.inp.my), active: false });
+                app.panels.reorder = Some(Reorder {
+                    frames: false,
+                    from: li,
+                    target: li,
+                    start: (c.inp.mx, c.inp.my),
+                    active: false,
+                    depth: 0,
+                });
             }
         } else if c.rclick(vis) {
             c.cmds.push(Cmd::LayerSelect(li));
@@ -3270,6 +3285,7 @@ fn track_reorder(
     c: &mut Ctx,
     frames: bool,
     target_at: impl Fn(i32, i32, i32) -> usize,
+    depth_at: impl Fn(i32, usize) -> u8,
 ) -> Option<Reorder> {
     let mut ro = app.panels.reorder.filter(|r| r.frames == frames)?;
     let scroll = if frames { app.panels.frame_scroll } else { app.panels.layer_scroll };
@@ -3280,13 +3296,18 @@ fn track_reorder(
         }
         if ro.active {
             ro.target = target_at(c.inp.mx, c.inp.my, scroll);
+            ro.depth = depth_at(c.inp.mx, ro.target);
             c.cursor = if frames { CursorStyle::ResizeLeftRight } else { CursorStyle::ResizeUpDown };
         }
         app.panels.reorder = Some(ro);
         Some(ro)
     } else {
         if ro.active && ro.target != ro.from {
-            c.cmds.push(if frames { Cmd::FrameMove(ro.from, ro.target) } else { Cmd::LayerMove(ro.from, ro.target) });
+            c.cmds.push(if frames {
+                Cmd::FrameMove(ro.from, ro.target)
+            } else {
+                Cmd::LayerDrop(ro.from, ro.target, ro.depth)
+            });
         }
         app.panels.reorder = None;
         None
@@ -3643,9 +3664,13 @@ fn frames_panel(app: &mut App, c: &mut Ctx, r: Rect) {
     let shown_from = app.panels.frame_scroll;
     tag_bars(app, c, bars, |f| strip.x + (f - start as i32) * pitch - shown_from, tile_size);
     // Tiles are numbered within the animation, but reorder and select by frame index across the whole sprite.
-    let reorder = track_reorder(app, c, true, |mx, _my, scroll| {
-        start + ((mx - strip.x + scroll).div_euclid(pitch)).clamp(0, n as i32 - 1) as usize
-    });
+    let reorder = track_reorder(
+        app,
+        c,
+        true,
+        |mx, _my, scroll| start + ((mx - strip.x + scroll).div_euclid(pitch)).clamp(0, n as i32 - 1) as usize,
+        |_, _| 0,
+    );
     let old = c.cv.push_clip(strip);
     for i in 0..=n {
         let tile = Rect::new(strip.x + i as i32 * pitch - app.panels.frame_scroll, strip.y + 2, tile_size, tile_size);
@@ -3692,8 +3717,14 @@ fn frames_panel(app: &mut App, c: &mut Ctx, r: Rect) {
             if c.inp.double {
                 c.cmds.push(Cmd::FrameDuration);
             } else {
-                app.panels.reorder =
-                    Some(Reorder { frames: true, from: f, target: f, start: (c.inp.mx, c.inp.my), active: false });
+                app.panels.reorder = Some(Reorder {
+                    frames: true,
+                    from: f,
+                    target: f,
+                    start: (c.inp.mx, c.inp.my),
+                    active: false,
+                    depth: 0,
+                });
             }
         } else if c.rclick(hit) {
             c.cmds.push(Cmd::FrameSelect(f));
