@@ -2066,6 +2066,10 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Drop Shadow", "", Cmd::DropShadow, true),
             act("Glow", "", Cmd::Glow, true),
             Sep,
+            act("Gradient Map", "", Cmd::GradientMap, true),
+            act("Dither…", "", Cmd::Dither, true),
+            act("Custom Kernel…", "", Cmd::Convolve, true),
+            Sep,
             act("Pixelate…", "", Cmd::Pixelate, true),
         ],
         PopupKind::Menu(2) => vec![
@@ -5272,6 +5276,23 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::RotateAngle => ("Rotate by Angle", vec!["Angle (0–359°, clockwise)"], vec!["Rotate", "Cancel"]),
         ModalKind::Pixelate => ("Pixelate", vec!["Block size (2–64 pixels)"], vec!["Pixelate", "Cancel"]),
         ModalKind::Noise => ("Noise", vec!["Amount (1–100)"], vec!["Apply", "Cancel"]),
+        ModalKind::Dither => ("Dither", vec!["Levels per channel (2–16)"], vec!["Apply", "Cancel"]),
+        ModalKind::Convolve => (
+            "Custom Kernel",
+            vec![
+                "Top left",
+                "Top",
+                "Top right",
+                "Left",
+                "Centre",
+                "Right",
+                "Bottom left",
+                "Bottom",
+                "Bottom right",
+                "Divisor",
+            ],
+            vec!["Apply", "Cancel"],
+        ),
         ModalKind::ColourBalance => (
             "Colour Balance",
             vec!["Red (-100 to 100)", "Green (-100 to 100)", "Blue (-100 to 100)"],
@@ -5423,6 +5444,8 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
             vec!["Turns every frame and layer. Edges are smoothed; colours stay the same.".into()]
         }
         ModalKind::Noise => vec!["Adds random grain to the opaque pixels, in the selection or cel.".into()],
+        ModalKind::Dither => vec!["Reduces each channel to this many levels, with an ordered pattern that keeps the average colour.".into()],
+        ModalKind::Convolve => vec!["Each pixel becomes the weighted sum of itself and its neighbours, divided by the divisor. Edges repeat the nearest pixel.".into()],
         ModalKind::ColourBalance => {
             vec!["Adds to each colour channel, in the selection or cel. Negative values take the colour away.".into()]
         }

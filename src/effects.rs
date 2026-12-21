@@ -161,6 +161,39 @@ pub fn glow(img: &Image, radius: i32, colour: Rgba) -> Image {
     out
 }
 
+/// Maps each pixel's brightness onto a ramp from `dark` (black) to `light` (white). Alpha is kept.
+pub fn gradient_map(img: &Image, dark: Rgba, light: Rgba) -> Image {
+    let mut out = img.clone();
+    for (p, q) in img.px.iter().zip(out.px.iter_mut()) {
+        let t = (0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32) / 255.0;
+        let mix = |a: u8, b: u8| to_u8(a as f32 + (b as f32 - a as f32) * t);
+        *q = [mix(dark[0], light[0]), mix(dark[1], light[1]), mix(dark[2], light[2]), p[3]];
+    }
+    out
+}
+
+/// Reduces each channel of the opaque pixels to `levels` steps (2 to 16), choosing the step for
+/// each pixel by a 4 by 4 ordered (Bayer) pattern, so flat areas become a fine mix of two steps.
+pub fn dither(img: &Image, levels: i32) -> Image {
+    const BAYER: [[f32; 4]; 4] =
+        [[0.0, 8.0, 2.0, 10.0], [12.0, 4.0, 14.0, 6.0], [3.0, 11.0, 1.0, 9.0], [15.0, 7.0, 13.0, 5.0]];
+    let levels = levels.clamp(2, 16) as f32;
+    let step = 255.0 / (levels - 1.0);
+    let mut out = img.clone();
+    for y in 0..img.h {
+        for x in 0..img.w {
+            let p = img.get(x as i32, y as i32);
+            if p[3] == 0 {
+                continue;
+            }
+            let t = (BAYER[y % 4][x % 4] + 0.5) / 16.0;
+            let q = |v: u8| to_u8((v as f32 / step + t).floor() * step);
+            out.set(x as i32, y as i32, [q(p[0]), q(p[1]), q(p[2]), p[3]]);
+        }
+    }
+    out
+}
+
 /// A small hash of a position, used for grain that looks random but repeats.
 fn hash(x: u32, y: u32) -> u32 {
     let mut h = x.wrapping_mul(0x9E37_79B1) ^ y.wrapping_mul(0x85EB_CA77);
@@ -265,6 +298,44 @@ mod tests {
         assert_eq!(out.get(1, 0), [255, 255, 0, 160], "one step out gets two thirds of the alpha");
         assert_eq!(out.get(2, 0), [255, 255, 0, 80], "two steps out gets a third");
         assert_eq!(out.get(3, 0), CLEAR, "past the radius there is no glow");
+    }
+
+    #[test]
+    fn gradient_map_runs_from_dark_to_light_and_keeps_alpha() {
+        let dark = [10, 0, 0, 255];
+        let light = [250, 200, 100, 255];
+        let mut img = Image::new(3, 1);
+        img.set(0, 0, [0, 0, 0, 128]);
+        img.set(1, 0, [0, 0, 0, 255]);
+        img.set(2, 0, [255, 255, 255, 255]);
+        let out = gradient_map(&img, dark, light);
+        assert_eq!(out.get(1, 0), dark);
+        assert_eq!(out.get(2, 0), light);
+        assert_eq!(out.get(0, 0)[3], 128, "alpha is kept");
+    }
+
+    #[test]
+    fn dither_to_two_levels_mixes_flat_grey_half_and_half() {
+        let flat = filled(4, 4, [128, 128, 128, 255]);
+        let out = dither(&flat, 2);
+        let whites = out.px.iter().filter(|p| p[0] == 255).count();
+        assert_eq!(whites, 8, "a half-grey block becomes half white");
+        assert!(out.px.iter().all(|p| p[0] == 0 || p[0] == 255));
+        let black = filled(2, 2, [0, 0, 0, 255]);
+        let white = filled(2, 2, [255, 255, 255, 255]);
+        assert_eq!(dither(&black, 2).px, black.px);
+        assert_eq!(dither(&white, 2).px, white.px);
+    }
+
+    #[test]
+    fn an_identity_kernel_changes_nothing_and_a_box_kernel_averages() {
+        let mut img = filled(3, 3, [10, 20, 30, 255]);
+        img.set(1, 1, [200, 100, 50, 255]);
+        let identity: Kernel = ([[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 0.0]], 1.0);
+        assert_eq!(convolve(&img, &identity).px, img.px);
+        // The 3 by 3 box average of the centre: (8 * 10 + 200) / 9 = 31.1, so 31.
+        let box_kernel: Kernel = ([[1.0; 3]; 3], 9.0);
+        assert_eq!(convolve(&img, &box_kernel).get(1, 1)[0], 31);
     }
 
     #[test]

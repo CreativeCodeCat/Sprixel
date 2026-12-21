@@ -83,6 +83,12 @@ pub enum Cmd {
     Noise,
     /// Asks for the red, green and blue offsets, then adds them to the selected pixels.
     ColourBalance,
+    /// Maps each colour's brightness onto a ramp from the primary colour to the secondary colour.
+    GradientMap,
+    /// Asks for a number of levels per channel, then dithers the selected pixels to them.
+    Dither,
+    /// Asks for a 3 by 3 kernel and a divisor, then convolves the selected pixels with it.
+    Convolve,
     /// Asks for a block size, then pixelates the selected pixels by it.
     Pixelate,
     /// Turns every cel of every frame to grey, as one undo step.
@@ -650,6 +656,8 @@ pub enum ModalKind {
     Pixelate,
     Noise,
     ColourBalance,
+    Dither,
+    Convolve,
     /// Skew (`centred` false) or shear (`centred` true) the whole sprite by whole pixels.
     Slant {
         vertical: bool,
@@ -841,6 +849,8 @@ impl Modal {
                 | ModalKind::Pixelate
                 | ModalKind::Noise
                 | ModalKind::ColourBalance
+                | ModalKind::Dither
+                | ModalKind::Convolve
                 | ModalKind::Duration
                 | ModalKind::FrameRate
                 | ModalKind::PlaySpeed
@@ -3145,6 +3155,16 @@ impl App {
                 self.filter_command(move |img| crate::effects::glow(img, 2, colour));
             }
             Noise => self.modal = Some(Modal::new(ModalKind::Noise, vec!["20".to_string()])),
+            GradientMap => {
+                let (dark, light) = (self.primary, self.secondary);
+                self.filter_command(move |img| crate::effects::gradient_map(img, dark, light));
+            }
+            Dither => self.modal = Some(Modal::new(ModalKind::Dither, vec!["4".to_string()])),
+            Convolve => {
+                let mut fields: Vec<String> = [0, 0, 0, 0, 1, 0, 0, 0, 0].iter().map(|n: &i32| n.to_string()).collect();
+                fields.push("1".to_string());
+                self.modal = Some(Modal::new(ModalKind::Convolve, fields));
+            }
             ColourBalance => {
                 let zeros = vec!["0".to_string(), "0".to_string(), "0".to_string()];
                 self.modal = Some(Modal::new(ModalKind::ColourBalance, zeros));
@@ -4814,6 +4834,31 @@ impl App {
                 Some(d @ 0..=359) => self.rotate_sprite(d as f64),
                 _ => Err("Angle must be 0–359 degrees".into()),
             },
+            ModalKind::Dither => match num(&m.fields[0]) {
+                Some(n @ 2..=16) => {
+                    self.filter_command(move |img| crate::effects::dither(img, n as i32));
+                    Ok(())
+                }
+                _ => Err("Levels must be 2 to 16".into()),
+            },
+            ModalKind::Convolve => {
+                let nums: Vec<Option<i32>> = m.fields.iter().map(|f| f.trim().parse::<i32>().ok()).collect();
+                match nums.as_slice() {
+                    [Some(a), Some(b), Some(c), Some(d), Some(e), Some(f), Some(g), Some(h), Some(i), Some(div)]
+                        if *div != 0 =>
+                    {
+                        let k = [
+                            [*a as f32, *b as f32, *c as f32],
+                            [*d as f32, *e as f32, *f as f32],
+                            [*g as f32, *h as f32, *i as f32],
+                        ];
+                        let kernel = (k, *div as f32);
+                        self.filter_command(move |img| crate::effects::convolve(img, &kernel));
+                        Ok(())
+                    }
+                    _ => Err("Use whole numbers for the kernel, and a divisor that is not zero".into()),
+                }
+            }
             ModalKind::Noise => match num(&m.fields[0]) {
                 Some(n @ 1..=100) => {
                     self.filter_command(move |img| crate::effects::noise(img, n as i32));
@@ -5317,7 +5362,7 @@ impl App {
                 // A minus sign may start the amount of an adjustment that goes below zero.
                 let signed = match m.kind {
                     ModalKind::AdjustColours(k) => k.range().0 < 0,
-                    ModalKind::ColourBalance => true,
+                    ModalKind::ColourBalance | ModalKind::Convolve => true,
                     _ => false,
                 };
                 let minus = signed && ch == '-' && m.fields[m.focus].is_empty();
