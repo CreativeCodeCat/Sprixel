@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* non-destructive layer effects (format version 27) ([5a0edd7](https://github.com/Sprixel-Org/Sprixel/commit/5a0edd7))
 * effect pipeline ([49d7e05](https://github.com/Sprixel-Org/Sprixel/commit/49d7e05))
 * live preview in filter dialogs ([4f8c321](https://github.com/Sprixel-Org/Sprixel/commit/4f8c321))
 * gradient map, ordered dither and custom kernel filters ([4b25441](https://github.com/Sprixel-Org/Sprixel/commit/4b25441))
