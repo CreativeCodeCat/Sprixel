@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* playback speed from 10% to 400% ([8e6cebc](https://github.com/Sprixel-Org/Sprixel/commit/8e6cebc))
 * set the frame rate of the selected frames ([9ce8c62](https://github.com/Sprixel-Org/Sprixel/commit/9ce8c62))
 * play an animation backwards or ping-pong, and fix backwards tags ([7630e26](https://github.com/Sprixel-Org/Sprixel/commit/7630e26))
 * stop playback and return to the frame it started from ([cee3ce9](https://github.com/Sprixel-Org/Sprixel/commit/cee3ce9))
