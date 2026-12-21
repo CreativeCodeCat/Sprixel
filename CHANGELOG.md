@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* download files at the top of release posts ([45b742f](https://github.com/Sprixel-Org/Sprixel/commit/45b742f))
 * preview the tile a click will place on the canvas ([6bd6b48](https://github.com/Sprixel-Org/Sprixel/commit/6bd6b48))
 * tiles panel for the tilemap's tiles ([b8f102a](https://github.com/Sprixel-Org/Sprixel/commit/b8f102a))
 * tiled drawing with a 3 × 3 tile preview ([bb45fb4](https://github.com/Sprixel-Org/Sprixel/commit/bb45fb4))
