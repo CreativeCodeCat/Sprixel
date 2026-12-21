@@ -251,3 +251,13 @@ kbd {
 
 .post-downloads { margin: 0 0 2rem; }
 .post-downloads h2 { margin: 0 0 .75rem; font-size: 1.25rem; }
+.download-table .file-name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .9rem; color: var(--text); white-space: normal; overflow-wrap: anywhere; }
+.download-table td:nth-child(4), .download-table th:nth-child(4) { text-align: right; white-space: nowrap; width: 1%; }
+.download-table .button.small { padding: .25rem .7rem; }
+.platform {
+  display: inline-block; padding: .1rem .6rem; border: 1px solid var(--border); border-radius: 999px;
+  font-size: .85rem; color: var(--dim); white-space: nowrap;
+}
+.post-downloads.latest { margin: 0 0 2.5rem; }
+.post-downloads .release-head h2 { font-size: 1.3rem; }
+.post-downloads .release-links { margin: 1rem 0 .25rem; }

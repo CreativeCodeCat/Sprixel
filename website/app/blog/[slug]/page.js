@@ -25,20 +25,27 @@ export default async function PostPage({ params }) {
   if (post.tagClass === 'release') {
     const release = releaseForTitle(post.title, await getReleases());
     download = (
-      <section className="post-downloads">
-        <h2>Download {release ? release.name : ''}</h2>
+      <section className="post-downloads latest">
         {release ? (
           <>
+            <div className="release-head">
+              <h2>Download {release.name}</h2>
+              {release.date && <time dateTime={release.date}>{formatDate(release.date)}</time>}
+            </div>
             <AssetTable assets={release.assets} />
             <p className="release-links">
-              {release.date && <>Released {formatDate(release.date)}. </>}
-              <a href={release.url}>Release notes on GitHub</a>
+              <a className="button ghost small" href={release.url}>
+                Release notes on GitHub
+              </a>
             </p>
           </>
         ) : (
-          <p className="docs-empty">
-            The files could not be loaded. Get them from the <a href={RELEASES_URL}>releases page on GitHub</a>.
-          </p>
+          <>
+            <h2>Download</h2>
+            <p className="docs-empty">
+              The files could not be loaded. Get them from the <a href={RELEASES_URL}>releases page on GitHub</a>.
+            </p>
+          </>
         )}
       </section>
     );
