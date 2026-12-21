@@ -388,10 +388,12 @@ pub enum PanelKind {
     Frames,
     Palette,
     Preview,
+    Tiles,
 }
 
 impl PanelKind {
-    pub const ALL: [PanelKind; 4] = [PanelKind::Layers, PanelKind::Frames, PanelKind::Palette, PanelKind::Preview];
+    pub const ALL: [PanelKind; 5] =
+        [PanelKind::Layers, PanelKind::Frames, PanelKind::Palette, PanelKind::Preview, PanelKind::Tiles];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -399,6 +401,7 @@ impl PanelKind {
             PanelKind::Frames => "Frames",
             PanelKind::Palette => "Palette",
             PanelKind::Preview => "Preview",
+            PanelKind::Tiles => "Tiles",
         }
     }
 
@@ -426,6 +429,7 @@ impl PanelKind {
             PanelKind::Frames => (360, FRAMES_H),
             PanelKind::Palette => (RIGHT_W, 200),
             PanelKind::Preview => (240, 220),
+            PanelKind::Tiles => (RIGHT_W, TILES_H),
         }
     }
 }
@@ -458,16 +462,19 @@ pub struct WorkspaceLayout {
     pub frames_collapsed: bool,
     pub palette_collapsed: bool,
     pub preview_collapsed: bool,
+    pub tiles_collapsed: bool,
+    /// Height of the Tiles panel when docked.
+    pub tiles_h: i32,
     /// Height of the row of panels docked at the bottom.
     pub bottom_h: i32,
     /// Panels that are hidden, indexed by `PanelKind`. A hidden panel keeps its dock.
-    pub hidden: [bool; 4],
+    pub hidden: [bool; 5],
     /// Height of the Preview panel when docked.
     pub preview_h: i32,
     /// Where each panel is, indexed by `PanelKind`.
-    pub dock: [Dock; 4],
+    pub dock: [Dock; 5],
     /// Top-to-bottom order of panels within their columns.
-    pub order: [PanelKind; 4],
+    pub order: [PanelKind; 5],
 }
 
 impl Default for WorkspaceLayout {
@@ -481,11 +488,13 @@ impl Default for WorkspaceLayout {
             frames_collapsed: false,
             palette_collapsed: false,
             preview_collapsed: false,
+            tiles_collapsed: false,
+            tiles_h: TILES_H,
             bottom_h: BOTTOM_H,
-            hidden: [false; 4],
+            hidden: [false; 5],
             preview_h: PREVIEW_H,
             // Preview floats in the canvas's top-left corner by default, clear of the row under the canvas.
-            dock: [Dock::Right, Dock::Bottom, Dock::Right, Dock::Floating(Rect::new(72, 200, 210, 220))],
+            dock: [Dock::Right, Dock::Bottom, Dock::Right, Dock::Floating(Rect::new(72, 200, 210, 220)), Dock::Right],
             order: PanelKind::ALL,
         }
     }
@@ -498,6 +507,7 @@ impl WorkspaceLayout {
             PanelKind::Frames => self.frames_collapsed,
             PanelKind::Palette => self.palette_collapsed,
             PanelKind::Preview => self.preview_collapsed,
+            PanelKind::Tiles => self.tiles_collapsed,
         }
     }
 
@@ -507,6 +517,7 @@ impl WorkspaceLayout {
             PanelKind::Frames => &mut self.frames_collapsed,
             PanelKind::Palette => &mut self.palette_collapsed,
             PanelKind::Preview => &mut self.preview_collapsed,
+            PanelKind::Tiles => &mut self.tiles_collapsed,
         };
         *c = !*c;
     }
@@ -540,10 +551,10 @@ impl WorkspaceLayout {
         }
     }
 
-    /// `272,166,0,010,272,R;R;F:400:160:272:280,LFP`: right width, frames
-    /// height, palette height, a digit per collapsed panel (layers, frames,
-    /// palette), left width, where each panel is (`R`, `L`, or `F:x:y:w:h`),
-    /// and the panel order. Older settings only have the first four parts.
+    /// `272,166,0,01000,272,R;R;F:400:160:272:280,LFPV,200,200,11111,240`: right width, frames
+    /// height, palette height, a digit per collapsed panel (layers, frames, palette, preview, tiles), left
+    /// width, where each panel is (`R`, `L`, `B` or `F:x:y:w:h`), the panel order, the bottom row height,
+    /// the Preview height, a digit per hidden panel, and the Tiles height. Older settings have fewer parts.
     pub fn to_text(self) -> String {
         let flag = |b: bool| if b { '1' } else { '0' };
         let dock = |d: Dock| match d {
@@ -553,7 +564,7 @@ impl WorkspaceLayout {
             Dock::Floating(r) => format!("F:{}:{}:{}:{}", r.x, r.y, r.w, r.h),
         };
         format!(
-            "{},{},{},{}{}{}{},{},{},{},{},{},{}",
+            "{},{},{},{}{}{}{}{},{},{},{},{},{},{},{}",
             self.right_w,
             self.frames_h,
             self.palette_h,
@@ -561,27 +572,30 @@ impl WorkspaceLayout {
             flag(self.frames_collapsed),
             flag(self.palette_collapsed),
             flag(self.preview_collapsed),
+            flag(self.tiles_collapsed),
             self.left_w,
             self.dock.map(dock).join(";"),
             self.order.iter().map(|k| k.letter()).collect::<String>(),
             self.bottom_h,
             self.preview_h,
-            self.hidden.map(flag).iter().collect::<String>()
+            self.hidden.map(flag).iter().collect::<String>(),
+            self.tiles_h,
         )
     }
 
     pub fn parse(s: &str) -> Option<Self> {
         let parts: Vec<&str> = s.trim().split(',').collect();
-        // Four parts, or seven, or eight with the bottom row height (the newest).
+        // Four parts, or seven to eleven: each newer part is added at the end.
         let (w, f, p, flags) = match parts[..] {
-            [w, f, p, flags, ..] if matches!(parts.len(), 4 | 7 | 8 | 9 | 10) => (w, f, p, flags),
+            [w, f, p, flags, ..] if matches!(parts.len(), 4 | 7 | 8 | 9 | 10 | 11) => (w, f, p, flags),
             _ => return None,
         };
-        // Three flags in layouts saved before Preview existed, four after.
+        // Three flags in layouts saved before Preview existed, four before Tiles, five after.
         let flags: Vec<bool> = flags.chars().map(|c| c == '1').collect();
-        let (layers, frames, palette, preview) = match flags[..] {
-            [a, b, c] => (a, b, c, false),
-            [a, b, c, d] => (a, b, c, d),
+        let (layers, frames, palette, preview, tiles) = match flags[..] {
+            [a, b, c] => (a, b, c, false, false),
+            [a, b, c, d] => (a, b, c, d, false),
+            [a, b, c, d, e] => (a, b, c, d, e),
             _ => return None,
         };
         let mut l = Self {
@@ -592,6 +606,7 @@ impl WorkspaceLayout {
             frames_collapsed: frames,
             palette_collapsed: palette,
             preview_collapsed: preview,
+            tiles_collapsed: tiles,
             ..Self::default()
         };
         if let Some(b) = parts.get(7) {
@@ -601,8 +616,16 @@ impl WorkspaceLayout {
             l.preview_h = h.parse().ok()?;
         }
         if let Some(h) = parts.get(9) {
-            let flags: Vec<bool> = h.chars().map(|c| c == '1').collect();
+            let mut flags: Vec<bool> = h.chars().map(|c| c == '1').collect();
+            // Layouts saved before Tiles existed have one flag fewer.
+            if flags.len() > PanelKind::ALL.len() {
+                return None;
+            }
+            flags.resize(PanelKind::ALL.len(), false);
             l.hidden = flags.try_into().ok()?;
+        }
+        if let Some(t) = parts.get(10) {
+            l.tiles_h = t.parse().ok()?;
         }
         if let [_, _, _, _, left, docks, order, ..] = parts[..] {
             l.left_w = left.parse().ok()?;
@@ -620,20 +643,21 @@ impl WorkspaceLayout {
                     }
                 })
                 .collect::<Option<_>>()?;
-            // Layouts saved before Preview existed have three docks and no Preview in the order.
-            if docks.len() == 3 {
-                docks.push(Self::default().dock[PanelKind::Preview.index()]);
+            // Layouts saved before Preview or Tiles existed have fewer docks; the missing panels take their defaults.
+            let defaults = Self::default().dock;
+            while docks.len() < PanelKind::ALL.len() {
+                docks.push(defaults[docks.len()]);
             }
             l.dock = docks.try_into().ok()?;
             // A saved layout may have Frames at a side from before this rule.
             let frames = l.dock[PanelKind::Frames.index()];
             l.dock[PanelKind::Frames.index()] = frames_stay_off_the_sides(PanelKind::Frames, frames);
             let mut order: Vec<PanelKind> = order.chars().map(PanelKind::from_letter).collect::<Option<_>>()?;
-            if !order.contains(&PanelKind::Preview) {
-                order.push(PanelKind::Preview);
-            }
-            if PanelKind::ALL.iter().any(|k| !order.contains(k)) {
-                return None;
+            // Panels added since the layout was saved go at the end of the order.
+            for k in PanelKind::ALL {
+                if !order.contains(&k) {
+                    order.push(k);
+                }
             }
             l.order = order.try_into().ok()?;
         }
@@ -664,6 +688,7 @@ pub struct SplitDrag {
     pub palette_h: i32,
     pub bottom_h: i32,
     pub preview_h: i32,
+    pub tiles_h: i32,
 }
 
 /// A panel header being dragged (to dock or float the panel) or a floating
@@ -718,6 +743,10 @@ const FRAMES_MAX: i32 = 256;
 /// Shortest the Frames panel gets in Advanced view, so a couple of rows of the grid show.
 const FRAMES_ADV_MIN: i32 = 240;
 const LAYERS_MIN: i32 = HEAD + 70 + 40;
+/// Tiles panel: its height when docked, and the least and most it gets. The smallest shows one row of tiles.
+const TILES_H: i32 = 240;
+const TILES_MIN: i32 = HEAD + 80;
+const TILES_MAX: i32 = 720;
 const TAB_H: i32 = 32;
 /// The bottom row of panels: default and smallest height.
 const BOTTOM_H: i32 = 200;
@@ -921,12 +950,17 @@ fn stack_panels(
             (PanelKind::Palette, false) if lay.palette_h == 0 => pal_fit,
             (PanelKind::Palette, false) => lay.palette_h.clamp(pal_min, pal_max),
             (PanelKind::Preview, false) => lay.preview_h.clamp(HEAD + 60, PREVIEW_MAX),
+            (PanelKind::Tiles, false) => lay.tiles_h.clamp(TILES_MIN, TILES_MAX),
         })
         .collect();
     let avail = col.h - 8 * (ps.len() as i32 - 1).max(0);
     let mut over = heights.iter().sum::<i32>() - avail;
-    for (kind, min) in [(PanelKind::Palette, pal_min), (PanelKind::Frames, FRAMES_MIN), (PanelKind::Preview, HEAD + 60)]
-    {
+    for (kind, min) in [
+        (PanelKind::Palette, pal_min),
+        (PanelKind::Frames, FRAMES_MIN),
+        (PanelKind::Preview, HEAD + 60),
+        (PanelKind::Tiles, TILES_MIN),
+    ] {
         if let Some(i) = ps.iter().position(|&k| k == kind && !lay.collapsed(k)) {
             if over > 0 {
                 let cut = over.min(heights[i] - min).max(0);
@@ -1049,6 +1083,7 @@ fn splitters(app: &mut App, c: &mut Ctx, lay: &Layout) {
                             PanelKind::Frames => l.frames_h = (d.frames_h + delta).clamp(FRAMES_MIN, FRAMES_MAX),
                             PanelKind::Palette => l.palette_h = (d.palette_h + delta).max(1),
                             PanelKind::Preview => l.preview_h = (d.preview_h + delta).clamp(HEAD + 60, PREVIEW_MAX),
+                            PanelKind::Tiles => l.tiles_h = (d.tiles_h + delta).clamp(TILES_MIN, TILES_MAX),
                             PanelKind::Layers => {}
                         }
                     }
@@ -1081,6 +1116,7 @@ fn splitters(app: &mut App, c: &mut Ctx, lay: &Layout) {
                         l.frames_h = FRAMES_H;
                         l.palette_h = 0;
                         l.preview_h = PREVIEW_H;
+                        l.tiles_h = TILES_H;
                     }
                 }
                 app.settings_dirty = true;
@@ -1095,6 +1131,7 @@ fn splitters(app: &mut App, c: &mut Ctx, lay: &Layout) {
                     palette_h: height(PanelKind::Palette),
                     bottom_h: lay.bottom.map(|r| r.h).unwrap_or(l.bottom_h),
                     preview_h: height(PanelKind::Preview),
+                    tiles_h: height(PanelKind::Tiles),
                 });
             }
         }
@@ -1257,12 +1294,118 @@ fn begin_panel_drag(app: &mut App, c: &Ctx, kind: PanelKind, r: Rect) {
     });
 }
 
+/// The Tiles panel: the tiles of the tilemap layer, with the controls that turn the chosen one.
+fn tiles_panel(app: &mut App, c: &mut Ctx, r: Rect) {
+    let th = c.th;
+    let collapsed = app.panels.layout.tiles_collapsed;
+    let (h, b, _, _) = panel_header_extras(
+        c,
+        r,
+        Icon::Tile,
+        "Tiles",
+        if collapsed { Icon::Plus } else { Icon::Minus },
+        if collapsed { "Expand" } else { "Collapse" },
+        &[],
+    );
+    if b {
+        app.panels.layout.toggle_collapsed(PanelKind::Tiles);
+    } else if h {
+        begin_panel_drag(app, c, PanelKind::Tiles, r);
+    }
+    if collapsed {
+        return;
+    }
+    let body = Rect::new(r.x + 8, r.y + HEAD + 8, r.w - 16, (r.h - HEAD - 16).max(0));
+    let (tiles, props) = match app.doc.tileset.as_ref() {
+        None => {
+            let first = Rect::new(body.x, body.y, body.w, 18);
+            let second = Rect::new(body.x, body.y + 20, body.w, 18);
+            c.cv.text_mid(body.x, first, "Make a tilemap layer first:", FS_SMALL, th.dim);
+            c.cv.text_mid(body.x, second, "Layer › Convert to Tilemap…", FS_SMALL, th.dim);
+            return;
+        }
+        Some(ts) => (ts.tiles.clone(), ts.props.clone()),
+    };
+    // The turn buttons sit under the grid.
+    const TURN_H: i32 = 30;
+    const GAP: i32 = 6;
+    let grid = Rect::new(body.x, body.y, body.w, (body.h - TURN_H - GAP).max(0));
+    let turns_row = Rect::new(body.x, grid.bottom() + GAP, body.w, TURN_H);
+
+    // Tiles fill rows of square cells: as many columns as fit at the smallest size, the cells growing to the width.
+    const CELL_MIN: i32 = 24;
+    const CELL_MAX: i32 = 48;
+    const CELL_GAP: i32 = 6;
+    let cols = ((grid.w + CELL_GAP) / (CELL_MIN + CELL_GAP)).max(1);
+    let cell = ((grid.w - (cols - 1) * CELL_GAP) / cols).clamp(1, CELL_MAX);
+    let step = cell + CELL_GAP;
+    let rows = (tiles.len() as i32 + cols - 1) / cols;
+    let visible = ((grid.h + CELL_GAP) / step).max(1);
+    let last_row = (rows - visible).max(0);
+    let wheel = c.take_wheel(grid);
+    if wheel != 0.0 {
+        let by = if wheel > 0.0 { -1 } else { 1 };
+        app.panels.tiles_scroll = (app.panels.tiles_scroll as i32 + by).clamp(0, last_row) as usize;
+    }
+    app.panels.tiles_scroll = app.panels.tiles_scroll.min(last_row as usize);
+    if last_row > 0 {
+        c.tip(grid, "Scroll with the mouse wheel for more tiles");
+    }
+
+    // The chosen tile is outlined and shows the turn it will be placed with.
+    let chosen = crate::tilemap::tile_index(app.tile_brush) as usize;
+    let first = app.panels.tiles_scroll * cols as usize;
+    let on_screen = (visible * cols) as usize;
+    for (n, (i, tile)) in tiles.iter().enumerate().skip(first).take(on_screen).enumerate() {
+        let (col, row) = (n as i32 % cols, n as i32 / cols);
+        let cell_r = Rect::new(grid.x + col * step, grid.y + row * step, cell, cell);
+        let is_chosen = chosen == i;
+        if is_chosen {
+            c.cv.fill_round(cell_r.inset(-2), 4, th.accent);
+        }
+        let turned = is_chosen.then(|| crate::tilemap::orient(tile, app.tile_brush));
+        image_thumb(c, cell_r, turned.as_ref().unwrap_or(tile));
+        let tip = match (i, props.get(&(i as u32))) {
+            (0, _) => "Empty tile".to_string(),
+            (_, Some(p)) => format!("Tile {i}: {}{}", p.name, if p.solid { " (solid)" } else { "" }),
+            _ => format!("Tile {i}"),
+        };
+        c.tip(cell_r, &format!("{tip}  ·  Right-click to name it"));
+        if c.rclick(cell_r) && i != 0 {
+            let p = props.get(&(i as u32)).cloned().unwrap_or_default();
+            let solid = if p.solid { "yes" } else { "no" };
+            app.modal =
+                Some(crate::app::Modal::new(ModalKind::TileProperties(i as u32), vec![p.name, solid.to_string()]));
+        }
+        if c.click(cell_r) {
+            app.tile_brush = i as u32 | (app.tile_brush & !crate::tilemap::TILE_MASK);
+            app.tool = Tool::Tile;
+        }
+    }
+
+    let turns = [
+        ("Flip H", Cmd::TileFlipX, "Flip the tile left to right"),
+        ("Flip V", Cmd::TileFlipY, "Flip the tile top to bottom"),
+        ("Rotate", Cmd::TileRotate, "Turn the tile a quarter clockwise"),
+        ("Fill", Cmd::TileFill, "Fill every cell of this frame's tilemap with the chosen tile"),
+    ];
+    let bw = ((turns_row.w - 3 * GAP) / 4).max(1);
+    for (n, (label, cmd, tip)) in turns.into_iter().enumerate() {
+        let b = Rect::new(turns_row.x + n as i32 * (bw + GAP), turns_row.y, bw, turns_row.h);
+        c.tip(b, tip);
+        if text_button(c, b, label, false) {
+            c.cmds.push(cmd);
+        }
+    }
+}
+
 fn draw_panel(app: &mut App, c: &mut Ctx, kind: PanelKind, r: Rect) {
     match kind {
         PanelKind::Layers => layers_panel(app, c, r),
         PanelKind::Frames => frames_panel(app, c, r),
         PanelKind::Palette => palette_panel(app, c, r),
         PanelKind::Preview => preview_panel(app, c, r),
+        PanelKind::Tiles => tiles_panel(app, c, r),
     }
 }
 
@@ -2946,93 +3089,13 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
             }
             x += 130 + 22;
         }
-        Tool::Tile => match &app.doc.tileset {
-            None => {
-                let note = "Make a tilemap layer first: Layer › Convert to Tilemap…";
-                x += c.cv.text_mid(x, r, note, FS_SMALL, th.dim) + 24;
-            }
-            Some(ts) => {
-                // Each tile as a small square; the chosen one outlined. Tile 0 is the empty tile. A
-                // tileset too long for the bar scrolls, with the arrows or the mouse wheel.
-                let size = r.h - 14;
-                let step = size + 6;
-                let tiles = ts.tiles.clone();
-                let arrow_w = 22;
-                // At most 14 tiles at once, so the hint after them stays in view.
-                let room = (r.right() - 260 - x).min(14 * step + 2 * (arrow_w + 6)).max(step);
-                let fits = (room / step).max(1) as usize;
-                let scrolls = tiles.len() > fits;
-                let shown = if scrolls { ((room - 2 * (arrow_w + 6)) / step).max(1) as usize } else { tiles.len() };
-                let last_start = tiles.len().saturating_sub(shown);
-                app.tile_strip = app.tile_strip.min(last_start);
-                let strip = Rect::new(x, r.y, (shown as i32) * step + if scrolls { 2 * (arrow_w + 6) } else { 0 }, r.h);
-                if scrolls {
-                    let wheel = c.take_wheel(strip);
-                    if wheel != 0.0 {
-                        let by = if wheel > 0.0 { -1 } else { 1 };
-                        app.tile_strip = (app.tile_strip as i32 + by).clamp(0, last_start as i32) as usize;
-                    }
-                    let back = Rect::new(x, r.y + 7, arrow_w, size);
-                    if text_button(c, back, "<", false) && app.tile_strip > 0 {
-                        app.tile_strip -= 1;
-                    }
-                    x += arrow_w + 6;
-                }
-                for (i, tile) in tiles.iter().enumerate().skip(app.tile_strip).take(shown) {
-                    let cell = Rect::new(x, r.y + 7, size, size);
-                    let chosen = crate::tilemap::tile_index(app.tile_brush) as usize == i;
-                    if chosen {
-                        c.cv.fill_round(cell.inset(-2), 4, th.accent);
-                    }
-                    // The chosen tile shows the turn it will be placed with.
-                    let picture = if chosen { crate::tilemap::orient(tile, app.tile_brush) } else { tile.clone() };
-                    image_thumb(c, cell, &picture);
-                    let props = app.doc.tileset.as_ref().and_then(|ts| ts.props.get(&(i as u32)).cloned());
-                    let tip = match (i, props) {
-                        (0, _) => "Empty tile".to_string(),
-                        (_, Some(p)) => format!("Tile {i}: {}{}", p.name, if p.solid { " (solid)" } else { "" }),
-                        _ => format!("Tile {i}"),
-                    };
-                    c.tip(cell, &format!("{tip}  ·  Right-click to name it"));
-                    if c.rclick(cell) && i != 0 {
-                        let p = app.doc.tileset.as_ref().and_then(|ts| ts.props.get(&(i as u32)).cloned());
-                        let p = p.unwrap_or_default();
-                        let solid = if p.solid { "yes" } else { "no" };
-                        app.modal = Some(crate::app::Modal::new(
-                            ModalKind::TileProperties(i as u32),
-                            vec![p.name, solid.to_string()],
-                        ));
-                    }
-                    if c.click(cell) {
-                        app.tile_brush = i as u32 | (app.tile_brush & !crate::tilemap::TILE_MASK);
-                    }
-                    x += step;
-                }
-                if scrolls {
-                    let fwd = Rect::new(x, r.y + 7, arrow_w, size);
-                    if text_button(c, fwd, ">", false) && app.tile_strip < last_start {
-                        app.tile_strip += 1;
-                    }
-                    x += arrow_w + 6;
-                }
-                // Turns the chosen tile before it is placed. Turning a tile needs square tiles.
-                let turns = [
-                    ("Flip H", Cmd::TileFlipX, "Flip the tile left to right"),
-                    ("Flip V", Cmd::TileFlipY, "Flip the tile top to bottom"),
-                    ("Rotate", Cmd::TileRotate, "Turn the tile a quarter clockwise"),
-                    ("Fill", Cmd::TileFill, "Fill every cell of this frame's tilemap with the chosen tile"),
-                ];
-                for (label, cmd, tip) in turns {
-                    let b = Rect::new(x, r.y + 7, 60, r.h - 14);
-                    c.tip(b, tip);
-                    if text_button(c, b, label, false) {
-                        c.cmds.push(cmd);
-                    }
-                    x += 60 + 6;
-                }
-                x += 16;
-            }
-        },
+        Tool::Tile => {
+            let note = match &app.doc.tileset {
+                None => "Make a tilemap layer first: Layer › Convert to Tilemap…",
+                Some(_) => "Pick and turn tiles in the Tiles panel",
+            };
+            x += c.cv.text_mid(x, r, note, FS_SMALL, th.dim) + 24;
+        }
         Tool::Text => {
             let name = match &app.text_font {
                 Some(path) => crate::fonts::label(path),
@@ -4390,6 +4453,13 @@ fn fit_label(c: &Ctx, s: &str, w: i32) -> String {
 const EYE_EMPTY: u32 = 0xE5534B;
 const EYE_FILLED: u32 = 0x3FB950;
 
+/// Picking a palette colour goes back to the Pencil when the Tile tool was in use, so the colour can be drawn with.
+fn leave_tile_tool(app: &mut App) {
+    if app.tool == Tool::Tile {
+        app.tool = Tool::Pencil;
+    }
+}
+
 fn swatch_row(app: &mut App, c: &mut Ctx, colours: &[Rgba], what: &str, origin: (i32, i32), s: i32, area: Rect) {
     let th = c.th;
     for (j, &colr) in colours.iter().enumerate() {
@@ -4406,6 +4476,7 @@ fn swatch_row(app: &mut App, c: &mut Ctx, colours: &[Rgba], what: &str, origin: 
         c.tip(sr, &format!("{what} {} — click: primary, right-click: secondary", hex(colr)));
         if c.click(sr) {
             app.set_primary(colr);
+            leave_tile_tool(app);
             if let Some(i) = app.palette.iter().position(|&q| q == colr) {
                 app.palette_sel = i;
             }
@@ -4510,6 +4581,7 @@ fn palette_panel(app: &mut App, c: &mut Ctx, r: Rect) {
         );
         if c.click(sr) {
             app.set_primary(colr);
+            leave_tile_tool(app);
             app.palette_sel = i;
             if c.inp.double {
                 c.cmds.push(Cmd::PaletteEdit);
@@ -5530,7 +5602,39 @@ mod tests {
         assert_eq!((old.right_w, old.frames_collapsed), (300, true));
         assert_eq!(old.dock[..3], [Dock::Right, Dock::Bottom, Dock::Right]);
         assert_eq!(old.dock[3], WorkspaceLayout::default().dock[3], "Preview takes its floating default");
-        assert_eq!(old.order.last(), Some(&PanelKind::Preview), "Preview is added to an older order");
+        assert_eq!(old.order[3], PanelKind::Preview, "Preview is added to an older order");
+        assert_eq!(old.order.last(), Some(&PanelKind::Tiles), "Tiles is added after it");
+    }
+
+    #[test]
+    fn a_palette_pick_leaves_the_tile_tool_only() {
+        let mut app = editing_app();
+        app.tool = Tool::Tile;
+        leave_tile_tool(&mut app);
+        assert_eq!(app.tool, Tool::Pencil, "a colour pick goes back to the Pencil");
+        app.tool = Tool::Fill;
+        leave_tile_tool(&mut app);
+        assert_eq!(app.tool, Tool::Fill, "other tools are kept");
+    }
+
+    #[test]
+    fn tiles_panel_is_saved_and_older_layouts_gain_it() {
+        assert_eq!(PanelKind::from_letter('T'), Some(PanelKind::Tiles));
+        assert_eq!(PanelKind::Tiles.name(), "Tiles");
+        let mut l = WorkspaceLayout { tiles_collapsed: true, tiles_h: 300, ..Default::default() };
+        l.hidden[PanelKind::Tiles.index()] = true;
+        assert_eq!(WorkspaceLayout::parse(&l.to_text()), Some(l));
+        // A layout from before Tiles has four docks, four order letters and four hidden flags.
+        let older = WorkspaceLayout::parse("300,180,0,0100,272,R;B;R;F:72:200:210:220,LFPV,200,200,0000").unwrap();
+        assert_eq!(older.dock[PanelKind::Tiles.index()], Dock::Right, "Tiles takes its default dock");
+        assert_eq!(older.order.last(), Some(&PanelKind::Tiles), "Tiles is added to the end of an older order");
+        assert!(!older.is_hidden(PanelKind::Tiles));
+        assert!(!older.tiles_collapsed);
+        assert_eq!(older.tiles_h, TILES_H);
+        // The panel is laid out by default, docked in the right column.
+        let app = editing_app();
+        let lay = Layout::new(&app, 1280, 820);
+        assert!(lay.rect_of(PanelKind::Tiles).is_some_and(|r| r.h >= TILES_MIN));
     }
 
     #[test]
@@ -5541,7 +5645,11 @@ mod tests {
         let lay = Layout::new(&app, 1600, 1000);
         assert_eq!((rect(&lay, PanelKind::Layers).w, rect(&lay, PanelKind::Frames).h), (400, 220));
         assert_eq!(rect(&lay, PanelKind::Layers).right(), 1600 - 8);
-        assert_eq!(between(&lay), [(PanelKind::Layers, PanelKind::Palette)], "Frames is under the canvas");
+        assert_eq!(
+            between(&lay),
+            [(PanelKind::Layers, PanelKind::Palette), (PanelKind::Palette, PanelKind::Tiles)],
+            "Frames is under the canvas"
+        );
     }
 
     #[test]
@@ -5563,7 +5671,7 @@ mod tests {
         let lay = Layout::new(&app, 1280, 820);
         assert_eq!(rect(&lay, PanelKind::Frames).h, HEAD);
         // It sinks below the open panels, and no divider touches it.
-        assert_eq!(between(&lay), [(PanelKind::Layers, PanelKind::Palette)]);
+        assert_eq!(between(&lay), [(PanelKind::Layers, PanelKind::Palette), (PanelKind::Palette, PanelKind::Tiles)]);
         assert!(rect(&lay, PanelKind::Frames).y > rect(&lay, PanelKind::Palette).y);
     }
 
@@ -5590,8 +5698,8 @@ mod tests {
         assert_eq!(rect(&lay, PanelKind::Layers).x, left.x);
         assert!(lay.view.x > before.view.x, "the canvas moves right of the new column");
         assert!(lay.splits.iter().any(|s| s.kind == SplitKind::LeftColumn));
-        // Frames stays under the canvas, so the right column keeps only Palette.
-        assert!(between(&lay).is_empty());
+        // Frames stays under the canvas, so the right column keeps Palette and Tiles.
+        assert_eq!(between(&lay), [(PanelKind::Palette, PanelKind::Tiles)]);
     }
 
     #[test]
@@ -5603,7 +5711,11 @@ mod tests {
         assert!(app.panels.layout.is_hidden(PanelKind::Frames));
         let lay = Layout::new(&app, 1280, 820);
         assert!(lay.panels.iter().all(|(k, _)| *k != PanelKind::Frames), "a hidden panel is not drawn");
-        assert_eq!(between(&lay), [(PanelKind::Layers, PanelKind::Palette)], "the others close up");
+        assert_eq!(
+            between(&lay),
+            [(PanelKind::Layers, PanelKind::Palette), (PanelKind::Palette, PanelKind::Tiles)],
+            "the others close up"
+        );
         assert_eq!(WorkspaceLayout::parse(&app.panels.layout.to_text()), Some(app.panels.layout));
         app.run(Cmd::TogglePanelVisible(PanelKind::Frames));
         assert!(Layout::new(&app, 1280, 820).rect_of(PanelKind::Frames).is_some(), "showing it again brings it back");
@@ -5670,12 +5782,15 @@ mod tests {
     fn dock_order_and_floating() {
         let mut l = WorkspaceLayout::default();
         l.dock_panel(PanelKind::Palette, Dock::Right, 0);
-        assert_eq!(l.order, [PanelKind::Palette, PanelKind::Layers, PanelKind::Frames, PanelKind::Preview]);
+        assert_eq!(
+            l.order,
+            [PanelKind::Palette, PanelKind::Layers, PanelKind::Frames, PanelKind::Preview, PanelKind::Tiles]
+        );
         l.dock_panel(PanelKind::Palette, Dock::Right, 99);
         assert_eq!(
             l.order,
-            [PanelKind::Layers, PanelKind::Palette, PanelKind::Frames, PanelKind::Preview],
-            "Frames is under the canvas, not in the column"
+            [PanelKind::Layers, PanelKind::Frames, PanelKind::Preview, PanelKind::Tiles, PanelKind::Palette],
+            "Palette docks below the last panel in the column"
         );
 
         let mut app = editing_app();
@@ -5683,7 +5798,11 @@ mod tests {
         let lay = Layout::new(&app, 1280, 820);
         let f = rect(&lay, PanelKind::Frames);
         assert!(f.x <= 1280 - 80, "a floating panel is kept inside the window");
-        assert_eq!(between(&lay), [(PanelKind::Layers, PanelKind::Palette)], "the docked panels close up");
+        assert_eq!(
+            between(&lay),
+            [(PanelKind::Layers, PanelKind::Palette), (PanelKind::Palette, PanelKind::Tiles)],
+            "the docked panels close up"
+        );
         app.run(Cmd::TogglePanelFloat(PanelKind::Frames));
         assert_eq!(app.panels.layout.dock_of(PanelKind::Frames), Dock::Bottom, "Frames docks under the canvas again");
     }

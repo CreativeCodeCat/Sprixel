@@ -796,6 +796,8 @@ pub struct PanelState {
     pub tag_drag: Option<TagDrag>,
     /// A cel being dragged along its layer.
     pub cel_drag: Option<CelDrag>,
+    /// The first row of tiles the Tiles panel shows, when the tileset is taller than the panel.
+    pub tiles_scroll: usize,
 }
 
 impl PanelState {
@@ -934,8 +936,6 @@ pub struct App {
     pub file_dialog: Option<(DialogFor, platform::FileDialog)>,
     /// The tile the Tile tool places.
     pub tile_brush: u32,
-    /// The first tile the Tile tool's options bar shows, when the tileset is too long to show whole.
-    pub tile_strip: usize,
     /// Palettes this session replaced, oldest first. Session only: they are not saved with the sprite.
     pub palette_history: Vec<Vec<Rgba>>,
     /// Milliseconds since the start, which the colour cycles step by.
@@ -1180,7 +1180,6 @@ impl App {
             palette_locked: false,
             file_dialog: None,
             tile_brush: 1,
-            tile_strip: 0,
             palette_history: Vec::new(),
             cycle_clock: 0.0,
             cycles_playing: true,
@@ -3297,7 +3296,7 @@ impl App {
                         let idx = crate::tilemap::tile_index(self.tile_brush) as usize;
                         let kept = map.get(idx).copied().flatten().unwrap_or(0);
                         self.tile_brush = kept | (self.tile_brush & !crate::tilemap::TILE_MASK);
-                        self.tile_strip = 0;
+                        self.panels.tiles_scroll = 0;
                         let s = if removed == 1 { "" } else { "s" };
                         self.set_status(format!("Removed {removed} unused tile{s}"));
                     }
