@@ -41,6 +41,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :bug: Bug Fixes:
 
+* keep palette swatch alpha when reading GIMP .gpl files ([45d6e51](https://github.com/Sprixel-Org/Sprixel/commit/45d6e51))
 * replace anchor tag with Link component for navigation ([eaa2ce1](https://github.com/Sprixel-Org/Sprixel/commit/eaa2ce1))
 * remove unused formatDate import from release handling ([a69efea](https://github.com/Sprixel-Org/Sprixel/commit/a69efea))
 * erased tilemap cells show the empty tile ([2f10862](https://github.com/Sprixel-Org/Sprixel/commit/2f10862))
