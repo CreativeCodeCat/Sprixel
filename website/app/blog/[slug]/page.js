@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { withBase } from '../../../lib/site';
 import { getPosts } from '../../../lib/posts';
-import { getReleases, releaseForTitle, formatDate, RELEASES_URL } from '../../../lib/releases';
+import { getReleases, releaseForTitle, RELEASES_URL } from '../../../lib/releases';
 import AssetTable from '../../../components/AssetTable';
 
 export function generateStaticParams() {
@@ -30,7 +30,6 @@ export default async function PostPage({ params }) {
           <>
             <div className="release-head">
               <h2>Download {release.name}</h2>
-              {release.date && <time dateTime={release.date}>{formatDate(release.date)}</time>}
             </div>
             <AssetTable assets={release.assets} />
             <p className="release-links">
