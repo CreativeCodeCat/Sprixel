@@ -3423,7 +3423,7 @@ fn onion_dialog(app: &mut App, c: &mut Ctx) {
     let th = c.th;
     let full = c.cv.bounds();
     let width = 440;
-    let height = 306;
+    let height = 386;
     let r = Rect::new((full.w - width) / 2, ((full.h - height) / 2).max(8), width, height);
     c.cv.blend_fill(Rect::new(r.x + 4, r.y + 6, r.w, r.h), 0, 100);
     c.cv.panel(r, 8, th.panel, th.border);
@@ -3444,9 +3444,19 @@ fn onion_dialog(app: &mut App, c: &mut Ctx) {
         c.cmds.push(Cmd::ToggleOnionCurrentOnly);
     }
     c.tip(row(3), "Show the onion skin of the current layer alone");
+    let mode = format!("Mode: {}", app.onion_mode.label());
+    if text_button(c, row(4), &mode, false) {
+        c.cmds.push(Cmd::CycleOnionMode);
+    }
+    c.tip(row(4), "Normal, Red/blue (before red, after blue), or Merged (all the frames as one)");
+    let (hit, _) = checkbox(c, left, row(5), "In front of sprite", app.onion_in_front);
+    if hit {
+        c.cmds.push(Cmd::ToggleOnionInFront);
+    }
+    c.tip(row(5), "Draw the onion skin over the frame's pixels instead of behind them");
     c.cv.text(
         left,
-        r.y + 56 + 4 * 40 + 14,
+        r.y + 56 + 6 * 40 + 14,
         "Shown while the onion skin is on. Selected frames show instead.",
         FS_SMALL,
         th.dim,

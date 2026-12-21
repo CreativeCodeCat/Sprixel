@@ -1,8 +1,9 @@
 //! The sprite viewport: zoom, pan, screen↔sprite mapping, drawing the
 //! sprite with its overlays, and canvas mouse input.
 
+use crate::animation::OnionMode;
 use crate::app::App;
-use crate::core::{mix, rgba_to_u32, Rect};
+use crate::core::{mix, over, rgba_to_u32, Rect, Rgba};
 use crate::doc::Guide;
 use crate::platform::CursorStyle;
 use crate::tools::Tool;
@@ -287,14 +288,20 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
         None if selection.len() > 1 => selected_onion_frames(selection, app.frame, strength),
         None => onion_frames(range, app.frame, app.onion_before, app.onion_after, app.looping, strength),
     };
-    let onions: Vec<(crate::doc::Image, u32)> = if app.onion {
+    let only = app.onion_current_only.then_some(app.layer);
+    let ghosts: Vec<(crate::doc::Image, u32)> = if app.onion {
         shown
             .into_iter()
-            .map(|(f, strength)| {
-                let only = app.onion_current_only.then_some(app.layer);
+            .map(|(f, strength, before)| {
                 let mut ghost = app.doc.onion_composite(f, only);
-                // A tint replaces the ghost's colours, keeping its shape and opacity.
-                if let Some(t) = app.onion_tint {
+                // Red/blue colours the frames before and after apart. Otherwise a tint replaces the
+                // ghost's colours, keeping its shape and opacity.
+                let tint = match app.onion_mode {
+                    OnionMode::RedBlue if before => Some(ONION_RED),
+                    OnionMode::RedBlue => Some(ONION_BLUE),
+                    _ => app.onion_tint,
+                };
+                if let Some(t) = tint {
                     for p in ghost.px.iter_mut().filter(|p| p[3] > 0) {
                         *p = [t[0], t[1], t[2], p[3]];
                     }
@@ -304,6 +311,21 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
             .collect()
     } else {
         Vec::new()
+    };
+    let onions = match app.onion_mode {
+        OnionMode::Merged => merged_ghost(&ghosts).into_iter().collect(),
+        _ => ghosts,
+    };
+    // The ghosts go behind the frame's pixels, or over them when the onion skin is in front.
+    let in_front = app.onion_in_front;
+    let ghosts_over = |mut col: u32, i: usize| {
+        for (o, strength) in &onions {
+            let p = o.px[i];
+            if p[3] > 0 {
+                col = mix(col, rgba_to_u32(p), p[3] as u32 * strength / 100);
+            }
+        }
+        col
     };
     // Checker squares stay about 16 screen pixels at every zoom.
     let cell = ((16.0 / z).round() as i32).max(1);
@@ -319,15 +341,15 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
         if let Some(bg) = app.doc.background {
             col = mix(col, rgba_to_u32(bg), bg[3] as u32);
         }
-        for (o, strength) in &onions {
-            let p = o.px[i];
-            if p[3] > 0 {
-                col = mix(col, rgba_to_u32(p), p[3] as u32 * strength / 100);
-            }
+        if !in_front {
+            col = ghosts_over(col, i);
         }
         let p = comp.px[i];
         if p[3] > 0 {
             col = mix(col, rgba_to_u32(p), p[3] as u32);
+        }
+        if in_front {
+            col = ghosts_over(col, i);
         }
         col
     };
@@ -568,17 +590,23 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
     }
 }
 
-/// The selected frames, other than `frame`, as the onion skin shows them, each with its strength in
-/// percent. The strength falls with the distance from `frame`, and the furthest come first.
-fn selected_onion_frames(selection: std::ops::Range<usize>, frame: usize, strength: u32) -> Vec<(usize, u32)> {
+/// Red for the frames before the current one, in red/blue mode.
+const ONION_RED: Rgba = [255, 72, 72, 255];
+/// Blue for the frames after the current one, in red/blue mode.
+const ONION_BLUE: Rgba = [72, 136, 255, 255];
+
+/// The selected frames, other than `frame`, as the onion skin shows them: each with its strength in
+/// percent, and whether it comes before `frame`. The strength falls with the distance from `frame`,
+/// and the furthest come first.
+fn selected_onion_frames(selection: std::ops::Range<usize>, frame: usize, strength: u32) -> Vec<(usize, u32, bool)> {
     let mut found: Vec<(usize, usize)> = selection.filter(|&f| f != frame).map(|f| (f, f.abs_diff(frame))).collect();
     found.sort_by_key(|&(_, d)| std::cmp::Reverse(d));
-    found.into_iter().map(|(f, d)| (f, strength / d.max(1) as u32)).collect()
+    found.into_iter().map(|(f, d)| (f, strength / d.max(1) as u32, f < frame)).collect()
 }
 
-/// The frames the onion skin shows around `frame` within its animation `range`, each with its strength
-/// in percent. The nearest frames are strongest, and come last so they end up on top. A looping
-/// animation wraps round its ends; otherwise the onion stops at them.
+/// The frames the onion skin shows around `frame` within its animation `range`: each with its strength
+/// in percent, and whether it comes before `frame`. The nearest frames are strongest, and come last so
+/// they end up on top. A looping animation wraps round its ends; otherwise the onion stops at them.
 fn onion_frames(
     range: std::ops::Range<usize>,
     frame: usize,
@@ -586,13 +614,13 @@ fn onion_frames(
     after: i32,
     looping: bool,
     strength: u32,
-) -> Vec<(usize, u32)> {
+) -> Vec<(usize, u32, bool)> {
     let len = range.len() as i64;
     if len < 2 || !range.contains(&frame) {
         return Vec::new();
     }
     let pos = (frame - range.start) as i64;
-    let mut found: Vec<(usize, i32)> = Vec::new();
+    let mut found: Vec<(usize, i32, bool)> = Vec::new();
     for d in 1..=before.max(after).max(0) {
         for (side, reach) in [(-1i64, before), (1, after)] {
             if d > reach {
@@ -607,13 +635,28 @@ fn onion_frames(
                 continue;
             };
             let f = range.start + p as usize;
-            if f != frame && !found.iter().any(|&(g, _)| g == f) {
-                found.push((f, d));
+            if f != frame && !found.iter().any(|&(g, _, _)| g == f) {
+                found.push((f, d, side < 0));
             }
         }
     }
-    found.sort_by_key(|&(_, d)| std::cmp::Reverse(d));
-    found.into_iter().map(|(f, d)| (f, strength / d as u32)).collect()
+    found.sort_by_key(|&(_, d, _)| std::cmp::Reverse(d));
+    found.into_iter().map(|(f, d, before)| (f, strength / d as u32, before)).collect()
+}
+
+/// The onion skin ghosts combined into one, for the merged mode. Each ghost's alpha is scaled by its
+/// strength, and they are laid over each other in order, so the nearest frames end up on top.
+/// None when there are no ghosts.
+fn merged_ghost(ghosts: &[(crate::doc::Image, u32)]) -> Option<(crate::doc::Image, u32)> {
+    let (first, _) = ghosts.first()?;
+    let mut merged = crate::doc::Image::new(first.w, first.h);
+    for (ghost, strength) in ghosts {
+        for (m, p) in merged.px.iter_mut().zip(&ghost.px) {
+            let a = p[3] as u32 * strength / 100;
+            *m = over(*m, [p[0], p[1], p[2], a as u8]);
+        }
+    }
+    Some((merged, 100))
 }
 
 #[cfg(test)]
@@ -624,22 +667,26 @@ mod tests {
     #[test]
     fn the_onion_skin_reaches_frames_on_both_sides() {
         // Frames 0 to 4 of one animation, with frame 2 current.
-        assert_eq!(onion_frames(0..5, 2, 1, 1, false, 50), vec![(1, 50), (3, 50)]);
-        assert_eq!(onion_frames(0..5, 2, 2, 0, false, 50), vec![(0, 25), (1, 50)], "only before, further back fainter");
+        assert_eq!(onion_frames(0..5, 2, 1, 1, false, 50), vec![(1, 50, true), (3, 50, false)]);
+        assert_eq!(
+            onion_frames(0..5, 2, 2, 0, false, 50),
+            vec![(0, 25, true), (1, 50, true)],
+            "only before, further back fainter"
+        );
         assert_eq!(onion_frames(0..5, 2, 0, 0, false, 50), Vec::new(), "no frames shown");
     }
 
     #[test]
     fn the_onion_skin_stops_at_the_ends_unless_the_animation_loops() {
         assert_eq!(onion_frames(0..5, 0, 1, 0, false, 50), Vec::new(), "nothing before the first frame");
-        assert_eq!(onion_frames(0..5, 0, 1, 0, true, 50), vec![(4, 50)], "a loop wraps to the last frame");
+        assert_eq!(onion_frames(0..5, 0, 1, 0, true, 50), vec![(4, 50, true)], "a loop wraps to the last frame");
         assert_eq!(onion_frames(0..1, 0, 3, 3, true, 50), Vec::new(), "a single frame has no onion skin");
     }
 
     #[test]
     fn the_onion_skin_loops_through_a_frame_tag() {
         // A tag over frames 2 to 4 of 0 to 6: a loop wraps from the tag's first frame to its last.
-        assert_eq!(onion_frames(2..5, 2, 1, 0, true, 50), vec![(4, 50)], "wraps to the tag's last frame");
+        assert_eq!(onion_frames(2..5, 2, 1, 0, true, 50), vec![(4, 50, true)], "wraps to the tag's last frame");
         assert_eq!(
             onion_frames(2..5, 2, 1, 0, false, 50),
             Vec::new(),
@@ -650,14 +697,36 @@ mod tests {
     #[test]
     fn selected_frames_are_the_onion_skin() {
         // Frames 0 to 3 selected, with frame 1 current: frame 3 is two away, so it is fainter.
-        assert_eq!(selected_onion_frames(0..4, 1, 50), vec![(3, 25), (0, 50), (2, 50)]);
+        assert_eq!(selected_onion_frames(0..4, 1, 50), vec![(3, 25, false), (0, 50, true), (2, 50, false)]);
         assert_eq!(selected_onion_frames(0..1, 0, 50), Vec::new(), "the current frame alone shows nothing extra");
     }
 
     #[test]
     fn the_onion_skin_never_repeats_a_frame() {
         // Two frames looping, asking for three before: the frames wrap onto each other.
-        assert_eq!(onion_frames(0..2, 0, 3, 0, true, 50), vec![(1, 50)]);
+        assert_eq!(onion_frames(0..2, 0, 3, 0, true, 50), vec![(1, 50, true)]);
+    }
+
+    #[test]
+    fn a_wrapped_frame_counts_as_before_the_current_one() {
+        // Frame 0 looping with one frame before: frame 3 comes before it, so it is red in red/blue mode.
+        assert_eq!(onion_frames(0..4, 0, 1, 0, true, 50), vec![(3, 50, true)]);
+    }
+
+    #[test]
+    fn the_merged_onion_skin_lays_the_ghosts_over_each_other() {
+        use crate::doc::Image;
+        let mut near = Image::new(2, 1);
+        near.px[0] = [0, 0, 255, 255];
+        let mut far = Image::new(2, 1);
+        far.px[0] = [255, 0, 0, 255];
+        far.px[1] = [255, 0, 0, 255];
+        // The far frame at 50% is laid under the near frame, which covers the first pixel.
+        let (merged, strength) = merged_ghost(&[(far, 50), (near, 100)]).unwrap();
+        assert_eq!(strength, 100, "the strength is in the alpha already");
+        assert_eq!(merged.px[0], [0, 0, 255, 255], "the nearest frame is on top");
+        assert_eq!(merged.px[1][3], 127, "the far frame shows at half strength where nothing covers it");
+        assert!(merged_ghost(&[]).is_none(), "no frames, no ghost");
     }
 
     #[test]

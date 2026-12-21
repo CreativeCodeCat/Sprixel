@@ -247,6 +247,9 @@ pub enum Cmd {
     ToggleTransparent,
     ToggleOnion,
     ToggleOnionCurrentOnly,
+    /// Moves the onion skin to its next mode: normal, red/blue, then merged.
+    CycleOnionMode,
+    ToggleOnionInFront,
     AdjustOnionBefore(i32),
     AdjustOnionAfter(i32),
     /// Moves the onion skin opacity one step up or down, to the next multiple of `ONION_OPACITY_STEP`.
@@ -898,6 +901,10 @@ pub struct App {
     pub onion_tint: Option<Rgba>,
     /// Whether the onion skin shows only the current layer.
     pub onion_current_only: bool,
+    /// How the onion skin draws the frames around the current one.
+    pub onion_mode: crate::animation::OnionMode,
+    /// Whether the onion skin is drawn over the frame's pixels rather than behind them.
+    pub onion_in_front: bool,
     pub selection: Option<IRect>,
     /// Ramp shading: the Shading tool steps pixels along a colour ramp rather than by a fixed amount.
     pub shade_ink: bool,
@@ -1085,6 +1092,8 @@ impl App {
             play_speed: 100,
             onion_tint: None,
             onion_current_only: false,
+            onion_mode: crate::animation::OnionMode::Normal,
+            onion_in_front: false,
             preview_back: false,
             play_acc: 0.0,
             selection: None,
@@ -2276,6 +2285,8 @@ impl App {
                 | ToggleTransparent
                 | ToggleOnion
                 | ToggleOnionCurrentOnly
+                | CycleOnionMode
+                | ToggleOnionInFront
                 | AdjustOnionBefore(_)
                 | AdjustOnionAfter(_)
                 | AdjustOnionOpacity(_)
@@ -3190,6 +3201,14 @@ impl App {
             ToggleOnion => self.onion = !self.onion,
             ToggleOnionCurrentOnly => {
                 self.onion_current_only = !self.onion_current_only;
+                self.settings_dirty = true;
+            }
+            CycleOnionMode => {
+                self.onion_mode = self.onion_mode.cycle();
+                self.settings_dirty = true;
+            }
+            ToggleOnionInFront => {
+                self.onion_in_front = !self.onion_in_front;
                 self.settings_dirty = true;
             }
             AdjustOnionBefore(d) => {
@@ -5081,6 +5100,18 @@ mod tests {
         app.onion_opacity = 2;
         app.run(Cmd::AdjustOnionOpacity(-1));
         assert_eq!(app.onion_opacity, 0);
+    }
+
+    #[test]
+    fn the_onion_skin_mode_and_front_are_set_from_commands() {
+        use crate::animation::OnionMode;
+        let mut app = App::new();
+        assert_eq!((app.onion_mode, app.onion_in_front), (OnionMode::Normal, false));
+        app.run(Cmd::CycleOnionMode);
+        assert_eq!(app.onion_mode, OnionMode::RedBlue);
+        app.run(Cmd::ToggleOnionInFront);
+        assert!(app.onion_in_front);
+        assert!(app.settings_dirty, "the choice is saved with the settings");
     }
 
     #[test]

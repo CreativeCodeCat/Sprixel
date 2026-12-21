@@ -5,6 +5,52 @@ use std::ops::Range;
 use crate::app::App;
 use crate::doc::{Sprite, TagDirection};
 
+/// How the onion skin draws the frames around the current one.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum OnionMode {
+    /// Each frame in its own colours, or in the tint.
+    #[default]
+    Normal,
+    /// The frames before the current one in red, the frames after it in blue.
+    RedBlue,
+    /// All the frames shown, combined into one ghost.
+    Merged,
+}
+
+impl OnionMode {
+    /// The mode the Onion Skin dialog's button moves to next.
+    pub fn cycle(self) -> Self {
+        match self {
+            OnionMode::Normal => OnionMode::RedBlue,
+            OnionMode::RedBlue => OnionMode::Merged,
+            OnionMode::Merged => OnionMode::Normal,
+        }
+    }
+
+    /// The name shown in the Onion Skin dialog.
+    pub fn label(self) -> &'static str {
+        match self {
+            OnionMode::Normal => "Normal",
+            OnionMode::RedBlue => "Red/blue",
+            OnionMode::Merged => "Merged",
+        }
+    }
+
+    /// The name written to the settings file.
+    pub fn key(self) -> &'static str {
+        match self {
+            OnionMode::Normal => "normal",
+            OnionMode::RedBlue => "red_blue",
+            OnionMode::Merged => "merged",
+        }
+    }
+
+    /// The mode named in the settings file, if it is one.
+    pub fn from_key(key: &str) -> Option<Self> {
+        [OnionMode::Normal, OnionMode::RedBlue, OnionMode::Merged].into_iter().find(|m| m.key() == key)
+    }
+}
+
 /// The frame after `frame` within `range`, for playing in `dir`. `back` records a ping-pong on its way back.
 /// Returns None when playback is at its end and not looping. When `frame` is outside `range` (the tag
 /// changed), playback starts again from the first frame it plays.
@@ -139,6 +185,18 @@ impl App {
 mod tests {
     use super::*;
     use crate::app::Cmd;
+
+    #[test]
+    fn the_onion_modes_cycle_and_are_saved_by_name() {
+        assert_eq!(OnionMode::default(), OnionMode::Normal);
+        assert_eq!(OnionMode::Normal.cycle(), OnionMode::RedBlue);
+        assert_eq!(OnionMode::RedBlue.cycle(), OnionMode::Merged);
+        assert_eq!(OnionMode::Merged.cycle(), OnionMode::Normal);
+        for m in [OnionMode::Normal, OnionMode::RedBlue, OnionMode::Merged] {
+            assert_eq!(OnionMode::from_key(m.key()), Some(m));
+        }
+        assert_eq!(OnionMode::from_key("sideways"), None, "an unknown mode is not guessed");
+    }
 
     /// The frames a playhead visits, one per 100 ms step, for at most `steps` steps.
     fn visited(frame: usize, dir: crate::doc::TagDirection, looping: bool, steps: usize) -> Vec<usize> {
