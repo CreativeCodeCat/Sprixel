@@ -2048,6 +2048,8 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
         PopupKind::Menu(4) | PopupKind::FrameCtx => vec![
             act("New Frame", "Alt+N", Cmd::FrameNew, true),
             act("Duplicate Frame", "Alt+D", Cmd::FrameDuplicate, true),
+            act("Copy Frame", "", Cmd::FrameCopy, true),
+            act("Paste Frame", "", Cmd::FramePaste, app.frame_clip.is_some()),
             act("Delete Frame", "Alt+Del", Cmd::FrameDelete, nf > 1),
             Sep,
             act(if app.playing { "Pause" } else { "Play" }, "Enter", Cmd::PlayToggle, nf > 1),

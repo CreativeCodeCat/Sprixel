@@ -762,6 +762,39 @@ mod tests {
     }
 
     #[test]
+    fn a_frame_copies_and_pastes_as_a_new_unlinked_frame_and_undoes() {
+        let mut app = App::new();
+        app.doc.cel_mut(0, 0).set(0, 0, [1, 2, 3, 255]);
+        app.run(Cmd::FramePaste);
+        assert!(app.status.starts_with("Copy a frame first"), "{}", app.status);
+        app.run(Cmd::FrameCopy);
+        app.run(Cmd::FrameNew);
+        assert_eq!(app.doc.frames.len(), 2);
+        app.run(Cmd::FramePaste);
+        assert_eq!(app.doc.frames.len(), 3, "the paste is a new frame");
+        assert_eq!(app.frame, 2, "the pasted frame is the current one");
+        assert_eq!(app.doc.cel(2, 0).get(0, 0), [1, 2, 3, 255], "every cel is copied");
+        assert!(app.doc.frames[2].links.is_empty(), "the paste starts unlinked");
+        app.run(Cmd::Undo);
+        assert_eq!(app.doc.frames.len(), 2, "one undo removes the paste");
+    }
+
+    #[test]
+    fn a_copied_frame_is_refused_when_the_sprite_has_other_layers_or_size() {
+        let mut app = App::new();
+        app.run(Cmd::FrameCopy);
+        app.doc.insert_layer(1, crate::doc::Layer::new("Two"), None);
+        app.run(Cmd::FramePaste);
+        assert!(app.status.starts_with("The copied frame has 1 layers"), "{}", app.status);
+        assert_eq!(app.doc.frames.len(), 1, "nothing is pasted");
+        app.doc.remove_layer(1);
+        app.doc.w += 1;
+        app.run(Cmd::FramePaste);
+        assert!(app.status.contains("another size"), "{}", app.status);
+        assert_eq!(app.doc.frames.len(), 1);
+    }
+
+    #[test]
     fn removing_unused_tiles_keeps_the_chosen_tile_and_undoes() {
         let mut app = App::new();
         app.doc = crate::doc::Sprite::new(4, 2);

@@ -163,6 +163,10 @@ pub enum Cmd {
     ContinueFrames,
     FrameNew,
     FrameDuplicate,
+    /// Copies the current frame, with every layer's cel, to the frame clipboard.
+    FrameCopy,
+    /// Pastes the frame clipboard as a new frame after the current one.
+    FramePaste,
     FrameDelete,
     FramePrev,
     FrameNext,
@@ -786,6 +790,8 @@ pub struct App {
     pub palette_clip: Option<Rgba>,
     /// Layers copied with Layer › Copy Layer, kept across tabs.
     pub layer_clip: Option<Vec<crate::layers::StackedLayer>>,
+    /// The frame copied with Frame › Copy Frame, kept across tabs.
+    pub frame_clip: Option<Frame>,
     /// A swatch being dragged to a new place in the palette.
     pub palette_drag: Option<PaletteDrag>,
     /// Colours recently painted with, newest first. Not saved with the document.
@@ -995,6 +1001,7 @@ impl App {
             palette_sel: 2,
             palette_clip: None,
             layer_clip: None,
+            frame_clip: None,
             palette_drag: None,
             recent_colours: Vec::new(),
             colour_history: Vec::new(),
@@ -2708,6 +2715,29 @@ impl App {
                 let frame = Frame { links: Vec::new(), ..self.doc.frames[self.frame].clone() };
                 self.frame = self.doc.insert_frame_after(self.frame, frame);
             }
+            FrameCopy => {
+                self.frame_clip = Some(self.doc.frames[self.frame].clone());
+                self.set_status(format!("Copied frame {}", self.frame + 1));
+            }
+            FramePaste => match self.frame_clip.clone() {
+                None => self.set_status("Copy a frame first (Frame › Copy Frame)"),
+                Some(f) if f.cels.len() != self.doc.layers.len() => self.set_status(format!(
+                    "The copied frame has {} layers and this sprite has {}",
+                    f.cels.len(),
+                    self.doc.layers.len()
+                )),
+                Some(f) if f.cels.first().is_some_and(|c| (c.w, c.h) != (self.doc.w, self.doc.h)) => {
+                    self.set_status("The copied frame is from a sprite of another size")
+                }
+                Some(f) => {
+                    self.push_undo();
+                    // Like a duplicate, the paste starts unlinked. Its tile grids are worked out again from
+                    // the pixels, since the tileset may differ.
+                    let frame = Frame { links: Vec::new(), grids: Vec::new(), ..f };
+                    self.frame = self.doc.insert_frame_after(self.frame, frame);
+                    self.set_status(format!("Pasted a frame as frame {}", self.frame + 1));
+                }
+            },
             FrameDelete => {
                 if self.doc.frames.len() > 1 {
                     self.push_undo();
@@ -3397,7 +3427,7 @@ impl App {
                 }
             }
         }
-        if matches!(cmd, FrameNew | FrameDuplicate | FrameDelete) {
+        if matches!(cmd, FrameNew | FrameDuplicate | FramePaste | FrameDelete) {
             self.playing = false;
         }
         // Any command other than Shift-click starts a new selection at the current frame.
