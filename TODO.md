@@ -474,8 +474,6 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] BMP — import and export
 - [x] TGA — import and export
 - [x] PCX — import of 8-bit palette files and 24-bit files; export is 24-bit
-- [ ] FLI
-- [ ] FLC
 - [x] Sprite sheet PNG
 - [x] PNG image sequences — File › Export › Export Frames as Images… writes NAME-0001.png and so on
 - [x] JSON metadata — sprite sheet, slice and texture atlas metadata
