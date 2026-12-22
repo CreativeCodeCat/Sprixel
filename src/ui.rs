@@ -6878,7 +6878,7 @@ mod tests {
         own.preview_source = Some(0);
         let mut c = Ctx::new(Canvas::new(480, 360));
         draw_preview_window(&mut own, &src, &mut c);
-        let red = c.cv.buf.iter().any(|&p| (p >> 16) & 0xff > 200 && (p >> 8) & 0xff < 60 && p & 0xff < 60);
+        let red = c.cv.buffer().iter().any(|&p| (p >> 16) & 0xff > 200 && (p >> 8) & 0xff < 60 && p & 0xff < 60);
         assert!(red, "the source's red pixel shows in the window");
     }
 

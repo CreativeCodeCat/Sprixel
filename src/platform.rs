@@ -9,6 +9,7 @@
 pub use crate::cursor::CursorStyle;
 
 use crate::core::Rect;
+use crate::renderer::Canvas;
 use std::collections::HashSet;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
@@ -483,17 +484,17 @@ impl Frame<'_> {
         (s.width.max(1) as usize, s.height.max(1) as usize)
     }
 
-    /// Shows `buf` (0xRRGGBB pixels, `size()` of them) in the window.
-    pub fn present(&mut self, buf: &[u32]) {
+    /// Shows the frame drawn on `cv` in the window: on the GPU when there is one, else from the framebuffer.
+    pub fn present(&mut self, cv: &mut Canvas) {
         let (w, h) = self.size();
-        if buf.len() != w * h {
+        if (cv.w as usize, cv.h as usize) != (w, h) {
             return;
         }
         if self.window.inner_size().width == 0 || self.window.inner_size().height == 0 {
             return;
         }
         if let Some(Presenter::Gpu(gpu)) = self.presenter {
-            if gpu.present(self.window, buf, w as u32, h as u32) {
+            if gpu.present(self.window, cv) {
                 return;
             }
             eprintln!("sprixel: switching to software presentation");
@@ -512,6 +513,7 @@ impl Frame<'_> {
             return;
         }
         let Ok(mut buffer) = surface.buffer_mut() else { return };
+        let buf = cv.buffer();
         if buffer.age() == 0 {
             buffer.copy_from_slice(buf);
         } else if let Some(rect) = changed_rect(buf, &buffer, w, h) {

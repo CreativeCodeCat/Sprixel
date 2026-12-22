@@ -31,7 +31,7 @@ src/
 ├── scripting.rs   Lua script engine, its sandbox and the `sprixel` API
 ├── plugins.rs     plugin folders, their permissions, settings and commands, effects and tools
 ├── update.rs      checks sprixel.org for a newer release; the only module that uses the network
-├── renderer.rs    framebuffer drawing: shapes, text, images, UI scale
+├── renderer.rs    draw list and software framebuffer: shapes, text, icon atlas, UI scale
 ├── canvas.rs      sprite viewport: zoom, pan, screen↔sprite mapping, overlays
 ├── icons.rs       vector UI icons
 ├── wayland_dnd.rs files dropped on the window under Wayland, which winit does not report
@@ -43,7 +43,7 @@ src/
 | Module | Status | Notes |
 |---|---|---|
 | `main.rs` | exists | startup, the main loop, `--convert` (see `formats.rs`), `--screenshot` |
-| `platform.rs` | exists | `winit` windows and input, `platform/gpu.rs` for wgpu presentation, `softbuffer` fallback, `rfd` file dialogs; key names and `Chord`, the shortcut type |
+| `platform.rs` | exists | `winit` windows and input, `platform/gpu.rs` for wgpu presentation and the GPU replay of the draw list, `softbuffer` fallback, `rfd` file dialogs; key names and `Chord`, the shortcut type |
 | `cursor.rs` | exists | |
 | `app.rs` | exists | `App`, `Cmd`, the rebindable shortcut table, dialogs and popups, document open, save and export |
 | `core.rs` | exists | `Rgba`, `CLEAR`, `IRect`, `Rect`, `over`, `mix`, `rgba_to_u32` |

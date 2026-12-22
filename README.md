@@ -1,6 +1,6 @@
 # Sprixel
 
-Sprixel is a pixel-art and animation editor written in Rust. It draws its own interface into a software framebuffer and presents it with wgpu when a hardware GPU is available, or with softbuffer otherwise.
+Sprixel is a pixel-art and animation editor written in Rust. It records each frame as a list of drawing steps, replays it on the GPU with wgpu when a hardware GPU is available, and otherwise draws it into a software framebuffer shown with softbuffer.
 
 Website: [sprixel.org](https://sprixel.org/)
 
@@ -407,7 +407,7 @@ The code follows the module plan in [LAYOUT.md](LAYOUT.md), which also lists the
 | [formats.rs](src/formats.rs) | `.sprixel` load/save, PNG, BMP, TGA, JPEG and PCX import/export, Aseprite import, GIF import and export, and batch conversion. |
 | [sheet.rs](src/sheet.rs) | Sprite sheet layout, trimming, extrusion and JSON metadata; the texture atlas of slices. |
 | [settings.rs](src/settings.rs) | Settings file, history file (recent and open files), recovery files, theme files. |
-| [renderer.rs](src/renderer.rs) | Software renderer with UI scaling: clipping, rounded panels, text, icons. |
+| [renderer.rs](src/renderer.rs) | Draw list and software renderer with UI scaling: clipping, rounded panels, text, icons from a packed atlas. |
 | [fonts.rs](src/fonts.rs) | Fonts for the text tool: the TrueType and OpenType fonts installed on the system, BDF bitmap fonts, and fonts imported into Sprixel's font folder. |
 | [scripting.rs](src/scripting.rs) | The Lua script engine: the sandbox, the `sprixel` API and its permissions, the scripts folder. |
 | [plugins.rs](src/plugins.rs) | Plugins: finding and checking them, their permissions, settings and saved state, and running their commands, effects and tools. |

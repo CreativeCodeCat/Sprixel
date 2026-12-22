@@ -52,7 +52,7 @@ fn screenshot(out: &std::path::Path, file: Option<&std::path::Path>) {
     for _ in 0..2 {
         ui::draw(&mut app, &mut ctx);
     }
-    let px = ctx.cv.buf.iter().map(|&c| [(c >> 16) as u8, (c >> 8) as u8, c as u8, 255]).collect();
+    let px = ctx.cv.buffer().iter().map(|&c| [(c >> 16) as u8, (c >> 8) as u8, c as u8, 255]).collect();
     let img = doc::Image::from_pixels(ctx.cv.w as usize, ctx.cv.h as usize, px);
     if let Err(e) = formats::save_png(out, &img) {
         eprintln!("sprixel: {e}");
@@ -411,7 +411,7 @@ impl Editors {
         ctx.time = time;
         editor.app.advance_preview_window(&source.app, dt_ms);
         ui::draw_preview_window(&mut editor.app, &source.app, &mut editor.ctx);
-        f.present(&editor.ctx.cv.buf);
+        f.present(&mut editor.ctx.cv);
         f.set_title(&format!("Preview: {}", source.app.title()));
         f.set_cursor(editor.ctx.cursor);
     }
@@ -482,7 +482,7 @@ impl platform::Program for Editors {
         // Painting happens while drawing, after the start-of-frame sync, so sync the edits made this frame.
         app.end_frame();
 
-        f.present(&ctx.cv.buf);
+        f.present(&mut ctx.cv);
         f.set_title(&app.title());
         f.set_cursor(ctx.cursor);
         for r in app.window_requests.drain(..) {

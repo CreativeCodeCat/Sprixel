@@ -3,7 +3,84 @@
 
 use crate::core::{mix, Rect};
 use std::collections::HashMap;
-use std::rc::Rc;
+
+/// The narrowest icon atlas, in texels.
+pub const ATLAS_MIN_WIDTH: u32 = 512;
+
+// --------------------------------------------------------------- display list
+
+/// One primitive drawing step. A frame's steps are recorded in order, then replayed onto the framebuffer by the
+/// software path or drawn by the GPU. Rectangles are clipped when they are recorded.
+pub enum Op {
+    /// The whole framebuffer, ignoring the clip.
+    Clear(u32),
+    Fill {
+        r: Rect,
+        color: u32,
+    },
+    Blend {
+        r: Rect,
+        color: u32,
+        a: u32,
+    },
+    BlendPx {
+        x: i32,
+        y: i32,
+        color: u32,
+        a: u32,
+    },
+    /// The icon's alpha mask at `size` by `size` pixels, drawn at (x, y) inside `clip`. The mask is looked up in
+    /// the atlas when the list is drawn, so the atlas can be packed again while a frame is being recorded.
+    Icon {
+        icon: crate::icons::Icon,
+        size: u16,
+        x: i32,
+        y: i32,
+        color: u32,
+        clip: Rect,
+    },
+}
+
+/// Draws `ops` onto `buf`, a framebuffer `w` pixels wide, in order. Icon masks come from `atlas`.
+fn replay(buf: &mut [u32], w: i32, ops: &[Op], atlas: &IconAtlas) {
+    for op in ops {
+        match op {
+            Op::Clear(color) => buf.fill(*color),
+            Op::Fill { r, color } => {
+                for y in r.y..r.bottom() {
+                    let row = (y * w) as usize;
+                    buf[row + r.x as usize..row + r.right() as usize].fill(*color);
+                }
+            }
+            Op::Blend { r, color, a } => {
+                for y in r.y..r.bottom() {
+                    let row = (y * w) as usize;
+                    for p in &mut buf[row + r.x as usize..row + r.right() as usize] {
+                        *p = mix(*p, *color, *a);
+                    }
+                }
+            }
+            Op::BlendPx { x, y, color, a } => {
+                let i = (y * w + x) as usize;
+                buf[i] = mix(buf[i], *color, *a);
+            }
+            Op::Icon { icon, size, x, y, color, clip } => {
+                let Some(p) = atlas.place(*icon, *size) else { continue };
+                let (texels, stride) = (atlas.alpha(), atlas.width() as i32);
+                for yy in 0..*size as i32 {
+                    for xx in 0..*size as i32 {
+                        let a = texels[((p.y as i32 + yy) * stride + p.x as i32 + xx) as usize] as u32;
+                        let (px, py) = (x + xx, y + yy);
+                        if a > 0 && clip.contains(px, py) {
+                            let i = (py * w + px) as usize;
+                            buf[i] = mix(buf[i], *color, a);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 // --------------------------------------------------------------- canvas
 
@@ -15,10 +92,16 @@ pub struct Canvas {
     /// Physical size in pixels.
     pub w: i32,
     pub h: i32,
-    pub buf: Vec<u32>,
+    buf: Vec<u32>,
     /// Physical clip rectangle.
     clip: Rect,
-    icon_cache: HashMap<(u8, u16), Rc<Vec<u8>>>,
+    /// Primitives drawn since the framebuffer was last brought up to date, in drawing order.
+    ops: Vec<Op>,
+    /// How many of `ops` are already on `buf`.
+    applied: usize,
+    atlas: IconAtlas,
+    /// The icon sizes in `atlas`, so that it can be packed again when a new size is needed.
+    atlas_sizes: Vec<u16>,
     /// UI scale factor (1.0 = 100%).
     pub scale: f32,
 }
@@ -30,15 +113,36 @@ impl Canvas {
             h: h as i32,
             buf: vec![0; w * h],
             clip: Rect::new(0, 0, w as i32, h as i32),
-            icon_cache: HashMap::new(),
+            ops: Vec::new(),
+            applied: 0,
+            atlas: IconAtlas::build(&[], &[], ATLAS_MIN_WIDTH),
+            atlas_sizes: Vec::new(),
             scale: 1.0,
         }
+    }
+
+    /// The framebuffer, with every primitive of the frame applied to it.
+    pub fn buffer(&mut self) -> &[u32] {
+        replay(&mut self.buf, self.w, &self.ops[self.applied..], &self.atlas);
+        self.applied = self.ops.len();
+        &self.buf
+    }
+
+    /// The frame's primitives in drawing order, for the GPU.
+    pub fn ops(&self) -> &[Op] {
+        &self.ops
+    }
+
+    /// The icon masks the primitives refer to.
+    pub fn atlas(&self) -> &IconAtlas {
+        &self.atlas
     }
 
     pub fn resize(&mut self, w: usize, h: usize) {
         if self.w == w as i32 && self.h == h as i32 {
             return;
         }
+        self.applied = 0;
         self.w = w as i32;
         self.h = h as i32;
         self.buf = vec![0; w * h];
@@ -88,8 +192,11 @@ impl Canvas {
         self.clip = old;
     }
 
+    /// Starts a frame. The clear overwrites everything drawn before it, so those primitives are dropped.
     pub fn clear(&mut self, color: u32) {
-        self.buf.fill(color);
+        self.ops.clear();
+        self.applied = 0;
+        self.ops.push(Op::Clear(color));
     }
 
     pub fn fill(&mut self, r: Rect, color: u32) {
@@ -99,12 +206,8 @@ impl Canvas {
 
     pub fn fill_p(&mut self, r: Rect, color: u32) {
         let r = r.intersect(&self.clip);
-        if r.is_empty() {
-            return;
-        }
-        for y in r.y..r.bottom() {
-            let row = (y * self.w) as usize;
-            self.buf[row + r.x as usize..row + r.right() as usize].fill(color);
+        if !r.is_empty() {
+            self.ops.push(Op::Fill { r, color });
         }
     }
 
@@ -115,14 +218,8 @@ impl Canvas {
 
     pub fn blend_fill_p(&mut self, r: Rect, color: u32, a: u32) {
         let r = r.intersect(&self.clip);
-        if r.is_empty() || a == 0 {
-            return;
-        }
-        for y in r.y..r.bottom() {
-            let row = (y * self.w) as usize;
-            for p in &mut self.buf[row + r.x as usize..row + r.right() as usize] {
-                *p = mix(*p, color, a);
-            }
+        if !r.is_empty() && a != 0 {
+            self.ops.push(Op::Blend { r, color, a });
         }
     }
 
@@ -130,8 +227,7 @@ impl Canvas {
     #[inline]
     pub fn blend_px(&mut self, x: i32, y: i32, color: u32, a: u32) {
         if self.clip.contains(x, y) {
-            let i = (y * self.w + x) as usize;
-            self.buf[i] = mix(self.buf[i], color, a);
+            self.ops.push(Op::BlendPx { x, y, color, a });
         }
     }
 
@@ -267,24 +363,13 @@ impl Canvas {
 
     pub fn icon(&mut self, icon: crate::icons::Icon, x: i32, y: i32, size: u16, color: u32) {
         let (px, py, ps) = (self.sv(x), self.sv(y), self.font_px(size));
-        let key = (icon as u8, ps);
-        let mask = match self.icon_cache.get(&key) {
-            Some(m) => m.clone(),
-            None => {
-                let m = Rc::new(crate::icons::render(icon, ps as usize));
-                self.icon_cache.insert(key, m.clone());
-                m
-            }
-        };
-        let s = ps as i32;
-        for yy in 0..s {
-            for xx in 0..s {
-                let a = mask[(yy * s + xx) as usize] as u32;
-                if a > 0 {
-                    self.blend_px(px + xx, py + yy, color, a);
-                }
-            }
+        if self.atlas.place(icon, ps).is_none() {
+            self.atlas_sizes.push(ps);
+            let widest = self.atlas_sizes.iter().copied().max().unwrap_or(0) as u32;
+            let width = widest.next_power_of_two().max(ATLAS_MIN_WIDTH);
+            self.atlas = IconAtlas::build(crate::icons::ALL, &self.atlas_sizes, width);
         }
+        self.ops.push(Op::Icon { icon, size: ps, x: px, y: py, color, clip: self.clip });
     }
 
     pub fn icon_center(&mut self, icon: crate::icons::Icon, r: Rect, size: u16, color: u32) {
@@ -411,5 +496,193 @@ pub(crate) fn text_glyph(ch: char) -> [u8; 7] {
         'y' => [0, 0, 17, 17, 15, 1, 14],
         'z' => [0, 0, 31, 2, 4, 8, 31],
         _ => bitmap_glyph(ch),
+    }
+}
+
+// --------------------------------------------------------------- icon atlas
+
+/// Where one icon mask sits in an `IconAtlas`, in texels. The mask is `size` by `size` texels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AtlasRect {
+    pub x: u32,
+    pub y: u32,
+    pub size: u32,
+}
+
+/// The alpha masks of icons at several sizes, packed into one texture, so the GPU can draw every icon from a single
+/// texture. Masks are packed in shelves, tallest first. A mask wider than the texture is left out; `place` then
+/// returns None for it, and the caller draws it on the CPU instead.
+pub struct IconAtlas {
+    width: u32,
+    height: u32,
+    alpha: Vec<u8>,
+    places: HashMap<(u8, u16), AtlasRect>,
+    /// Differs for every atlas built, so the GPU knows when to upload again.
+    version: u64,
+}
+
+static NEXT_ATLAS_VERSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+impl IconAtlas {
+    /// Packs every icon in `icons` at every size in `sizes`, `width` texels across.
+    pub fn build(icons: &[crate::icons::Icon], sizes: &[u16], width: u32) -> Self {
+        let mut jobs: Vec<(crate::icons::Icon, u16)> =
+            icons.iter().flat_map(|&icon| sizes.iter().map(move |&size| (icon, size))).collect();
+        jobs.sort_by_key(|&(_, size)| std::cmp::Reverse(size));
+
+        let mut places = HashMap::new();
+        let (mut x, mut y, mut shelf) = (0u32, 0u32, 0u32);
+        for &(icon, size) in &jobs {
+            let s = size as u32;
+            if s == 0 || s > width {
+                continue;
+            }
+            if x + s > width {
+                x = 0;
+                y += shelf;
+                shelf = 0;
+            }
+            places.insert((icon as u8, size), AtlasRect { x, y, size: s });
+            x += s;
+            shelf = shelf.max(s);
+        }
+        let height = (y + shelf).max(1);
+
+        let mut alpha = vec![0u8; (width * height) as usize];
+        for &(icon, size) in &jobs {
+            let Some(r) = places.get(&(icon as u8, size)) else { continue };
+            let mask = crate::icons::render(icon, size as usize);
+            for row in 0..r.size as usize {
+                let dst = (r.y as usize + row) * width as usize + r.x as usize;
+                let src = row * r.size as usize;
+                alpha[dst..dst + r.size as usize].copy_from_slice(&mask[src..src + r.size as usize]);
+            }
+        }
+        let version = NEXT_ATLAS_VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Self { width, height, alpha, places, version }
+    }
+
+    /// Identifies this atlas's contents; a different atlas has a different version.
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
+    /// Texels across the texture.
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    /// Texels down the texture.
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+
+    /// The alpha of every texel, row by row.
+    pub fn alpha(&self) -> &[u8] {
+        &self.alpha
+    }
+
+    /// Where `icon` at `size` px is in the texture, or None if it was not packed.
+    pub fn place(&self, icon: crate::icons::Icon, size: u16) -> Option<AtlasRect> {
+        self.places.get(&(icon as u8, size)).copied()
+    }
+}
+
+#[cfg(test)]
+mod atlas_tests {
+    use super::*;
+    use crate::icons::{self, Icon};
+
+    const SIZES: [u16; 4] = [8, 12, 16, 24];
+
+    #[test]
+    fn every_icon_at_every_size_is_packed_inside_the_texture_without_overlap() {
+        let atlas = IconAtlas::build(icons::ALL, &SIZES, 128);
+        let mut rects = Vec::new();
+        for &icon in icons::ALL {
+            for &size in &SIZES {
+                let r = atlas.place(icon, size).expect("fits the texture");
+                assert_eq!(r.size, size as u32);
+                assert!(r.x + r.size <= atlas.width() && r.y + r.size <= atlas.height());
+                rects.push(r);
+            }
+        }
+        for (i, a) in rects.iter().enumerate() {
+            for b in &rects[i + 1..] {
+                let apart = a.x + a.size <= b.x || b.x + b.size <= a.x || a.y + a.size <= b.y || b.y + b.size <= a.y;
+                assert!(apart, "{a:?} overlaps {b:?}");
+            }
+        }
+        assert_eq!(atlas.alpha().len(), (atlas.width() * atlas.height()) as usize);
+    }
+
+    #[test]
+    fn a_packed_mask_is_the_icon_drawn_at_that_size() {
+        let atlas = IconAtlas::build(icons::ALL, &SIZES, 128);
+        for icon in [Icon::Lasso, Icon::MagicWand, Icon::Pencil] {
+            for &size in &SIZES {
+                let r = atlas.place(icon, size).unwrap();
+                let mask = icons::render(icon, size as usize);
+                for row in 0..size as usize {
+                    let start = (r.y as usize + row) * atlas.width() as usize + r.x as usize;
+                    let texels = &atlas.alpha()[start..start + size as usize];
+                    assert_eq!(texels, &mask[row * size as usize..(row + 1) * size as usize], "{icon:?} at {size}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_mask_wider_than_the_texture_is_not_packed() {
+        let atlas = IconAtlas::build(&[Icon::Lasso], &[16, 4], 8);
+        assert_eq!(atlas.place(Icon::Lasso, 16), None, "the caller draws it on the CPU instead");
+        assert!(atlas.place(Icon::Lasso, 4).is_some());
+    }
+}
+
+#[cfg(test)]
+mod display_list_tests {
+    use super::*;
+    use crate::icons::Icon;
+
+    #[test]
+    fn a_clear_starts_the_frame_and_drops_what_came_before() {
+        let mut cv = Canvas::new(8, 8);
+        cv.clear(1);
+        cv.fill(Rect::new(0, 0, 4, 4), 2);
+        cv.clear(3);
+        assert_eq!(cv.ops().len(), 1, "only the new clear is left");
+        assert!(cv.buffer().iter().all(|&p| p == 3));
+    }
+
+    #[test]
+    fn asking_for_the_buffer_twice_does_not_draw_twice() {
+        let mut cv = Canvas::new(8, 8);
+        cv.clear(0);
+        cv.blend_fill(Rect::new(0, 0, 8, 8), 0xffffff, 128);
+        let once = cv.buffer().to_vec();
+        let twice = cv.buffer().to_vec();
+        assert_eq!(once, twice);
+        assert_eq!(once[0], mix(0, 0xffffff, 128));
+    }
+
+    #[test]
+    fn packing_the_atlas_again_for_a_bigger_icon_keeps_the_smaller_ones() {
+        let mut alone = Canvas::new(64, 64);
+        alone.clear(0);
+        alone.icon(Icon::Lasso, 0, 0, 8, 0xffffff);
+        let expected = alone.buffer().to_vec();
+
+        // The bigger icon is drawn first, so the small one is packed into an atlas that was rebuilt for it.
+        let mut mixed = Canvas::new(64, 64);
+        mixed.clear(0);
+        mixed.icon(Icon::Lasso, 40, 0, 32, 0xffffff);
+        mixed.icon(Icon::Lasso, 0, 0, 8, 0xffffff);
+        let got = mixed.buffer();
+        for y in 0..8 {
+            for x in 0..8 {
+                assert_eq!(got[y * 64 + x], expected[y * 64 + x], "pixel ({x}, {y})");
+            }
+        }
     }
 }

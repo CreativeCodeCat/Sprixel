@@ -1,10 +1,315 @@
-//! wgpu presentation of the editor framebuffer. Window and surface ownership
-//! stay in the platform layer, and the editor can still render without a GPU.
+//! wgpu presentation. Each frame's draw list is replayed on the GPU into a texture, which is then copied to the window.
+//! Window and surface ownership stay in the platform layer, and the software path can still render without a GPU.
 
+use crate::core::Rect;
+use crate::renderer::{Canvas, IconAtlas, Op};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use wgpu::*;
 use winit::window::Window;
+
+/// Floats per vertex: position (2), texture coordinate (2), colour with alpha (4), and whether the vertex is solid (1).
+const FLOATS: usize = 9;
+
+const VERTEX_ATTRIBUTES: [VertexAttribute; 4] = [
+    VertexAttribute { format: VertexFormat::Float32x2, offset: 0, shader_location: 0 },
+    VertexAttribute { format: VertexFormat::Float32x2, offset: 8, shader_location: 1 },
+    VertexAttribute { format: VertexFormat::Float32x4, offset: 16, shader_location: 2 },
+    VertexAttribute { format: VertexFormat::Float32, offset: 32, shader_location: 3 },
+];
+
+/// Source over, on colour. The target's alpha is left alone.
+const BLEND: BlendState = BlendState {
+    color: BlendComponent {
+        src_factor: BlendFactor::SrcAlpha,
+        dst_factor: BlendFactor::OneMinusSrcAlpha,
+        operation: BlendOperation::Add,
+    },
+    alpha: BlendComponent {
+        src_factor: BlendFactor::Zero,
+        dst_factor: BlendFactor::One,
+        operation: BlendOperation::Add,
+    },
+};
+
+const SHADER: &str = "
+struct Vertex {
+    @location(0) pos: vec2<f32>,
+    @location(1) uv: vec2<f32>,
+    @location(2) color: vec4<f32>,
+    @location(3) solid: f32,
+};
+
+struct Varyings {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) color: vec4<f32>,
+    @location(2) solid: f32,
+};
+
+@group(0) @binding(0) var atlas: texture_2d<f32>;
+@group(0) @binding(1) var nearest: sampler;
+
+@vertex
+fn vertex(v: Vertex) -> Varyings {
+    var out: Varyings;
+    out.pos = vec4<f32>(v.pos, 0.0, 1.0);
+    out.uv = v.uv;
+    out.color = v.color;
+    out.solid = v.solid;
+    return out;
+}
+
+@fragment
+fn fragment(v: Varyings) -> @location(0) vec4<f32> {
+    let coverage = select(textureSampleLevel(atlas, nearest, v.uv, 0.0).r, 1.0, v.solid > 0.5);
+    return vec4<f32>(v.color.rgb, v.color.a * coverage);
+}
+";
+
+/// Draws a frame's list in one pass. Every primitive is two triangles, and the triangles are in drawing order, so
+/// overlapping primitives blend as they do on the software path.
+pub(super) struct Replay {
+    pipeline: RenderPipeline,
+    layout: BindGroupLayout,
+    sampler: Sampler,
+    /// The atlas version the bind group was made for, and the group itself.
+    atlas: Option<(u64, BindGroup)>,
+    /// The vertex buffer and its capacity in bytes.
+    vertices: Option<(Buffer, u64)>,
+}
+
+impl Replay {
+    pub(super) fn new(device: &Device) -> Self {
+        let shader = device.create_shader_module(ShaderModuleDescriptor {
+            label: Some("Sprixel draw list"),
+            source: ShaderSource::Wgsl(SHADER.into()),
+        });
+        let layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("Sprixel icon atlas"),
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: true },
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Sampler(SamplerBindingType::NonFiltering),
+                    count: None,
+                },
+            ],
+        });
+        let sampler = device.create_sampler(&SamplerDescriptor {
+            label: Some("Sprixel nearest"),
+            mag_filter: FilterMode::Nearest,
+            min_filter: FilterMode::Nearest,
+            ..Default::default()
+        });
+        let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: Some("Sprixel draw list"),
+            bind_group_layouts: &[&layout],
+            push_constant_ranges: &[],
+        });
+        let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("Sprixel draw list"),
+            layout: Some(&pipeline_layout),
+            vertex: VertexState {
+                module: &shader,
+                entry_point: Some("vertex"),
+                compilation_options: Default::default(),
+                buffers: &[VertexBufferLayout {
+                    array_stride: (FLOATS * 4) as u64,
+                    step_mode: VertexStepMode::Vertex,
+                    attributes: &VERTEX_ATTRIBUTES,
+                }],
+            },
+            primitive: PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: MultisampleState::default(),
+            fragment: Some(FragmentState {
+                module: &shader,
+                entry_point: Some("fragment"),
+                compilation_options: Default::default(),
+                targets: &[Some(ColorTargetState {
+                    format: TextureFormat::Rgba8Unorm,
+                    blend: Some(BLEND),
+                    write_mask: ColorWrites::ALL,
+                })],
+            }),
+            multiview: None,
+            cache: None,
+        });
+        Self { pipeline, layout, sampler, atlas: None, vertices: None }
+    }
+
+    /// Draws `cv`'s frame into `target`, an `Rgba8Unorm` view of the canvas size. The target keeps what it held
+    /// where the frame draws nothing, as the software framebuffer does.
+    pub(super) fn draw(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        encoder: &mut CommandEncoder,
+        target: &TextureView,
+        cv: &Canvas,
+    ) {
+        self.upload_atlas(device, queue, cv.atlas());
+        let floats = vertices(cv.ops(), cv.atlas(), cv.w, cv.h);
+        let count = (floats.len() / FLOATS) as u32;
+        if count == 0 {
+            return;
+        }
+        let bytes: Vec<u8> = floats.iter().flat_map(|f| f.to_ne_bytes()).collect();
+        let needed = bytes.len() as u64;
+        if self.vertices.as_ref().is_none_or(|(_, capacity)| *capacity < needed) {
+            let capacity = needed.next_power_of_two();
+            let buffer = device.create_buffer(&BufferDescriptor {
+                label: Some("Sprixel draw list vertices"),
+                size: capacity,
+                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.vertices = Some((buffer, capacity));
+        }
+        let Some((buffer, _)) = &self.vertices else { return };
+        queue.write_buffer(buffer, 0, &bytes);
+
+        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+            label: Some("Sprixel draw list"),
+            color_attachments: &[Some(RenderPassColorAttachment {
+                view: target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: Operations { load: LoadOp::Load, store: StoreOp::Store },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        let Some((_, group)) = &self.atlas else { return };
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, group, &[]);
+        pass.set_vertex_buffer(0, buffer.slice(..needed));
+        pass.draw(0..count, 0..1);
+    }
+
+    /// Uploads the atlas if it differs from the one on the GPU.
+    fn upload_atlas(&mut self, device: &Device, queue: &Queue, atlas: &IconAtlas) {
+        if self.atlas.as_ref().is_some_and(|(version, _)| *version == atlas.version()) {
+            return;
+        }
+        let size = Extent3d { width: atlas.width(), height: atlas.height(), depth_or_array_layers: 1 };
+        let texture = device.create_texture(&TextureDescriptor {
+            label: Some("Sprixel icon atlas"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::R8Unorm,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            texture.as_image_copy(),
+            atlas.alpha(),
+            TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(atlas.width()),
+                rows_per_image: Some(atlas.height()),
+            },
+            size,
+        );
+        let view = texture.create_view(&TextureViewDescriptor::default());
+        let group = device.create_bind_group(&BindGroupDescriptor {
+            label: Some("Sprixel icon atlas"),
+            layout: &self.layout,
+            entries: &[
+                BindGroupEntry { binding: 0, resource: BindingResource::TextureView(&view) },
+                BindGroupEntry { binding: 1, resource: BindingResource::Sampler(&self.sampler) },
+            ],
+        });
+        self.atlas = Some((atlas.version(), group));
+    }
+}
+
+/// The vertices of `ops` in drawing order, as floats, for a `cv`-sized target. Icons whose atlas entry is missing,
+/// or which are fully clipped, draw nothing.
+fn vertices(ops: &[Op], atlas: &IconAtlas, w: i32, h: i32) -> Vec<f32> {
+    let mut out = Vec::new();
+    for op in ops {
+        match op {
+            Op::Clear(color) => push_rect(&mut out, Rect::new(0, 0, w, h), (w, h), None, solid(*color, 255)),
+            Op::Fill { r, color } => push_rect(&mut out, *r, (w, h), None, solid(*color, 255)),
+            Op::Blend { r, color, a } => push_rect(&mut out, *r, (w, h), None, solid(*color, *a)),
+            Op::BlendPx { x, y, color, a } => {
+                push_rect(&mut out, Rect::new(*x, *y, 1, 1), (w, h), None, solid(*color, *a))
+            }
+            Op::Icon { icon, size, x, y, color, clip } => {
+                let Some(place) = atlas.place(*icon, *size) else { continue };
+                let s = *size as i32;
+                let r = Rect::new(*x, *y, s, s).intersect(clip);
+                if r.is_empty() {
+                    continue;
+                }
+                // Texel centres sit on pixel centres, so the nearest sample is the texel the mask has at that pixel.
+                let (tw, th) = (atlas.width() as f32, atlas.height() as f32);
+                let (u0, v0) = ((place.x as i32 + r.x - x) as f32, (place.y as i32 + r.y - y) as f32);
+                let uv = [u0 / tw, v0 / th, (u0 + r.w as f32) / tw, (v0 + r.h as f32) / th];
+                let [cr, cg, cb] = rgb(*color);
+                push_rect(&mut out, r, (w, h), Some(uv), [cr, cg, cb, 1.0]);
+            }
+        }
+    }
+    out
+}
+
+/// A solid colour (`a` out of 255) for a rectangle, as the colour and alpha of the vertices.
+fn solid(color: u32, a: u32) -> [f32; 4] {
+    let [r, g, b] = rgb(color);
+    [r, g, b, a as f32 / 255.0]
+}
+
+/// The red, green and blue of a 0xRRGGBB colour, each in 0..=1.
+fn rgb(color: u32) -> [f32; 3] {
+    [((color >> 16) & 255) as f32 / 255.0, ((color >> 8) & 255) as f32 / 255.0, (color & 255) as f32 / 255.0]
+}
+
+/// Appends rectangle `r` as two triangles. `uv` is the atlas rectangle it samples (left, top, right, bottom), or None
+/// for a solid colour. The vertices' solid flag is 1 for a solid colour and 0 when the atlas supplies the coverage.
+fn push_rect(out: &mut Vec<f32>, r: Rect, target: (i32, i32), uv: Option<[f32; 4]>, color: [f32; 4]) {
+    let (fw, fh) = (target.0 as f32, target.1 as f32);
+    let (x0, y0, x1, y1) = (r.x as f32, r.y as f32, r.right() as f32, r.bottom() as f32);
+    let (uv, solid) = match uv {
+        Some(uv) => (uv, 0.0),
+        None => ([0.0; 4], 1.0),
+    };
+    let corners = [
+        ([x0, y0], [uv[0], uv[1]]),
+        ([x1, y0], [uv[2], uv[1]]),
+        ([x0, y1], [uv[0], uv[3]]),
+        ([x1, y1], [uv[2], uv[3]]),
+    ];
+    for i in [0, 1, 2, 2, 1, 3] {
+        let (p, t) = corners[i];
+        out.extend_from_slice(&[
+            p[0] / fw * 2.0 - 1.0,
+            1.0 - p[1] / fh * 2.0,
+            t[0],
+            t[1],
+            color[0],
+            color[1],
+            color[2],
+            color[3],
+            solid,
+        ]);
+    }
+}
 
 pub(super) struct Gpu {
     surface: Surface<'static>,
@@ -14,10 +319,15 @@ pub(super) struct Gpu {
     /// The presentation modes this surface supports, for `set_vsync`.
     present_modes: Vec<PresentMode>,
     blitter: util::TextureBlitter,
-    texture: Option<Texture>,
-    previous: Vec<u32>,
-    pixels: Vec<u8>,
+    replay: Replay,
+    target: Option<Target>,
     failed: Arc<AtomicBool>,
+}
+
+/// The offscreen texture a frame is drawn into, viewed for drawing and for the copy to the window.
+struct Target {
+    render: TextureView,
+    sample: TextureView,
 }
 
 impl Gpu {
@@ -49,18 +359,8 @@ impl Gpu {
             error.store(true, Ordering::Relaxed);
         }));
         let blitter = util::TextureBlitter::new(&device, config.format);
-        Ok(Self {
-            surface,
-            device,
-            queue,
-            config,
-            present_modes,
-            blitter,
-            texture: None,
-            previous: Vec::new(),
-            pixels: Vec::new(),
-            failed,
-        })
+        let replay = Replay::new(&device);
+        Ok(Self { surface, device, queue, config, present_modes, blitter, replay, target: None, failed })
     }
 
     /// Switches between waiting for the display's refresh (`on`) and presenting as soon as a frame is ready.
@@ -74,30 +374,42 @@ impl Gpu {
     }
 
     /// Returns false if presentation failed permanently and should switch to software.
-    pub(super) fn present(&mut self, window: &Window, buf: &[u32], w: u32, h: u32) -> bool {
+    pub(super) fn present(&mut self, window: &Window, cv: &Canvas) -> bool {
+        let (w, h) = (cv.w as u32, cv.h as u32);
         let limit = self.device.limits().max_texture_dimension_2d;
-        if self.failed.load(Ordering::Relaxed) || w > limit || h > limit {
+        let atlas = cv.atlas();
+        if self.failed.load(Ordering::Relaxed)
+            || w > limit
+            || h > limit
+            || atlas.width() > limit
+            || atlas.height() > limit
+        {
             return false;
         }
-        if self.texture.is_none() || (self.config.width, self.config.height) != (w, h) {
-            self.previous.clear();
+        if self.target.is_none() || (self.config.width, self.config.height) != (w, h) {
             self.config.width = w;
             self.config.height = h;
             self.surface.configure(&self.device, &self.config);
-            // The CPU framebuffer contains display-encoded RGB values. Match the
-            // surface's transfer function so the blit preserves those values.
-            let format =
-                if self.config.format.is_srgb() { TextureFormat::Rgba8UnormSrgb } else { TextureFormat::Rgba8Unorm };
-            self.texture = Some(self.device.create_texture(&TextureDescriptor {
-                label: Some("Sprixel framebuffer"),
+            // The list's colours are display-encoded values. The surface may be sRGB, which converts on write, so
+            // the copy samples the target through a view in the matching format and keeps the values unchanged.
+            let srgb = self.config.format.is_srgb();
+            let view_formats: &[TextureFormat] = if srgb { &[TextureFormat::Rgba8UnormSrgb] } else { &[] };
+            let texture = self.device.create_texture(&TextureDescriptor {
+                label: Some("Sprixel frame"),
                 size: Extent3d { width: w, height: h, depth_or_array_layers: 1 },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: TextureDimension::D2,
-                format,
-                usage: TextureUsages::COPY_DST | TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            }));
+                format: TextureFormat::Rgba8Unorm,
+                usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+                view_formats,
+            });
+            let sample_format = if srgb { TextureFormat::Rgba8UnormSrgb } else { TextureFormat::Rgba8Unorm };
+            self.target = Some(Target {
+                render: texture.create_view(&TextureViewDescriptor::default()),
+                sample: texture
+                    .create_view(&TextureViewDescriptor { format: Some(sample_format), ..Default::default() }),
+            });
         }
         if self.failed.load(Ordering::Relaxed) {
             return false;
@@ -106,7 +418,7 @@ impl Gpu {
             Ok(frame) => frame,
             Err(SurfaceError::Timeout) => return true,
             Err(SurfaceError::Lost | SurfaceError::Outdated) => {
-                self.texture = None;
+                self.target = None;
                 return true;
             }
             Err(e) => {
@@ -114,47 +426,13 @@ impl Gpu {
                 return false;
             }
         };
-        let Some(texture) = &self.texture else { return false };
-        if let Some(rect) = super::changed_rect(buf, &self.previous, w as usize, h as usize) {
-            self.pixels.clear();
-            self.pixels.reserve(rect.w as usize * rect.h as usize * 4);
-            for y in rect.y as usize..rect.bottom() as usize {
-                let start = y * w as usize + rect.x as usize;
-                let end = start + rect.w as usize;
-                for &pixel in &buf[start..end] {
-                    self.pixels.extend_from_slice(&[(pixel >> 16) as u8, (pixel >> 8) as u8, pixel as u8, 255]);
-                }
-            }
-            self.queue.write_texture(
-                TexelCopyTextureInfo {
-                    origin: Origin3d { x: rect.x as u32, y: rect.y as u32, z: 0 },
-                    ..texture.as_image_copy()
-                },
-                &self.pixels,
-                TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(rect.w as u32 * 4),
-                    rows_per_image: Some(rect.h as u32),
-                },
-                Extent3d { width: rect.w as u32, height: rect.h as u32, depth_or_array_layers: 1 },
-            );
-            // Remember exactly what is in the retained texture. Recreate the
-            // entire snapshot only on the first frame or after a resize.
-            if self.previous.len() != buf.len() {
-                self.previous.extend_from_slice(buf);
-            } else {
-                for y in rect.y as usize..rect.bottom() as usize {
-                    let start = y * w as usize + rect.x as usize;
-                    let end = start + rect.w as usize;
-                    self.previous[start..end].copy_from_slice(&buf[start..end]);
-                }
-            }
-        }
+        let Some(target) = &self.target else { return false };
         let mut encoder = self.device.create_command_encoder(&CommandEncoderDescriptor::default());
+        self.replay.draw(&self.device, &self.queue, &mut encoder, &target.render, cv);
         self.blitter.copy(
             &self.device,
             &mut encoder,
-            &texture.create_view(&TextureViewDescriptor::default()),
+            &target.sample,
             &frame.texture.create_view(&TextureViewDescriptor::default()),
         );
         self.queue.submit([encoder.finish()]);
@@ -193,5 +471,112 @@ mod tests {
         assert_eq!(present_mode_for(false, &[PresentMode::Fifo, PresentMode::Mailbox]), PresentMode::Mailbox);
         // A surface that only offers FIFO keeps it.
         assert_eq!(present_mode_for(false, &[PresentMode::Fifo]), PresentMode::Fifo);
+    }
+
+    #[test]
+    fn a_solid_rectangle_is_two_triangles_in_pixel_order() {
+        let mut out = Vec::new();
+        push_rect(&mut out, Rect::new(0, 0, 4, 2), (4, 2), None, [1.0, 0.0, 0.0, 1.0]);
+        assert_eq!(out.len(), 6 * FLOATS);
+        // The top-left corner is at the top-left of clip space.
+        assert_eq!((out[0], out[1]), (-1.0, 1.0));
+        // The solid flag is set on every vertex.
+        assert!(out.chunks(FLOATS).all(|v| v[8] == 1.0));
+    }
+}
+
+#[cfg(test)]
+mod replay_tests {
+    use super::*;
+    use crate::icons::Icon;
+
+    /// A device for drawing offscreen, or None when this machine has no adapter.
+    fn offscreen_device() -> Option<(Device, Queue)> {
+        let instance = Instance::new(&InstanceDescriptor { backends: Backends::PRIMARY, ..Default::default() });
+        let adapter = pollster::block_on(instance.request_adapter(&RequestAdapterOptions::default())).ok()?;
+        pollster::block_on(adapter.request_device(&DeviceDescriptor::default())).ok()
+    }
+
+    /// Draws the frame on the GPU and reads the target back as 0xRRGGBB pixels.
+    fn draw_on_gpu(device: &Device, queue: &Queue, cv: &Canvas) -> Vec<u32> {
+        let (w, h) = (cv.w as u32, cv.h as u32);
+        let target = device.create_texture(&TextureDescriptor {
+            label: Some("Sprixel test target"),
+            size: Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba8Unorm,
+            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = target.create_view(&TextureViewDescriptor::default());
+        let mut replay = Replay::new(device);
+        let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor::default());
+        replay.draw(device, queue, &mut encoder, &view, cv);
+        let row = (w * 4).next_multiple_of(256);
+        let readback = device.create_buffer(&BufferDescriptor {
+            label: Some("Sprixel test readback"),
+            size: (row * h) as u64,
+            usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        encoder.copy_texture_to_buffer(
+            TexelCopyTextureInfo { texture: &target, mip_level: 0, origin: Origin3d::ZERO, aspect: TextureAspect::All },
+            TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(h) },
+            },
+            Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        );
+        queue.submit([encoder.finish()]);
+        let slice = readback.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(MapMode::Read, move |result| {
+            let _ = tx.send(result);
+        });
+        device.poll(PollType::wait_indefinitely()).expect("GPU poll");
+        rx.recv().expect("map callback").expect("map readback");
+        let data = slice.get_mapped_range();
+        let mut pixels = Vec::with_capacity((w * h) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                let i = (y * row + x * 4) as usize;
+                pixels.push(((data[i] as u32) << 16) | ((data[i + 1] as u32) << 8) | data[i + 2] as u32);
+            }
+        }
+        drop(data);
+        readback.unmap();
+        pixels
+    }
+
+    fn largest_difference(a: u32, b: u32) -> u32 {
+        (0..3).map(|i| ((a >> (8 * i)) & 255).abs_diff((b >> (8 * i)) & 255)).max().unwrap_or(0)
+    }
+
+    #[test]
+    fn the_gpu_draws_a_frame_like_the_software_path() {
+        let Some((device, queue)) = offscreen_device() else {
+            eprintln!("no GPU adapter on this machine: the GPU comparison was not run");
+            return;
+        };
+        let mut cv = Canvas::new(96, 72);
+        cv.clear(0x202838);
+        cv.fill(Rect::new(4, 4, 30, 20), 0xc04040);
+        cv.blend_fill(Rect::new(10, 10, 40, 30), 0x40c080, 128);
+        cv.blend_px(60, 20, 0xffffff, 90);
+        cv.panel(Rect::new(50, 40, 40, 24), 6, 0x304050, 0xe0e0e0);
+        cv.icon(Icon::Lasso, 2, 40, 16, 0xffffff);
+        let old = cv.push_clip(Rect::new(0, 0, 30, 60));
+        cv.icon(Icon::MagicWand, 14, 30, 24, 0x80ff80);
+        cv.pop_clip(old);
+        // A larger UI scale needs a larger icon size, so the atlas is packed again in the middle of the frame.
+        cv.scale = 1.5;
+        cv.icon(Icon::Pencil, 6, 6, 16, 0xffd040);
+        let software = cv.buffer().to_vec();
+        let gpu = draw_on_gpu(&device, &queue, &cv);
+        let worst = software.iter().zip(&gpu).map(|(&a, &b)| largest_difference(a, b)).max().unwrap_or(0);
+        // The GPU blends in floating point and the software path in integers, so they may differ by one level.
+        assert!(worst <= 1, "the GPU differs from the software path by {worst} levels");
     }
 }
