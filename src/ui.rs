@@ -5861,7 +5861,7 @@ fn prefs_section(c: &mut Ctx, p: &Prefs, r: Rect, y0: i32, draw: bool) -> i32 {
     }
     if draw {
         let row = Rect::new(left, y, right - left, 30);
-        let (hit, _) = checkbox(c, left, row, "Pen pressure sets the Brush size", p.pressure_size);
+        let (hit, _) = checkbox(c, left, row, "Pen pressure sets the Brush, Spray and Airbrush size", p.pressure_size);
         if hit {
             c.cmds.push(Cmd::SetPressureSize(!p.pressure_size));
         }

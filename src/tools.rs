@@ -2077,7 +2077,8 @@ impl App {
     /// what is there, so holding still builds the colour up.
     fn airbrush_at(&mut self, p: (i32, i32), c: Rgba) {
         const FLOW: f64 = 0.08;
-        let r = 2 * self.brush + 2;
+        // The radius follows the brush size, which pen pressure can set.
+        let r = 2 * self.brush_size_now() + 2;
         for dy in -r..=r {
             for dx in -r..=r {
                 let d = ((dx * dx + dy * dy) as f64).sqrt();
@@ -2100,8 +2101,10 @@ impl App {
     /// Scatters dots of `c` at random within a disc around `p`. The disc grows with
     /// the brush size, and so does the number of dots.
     fn spray_at(&mut self, p: (i32, i32), c: Rgba, seed: &mut u32) {
-        let r = 3 * self.brush;
-        for _ in 0..6 * self.brush * self.brush {
+        // The disc follows the brush size, which pen pressure can set.
+        let size = self.brush_size_now();
+        let r = 3 * size;
+        for _ in 0..6 * size * size {
             let dx = (next_rand(seed) % (2 * r as u32 + 1)) as i32 - r;
             let dy = (next_rand(seed) % (2 * r as u32 + 1)) as i32 - r;
             if dx * dx + dy * dy <= r * r {
@@ -2372,6 +2375,37 @@ mod tests {
         keys.sort_unstable();
         keys.dedup();
         assert_eq!(keys.len(), with_key, "each key is used by one tool");
+    }
+
+    #[test]
+    fn pen_pressure_sets_the_spray_and_airbrush_size() {
+        let mut app = sketch_app();
+        app.brush = 4;
+        app.pressure_size = true;
+        app.pen_pressure = 0.5;
+        // Half the pressure makes a brush of 2, so the spray's disc is 6 pixels across its radius.
+        app.tool = Tool::Spray;
+        app.canvas_press(0, (10, 10), (0, 0), &input());
+        app.canvas_release();
+        let painted =
+            (0..24).flat_map(|y| (0..24).map(move |x| (x, y))).filter(|&(x, y)| app.doc.cel(0, 0).get(x, y)[3] != 0);
+        let far = painted.clone().filter(|&(x, y)| (x - 10).pow(2) + (y - 10).pow(2) > 36).count();
+        assert!(painted.count() > 0 && far == 0, "no dot lands outside the pressed size");
+        // With pressure off the spray is the full brush size, so its dots can go further out.
+        app.pressure_size = false;
+        for y in 0..24 {
+            for x in 0..24 {
+                app.doc.cel_mut(0, 0).set(x, y, CLEAR);
+            }
+        }
+        app.canvas_press(0, (10, 10), (0, 0), &input());
+        app.canvas_release();
+        let reach = (0..24)
+            .flat_map(|y| (0..24).map(move |x| (x, y)))
+            .filter(|&(x, y)| app.doc.cel(0, 0).get(x, y)[3] != 0)
+            .filter(|&(x, y)| (x - 10).pow(2) + (y - 10).pow(2) > 36)
+            .count();
+        assert!(reach > 0, "the full size reaches past the pressed size");
     }
 
     #[test]
