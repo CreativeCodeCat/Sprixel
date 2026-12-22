@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
-## [v0.4.2 → Unreleased](https://github.com/Sprixel-Org/Sprixel/tree/main) - In Development
+## [v0.4.3](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.3) - (22, December 2026)
 
 ### :sparkles: Enhancements:
 
@@ -75,6 +75,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :books: Documentation:
 
+* blog post for Sprixel 0.4.3 ([2cafb2e](https://github.com/Sprixel-Org/Sprixel/commit/2cafb2e))
 * devlog post on work toward 0.4.3 ([459a4e4](https://github.com/Sprixel-Org/Sprixel/commit/459a4e4))
 * bring LAYOUT.md in line with the source tree ([c6eaa41](https://github.com/Sprixel-Org/Sprixel/commit/c6eaa41))
 * remove FLI and FLC from the TODO ([31ab1b2](https://github.com/Sprixel-Org/Sprixel/commit/31ab1b2))
