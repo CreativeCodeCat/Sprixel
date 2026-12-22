@@ -619,9 +619,9 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Keyboard input
 - [~] Pen tablet input — pen contact arrives as the left button, with pressure where the system reports it; Wayland tablets also report tilt, rotation and the eraser end
 - [x] Pressure sensitivity — Preferences › Pen pressure scales the Brush's size and opacity, and the Spray and Airbrush size when the input system reports pressure
-- [~] Pen tilt — Wayland tablets only; Preferences › Pen tilt and rotation set the nib angle
-- [~] Pen rotation — Wayland tablets only; the same setting uses the turn when the tablet reports one
-- [~] Stylus eraser — Wayland tablets only; the eraser end erases with the left button
+- [x] Pen tilt — Wayland tablets; Preferences › Pen tilt and rotation set the nib angle
+- [x] Pen rotation — Wayland tablets; the same setting uses the turn when the tablet reports one
+- [x] Stylus eraser — Wayland tablets; the eraser end erases with the left button
 - [x] Touch input — a finger acts as the left button; two fingers pan the view and pinch to zoom; optional touch pressure is used when the system reports it
 - [x] Configurable input mappings — the middle, right, back and forward buttons, and both Wayland pen barrel buttons; Preferences has a row for each pen button
 - [x] Custom mouse bindings — the middle, right, back and forward buttons (left is fixed by design)
