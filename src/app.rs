@@ -442,6 +442,8 @@ pub enum Cmd {
     SetForwardButton(crate::tools::ButtonAction),
     SetSideButtons(bool),
     SetRightButton(crate::tools::ButtonAction),
+    /// What the pen's barrel button does with the tip on the canvas (see Preferences).
+    SetPenBarrel(crate::tools::ButtonAction),
     /// Makes a new script in the scripts folder and opens it in the system's text editor.
     NewScript,
     /// Opens the last script run in the system's text editor.
@@ -4872,6 +4874,10 @@ impl App {
             }
             SetRightButton(a) => {
                 self.right_button = a;
+                self.settings_dirty = true;
+            }
+            SetPenBarrel(a) => {
+                self.pen_barrel = Some(a);
                 self.settings_dirty = true;
             }
             EditLastScript => self.edit_last_script(),

@@ -5742,6 +5742,7 @@ struct Prefs {
     wheel_scrolls: bool,
     pressure_size: bool,
     pen_nib_angle: bool,
+    pen_barrel: Option<crate::tools::ButtonAction>,
     middle_button: crate::tools::ButtonAction,
     right_button: crate::tools::ButtonAction,
     back_button: crate::tools::ButtonAction,
@@ -5896,7 +5897,13 @@ fn prefs_section(c: &mut Ctx, p: &Prefs, r: Rect, y0: i32, draw: bool) -> i32 {
     }
     if draw {
         let row = Rect::new(left, y, right - left, 30);
-        let (hit, _) = checkbox(c, left, row, "Pen pressure sets the Brush, Spray and Airbrush size", p.pressure_size);
+        let (hit, _) = checkbox(
+            c,
+            left,
+            row,
+            "Pen pressure sets the Brush's size and opacity, and the Spray and Airbrush size",
+            p.pressure_size,
+        );
         if hit {
             c.cmds.push(Cmd::SetPressureSize(!p.pressure_size));
         }
@@ -5910,6 +5917,13 @@ fn prefs_section(c: &mut Ctx, p: &Prefs, r: Rect, y0: i32, draw: bool) -> i32 {
         }
     }
     y += 38;
+    // The pen's barrel button, with the same choices as the side buttons. Until one is picked, the tip paints as usual
+    // and no choice is lit.
+    let barrel_names: Vec<String> = crate::tools::ButtonAction::SIDE.iter().map(|a| a.name().to_string()).collect();
+    let barrel_pick = p.pen_barrel.and_then(|b| crate::tools::ButtonAction::SIDE.iter().position(|a| *a == b));
+    if let Some(i) = grid_row(c, &mut y, "Pen barrel button", &barrel_names, barrel_pick) {
+        c.cmds.push(Cmd::SetPenBarrel(crate::tools::ButtonAction::SIDE[i]));
+    }
 
     if draw {
         let home = std::env::var("HOME").unwrap_or_default();
@@ -6177,6 +6191,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         wheel_scrolls: app.wheel_scrolls,
         pressure_size: app.pressure_size,
         pen_nib_angle: app.pen_nib_angle,
+        pen_barrel: app.pen_barrel,
         middle_button: app.middle_button,
         right_button: app.right_button,
         back_button: app.back_button,
@@ -7502,6 +7517,20 @@ mod update_window_tests {
         assert!(app.check_updates, "on by default");
         app.run(crate::app::Cmd::SetCheckUpdates(false));
         assert!(!app.check_updates);
+        assert!(app.settings_dirty, "the choice is saved with the other settings");
+    }
+}
+
+#[cfg(test)]
+mod pen_barrel_row_tests {
+    use crate::tools::ButtonAction;
+
+    #[test]
+    fn the_pen_barrel_row_sets_the_barrel_action_and_saves_it() {
+        let mut app = crate::app::App::new();
+        assert_eq!(app.pen_barrel, None, "the tip paints as usual until a choice is made");
+        app.run(crate::app::Cmd::SetPenBarrel(ButtonAction::Pick));
+        assert_eq!(app.pen_barrel, Some(ButtonAction::Pick));
         assert!(app.settings_dirty, "the choice is saved with the other settings");
     }
 }

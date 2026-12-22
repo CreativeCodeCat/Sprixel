@@ -504,6 +504,16 @@ impl App {
         self.pen_nib.unwrap_or(self.brush_angle as f32)
     }
 
+    /// The Brush's opacity for the next dab, in percent: the set opacity, or with pen pressure setting
+    /// it too, that opacity times the pressure (never below 1%).
+    pub(crate) fn brush_opacity_now(&self) -> i32 {
+        if self.pressure_size {
+            ((self.brush_opacity as f32 * self.pen_pressure).round() as i32).clamp(1, 100)
+        } else {
+            self.brush_opacity
+        }
+    }
+
     /// The Brush's size for the next dab: the set size, or with pen pressure setting the size, that
     /// size times the pressure (never below 1 pixel).
     pub(crate) fn brush_size_now(&self) -> i32 {
@@ -555,7 +565,7 @@ impl App {
     /// opacity, blended over what is there (and mirrored like other tools).
     pub(crate) fn brush_dab(&mut self, p: (i32, i32), color: Rgba, seed: &mut u32) {
         let shape = self.brush_shape(dab_angle(self.nib_angle(), self.brush_rotation, crate::tools::next_rand(seed)));
-        let opacity = self.brush_opacity as f32 / 100.0;
+        let opacity = self.brush_opacity_now() as f32 / 100.0;
         let (w, h) = (self.doc.w as i32, self.doc.h as i32);
         for (dx, dy, cov) in shape {
             let a = (color[3] as f32 * cov * opacity).round() as u8;
@@ -759,6 +769,25 @@ mod tests {
         assert_eq!(brush_offsets(3).len(), 5);
         assert!(!brush_offsets(3).contains(&(-1, -1)));
         assert_eq!(brush_offsets(4).len(), 12);
+    }
+
+    #[test]
+    fn pen_pressure_sets_the_brush_opacity_when_it_is_switched_on() {
+        let mut app = crate::app::App::new();
+        app.brush = 1;
+        app.brush_hardness = 100;
+        app.brush_opacity = 100;
+        app.pen_pressure = 0.5;
+        let mut seed = 1;
+        app.brush_dab((5, 5), [9, 9, 9, 255], &mut seed);
+        assert_eq!(app.doc.cel(0, 0).get(5, 5)[3], 255, "pressure is ignored while the setting is off");
+        app.doc.cel_mut(0, 0).set(5, 5, crate::core::CLEAR);
+        app.pressure_size = true;
+        assert_eq!(app.brush_opacity_now(), 50);
+        app.brush_dab((5, 5), [9, 9, 9, 255], &mut seed);
+        assert_eq!(app.doc.cel(0, 0).get(5, 5)[3], 128, "a half press paints half opacity");
+        app.pen_pressure = 0.001;
+        assert_eq!(app.brush_opacity_now(), 1, "a very light press still paints, at 1%");
     }
 
     #[test]
