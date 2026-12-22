@@ -47,7 +47,7 @@ pub enum Tool {
     Tile,
     /// Draws, selects, moves and resizes slices.
     Slice,
-    /// A tool added by a plugin; which one is `App::plugin_tool`. It is chosen from Edit › Plugins, not the
+    /// A tool added by a plugin; which one is `App::plugin_tool`. It is chosen from File › Extensions › Plugin Commands, not the
     /// tool column.
     Plugin,
 }

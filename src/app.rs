@@ -368,6 +368,9 @@ pub enum Cmd {
     OnionColour,
     Shortcuts,
     About,
+    OpenDocs,
+    OpenWebsite,
+    OpenIssues,
     SetTool(Tool),
     SwapColors,
     BrushSmaller,
@@ -569,6 +572,13 @@ const IMAGE_FILTERS: &[(&str, &[&str])] = &[
 ];
 
 /// The status shown when a locked palette refuses a change.
+/// The in-repository documentation, opened by Help › Documentation.
+pub const DOCS_URL: &str = "https://sprixel.org/docs/";
+/// The project website, opened by Help › Sprixel Website.
+pub const WEBSITE_URL: &str = "https://sprixel.org/";
+/// The GitHub issue tracker, opened by Help › Report an Issue.
+pub const ISSUES_URL: &str = "https://github.com/Sprixel-Org/Sprixel/issues";
+
 pub const PALETTE_LOCKED_MSG: &str = "The palette is locked (Palette ▾ › Lock Palette unlocks it)";
 
 /// What a file dialog is open for. Its path is dealt with when the dialog closes (see `dialog_done`).
@@ -1010,8 +1020,12 @@ pub enum PopupKind {
     FileScripts,
     /// The plugin manager, under File: turning plugins on and off, and their settings.
     FilePlugins,
-    /// The commands and tools of the enabled plugins, under Edit.
+    /// The commands and tools of the enabled plugins, under File › Extensions.
     EditPlugins,
+    /// The Import submenu of the File menu.
+    FileImport,
+    /// The Extensions submenu of the File menu: scripts, the plugin manager and the plugins' commands.
+    FileExtensions,
     /// The effects of the enabled plugins, under Edit › Filters.
     PluginEffects,
     /// Keyboard shortcuts, under Edit: changing them and the saved profiles.
@@ -1280,7 +1294,7 @@ pub struct App {
     pub text_size: i32,
     /// How new text sits on the point it is placed at.
     pub text_align: crate::tools::TextAlign,
-    /// The script run last, for File › Scripts › Run Last Script.
+    /// The script run last, for File › Extensions › Scripts › Run Last Script.
     pub(crate) last_script: Option<PathBuf>,
     /// Everything but the canvas is hidden (Tab).
     pub(crate) canvas_only: bool,
@@ -2920,6 +2934,13 @@ impl App {
             if let Err(e) = platform::open_with_default_app(&path) {
                 self.set_status(format!("Could not open {}: {e}", path.display()));
             }
+        }
+    }
+
+    /// Opens a web address in the default browser, reporting a failure in the status line.
+    fn open_link(&mut self, url: &str) {
+        if let Err(e) = platform::open_with_default_app(std::path::Path::new(url)) {
+            self.set_status(format!("Could not open {url}: {e}"));
         }
     }
 
@@ -4697,6 +4718,9 @@ impl App {
             Shortcuts => self.modal = Some(Modal::new(ModalKind::Shortcuts, vec![String::new()])),
             ChangeShortcuts => self.modal = Some(Modal::new(ModalKind::ChangeShortcuts, vec![String::new()])),
             About => self.modal = Some(Modal::new(ModalKind::About, vec![])),
+            OpenDocs => self.open_link(DOCS_URL),
+            OpenWebsite => self.open_link(WEBSITE_URL),
+            OpenIssues => self.open_link(ISSUES_URL),
 
             SetTool(t) => {
                 self.tool = t;
@@ -6439,6 +6463,9 @@ pub const REBINDABLE: &[(&str, &str, Cmd, Option<Chord>)] = &[
     ("prev_tab", "Previous tab", Cmd::PrevTab, Some(Chord::new(Key::Tab, true, true, false))),
     ("swap_colours", "Swap colours", Cmd::SwapColors, Some(Chord::new(Key::X, false, false, false))),
     ("about", "About Sprixel", Cmd::About, None),
+    ("open_docs", "Documentation", Cmd::OpenDocs, None),
+    ("open_website", "Sprixel Website", Cmd::OpenWebsite, None),
+    ("open_issues", "Report an Issue", Cmd::OpenIssues, None),
     ("align_selection_to_grid", "Align Selection to Grid", Cmd::AlignSelectionToGrid, None),
     ("animation_join", "Join with Previous Section", Cmd::AnimationJoin, None),
     ("animation_split", "Start Section at This Frame", Cmd::AnimationSplit, None),

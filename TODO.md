@@ -123,7 +123,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 ## 04. Pixel art special tools
 
 - [x] Pixel perfect drawing
-- [x] Pixel alignment — Edit › Align Selection to Grid snaps a selection to the grid; Layer › Align Layer lines a layer up with the one below
+- [x] Pixel alignment — Select › Align Selection to Grid snaps a selection to the grid; Layer › Align Layer lines a layer up with the one below
 - [x] Pixel snapping — View › Snap to Grid snaps guides and moves to grid steps
 - [x] Pixel-level editing
 - [x] Pixel connectivity detection — the Diagonal option sets 4- or 8-way fill and cluster selection
@@ -136,7 +136,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Automatic outlines — the Outline tool outlines every shape on the layer in one click
 - [x] Inner outlines
 - [x] Outer outlines
-- [x] Contour detection — Edit › Select Contour picks the outer edge pixels of the current cel
+- [x] Contour detection — Select › Select Contour picks the outer edge pixels of the current cel
 - [x] Pixel art rotation (RotSprite-style) — Sprite › Rotate by Angle… turns every cel; sprites up to 256×256 pixels in total
 - [x] Wide pixel support — View › Pixel Aspect shows pixels 1:1, 2:1 or 3:1 for display only; saved pixels are untouched
 - [x] Pixel scaling
@@ -161,16 +161,16 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Select all
 - [x] Deselect
 - [x] Invert selection
-- [x] Expand selection — Edit › Expand Selection… (1 to 16 pixels)
-- [x] Contract selection — Edit › Contract Selection… (1 to 16 pixels)
-- [x] Feather selection — Edit › Feather Selection… fades brush strokes over the edge of the selection
+- [x] Expand selection — Select › Expand Selection… (1 to 16 pixels)
+- [x] Contract selection — Select › Contract Selection… (1 to 16 pixels)
+- [x] Feather selection — Select › Feather Selection… fades brush strokes over the edge of the selection
 - [x] Selection masking — drawing is clipped to the selection
 - [x] Selection outline
 - [x] Move selection
 - [x] Copy selection
 - [x] Cut selection
 - [x] Paste selection
-- [x] Transform selection — Edit › Scale Selection… resizes the selected pixels, with the flip and rotate commands
+- [x] Transform selection — Edit › Transform › Scale Selection… resizes the selected pixels, with the flip and rotate commands
 - [x] Rotate selection — 90°, 180° and 270°, turning the selected pixels in place
 - [x] Flip selection — horizontal and vertical
 - [x] Fill selection — with the primary colour
@@ -181,14 +181,14 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 
 - [x] Move pixels
 - [x] Move layers
-- [x] Scale pixels — Edit › Scale Selection… resizes the selected pixels to a typed size
-- [x] Free transform — Edit › Free Transform… shows handles to scale and turn the selection; Enter applies, Esc cancels
-- [x] Rotate pixels — Edit › Rotate Selection by Angle… turns the selection with RotSprite smoothing; quarter turns stay exact
+- [x] Scale pixels — Edit › Transform › Scale Selection… resizes the selected pixels to a typed size
+- [x] Free transform — Edit › Transform › Free Transform… shows handles to scale and turn the selection; Enter applies, Esc cancels
+- [x] Rotate pixels — Edit › Transform › Rotate Selection by Angle… turns the selection with RotSprite smoothing; quarter turns stay exact
 - [x] Flip horizontal
 - [x] Flip vertical
-- [x] Skew — Edit › Skew Horizontally… and Skew Vertically… shift whole rows or columns, with no blended edges
+- [x] Skew — Sprite › Skew and Shear › Skew Horizontally… and Skew Vertically… shift whole rows or columns, with no blended edges
 - [x] Shear — Shear Horizontally… and Shear Vertically… do the same around the middle line
-- [x] Perspective transform — Edit › Perspective… shows a handle on each corner to warp the selection; Enter applies, Esc cancels
+- [x] Perspective transform — Edit › Transform › Perspective… shows a handle on each corner to warp the selection; Enter applies, Esc cancels
 - [x] Resize canvas
 - [x] Resize sprite
 - [x] Rotate canvas
@@ -197,7 +197,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Transform multiple layers — Sprite › Flips and Turns: Current Layer (quarter turns need a square canvas)
 - [x] Transform selection — Scale Selection…, Free Transform…, flip and rotate of the selected pixels
 - [x] Nearest-neighbour scaling — Resize Sprite and Scale Selection keep edges hard
-- [x] Smooth scaling — Edit › Smooth Scale Selection… blends the edges bilinearly (selection only)
+- [x] Smooth scaling — Edit › Transform › Smooth Scale Selection… blends the edges bilinearly (selection only)
 - [x] RotSprite rotation — Sprite › Rotate by Angle… and Rotate Selection by Angle…
 
 ## 07. Colour management
@@ -222,15 +222,15 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Complementary colours — Palette ▾ › Add Colours › Add Complementary Colour
 - [x] Analogous colours — Palette ▾ › Add Colours › Add Analogous Colours
 - [x] Triadic colours — Palette ▾ › Add Colours › Add Triadic Colours
-- [x] Colour adjustment — Edit › Brightness…, Contrast…, Hue…, Saturation… and Gamma…, on the selected pixels
-- [x] Brightness adjustment — Edit › Brightness…
-- [x] Contrast adjustment — Edit › Contrast…
-- [x] Hue adjustment — Edit › Hue…
-- [x] Saturation adjustment — Edit › Saturation…
-- [x] Gamma adjustment — Edit › Gamma…
-- [x] Invert colours — Edit › Invert Colours
-- [x] Desaturate — Edit › Desaturate
-- [x] Replace colour — Edit › Replace Colour… and the Colour replace tool
+- [x] Colour adjustment — Edit › Colours › Brightness…, Contrast…, Hue…, Saturation… and Gamma…, on the selected pixels
+- [x] Brightness adjustment — Edit › Colours › Brightness…
+- [x] Contrast adjustment — Edit › Colours › Contrast…
+- [x] Hue adjustment — Edit › Colours › Hue…
+- [x] Saturation adjustment — Edit › Colours › Saturation…
+- [x] Gamma adjustment — Edit › Colours › Gamma…
+- [x] Invert colours — Edit › Colours › Invert Colours
+- [x] Desaturate — Edit › Colours › Desaturate
+- [x] Replace colour — Edit › Colours › Replace Colour… and the Colour replace tool
 - [x] Colour profile support — a PNG's embedded profile is converted to sRGB on import when it is an RGB matrix/curve profile; the name of any profile that can't be converted is shown in Sprite Properties and saved in .sprixel (version 10)
 - [x] Colour profile conversion — RGB matrix/curve profiles (sRGB, Display P3, Adobe RGB and similar) are converted to sRGB on import; lookup-table, grey and CMYK profiles are not
 

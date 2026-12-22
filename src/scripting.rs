@@ -28,7 +28,7 @@ const MAX_LISTED: usize = 100;
 /// Most text a script's `print` calls keep.
 const MAX_OUTPUT: usize = 4000;
 
-/// Sprixel's own scripts folder, listed in File › Scripts: `scripts` in the data folder.
+/// Sprixel's own scripts folder, listed in File › Extensions › Scripts: `scripts` in the data folder.
 pub fn scripts_dir() -> Option<PathBuf> {
     crate::settings::data_dir().map(|d| d.join("scripts"))
 }
@@ -94,7 +94,9 @@ impl App {
                 let name = script_label(&path);
                 self.last_script = Some(path.clone());
                 match crate::platform::open_with_default_app(&path) {
-                    Ok(()) => self.set_status(format!("Made {name}: save it, then File › Scripts › Run Last Script")),
+                    Ok(()) => self.set_status(format!(
+                        "Made {name}: save it, then File › Extensions › Scripts › Run Last Script"
+                    )),
                     Err(e) => self.set_status(format!("Made {name}, but could not open it: {e}")),
                 }
             }

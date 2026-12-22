@@ -491,7 +491,7 @@ impl App {
     /// Plugin `p`'s source, permissions and the name of the item `pick` finds in it, if the plugin is enabled.
     fn plugin_parts(&mut self, p: usize, pick: impl Fn(&Plugin) -> Option<String>) -> Option<(String, Perms, String)> {
         if !self.plugin_enabled(p) {
-            self.set_status("That plugin is not enabled: File › Plugins turns it on");
+            self.set_status("That plugin is not enabled: File › Extensions › Manage Plugins turns it on");
             return None;
         }
         let pl = &self.plugins[p];

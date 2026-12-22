@@ -130,7 +130,7 @@ const FS: u16 = 14;
 const FS_SMALL: u16 = 12;
 const FS_TITLE: u16 = 15;
 const HEAD: i32 = 36;
-const MENUS: [&str; 8] = ["File", "Edit", "Sprite", "Layer", "Frame", "View", "Window", "Help"];
+const MENUS: [&str; 9] = ["File", "Edit", "Sprite", "Layer", "Frame", "Select", "View", "Window", "Help"];
 
 pub struct Ctx {
     pub cv: Canvas,
@@ -2141,11 +2141,9 @@ fn file_menu_rest(app: &App) -> Vec<Item> {
         act("Reopen Closed", "Ctrl+Shift+T", Cmd::ReopenClosed, app.has_closed_tabs()),
         Item::Sep,
         Item::Submenu { label: "Export", kind: PopupKind::FileExport },
-        act("Import Slices…", "", Cmd::ImportSlices, true),
-        act("Import Image Sequence…", "", Cmd::ImportSequence, true),
+        Item::Submenu { label: "Import", kind: PopupKind::FileImport },
         Item::Sep,
-        Item::Submenu { label: "Scripts", kind: PopupKind::FileScripts },
-        Item::Submenu { label: "Plugins", kind: PopupKind::FilePlugins },
+        Item::Submenu { label: "Extensions", kind: PopupKind::FileExtensions },
         Item::Sep,
         act("Quit", "Ctrl+Q", Cmd::Quit, true),
     ]
@@ -2187,21 +2185,28 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
         PopupKind::Menu(1) => vec![
             act("Undo", "Ctrl+Z", Cmd::Undo, app.can_undo()),
             act("Redo", "Ctrl+Y", Cmd::Redo, app.can_redo()),
+            Item::Submenu { label: "History", kind: PopupKind::EditHistory },
             Sep,
             act("Cut", "Ctrl+X", Cmd::Cut, true),
             act("Copy", "Ctrl+C", Cmd::Copy, true),
             act("Paste", "Ctrl+V", Cmd::Paste, app.has_clipboard()),
             act("Delete", "Del", Cmd::Delete, app.has_selection()),
             Sep,
-            Item::Submenu { label: "Selection", kind: PopupKind::EditSelect },
-            Item::Submenu { label: "Transform Selection", kind: PopupKind::EditTransform },
+            Item::Submenu { label: "Transform", kind: PopupKind::EditTransform },
             Item::Submenu { label: "Colours", kind: PopupKind::EditColours },
             Item::Submenu { label: "Filters", kind: PopupKind::EditFilters },
-            Item::Submenu { label: "History", kind: PopupKind::EditHistory },
-            Item::Submenu { label: "Plugins", kind: PopupKind::EditPlugins },
-            Item::Submenu { label: "Keyboard Shortcuts", kind: PopupKind::EditShortcuts },
             Sep,
+            Item::Submenu { label: "Keyboard Shortcuts", kind: PopupKind::EditShortcuts },
             act("Preferences…", "Ctrl+,", Cmd::Preferences, true),
+        ],
+        PopupKind::FileImport => vec![
+            act("Import Slices…", "", Cmd::ImportSlices, true),
+            act("Import Image Sequence…", "", Cmd::ImportSequence, true),
+        ],
+        PopupKind::FileExtensions => vec![
+            Item::Submenu { label: "Scripts", kind: PopupKind::FileScripts },
+            Item::Submenu { label: "Manage Plugins", kind: PopupKind::FilePlugins },
+            Item::Submenu { label: "Plugin Commands", kind: PopupKind::EditPlugins },
         ],
         PopupKind::EditSelect => vec![
             act("Select All", "Ctrl+A", Cmd::SelectAll, true),
@@ -2348,7 +2353,12 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             }
             v.extend(tools);
             if v.is_empty() {
-                v.push(act("No commands or tools: enable plugins in File › Plugins", "", Cmd::PluginReload, false));
+                v.push(act(
+                    "No commands or tools: enable plugins in File › Extensions › Manage Plugins",
+                    "",
+                    Cmd::PluginReload,
+                    false,
+                ));
             }
             v
         }
@@ -2360,7 +2370,12 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
                 }
             }
             if v.is_empty() {
-                v.push(act("No effects: enable plugins in File › Plugins", "", Cmd::PluginReload, false));
+                v.push(act(
+                    "No effects: enable plugins in File › Extensions › Manage Plugins",
+                    "",
+                    Cmd::PluginReload,
+                    false,
+                ));
             }
             v
         }
@@ -2737,7 +2752,8 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             act("Next Frame", ".", Cmd::FrameNext, true),
             act("Last Frame", "End", Cmd::FrameLast, true),
         ],
-        PopupKind::Menu(5) => vec![
+        PopupKind::Menu(5) => menu_items(app, PopupKind::EditSelect),
+        PopupKind::Menu(6) => vec![
             Item::Submenu { label: "Zoom", kind: PopupKind::ViewZoom },
             Item::Submenu { label: "Grid and Rulers", kind: PopupKind::ViewGrid },
             Item::Submenu { label: "Pixel Aspect", kind: PopupKind::ViewAspect },
@@ -2810,7 +2826,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             .into_iter()
             .map(|k| chk(k.name(), "", Cmd::TogglePanelVisible(k), !app.panels.layout.is_hidden(k)))
             .collect(),
-        PopupKind::Menu(6) => vec![
+        PopupKind::Menu(7) => vec![
             act("New Window", "", Cmd::NewWindow, true),
             act("Preview in New Window", "", Cmd::PreviewWindow, true),
             Sep,
@@ -2861,6 +2877,11 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
         PopupKind::Menu(_) => vec![
             act("Search Commands…", "Ctrl+K", Cmd::CommandSearch, true),
             act("Keyboard Shortcuts", "F1", Cmd::Shortcuts, true),
+            Sep,
+            act("Documentation", "", Cmd::OpenDocs, true),
+            act("Sprixel Website", "", Cmd::OpenWebsite, true),
+            act("Report an Issue", "", Cmd::OpenIssues, true),
+            Sep,
             act("About Sprixel", "", Cmd::About, true),
         ],
         PopupKind::Zoom => {
@@ -3696,7 +3717,7 @@ fn tool_options(app: &mut App, c: &mut Ctx, r: Rect) {
             Some("Press on a colour to paint its matching pixels  ·  right button uses the secondary colour")
         }
         Tool::Text => Some("Click, type  ·  Alt+arrows move  ·  Enter places  ·  Esc cancels"),
-        Tool::Plugin => Some("Press and drag to use the plugin tool chosen in Edit › Plugins"),
+        Tool::Plugin => Some("Press and drag to use the plugin tool chosen in File › Extensions › Plugin Commands"),
         Tool::Tile => Some("Click or drag to place the tile  ·  Right-click empties a cell  ·  Alt+click picks a cell's tile"),
         Tool::Slice => Some("Drag to draw a slice  ·  drag inside to move it  ·  drag its corner to resize  ·  double-click to edit"),
         Tool::Polygon => {
@@ -5914,7 +5935,7 @@ fn command_list(app: &App) -> Vec<Entry> {
 }
 
 /// Adds the commands of a menu, and of the submenus in it, to command search. `path` names the menu and
-/// the submenus down to it, such as "Edit › Select".
+/// the submenus down to it, such as "Select".
 fn push_menu_entries(app: &App, kind: PopupKind, path: &str, out: &mut Vec<Entry>) {
     for item in menu_items(app, kind) {
         match item {
@@ -7107,7 +7128,7 @@ mod tests {
         let list = command_list(&app);
         let has = |label: &str| list.iter().any(|e| e.label == label);
         assert!(has("Sprite › Skew and Shear › Skew Horizontally…"));
-        assert!(has("Edit › Selection › Select Contour"));
+        assert!(has("Select › Select Contour"));
         assert!(has("File › Export › Export Animated GIF…"));
         assert!(has("Layer › Arrange › Merge Down"));
         assert!(has("Layer › Layer Type › Reference Layer"));
@@ -7347,5 +7368,26 @@ mod side_button_rows_tests {
         let mut set = crate::app::App::new();
         set.forward_button = ButtonAction::Pan;
         assert!(side_buttons_shown(&set));
+    }
+}
+
+#[cfg(test)]
+mod help_menu_tests {
+    use super::*;
+
+    #[test]
+    fn help_links_open_the_docs_and_the_website() {
+        let app = crate::app::App::new();
+        let items = menu_items(&app, PopupKind::Menu(8));
+        let cmds: Vec<Cmd> =
+            items.iter().filter_map(|it| if let Item::Act { cmd, .. } = it { Some(*cmd) } else { None }).collect();
+        assert!(cmds.contains(&Cmd::OpenDocs), "Help has Documentation");
+        assert!(cmds.contains(&Cmd::OpenWebsite), "Help has Sprixel Website");
+        assert!(cmds.contains(&Cmd::OpenIssues), "Help has Report an Issue");
+        assert_eq!(cmds.last(), Some(&Cmd::About), "About Sprixel is the last Help item");
+        assert!(crate::app::DOCS_URL.starts_with("https://") && crate::app::WEBSITE_URL.starts_with("https://"));
+        let list = command_list(&app);
+        assert!(list.iter().any(|e| e.label == "Help › Documentation"));
+        assert!(list.iter().any(|e| e.label == "Help › Sprixel Website"));
     }
 }
