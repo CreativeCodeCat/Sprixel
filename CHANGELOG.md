@@ -6,6 +6,8 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* refresh homepage screenshots ([13ef71b](https://github.com/Sprixel-Org/Sprixel/commit/13ef71b))
+* add Recovery Manager and autosave history ([67dac88](https://github.com/Sprixel-Org/Sprixel/commit/67dac88))
 * keep the previous project version as an automatic backup ([9a552a8](https://github.com/Sprixel-Org/Sprixel/commit/9a552a8))
 * add rules for AI agents in Sprixel ([4b52e99](https://github.com/Sprixel-Org/Sprixel/commit/4b52e99))
 * history steps share the cels they don't change ([0c21210](https://github.com/Sprixel-Org/Sprixel/commit/0c21210))
@@ -21,6 +23,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :bug: Bug Fixes:
 
+* replace exports and settings atomically ([7aced3d](https://github.com/Sprixel-Org/Sprixel/commit/7aced3d))
 * replace project and recovery files atomically ([f0497fb](https://github.com/Sprixel-Org/Sprixel/commit/f0497fb))
 * clear stale input after focus loss ([f4dabcd](https://github.com/Sprixel-Org/Sprixel/commit/f4dabcd))
 * cancel pending touch press on second finger ([d8186dc](https://github.com/Sprixel-Org/Sprixel/commit/d8186dc))
