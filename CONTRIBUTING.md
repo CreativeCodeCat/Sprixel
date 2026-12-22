@@ -78,6 +78,17 @@ The changelog leaves out `chore`, `build`, `fixes`, `ci` and `changelog` commits
 
 A maintainer will review the change. Please respond to review comments in the same pull request, and expect to be asked for changes before a merge.
 
+## Releasing
+
+Each release is made by hand, in this order:
+
+1. Bump the version in `Cargo.toml`, `Cargo.lock` and the version line of `TODO.md`, and commit it as `version: bump to X.Y.Z`.
+2. Run the checks from [Before you send a change](#before-you-send-a-change).
+3. Write the release post in `website/content/posts/` as `YYYY-MM-DD-sprixel-X-Y-Z.md` and push it to main. The website deploys itself on that push.
+4. Tag the commit `vX.Y.Z`, push the tag, and publish a GitHub release with the Linux tarball, the Windows portable `.exe` and the AppImage attached.
+5. Add the release to the top of the `releases` list in `website/public/versions.json`, with its `version`, `date` and the release page as `url`. Set `"latest": true` on the new entry and remove it from the previous one, since the update check uses that entry as the current release. Commit it as `release: list X.Y.Z for the update check` and push it to main. Do this after step 4, so the link works when the app's update check reads it.
+6. Check that `https://sprixel.org/versions.json` lists the new release. Nothing updates that file automatically, so skipping step 5 means the update check keeps saying the old version is the latest.
+
 ## Licence
 
 Sprixel is licensed under GPL-3.0-only (see [LICENSE](LICENSE)). By contributing, you agree that your contribution is released under the same licence.
