@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* regroup the menus in Aseprite order and add Help links ([ad655fa](https://github.com/Sprixel-Org/Sprixel/commit/ad655fa))
 * repeat cells copy each stroke into every cell of a grid ([6d6f754](https://github.com/Sprixel-Org/Sprixel/commit/6d6f754))
 * pen pressure sets the spray and airbrush size ([053dbe6](https://github.com/Sprixel-Org/Sprixel/commit/053dbe6))
 * two fingers pan the view and pinch to zoom it ([fec2faa](https://github.com/Sprixel-Org/Sprixel/commit/fec2faa))
@@ -21,7 +22,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 * mirror and repeat cells mirror inside every cell ([5b673fb](https://github.com/Sprixel-Org/Sprixel/commit/5b673fb))
 
-## [Sprixel 0.4.3](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.3) - (22, December 2026)
+## [v0.4.3](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.3) - (22, December 2026)
 
 ### :sparkles: Enhancements:
 
@@ -105,7 +106,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 * bump to 0.4.3 ([07442de](https://github.com/Sprixel-Org/Sprixel/commit/07442de))
 
-## [Sprixel 0.4.2](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.2) - (21, December 2026)
+## [v0.4.2](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.2) - (21, December 2026)
 
 ### :sparkles: Enhancements:
 
@@ -174,7 +175,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 * point repository links at Sprixel-Org ([466c05c](https://github.com/Sprixel-Org/Sprixel/commit/466c05c))
 
-## [Sprixel 0.4.1](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.1) - (20, December 2026)
+## [v0.4.1](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.1) - (20, December 2026)
 
 ### :sparkles: Enhancements:
 
@@ -215,7 +216,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 * bump to 0.4.1 ([43ed5db](https://github.com/Sprixel-Org/Sprixel/commit/43ed5db))
 
-## [Sprixel 0.4.0](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.0) - (18, December 2026)
+## [v0.4.0](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.0) - (18, December 2026)
 
 ### :sparkles: Enhancements:
 
