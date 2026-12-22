@@ -5711,6 +5711,8 @@ struct Prefs {
     pen_nib_angle: bool,
     middle_button: crate::tools::ButtonAction,
     right_button: crate::tools::ButtonAction,
+    back_button: crate::tools::ButtonAction,
+    forward_button: crate::tools::ButtonAction,
 }
 
 /// Theme, interface size and startup choices at the top of Preferences.
@@ -5807,6 +5809,22 @@ fn prefs_section(c: &mut Ctx, p: &Prefs, r: Rect, y0: i32, draw: bool) -> i32 {
     let names: Vec<String> = ButtonAction::RIGHT.iter().map(|a| a.name().to_string()).collect();
     if let Some(i) = button_rows(c, &mut y, &names, ButtonAction::RIGHT.iter().position(|&a| a == p.right_button)) {
         c.cmds.push(Cmd::SetRightButton(ButtonAction::RIGHT[i]));
+    }
+    if draw {
+        c.cv.text(left, y + 12, "Back button", FS_SMALL, th.dim);
+    }
+    y += 20;
+    let names: Vec<String> = ButtonAction::SIDE.iter().map(|a| a.name().to_string()).collect();
+    if let Some(i) = button_rows(c, &mut y, &names, ButtonAction::SIDE.iter().position(|&a| a == p.back_button)) {
+        c.cmds.push(Cmd::SetBackButton(ButtonAction::SIDE[i]));
+    }
+    if draw {
+        c.cv.text(left, y + 12, "Forward button", FS_SMALL, th.dim);
+    }
+    y += 20;
+    let names: Vec<String> = ButtonAction::SIDE.iter().map(|a| a.name().to_string()).collect();
+    if let Some(i) = button_rows(c, &mut y, &names, ButtonAction::SIDE.iter().position(|&a| a == p.forward_button)) {
+        c.cmds.push(Cmd::SetForwardButton(ButtonAction::SIDE[i]));
     }
     if draw {
         let row = Rect::new(left, y, right - left, 30);
@@ -6061,6 +6079,8 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         pen_nib_angle: app.pen_nib_angle,
         middle_button: app.middle_button,
         right_button: app.right_button,
+        back_button: app.back_button,
+        forward_button: app.forward_button,
     };
     // A plugin's settings dialog is named after the plugin and lists its own settings.
     let (plugin_title, plugin_labels, plugin_notes) = match app.modal.as_ref().map(|m| &m.kind) {

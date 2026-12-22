@@ -211,7 +211,7 @@ fn canvas_pane(app: &mut App, c: &mut Ctx, area: Rect, inactive: bool) {
     match &app.drag {
         None => {
             if over && !c.inp.used {
-                if let Some(b) = (0..3).find(|&b| c.inp.pressed[b]) {
+                if let Some(b) = (0..crate::platform::BUTTONS).find(|&b| c.inp.pressed[b]) {
                     c.inp.used = true;
                     app.canvas_press(b, p, (mx, my), &c.inp);
                 }

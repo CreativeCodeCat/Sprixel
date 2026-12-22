@@ -531,6 +531,10 @@ impl ButtonAction {
     /// The choices for the middle button and for the right button, the default first.
     pub const MIDDLE: [ButtonAction; 3] = [ButtonAction::Pan, ButtonAction::Pick, ButtonAction::Nothing];
     pub const RIGHT: [ButtonAction; 3] = [ButtonAction::Secondary, ButtonAction::Pick, ButtonAction::Erase];
+    /// The choices for the back and forward buttons, the default first. Secondary colour is left out so that
+    /// each choice list fits on one row of Preferences.
+    pub const SIDE: [ButtonAction; 4] =
+        [ButtonAction::Nothing, ButtonAction::Pan, ButtonAction::Pick, ButtonAction::Erase];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -1028,16 +1032,18 @@ impl App {
         }
     }
 
-    /// Mouse button pressed over the canvas. `button`: 0 left, 1 right, 2 middle.
+    /// Mouse button pressed over the canvas. `button`: 0 left, 1 right, 2 middle, 3 back, 4 forward.
     pub fn canvas_press(&mut self, button: usize, p: (i32, i32), mouse: (i32, i32), inp: &Input) {
         self.step_label = self.tool.label();
-        // The middle button, and the right button on a painting tool, do what Preferences sets.
+        // The middle and side buttons, and the right button on a painting tool, do what Preferences sets.
         let action = match button {
             2 => self.middle_button,
+            3 => self.back_button,
+            4 => self.forward_button,
             1 if self.tool.paints() => self.right_button,
             _ => ButtonAction::Secondary,
         };
-        if (button == 2 && action == ButtonAction::Pan) || self.tool == Tool::Hand || inp.space {
+        if action == ButtonAction::Pan || self.tool == Tool::Hand || inp.space {
             self.drag = Some(Drag::Pan { start: mouse, pan0: self.pan, button });
             return;
         }
@@ -2779,6 +2785,32 @@ mod tests {
         assert_eq!(cel.get(7, 1), app.primary, "the second A starts one advance (5) further on");
         assert_eq!(app.text_draft.as_ref().unwrap().layout.width(), 10);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_side_buttons_do_what_preferences_say() {
+        use crate::tools::ButtonAction;
+        let mut app = sketch_app();
+        app.tool = Tool::Pencil;
+        app.cel_mut().set(4, 4, [9, 8, 7, 255]);
+        // Nothing by default: a side button neither paints nor pans.
+        app.canvas_press(3, (1, 1), (0, 0), &input());
+        assert!(app.drag.is_none());
+        assert_eq!(app.doc.cel(0, 0).get(1, 1), CLEAR);
+        // Back picks the colour under it as the primary colour.
+        app.back_button = ButtonAction::Pick;
+        app.canvas_press(3, (4, 4), (0, 0), &input());
+        app.canvas_release();
+        assert_eq!(app.primary, [9, 8, 7, 255]);
+        // Forward erases for as long as it is held.
+        app.forward_button = ButtonAction::Erase;
+        app.canvas_press(4, (4, 4), (0, 0), &input());
+        app.canvas_release();
+        assert_eq!(app.doc.cel(0, 0).get(4, 4), CLEAR);
+        // Forward set to pan drags the canvas, as the middle button does.
+        app.forward_button = ButtonAction::Pan;
+        app.canvas_press(4, (1, 1), (0, 0), &input());
+        assert!(matches!(app.drag, Some(Drag::Pan { button: 4, .. })));
     }
 
     #[test]

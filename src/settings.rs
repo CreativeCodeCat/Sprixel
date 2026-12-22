@@ -68,7 +68,7 @@ fn category(key: &str) -> &'static str {
         "grid_size" | "rulers" | "show_grid" | "show_tile_grid" | "show_transparent" | "snap_to_grid" => "canvas",
         "brush" | "contiguous_fill" | "pixel_perfect" | "undo_steps" => "editing",
         "autosave_seconds" | "restore_session" => "files",
-        "middle_button" | "right_button" | "wheel" => "mouse",
+        "middle_button" | "right_button" | "back_button" | "forward_button" | "wheel" => "mouse",
         "custom_title_bar" | "theme" | "ui_scale" | "window" => "interface",
         "layout" | "saved_layout" => "layout",
         "shortcut" => "keys",
@@ -370,6 +370,8 @@ pub struct Settings {
     pub pen_nib_angle: bool,
     /// What the middle and right mouse buttons do on the canvas.
     pub middle_button: crate::tools::ButtonAction,
+    pub back_button: crate::tools::ButtonAction,
+    pub forward_button: crate::tools::ButtonAction,
     pub right_button: crate::tools::ButtonAction,
     /// The active document's file.
     pub last_file: Option<PathBuf>,
@@ -416,6 +418,8 @@ impl Default for Settings {
             pressure_size: false,
             pen_nib_angle: false,
             middle_button: crate::tools::ButtonAction::Pan,
+            back_button: crate::tools::ButtonAction::Nothing,
+            forward_button: crate::tools::ButtonAction::Nothing,
             right_button: crate::tools::ButtonAction::Secondary,
             last_file: None,
             open_files: Vec::new(),
@@ -530,6 +534,16 @@ impl Settings {
                         s.right_button = a;
                     }
                 }
+                "back_button" => {
+                    if let Some(a) = crate::tools::ButtonAction::from_key(v) {
+                        s.back_button = a;
+                    }
+                }
+                "forward_button" => {
+                    if let Some(a) = crate::tools::ButtonAction::from_key(v) {
+                        s.forward_button = a;
+                    }
+                }
                 "custom_title_bar" => s.custom_title_bar = flag,
                 // Older versions kept the history here. It is read once and then moves to history.json.
                 "last_file" => s.last_file = (!v.is_empty()).then(|| PathBuf::from(v)),
@@ -584,6 +598,8 @@ impl Settings {
         kv("pen_nib_angle", self.pen_nib_angle.to_string());
         kv("middle_button", self.middle_button.key().to_string());
         kv("right_button", self.right_button.key().to_string());
+        kv("back_button", self.back_button.key().to_string());
+        kv("forward_button", self.forward_button.key().to_string());
         kv("custom_title_bar", self.custom_title_bar.to_string());
         if !self.default_palette.is_empty() {
             let colours: Vec<String> = self.default_palette.iter().map(|&c| hex(c)).collect();
@@ -714,6 +730,8 @@ impl App {
         self.pen_nib_angle = s.pen_nib_angle;
         self.middle_button = s.middle_button;
         self.right_button = s.right_button;
+        self.back_button = s.back_button;
+        self.forward_button = s.forward_button;
         self.custom_title_bar = s.custom_title_bar;
         self.default_palette = s.default_palette.clone();
         self.use_default_palette();
@@ -754,6 +772,8 @@ impl App {
             pen_nib_angle: self.pen_nib_angle,
             middle_button: self.middle_button,
             right_button: self.right_button,
+            back_button: self.back_button,
+            forward_button: self.forward_button,
             last_file: self.file.clone(),
             open_files: self.tab_titles().into_iter().filter_map(|(_, _, f)| f).collect(),
             custom_title_bar: self.custom_title_bar,
@@ -969,6 +989,17 @@ mod tests {
         assert_eq!(Settings::parse(&text).shortcuts, vec![("undo".to_string(), None)]);
         let odd = Settings::parse("shortcut = made_up|Ctrl+U\nshortcut = undo|Hyper+U\n");
         assert!(odd.shortcuts.is_empty(), "an unknown command or a bad chord is dropped");
+    }
+
+    #[test]
+    fn the_side_button_settings_are_saved_and_unknown_choices_are_ignored() {
+        use crate::tools::ButtonAction;
+        let s = Settings { back_button: ButtonAction::Erase, forward_button: ButtonAction::Pan, ..Settings::default() };
+        let back = Settings::parse(&s.to_text());
+        assert_eq!((back.back_button, back.forward_button), (ButtonAction::Erase, ButtonAction::Pan));
+        let odd = Settings::parse("back_button = jump\nforward_button = pick\n");
+        assert_eq!(odd.back_button, ButtonAction::Nothing, "an unknown choice keeps the default");
+        assert_eq!(odd.forward_button, ButtonAction::Pick);
     }
 
     #[test]

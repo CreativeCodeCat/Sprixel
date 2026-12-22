@@ -430,6 +430,8 @@ pub enum Cmd {
     SetPenNibAngle(bool),
     /// Sets what the middle and right mouse buttons do on the canvas.
     SetMiddleButton(crate::tools::ButtonAction),
+    SetBackButton(crate::tools::ButtonAction),
+    SetForwardButton(crate::tools::ButtonAction),
     SetRightButton(crate::tools::ButtonAction),
     /// Makes a new script in the scripts folder and opens it in the system's text editor.
     NewScript,
@@ -1294,6 +1296,9 @@ pub struct App {
     pub pen_nib_angle: bool,
     pub pen_nib: Option<f32>,
     pub middle_button: crate::tools::ButtonAction,
+    /// What the back and forward mouse buttons do on the canvas.
+    pub back_button: crate::tools::ButtonAction,
+    pub forward_button: crate::tools::ButtonAction,
     /// Shortcuts changed from their built-in ones, by the names in `REBINDABLE`.
     pub shortcut_overrides: Vec<(String, Option<Chord>)>,
     /// A dialog that stays open under a question asked over it, and comes back when the question is answered.
@@ -1595,6 +1600,8 @@ impl App {
             shortcut_profiles: Vec::new(),
             shortcut_profile_dir: None,
             middle_button: crate::tools::ButtonAction::Pan,
+            back_button: crate::tools::ButtonAction::Nothing,
+            forward_button: crate::tools::ButtonAction::Nothing,
             right_button: crate::tools::ButtonAction::Secondary,
             plugins: Vec::new(),
             plugin_state: Default::default(),
@@ -4776,6 +4783,14 @@ impl App {
             }
             SetMiddleButton(a) => {
                 self.middle_button = a;
+                self.settings_dirty = true;
+            }
+            SetBackButton(a) => {
+                self.back_button = a;
+                self.settings_dirty = true;
+            }
+            SetForwardButton(a) => {
+                self.forward_button = a;
                 self.settings_dirty = true;
             }
             SetRightButton(a) => {

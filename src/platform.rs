@@ -163,6 +163,9 @@ impl Chord {
     }
 }
 
+/// How many mouse buttons are tracked: left, right, middle, back and forward (3 and 4, the side buttons).
+pub const BUTTONS: usize = 5;
+
 /// One frame's input.
 #[derive(Default)]
 pub struct Input {
@@ -173,10 +176,10 @@ pub struct Input {
     /// Pointer position in physical pixels.
     pub pmx: i32,
     pub pmy: i32,
-    /// Left, right, middle.
-    pub down: [bool; 3],
-    /// Buttons pressed since the last frame (even if already released).
-    pub pressed: [bool; 3],
+    /// Held buttons, by index: 0 left, 1 right, 2 middle, 3 back, 4 forward.
+    pub down: [bool; BUTTONS],
+    /// Buttons pressed since the last frame (even if already released), by the same index.
+    pub pressed: [bool; BUTTONS],
     pub double: bool,
     pub wheel: f32,
     /// Keys pressed since the last frame, including key repeats.
@@ -521,8 +524,8 @@ const DOUBLE_CLICK: f64 = 0.4;
 #[derive(Default)]
 struct Gathered {
     mouse: (i32, i32),
-    down: [bool; 3],
-    pressed: [bool; 3],
+    down: [bool; BUTTONS],
+    pressed: [bool; BUTTONS],
     double: bool,
     wheel: f32,
     keys: Vec<Key>,
@@ -571,6 +574,8 @@ impl Gathered {
                     MouseButton::Left => 0,
                     MouseButton::Right => 1,
                     MouseButton::Middle => 2,
+                    MouseButton::Back => 3,
+                    MouseButton::Forward => 4,
                     _ => return,
                 };
                 let pressed = state == ElementState::Pressed;
@@ -622,7 +627,7 @@ impl Gathered {
             WindowEvent::Focused(false) => {
                 // Releases that happen elsewhere never reach us.
                 self.held.clear();
-                self.down = [false; 3];
+                self.down = [false; BUTTONS];
                 self.contact = None;
                 self.mods = ModifiersState::empty();
             }
@@ -785,7 +790,7 @@ impl<P: Program> Runner<P> {
                         // A button released before the request arrives makes this fail harmlessly.
                         let _ = window.drag_window();
                         // The window manager now owns the drag and won't report the release.
-                        win.input.down = [false; 3];
+                        win.input.down = [false; BUTTONS];
                     }
                     WindowRequest::DragResize(edge) => {
                         let dir = match edge {
@@ -799,7 +804,7 @@ impl<P: Program> Runner<P> {
                             Edge::SouthWest => ResizeDirection::SouthWest,
                         };
                         let _ = window.drag_resize_window(dir);
-                        win.input.down = [false; 3];
+                        win.input.down = [false; BUTTONS];
                     }
                     WindowRequest::SetDecorations(on) => window.set_decorations(on),
                 }
