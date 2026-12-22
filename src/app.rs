@@ -377,6 +377,10 @@ pub enum Cmd {
     /// Opens the download page of the newer release the last check found.
     OpenRelease,
     SetCheckUpdates(bool),
+    /// Waits for the display's refresh when presenting (VSync).
+    SetVsync(bool),
+    /// Frames drawn per second; 0 for unlimited.
+    SetFrameRate(u32),
     SetTool(Tool),
     SwapColors,
     BrushSmaller,
@@ -1333,6 +1337,10 @@ pub struct App {
     pub side_buttons: Option<bool>,
     /// Whether Sprixel checks for a newer release when it starts (see update.rs).
     pub check_updates: bool,
+    /// Presentation waits for the display's refresh (VSync).
+    pub vsync: bool,
+    /// Frames drawn per second; 0 draws as often as the loop allows.
+    pub frame_rate: u32,
     /// The background update check and its most recent result.
     pub updates: crate::update::Checker,
     /// What holding the pen's barrel button with the tip does on the canvas; None leaves it as it was.
@@ -1647,6 +1655,8 @@ impl App {
             forward_button: crate::tools::ButtonAction::Nothing,
             side_buttons: None,
             check_updates: true,
+            vsync: true,
+            frame_rate: 60,
             updates: Default::default(),
             pen_barrel: None,
             pen_barrel2: None,
@@ -4774,6 +4784,14 @@ impl App {
             }
             SetCheckUpdates(on) => {
                 self.check_updates = on;
+                self.settings_dirty = true;
+            }
+            SetVsync(on) => {
+                self.vsync = on;
+                self.settings_dirty = true;
+            }
+            SetFrameRate(n) => {
+                self.frame_rate = crate::settings::clamp_frame_rate(n);
                 self.settings_dirty = true;
             }
 
@@ -8027,5 +8045,18 @@ mod tests {
         assert!(app.status.starts_with("Save failed: "), "got {:?}", app.status);
         assert!(app.dirty, "a failed save keeps the unsaved marker");
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn vsync_and_frame_rate_commands_are_saved_and_clamped() {
+        let mut app = App::new();
+        assert!(app.vsync && app.frame_rate == 60, "VSync on and 60 frames a second by default");
+        app.run(Cmd::SetVsync(false));
+        app.run(Cmd::SetFrameRate(120));
+        assert!(!app.vsync);
+        assert_eq!(app.frame_rate, 120);
+        assert!(app.settings_dirty, "a change is written out with the other preferences");
+        app.run(Cmd::SetFrameRate(2));
+        assert_eq!(app.frame_rate, 15, "the same limits as a settings file");
     }
 }

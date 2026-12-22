@@ -5739,6 +5739,8 @@ struct Prefs {
     ui_scale: f32,
     restore_session: bool,
     check_updates: bool,
+    vsync: bool,
+    frame_rate: u32,
     custom_title_bar: bool,
     wheel_scrolls: bool,
     pressure_size: bool,
@@ -5830,6 +5832,25 @@ fn prefs_section(c: &mut Ctx, p: &Prefs, r: Rect, y0: i32, draw: bool) -> i32 {
     if let Some(i) = button_rows(c, &mut y, &labels, scales.iter().position(|&s| s == p.ui_scale)) {
         c.cmds.push(Cmd::SetUiScale(scales[i]));
     }
+
+    if draw {
+        c.cv.text(left, y + 12, "Frame rate", FS_SMALL, th.dim);
+    }
+    y += 20;
+    // 0 draws as often as the loop allows; the software path ignores VSync.
+    let rates = [30u32, 60, 120, 0];
+    let labels: Vec<String> =
+        rates.iter().map(|&r| if r == 0 { "Unlimited".to_string() } else { format!("{r} fps") }).collect();
+    if let Some(i) = button_rows(c, &mut y, &labels, rates.iter().position(|&r| r == p.frame_rate)) {
+        c.cmds.push(Cmd::SetFrameRate(rates[i]));
+    }
+    if draw {
+        let row = Rect::new(left, y, right - left, 30);
+        if checkbox(c, left, row, "Wait for the display's refresh (VSync)", p.vsync).0 {
+            c.cmds.push(Cmd::SetVsync(!p.vsync));
+        }
+    }
+    y += 38;
 
     if draw {
         let row = Rect::new(left, y, right - left, 30);
@@ -6189,6 +6210,8 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ui_scale: app.ui_scale,
         restore_session: app.restore_session,
         check_updates: app.check_updates,
+        vsync: app.vsync,
+        frame_rate: app.frame_rate,
         custom_title_bar: app.custom_title_bar,
         wheel_scrolls: app.wheel_scrolls,
         pressure_size: app.pressure_size,

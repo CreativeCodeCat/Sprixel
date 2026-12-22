@@ -461,7 +461,11 @@ impl platform::Program for Editors {
         app.fullscreen = f.is_fullscreen();
         if app.settings_dirty {
             app.settings_dirty = false;
-            app.settings(f.size()).save().ok();
+            let saved = app.settings(f.size());
+            // Drawing pace is shared by every window, so the latest saved choice applies to all of them.
+            self.settings.vsync = saved.vsync;
+            self.settings.frame_rate = saved.frame_rate;
+            saved.save().ok();
         }
         if app.quit {
             f.exit();
@@ -470,6 +474,10 @@ impl platform::Program for Editors {
             self.pending_preview = Some(slot);
             f.request(platform::WindowRequest::OpenWindow);
         }
+    }
+
+    fn pacing(&self) -> platform::Pacing {
+        platform::Pacing { frames_per_second: self.settings.frame_rate, vsync: self.settings.vsync }
     }
 
     fn close_requested(&mut self, slot: usize) -> bool {

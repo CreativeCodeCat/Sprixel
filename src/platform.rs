@@ -625,6 +625,32 @@ pub trait Program {
     fn close_requested(&mut self, slot: usize) -> bool;
     /// The window in `slot` has closed; `size` is its last size.
     fn window_closed(&mut self, slot: usize, size: (usize, usize));
+    /// How often the windows are drawn and whether presentation waits for the display. Read on every wake-up,
+    /// so a change in Preferences takes effect straight away.
+    fn pacing(&self) -> Pacing {
+        Pacing::default()
+    }
+}
+
+/// How often windows are drawn. `frames_per_second` of 0 draws as often as the loop allows. `vsync` makes
+/// presentation wait for the display's refresh, where the presentation path supports it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pacing {
+    pub frames_per_second: u32,
+    pub vsync: bool,
+}
+
+impl Default for Pacing {
+    fn default() -> Self {
+        Self { frames_per_second: 60, vsync: true }
+    }
+}
+
+impl Pacing {
+    /// The time between frames, or None when drawing is not capped.
+    pub fn interval(self) -> Option<Duration> {
+        (self.frames_per_second > 0).then(|| Duration::from_secs_f64(1.0 / f64::from(self.frames_per_second)))
+    }
 }
 
 pub struct WindowOptions {
@@ -635,7 +661,6 @@ pub struct WindowOptions {
     pub icon: Option<(Vec<u8>, u32, u32)>,
 }
 
-const FRAME: Duration = Duration::from_micros(16_667);
 const DOUBLE_CLICK: f64 = 0.4;
 
 /// Mouse and keyboard state gathered for one window between its frames.
@@ -828,6 +853,14 @@ enum Presenter {
 }
 
 impl Presenter {
+    /// Presentation waits for the display's refresh when `on`. The software path has no such setting, so it
+    /// is left as it is.
+    fn set_vsync(&mut self, on: bool) {
+        if let Presenter::Gpu(gpu) = self {
+            gpu.set_vsync(on);
+        }
+    }
+
     fn software(window: Arc<Window>) -> Result<Self, String> {
         let context = softbuffer::Context::new(window.clone()).map_err(|e| e.to_string())?;
         let surface = softbuffer::Surface::new(&context, window).map_err(|e| e.to_string())?;
@@ -1055,14 +1088,32 @@ impl<P: Program> ApplicationHandler for Runner<P> {
                 }
             }
         }
-        let next = self.last + FRAME;
-        if Instant::now() >= next {
-            for w in &self.wins {
-                w.window.request_redraw();
+        // Presentation follows the program's VSync setting, checked on every wake-up.
+        let pacing = self.program.pacing();
+        for w in &mut self.wins {
+            if let Some(presenter) = &mut w.presenter {
+                presenter.set_vsync(pacing.vsync);
             }
-            el.set_control_flow(ControlFlow::Wait);
-        } else {
-            el.set_control_flow(ControlFlow::WaitUntil(next));
+        }
+        match pacing.interval() {
+            Some(frame) => {
+                let next = self.last + frame;
+                if Instant::now() >= next {
+                    for w in &self.wins {
+                        w.window.request_redraw();
+                    }
+                    el.set_control_flow(ControlFlow::Wait);
+                } else {
+                    el.set_control_flow(ControlFlow::WaitUntil(next));
+                }
+            }
+            // Unlimited: draw again as soon as the loop is free. With VSync on, presenting still waits for the display.
+            None => {
+                for w in &self.wins {
+                    w.window.request_redraw();
+                }
+                el.set_control_flow(ControlFlow::Poll);
+            }
         }
     }
 
@@ -1618,5 +1669,25 @@ mod touch_gesture_tests {
         let (_, state) = two_finger_step(None, (5.0, 5.0), (5.0, 5.0));
         let (g, _) = two_finger_step(state, (5.0, 5.0), (5.0, 5.0));
         assert!(g.unwrap().zoom.is_finite());
+    }
+}
+
+#[cfg(test)]
+mod pacing_tests {
+    use super::*;
+
+    #[test]
+    fn the_default_is_sixty_frames_with_vsync() {
+        let p = Pacing::default();
+        assert_eq!((p.frames_per_second, p.vsync), (60, true));
+        let frame = p.interval().unwrap().as_secs_f64();
+        assert!((frame - 1.0 / 60.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_frame_rate_of_zero_is_not_capped() {
+        assert_eq!(Pacing { frames_per_second: 0, vsync: false }.interval(), None);
+        let fast = Pacing { frames_per_second: 120, vsync: true }.interval().unwrap();
+        assert!((fast.as_secs_f64() - 1.0 / 120.0).abs() < 1e-9);
     }
 }

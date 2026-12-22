@@ -11,6 +11,8 @@ pub(super) struct Gpu {
     device: Device,
     queue: Queue,
     config: SurfaceConfiguration,
+    /// The presentation modes this surface supports, for `set_vsync`.
+    present_modes: Vec<PresentMode>,
     blitter: util::TextureBlitter,
     texture: Option<Texture>,
     previous: Vec<u32>,
@@ -30,9 +32,9 @@ impl Gpu {
         if adapter.get_info().device_type == DeviceType::Cpu && !allow_cpu {
             return Err("no hardware GPU adapter available".into());
         }
+        let present_modes = surface.get_capabilities(&adapter).present_modes;
         let mut config = surface.get_default_config(&adapter, 1, 1).ok_or("no compatible surface format")?;
-        // FIFO is supported on every surface and avoids tearing.
-        config.present_mode = PresentMode::Fifo;
+        config.present_mode = present_mode_for(true, &present_modes);
         let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
             required_limits: Limits::downlevel_defaults().using_resolution(adapter.limits()),
             ..Default::default()
@@ -52,12 +54,23 @@ impl Gpu {
             device,
             queue,
             config,
+            present_modes,
             blitter,
             texture: None,
             previous: Vec::new(),
             pixels: Vec::new(),
             failed,
         })
+    }
+
+    /// Switches between waiting for the display's refresh (`on`) and presenting as soon as a frame is ready.
+    /// The surface is only reconfigured when the mode actually changes.
+    pub(super) fn set_vsync(&mut self, on: bool) {
+        let mode = present_mode_for(on, &self.present_modes);
+        if self.config.present_mode != mode {
+            self.config.present_mode = mode;
+            self.surface.configure(&self.device, &self.config);
+        }
     }
 
     /// Returns false if presentation failed permanently and should switch to software.
@@ -148,5 +161,37 @@ impl Gpu {
         window.pre_present_notify();
         frame.present();
         !self.failed.load(Ordering::Relaxed)
+    }
+}
+
+/// The presentation mode for a surface. With VSync, FIFO waits for the display's refresh; it is supported on
+/// every surface. Without it, the first of Immediate and Mailbox that the surface supports, else FIFO.
+fn present_mode_for(vsync: bool, supported: &[PresentMode]) -> PresentMode {
+    if vsync {
+        return PresentMode::Fifo;
+    }
+    [PresentMode::Immediate, PresentMode::Mailbox]
+        .into_iter()
+        .find(|m| supported.contains(m))
+        .unwrap_or(PresentMode::Fifo)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vsync_always_uses_fifo() {
+        assert_eq!(present_mode_for(true, &[PresentMode::Immediate, PresentMode::Fifo]), PresentMode::Fifo);
+        assert_eq!(present_mode_for(true, &[]), PresentMode::Fifo);
+    }
+
+    #[test]
+    fn without_vsync_the_fastest_supported_mode_is_chosen() {
+        let all = [PresentMode::Fifo, PresentMode::Mailbox, PresentMode::Immediate];
+        assert_eq!(present_mode_for(false, &all), PresentMode::Immediate);
+        assert_eq!(present_mode_for(false, &[PresentMode::Fifo, PresentMode::Mailbox]), PresentMode::Mailbox);
+        // A surface that only offers FIFO keeps it.
+        assert_eq!(present_mode_for(false, &[PresentMode::Fifo]), PresentMode::Fifo);
     }
 }

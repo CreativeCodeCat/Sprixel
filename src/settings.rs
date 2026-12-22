@@ -76,7 +76,7 @@ fn category(key: &str) -> &'static str {
         | "pen_barrel_button"
         | "pen_barrel_button_2"
         | "wheel" => "mouse",
-        "custom_title_bar" | "theme" | "ui_scale" | "window" => "interface",
+        "custom_title_bar" | "frame_rate" | "theme" | "ui_scale" | "vsync" | "window" => "interface",
         "layout" | "saved_layout" => "layout",
         "shortcut" => "keys",
         "onion_after" | "onion_before" | "onion_current_only" | "onion_in_front" | "onion_mode" | "onion_opacity"
@@ -421,6 +421,15 @@ pub fn orphaned_recovery_files() -> Vec<(PathBuf, PathBuf)> {
         .collect()
 }
 
+/// The frame rate a settings file may ask for: 0 (unlimited), or 15 to 240 frames a second.
+pub fn clamp_frame_rate(n: u32) -> u32 {
+    match n {
+        0 => 0,
+        1..=14 => 15,
+        _ => n.min(240),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub show_grid: bool,
@@ -468,6 +477,10 @@ pub struct Settings {
     pub restore_session: bool,
     /// Check the website for a newer release when Sprixel starts (see update.rs).
     pub check_updates: bool,
+    /// Presentation waits for the display's refresh (VSync) where the GPU path supports it.
+    pub vsync: bool,
+    /// Frames drawn per second; 0 draws as often as the loop allows. See [`clamp_frame_rate`].
+    pub frame_rate: u32,
     /// The mouse wheel scrolls the canvas instead of zooming it.
     pub wheel_scrolls: bool,
     /// A pen or touch that reports pressure sets the Brush's size from it.
@@ -526,6 +539,8 @@ impl Default for Settings {
             undo_limit: 200,
             restore_session: true,
             check_updates: true,
+            vsync: true,
+            frame_rate: 60,
             wheel_scrolls: false,
             pressure_size: false,
             pen_nib_angle: false,
@@ -635,6 +650,12 @@ impl Settings {
                 }
                 "restore_session" => s.restore_session = flag,
                 "check_updates" => s.check_updates = flag,
+                "vsync" => s.vsync = flag,
+                "frame_rate" => {
+                    if let Ok(n) = v.parse::<u32>() {
+                        s.frame_rate = clamp_frame_rate(n);
+                    }
+                }
                 "wheel" => s.wheel_scrolls = v == "scroll",
                 "pressure_size" => s.pressure_size = flag,
                 "pen_nib_angle" => s.pen_nib_angle = flag,
@@ -723,6 +744,8 @@ impl Settings {
         kv("undo_steps", self.undo_limit.to_string());
         kv("restore_session", self.restore_session.to_string());
         kv("check_updates", self.check_updates.to_string());
+        kv("vsync", self.vsync.to_string());
+        kv("frame_rate", self.frame_rate.to_string());
         kv("wheel", if self.wheel_scrolls { "scroll" } else { "zoom" }.to_string());
         kv("pressure_size", self.pressure_size.to_string());
         kv("pen_nib_angle", self.pen_nib_angle.to_string());
@@ -865,6 +888,8 @@ impl App {
         self.undo_limit = s.undo_limit;
         self.restore_session = s.restore_session;
         self.check_updates = s.check_updates;
+        self.vsync = s.vsync;
+        self.frame_rate = s.frame_rate;
         self.wheel_scrolls = s.wheel_scrolls;
         self.pressure_size = s.pressure_size;
         self.pen_nib_angle = s.pen_nib_angle;
@@ -911,6 +936,8 @@ impl App {
             undo_limit: self.undo_limit,
             restore_session: self.restore_session,
             check_updates: self.check_updates,
+            vsync: self.vsync,
+            frame_rate: self.frame_rate,
             wheel_scrolls: self.wheel_scrolls,
             pressure_size: self.pressure_size,
             pen_nib_angle: self.pen_nib_angle,
@@ -1685,5 +1712,36 @@ mod recovery_history_tests {
         let kept = recovery_pairs(&root.join("recovery-history")).len();
         assert_eq!(kept, HISTORY_LIMIT, "older archived autosaves are removed");
         std::fs::remove_dir_all(&root).ok();
+    }
+}
+
+#[cfg(test)]
+mod pacing_setting_tests {
+    use super::*;
+
+    #[test]
+    fn vsync_and_frame_rate_round_trip_and_default_to_vsync_at_sixty() {
+        let d = Settings::default();
+        assert!(d.vsync && d.frame_rate == 60, "VSync on and 60 frames a second by default");
+        let set = Settings { vsync: false, frame_rate: 0, ..Settings::default() };
+        let back = Settings::parse(&set.to_text());
+        assert!(!back.vsync);
+        assert_eq!(back.frame_rate, 0, "0 means unlimited and survives a save");
+    }
+
+    #[test]
+    fn a_frame_rate_is_clamped_to_unlimited_or_fifteen_to_two_hundred_and_forty() {
+        assert_eq!(clamp_frame_rate(0), 0);
+        assert_eq!(clamp_frame_rate(3), 15);
+        assert_eq!(clamp_frame_rate(144), 144);
+        assert_eq!(clamp_frame_rate(9000), 240);
+        assert_eq!(Settings::parse("frame_rate = 1000").frame_rate, 240);
+        assert_eq!(
+            Settings::parse("frame_rate = fast").frame_rate,
+            60,
+            "a value that is not a number keeps the default"
+        );
+        assert!(!Settings::parse("vsync = false").vsync);
+        assert!(!Settings::parse("vsync = maybe").vsync, "any value other than true is off, as elsewhere");
     }
 }

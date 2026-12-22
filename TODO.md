@@ -658,8 +658,8 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [ ] Efficient pixel storage
 - [~] Large canvas support — up to 2048 × 2048 new, 8192 × 8192 imported
 - [x] High DPI support — interface scale 100–200%
-- [ ] VSync configuration
-- [ ] Frame rate control
+- [x] VSync configuration
+- [x] Frame rate control
 - [ ] Memory management
 - [ ] Background processing
 - [ ] Multithreaded operations
