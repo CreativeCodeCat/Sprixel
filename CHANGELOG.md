@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* keep the previous project version as an automatic backup ([9a552a8](https://github.com/Sprixel-Org/Sprixel/commit/9a552a8))
 * add rules for AI agents in Sprixel ([4b52e99](https://github.com/Sprixel-Org/Sprixel/commit/4b52e99))
 * history steps share the cels they don't change ([0c21210](https://github.com/Sprixel-Org/Sprixel/commit/0c21210))
 * pen pressure sets the brush opacity, and a Preferences row sets the pen barrel button ([0de7693](https://github.com/Sprixel-Org/Sprixel/commit/0de7693))
@@ -20,6 +21,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :bug: Bug Fixes:
 
+* replace project and recovery files atomically ([f0497fb](https://github.com/Sprixel-Org/Sprixel/commit/f0497fb))
 * clear stale input after focus loss ([f4dabcd](https://github.com/Sprixel-Org/Sprixel/commit/f4dabcd))
 * cancel pending touch press on second finger ([d8186dc](https://github.com/Sprixel-Org/Sprixel/commit/d8186dc))
 * respect zero degree pen rotation ([2246caa](https://github.com/Sprixel-Org/Sprixel/commit/2246caa))
