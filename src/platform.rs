@@ -217,8 +217,8 @@ pub struct PenInput {
     pub eraser: bool,
     /// How far the pen leans, in degrees, to the right and down.
     pub tilt: (f32, f32),
-    /// The pen's turn about its own axis, in degrees; 0 when the tablet reports none.
-    pub rotation: f32,
+    /// The pen's turn about its own axis, in degrees, when the tablet reports it.
+    pub rotation: Option<f32>,
     /// How hard the tip presses, from 0 to 1, while it touches the tablet; None otherwise.
     pub pressure: Option<f32>,
     /// Whether the barrel button is held.
@@ -995,7 +995,7 @@ mod pen_tablet {
         touching: bool,
         pressure: f32,
         tilt: (f32, f32),
-        rotation: f32,
+        rotation: Option<f32>,
         /// The barrel buttons held: bit 0 for BTN_STYLUS, bit 1 for BTN_STYLUS2.
         barrel: u8,
     }
@@ -1164,7 +1164,7 @@ mod pen_tablet {
                         touching: false,
                         pressure: 0.0,
                         tilt: (0.0, 0.0),
-                        rotation: 0.0,
+                        rotation: None,
                         barrel: 0,
                     });
                 }
@@ -1206,7 +1206,7 @@ mod pen_tablet {
                 }
                 Event::Rotation { degrees } => {
                     if let Some(n) = state.near.as_mut().filter(|n| n.tool == id) {
-                        n.rotation = degrees as f32;
+                        n.rotation = Some(degrees as f32);
                     }
                 }
                 Event::Frame { .. } => {

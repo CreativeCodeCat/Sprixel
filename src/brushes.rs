@@ -725,8 +725,8 @@ impl App {
 /// The nib angle a pen sets, in degrees from 0 to 180 (a flat nib is the same turned half a circle).
 /// The pen's turn is used when the tablet reports one; otherwise the direction it leans. None when the
 /// pen is upright and turned to neither, so the Brush keeps its own angle.
-pub fn nib_angle_from_pen(tilt: (f32, f32), rotation: f32) -> Option<f32> {
-    if rotation != 0.0 {
+pub fn nib_angle_from_pen(tilt: (f32, f32), rotation: Option<f32>) -> Option<f32> {
+    if let Some(rotation) = rotation {
         return Some(rotation.rem_euclid(180.0));
     }
     let (x, y) = tilt;
@@ -739,15 +739,24 @@ mod tests {
 
     #[test]
     fn a_pen_sets_the_nib_angle_from_its_turn_or_its_lean() {
-        assert_eq!(nib_angle_from_pen((0.0, 0.0), 0.0), None, "an upright pen with no turn keeps the angle");
-        assert_eq!(nib_angle_from_pen((0.0, 0.0), 30.0), Some(30.0));
-        assert_eq!(nib_angle_from_pen((0.0, 0.0), 210.0), Some(30.0), "a flat nib is the same turned half a circle");
-        assert_eq!(nib_angle_from_pen((10.0, 0.0), 0.0), Some(0.0), "leaning right");
-        let down = nib_angle_from_pen((0.0, 10.0), 0.0).unwrap();
+        assert_eq!(nib_angle_from_pen((0.0, 0.0), None), None, "an upright pen with no turn keeps the angle");
+        assert_eq!(
+            nib_angle_from_pen((90.0, 0.0), Some(0.0)),
+            Some(0.0),
+            "a reported zero turn takes priority over tilt"
+        );
+        assert_eq!(nib_angle_from_pen((0.0, 0.0), Some(30.0)), Some(30.0));
+        assert_eq!(
+            nib_angle_from_pen((0.0, 0.0), Some(210.0)),
+            Some(30.0),
+            "a flat nib is the same turned half a circle"
+        );
+        assert_eq!(nib_angle_from_pen((10.0, 0.0), None), Some(0.0), "leaning right");
+        let down = nib_angle_from_pen((0.0, 10.0), None).unwrap();
         assert!((down - 90.0).abs() < 1e-4, "leaning down");
-        let left = nib_angle_from_pen((-10.0, 0.0), 0.0).unwrap();
+        let left = nib_angle_from_pen((-10.0, 0.0), None).unwrap();
         assert!((left - 0.0).abs() < 1e-4 || (left - 180.0).abs() < 1e-4, "leaning left is a flat nib again");
-        assert_eq!(nib_angle_from_pen((0.4, 0.2), 0.0), None, "a slight lean is ignored");
+        assert_eq!(nib_angle_from_pen((0.4, 0.2), None), None, "a slight lean is ignored");
     }
 
     #[test]
