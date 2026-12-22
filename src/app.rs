@@ -13,6 +13,7 @@ use crate::tools::{Drag, Tool};
 use crate::ui::{Dock, PanelDrag, PanelKind, SplitDrag, Theme, WorkspaceLayout};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 pub const MAX_SIDE: usize = 2048;
 
@@ -1836,7 +1837,7 @@ impl App {
         }
         for f in &mut self.doc.frames {
             for img in &mut f.cels {
-                crate::palette::snap_to_palette(&mut img.px, &self.palette);
+                crate::palette::snap_to_palette(&mut Arc::make_mut(img).px, &self.palette);
             }
         }
     }
@@ -2063,7 +2064,7 @@ impl App {
             list.iter().map(|&(c, _)| (c, reps[crate::palette::nearest_index(c, &reps)])).collect();
         self.push_undo_with_palette();
         for img in self.doc.frames.iter_mut().flat_map(|f| f.cels.iter_mut()) {
-            for p in img.px.iter_mut().filter(|p| p[3] >= 128) {
+            for p in Arc::make_mut(img).px.iter_mut().filter(|p| p[3] >= 128) {
                 let r = to_rep[&[p[0], p[1], p[2], 255]];
                 *p = [r[0], r[1], r[2], p[3]];
             }
@@ -2093,7 +2094,7 @@ impl App {
         self.push_undo();
         for f in &mut self.doc.frames {
             for img in &mut f.cels {
-                for p in &mut img.px {
+                for p in &mut Arc::make_mut(img).px {
                     *p = crate::adjust::desaturate(*p);
                 }
             }
@@ -2881,8 +2882,8 @@ impl App {
         let first = self.frame + 1;
         let mut at = self.frame;
         for img in &images {
-            let mut cels = vec![Image::new(w, h); n_layers];
-            cels[self.layer] = fit_to_sprite(img, w, h);
+            let mut cels = crate::doc::blank_cels(w, h, n_layers);
+            cels[self.layer] = Arc::new(fit_to_sprite(img, w, h));
             let frame = Frame {
                 duration,
                 cels,
@@ -3008,8 +3009,8 @@ impl App {
                 // The image goes in the middle of the sprite.
                 let mut cel = Image::new(w, h);
                 cel.stamp(&img, (w as i32 - img.w as i32) / 2, (h as i32 - img.h as i32) / 2);
-                let mut cels = vec![Image::new(w, h); nf];
-                cels[self.frame] = cel;
+                let mut cels = crate::doc::blank_cels(w, h, nf);
+                cels[self.frame] = Arc::new(cel);
                 vec![crate::layers::StackedLayer {
                     layer: Layer { reference, ..Layer::new(name) },
                     cels,
@@ -3751,7 +3752,7 @@ impl App {
                 self.push_undo();
                 let all = self.doc.bounds();
                 for cel in &mut self.doc.frames[self.frame].cels {
-                    cel.clear_rect(all);
+                    Arc::make_mut(cel).clear_rect(all);
                 }
                 self.dirty = true;
             }
@@ -3836,7 +3837,7 @@ impl App {
                     self.push_undo();
                     for f in 0..self.doc.frames.len() {
                         let baked = crate::effects::run_pipeline(&effects, &self.doc.frames[f].cels[li]);
-                        self.doc.frames[f].cels[li] = baked;
+                        self.doc.frames[f].cels[li] = Arc::new(baked);
                     }
                     self.doc.layers[li].effects.clear();
                     self.set_status("Applied this layer's effects to its pixels");
@@ -4181,8 +4182,9 @@ impl App {
                 }
             }
             LayerToggle(i) => {
-                if let Some(l) = self.doc.layers.get_mut(i) {
-                    l.visible = !l.visible;
+                if i < self.doc.layers.len() {
+                    self.push_undo();
+                    self.doc.layers[i].visible = !self.doc.layers[i].visible;
                     self.dirty = true;
                 }
             }
@@ -5007,7 +5009,7 @@ impl App {
                 self.push_undo_with_palette();
                 for f in &mut self.doc.frames {
                     for img in &mut f.cels {
-                        for p in &mut img.px {
+                        for p in &mut Arc::make_mut(img).px {
                             if *p == old {
                                 *p = new;
                             }
@@ -6941,7 +6943,7 @@ mod tests {
         app.doc.layers.push(Layer { visible: false, ..Layer::new("hidden") });
         app.doc.frames.push(Frame {
             duration: 250,
-            cels: vec![Image::new(8, 4), Image::new(8, 4)],
+            cels: vec![Arc::new(Image::new(8, 4)), Arc::new(Image::new(8, 4))],
             hidden: Vec::new(),
             links: Vec::new(),
             recolours: Vec::new(),
@@ -7091,7 +7093,7 @@ mod tests {
         app.doc = Sprite::new(8, 8);
         app.doc.layers.push(Layer::new("Top"));
         for f in &mut app.doc.frames {
-            f.cels.push(Image::new(8, 8));
+            f.cels.push(Arc::new(Image::new(8, 8)));
         }
         app
     }
@@ -7862,7 +7864,7 @@ mod tests {
         let mut app = App::new();
         app.doc = Sprite::from_image(Image::new(2, 2));
         app.doc.layers.push(Layer::new("Ink & Shade"));
-        app.doc.frames[0].cels.push(Image::new(2, 2));
+        app.doc.frames[0].cels.push(Arc::new(Image::new(2, 2)));
         app.doc.cel_mut(0, 1).px[0] = [0, 255, 0, 255];
         app.layer = 0;
         app.layer_picks = [1].into_iter().collect();

@@ -3,6 +3,7 @@
 //! `Sprite` methods work on the document alone; the `App` methods at the end run them as commands, with undo.
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use crate::app::{App, CelDrag, Cmd, TagDrag};
 use crate::doc::{Image, Sprite};
@@ -18,7 +19,7 @@ impl Sprite {
         let id = self.link_of(frames.start, li).unwrap_or_else(|| self.new_link_id());
         for f in frames {
             self.set_link(f, li, Some(id));
-            self.frames[f].cels[li] = picture.clone();
+            self.frames[f].cels[li] = Arc::new(picture.clone());
         }
         true
     }
@@ -49,7 +50,7 @@ impl Sprite {
                 break;
             }
             self.set_link(f, li, None);
-            self.frames[f].cels[li] = picture.clone();
+            self.frames[f].cels[li] = Arc::new(picture.clone());
             written += 1;
         }
         written
@@ -85,7 +86,7 @@ impl Sprite {
             cels.rotate_left(1);
         }
         for (f, (picture, link, alpha)) in window.zip(cels) {
-            self.frames[f].cels[li] = picture;
+            self.frames[f].cels[li] = Arc::new(picture);
             self.set_link(f, li, link);
             self.frames[f].set_cel_alpha(li, alpha, n);
         }
@@ -109,7 +110,7 @@ impl Sprite {
         let count = frames.len();
         for f in frames {
             self.set_link(f, li, None);
-            self.frames[f].cels[li] = Image::new(w, h);
+            self.frames[f].cels[li] = Arc::new(Image::new(w, h));
             self.frames[f].set_cel_alpha(li, 255, n);
         }
         count
@@ -128,7 +129,7 @@ impl Sprite {
     pub fn shift_cel(&mut self, frame: usize, li: usize, dx: i32, dy: i32) {
         let mut moved = Image::new(self.w, self.h);
         moved.stamp(self.cel(frame, li), dx, dy);
-        self.frames[frame].cels[li] = moved;
+        self.frames[frame].cels[li] = Arc::new(moved);
         if self.link_of(frame, li).is_some() {
             self.sync_links(frame);
         }
@@ -388,7 +389,7 @@ mod tests {
             s.animations[0].len = i + 1;
         }
         for (f, fr) in s.frames.iter_mut().enumerate() {
-            fr.cels[0].set(0, 0, [f as u8 + 1, 0, 0, 255]);
+            std::sync::Arc::make_mut(&mut fr.cels[0]).set(0, 0, [f as u8 + 1, 0, 0, 255]);
         }
         s
     }

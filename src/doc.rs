@@ -3,12 +3,20 @@
 
 use crate::core::{blend, over, BlendMode, IRect, Rgba, CLEAR};
 use std::ops::Range;
+use std::sync::Arc;
 
 /// The largest sprite, in pixels, that RotSprite rotation handles: it enlarges each cel
 /// 8× first, which takes too much memory for bigger artwork.
 pub const ROTATE_MAX_PIXELS: usize = 256 * 256;
 /// The most pixels a perspective warp may produce.
 pub const WARP_MAX_PIXELS: usize = 4_000_000;
+
+/// `n` blank cels of `w` by `h`. They share one picture until a cel is changed, so a new layer or frame
+/// costs no pixels until it is painted.
+pub fn blank_cels(w: usize, h: usize, n: usize) -> Vec<Arc<Image>> {
+    let blank = Arc::new(Image::new(w, h));
+    vec![blank; n]
+}
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Image {
@@ -348,7 +356,7 @@ pub(crate) fn with_opacity(s: Rgba, opacity: u8) -> Rgba {
 pub struct Frame {
     pub duration: u32,
     /// One cel per layer, index 0 is the bottom layer.
-    pub cels: Vec<Image>,
+    pub cels: Vec<std::sync::Arc<Image>>,
     /// Layers hidden in this frame only, by index. An empty list, or a missing entry, means shown.
     pub hidden: Vec<bool>,
     /// Per layer, the link group of a linked cel (cels with the same id share one picture). Empty means none.
@@ -652,7 +660,7 @@ impl Sprite {
     #[cfg(test)]
     pub fn add_animation(&mut self, duration: u32) -> usize {
         let name = format!("Animation {}", self.animations.len() + 1);
-        let cels = vec![Image::new(self.w, self.h); self.layers.len()];
+        let cels = blank_cels(self.w, self.h, self.layers.len());
         self.frames.push(Frame {
             duration,
             cels,
@@ -673,7 +681,7 @@ impl Sprite {
             layers: vec![Layer::new("Layer 1")],
             frames: vec![Frame {
                 duration: 100,
-                cels: vec![Image::new(w, h)],
+                cels: vec![Arc::new(Image::new(w, h))],
                 hidden: Vec::new(),
                 links: Vec::new(),
                 recolours: Vec::new(),
@@ -719,7 +727,7 @@ impl Sprite {
             layers: vec![Layer::new("Layer 1")],
             frames: vec![Frame {
                 duration: 100,
-                cels: vec![img],
+                cels: vec![Arc::new(img)],
                 hidden: Vec::new(),
                 links: Vec::new(),
                 recolours: Vec::new(),
@@ -748,8 +756,9 @@ impl Sprite {
         &self.frames[frame].cels[layer]
     }
 
+    /// Mutable access to a cel. A cel shared with an undo step is copied first, so the step keeps its pixels.
     pub fn cel_mut(&mut self, frame: usize, layer: usize) -> &mut Image {
-        &mut self.frames[frame].cels[layer]
+        Arc::make_mut(&mut self.frames[frame].cels[layer])
     }
 
     /// Whether layer `li` is shown in `frame`: visible in the Layers list, with every folder it sits in
@@ -812,7 +821,7 @@ impl Sprite {
     pub fn new_frame_after(&mut self, frame: usize) -> usize {
         let n = self.layers.len();
         let duration = self.frames[frame].duration;
-        let mut cels = vec![Image::new(self.w, self.h); n];
+        let mut cels: Vec<Arc<Image>> = blank_cels(self.w, self.h, n);
         let mut links: Vec<Option<u32>> = Vec::new();
         for li in 0..n {
             match self.layers[li].mode {
@@ -1000,7 +1009,7 @@ impl Sprite {
 
     /// Smallest rectangle holding visible pixels on any layer or frame, or None if the sprite is empty.
     pub fn content_bounds(&self) -> Option<IRect> {
-        self.frames.iter().flat_map(|f| &f.cels).filter_map(Image::content_bounds).reduce(|a, b| {
+        self.frames.iter().flat_map(|f| &f.cels).filter_map(|c| c.content_bounds()).reduce(|a, b| {
             let x = a.x.min(b.x);
             let y = a.y.min(b.y);
             IRect::new(x, y, (a.x + a.w).max(b.x + b.w) - x, (a.y + a.h).max(b.y + b.h) - y)
@@ -1019,7 +1028,7 @@ impl Sprite {
         for (fi, fr) in self.frames.iter_mut().enumerate() {
             for (li, c) in fr.cels.iter_mut().enumerate() {
                 if keep(fi, li) {
-                    *c = f(c);
+                    *c = Arc::new(f(c.as_ref()));
                 }
             }
         }
@@ -1030,7 +1039,7 @@ impl Sprite {
     pub fn map_cels(&mut self, w: usize, h: usize, f: impl Fn(&Image) -> Image) {
         for fr in &mut self.frames {
             for c in &mut fr.cels {
-                *c = f(c);
+                *c = Arc::new(f(c.as_ref()));
             }
         }
         self.w = w;
@@ -1306,7 +1315,7 @@ mod tests {
                 i - 1,
                 Frame {
                     duration: 50,
-                    cels: vec![Image::new(2, 2)],
+                    cels: vec![Arc::new(Image::new(2, 2))],
                     hidden: Vec::new(),
                     links: Vec::new(),
                     recolours: Vec::new(),
@@ -1422,7 +1431,7 @@ mod tests {
             0,
             Frame {
                 duration: 50,
-                cels: vec![Image::new(2, 2), Image::new(2, 2)],
+                cels: vec![Arc::new(Image::new(2, 2)), Arc::new(Image::new(2, 2))],
                 hidden: Vec::new(),
                 links: Vec::new(),
                 recolours: Vec::new(),
@@ -1493,7 +1502,7 @@ mod tests {
             0,
             Frame {
                 duration: 50,
-                cels: vec![Image::new(2, 2)],
+                cels: vec![Arc::new(Image::new(2, 2))],
                 hidden: Vec::new(),
                 links: Vec::new(),
                 recolours: Vec::new(),
@@ -1513,7 +1522,7 @@ mod tests {
             1,
             Frame {
                 duration: 60,
-                cels: vec![Image::new(2, 2)],
+                cels: vec![Arc::new(Image::new(2, 2))],
                 hidden: Vec::new(),
                 links: Vec::new(),
                 recolours: Vec::new(),
@@ -1725,8 +1734,8 @@ mod tests {
         let mut sprite = Sprite::new(6, 6);
         sprite.cel_mut(0, 0).set(1, 2, [9, 9, 9, 255]);
         sprite.layers.push(Layer::new("top"));
-        sprite.frames[0].cels.push(Image::new(6, 6));
-        sprite.frames[0].cels[1].set(4, 5, [9, 9, 9, 255]);
+        sprite.frames[0].cels.push(Arc::new(Image::new(6, 6)));
+        std::sync::Arc::make_mut(&mut sprite.frames[0].cels[1]).set(4, 5, [9, 9, 9, 255]);
         assert_eq!(sprite.content_bounds(), Some(IRect::new(1, 2, 4, 4)));
         assert_eq!(Sprite::new(3, 3).content_bounds(), None);
     }
@@ -1819,7 +1828,7 @@ mod transform_tests {
         let mut s = Sprite::new(2, 2);
         s.layers.push(Layer::new("Top"));
         for f in &mut s.frames {
-            f.cels.push(Image::new(2, 2));
+            f.cels.push(Arc::new(Image::new(2, 2)));
         }
         s.cel_mut(0, 0).set(0, 0, RED);
         s.cel_mut(0, 1).set(0, 0, RED);

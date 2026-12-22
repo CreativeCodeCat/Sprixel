@@ -1,10 +1,13 @@
-//! Undo and redo, as snapshots of the whole document. The steps form a tree: undoing and then editing
+//! Undo and redo, as snapshots of the whole document. Each cel is shared between the steps that don't change
+//! it, so a step costs memory only for the cels it changed. The steps form a tree: undoing and then editing
 //! starts a new branch, and the branch that was left stays in the history, so any state can be gone back to
 //! from Edit › History. Each step has a short name for that list.
 
 use crate::app::{App, Cmd, ModalKind};
 use crate::core::{IRect, Rgba};
 use crate::doc::Sprite;
+use std::collections::HashSet;
+use std::sync::Arc;
 
 const MAX_UNDO_BYTES: usize = 512 << 20;
 
@@ -19,10 +22,6 @@ pub(crate) struct Snapshot {
 }
 
 impl Snapshot {
-    fn bytes(&self) -> usize {
-        self.doc.w * self.doc.h * 4 * self.doc.layers.len() * self.doc.frames.len()
-    }
-
     fn same_state(&self, other: &Snapshot) -> bool {
         self.layer == other.layer
             && self.frame == other.frame
@@ -99,8 +98,18 @@ impl History {
         }
     }
 
+    /// The memory the history holds. A cel shared by several steps, which is most of them, is counted once.
     fn bytes(&self) -> usize {
-        self.nodes.iter().filter_map(|n| n.snap.as_ref()).map(Snapshot::bytes).sum()
+        let mut seen = HashSet::new();
+        let mut total = 0;
+        for snap in self.nodes.iter().filter_map(|n| n.snap.as_ref()) {
+            for cel in snap.doc.frames.iter().flat_map(|f| &f.cels) {
+                if seen.insert(Arc::as_ptr(cel)) {
+                    total += cel.w * cel.h * 4;
+                }
+            }
+        }
+        total
     }
 
     /// Whether nothing was ever recorded.
@@ -510,8 +519,8 @@ pub(crate) fn step_name(cmd: Cmd) -> &'static str {
         TilemapTurn => "Turn Cells",
         LayerDelete => "Delete Layer",
         LayerUp | LayerDown | LayerDrop(..) => "Move Layer",
-        LayerToggle(_) => "Show or Hide Layer",
-        FrameLayerToggle(..) => "Show or Hide Cel",
+        LayerToggle(_) => "Toggle Layer Visibility",
+        FrameLayerToggle(..) => "Toggle Cel Visibility",
         LayerLockToggle(_) => "Lock Layer",
         LayerMergeDown => "Merge Down",
         LayerBlend(_) => "Blend Mode",
@@ -776,7 +785,7 @@ mod tests {
         app.run(Cmd::LayerFlatten);
         assert_eq!(app.status, "There is only one layer");
         app.doc.insert_layer(1, crate::doc::Layer::new("Top"), None);
-        app.doc.frames[0].cels[1].set(0, 0, [9, 9, 9, 255]);
+        std::sync::Arc::make_mut(&mut app.doc.frames[0].cels[1]).set(0, 0, [9, 9, 9, 255]);
         app.layer = 1;
         app.run(Cmd::LayerFlatten);
         assert_eq!(app.doc.layers.len(), 1);
@@ -988,7 +997,7 @@ mod tests {
         use crate::app::{Modal, ModalKind};
         let mut app = App::new();
         app.doc.insert_layer(1, crate::doc::Layer::new("Ground"), None);
-        app.doc.frames[0].cels[1].set(0, 0, [10, 20, 30, 255]);
+        std::sync::Arc::make_mut(&mut app.doc.frames[0].cels[1]).set(0, 0, [10, 20, 30, 255]);
         app.secondary = [200, 210, 220, 0];
         app.layer = 1;
         app.run(Cmd::LayerBackgroundToggle);
@@ -1705,6 +1714,73 @@ mod tests {
             app.run(Cmd::LayerNew);
         }
         assert_eq!(app.undo_steps(), 3);
+    }
+
+    #[test]
+    fn a_step_that_changes_one_cel_costs_about_one_cel_of_memory() {
+        // A 256 by 256 sprite with 4 layers and 4 frames: one cel is 256 KB, a whole copy of it 4 MB.
+        let mut app = App::new();
+        app.doc = crate::doc::Sprite::new(256, 256);
+        for _ in 0..3 {
+            app.run(Cmd::LayerNew);
+        }
+        for _ in 0..3 {
+            app.run(Cmd::FrameNew);
+        }
+        app.push_undo();
+        let before = app.history.bytes();
+        let one_cel = 256 * 256 * 4;
+        for i in 0..50 {
+            app.push_undo();
+            app.doc.cel_mut(0, 0).set(i, i, [9, 9, 9, 255]);
+        }
+        app.push_undo();
+        let grown = app.history.bytes() - before;
+        assert!(app.undo_steps() >= 50, "every step is kept");
+        assert!(grown <= 60 * one_cel, "50 steps that each change one cel cost about 50 cels, not 50 sprites: {grown}");
+    }
+
+    #[test]
+    fn undo_restores_the_pixels_of_a_cel_shared_with_older_steps() {
+        let mut app = App::new();
+        app.doc = crate::doc::Sprite::new(4, 4);
+        app.run(Cmd::LayerNew);
+        for i in 0..3 {
+            app.push_undo();
+            app.doc.cel_mut(0, 0).set(i, 0, [i as u8 + 1, 0, 0, 255]);
+        }
+        app.push_undo();
+        assert_eq!(app.doc.cel(0, 0).get(2, 0), [3, 0, 0, 255]);
+        app.undo();
+        assert_eq!(app.doc.cel(0, 0).get(2, 0), crate::core::CLEAR, "the last change is undone");
+        assert_eq!(app.doc.cel(0, 0).get(1, 0), [2, 0, 0, 255], "the earlier change stays");
+        app.undo();
+        assert_eq!(app.doc.cel(0, 0).get(1, 0), crate::core::CLEAR);
+        app.redo();
+        assert_eq!(app.doc.cel(0, 0).get(1, 0), [2, 0, 0, 255], "redo brings it back");
+    }
+
+    #[test]
+    fn hiding_a_layer_is_undoable() {
+        let mut app = App::new();
+        app.run(Cmd::LayerNew);
+        app.run(Cmd::LayerToggle(1));
+        assert!(!app.doc.layers[1].visible);
+        app.run(Cmd::Undo);
+        assert!(app.doc.layers[1].visible, "undo shows the layer again");
+        app.run(Cmd::Redo);
+        assert!(!app.doc.layers[1].visible, "redo hides it");
+    }
+
+    #[test]
+    fn a_visibility_step_is_named_with_one_action() {
+        let mut app = App::new();
+        app.run(Cmd::FrameLayerToggle(0, 0));
+        let labels: Vec<&str> = app.history.entries(usize::MAX).iter().map(|e| e.label).collect();
+        assert!(labels.contains(&"Toggle Cel Visibility"), "{labels:?}");
+        app.run(Cmd::LayerToggle(0));
+        let labels: Vec<&str> = app.history.entries(usize::MAX).iter().map(|e| e.label).collect();
+        assert!(labels.contains(&"Toggle Layer Visibility"), "{labels:?}");
     }
 
     #[test]

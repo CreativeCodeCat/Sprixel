@@ -334,7 +334,7 @@ mod tests {
                 at,
                 Frame {
                     duration: 50,
-                    cels: vec![Image::new(w, h)],
+                    cels: vec![std::sync::Arc::new(Image::new(w, h))],
                     hidden: vec![],
                     links: vec![],
                     recolours: Vec::new(),
@@ -408,8 +408,8 @@ mod tests {
     #[test]
     fn trimming_crops_each_frame_and_records_where_it_was() {
         let mut s = sprite_of(1, 4, 4);
-        s.frames[0].cels[0].set(1, 2, RED);
-        s.frames[0].cels[0].set(2, 2, BLUE);
+        std::sync::Arc::make_mut(&mut s.frames[0].cels[0]).set(1, 2, RED);
+        std::sync::Arc::make_mut(&mut s.frames[0].cels[0]).set(2, 2, BLUE);
         let sheet = build(&s, "", &SheetOptions { trim: true, ..Default::default() });
         assert_eq!((sheet.image.w, sheet.image.h), (2, 1));
         assert_eq!(sheet.frames[0].source, IRect::new(1, 2, 2, 1));
@@ -428,8 +428,8 @@ mod tests {
     #[test]
     fn extrusion_repeats_each_frames_edge_pixels_outwards() {
         let mut s = sprite_of(2, 2, 2);
-        s.frames[0].cels[0].set(0, 0, RED);
-        s.frames[1].cels[0].set(1, 1, BLUE);
+        std::sync::Arc::make_mut(&mut s.frames[0].cels[0]).set(0, 0, RED);
+        std::sync::Arc::make_mut(&mut s.frames[1].cels[0]).set(1, 1, BLUE);
         let sheet = build(&s, "", &SheetOptions { extrude: true, spacing: 0, ..Default::default() });
         assert_eq!((sheet.image.w, sheet.image.h), (8, 4));
         assert_eq!(sheet.frames[0].rect, IRect::new(1, 1, 2, 2));
@@ -446,7 +446,7 @@ mod tests {
         let mut s = sprite_of(4, 6, 3);
         // Frames of different sizes: trim each to a different block.
         for (i, f) in s.frames.iter_mut().enumerate() {
-            let cel = &mut f.cels[0];
+            let cel = std::sync::Arc::make_mut(&mut f.cels[0]);
             for y in 0..(1 + i as i32) {
                 for x in 0..(1 + 2 * i as i32).min(6) {
                     cel.set(x, y, RED);
@@ -484,7 +484,7 @@ mod tests {
     fn hidden_layers_are_left_out_unless_included() {
         let mut s = sprite_of(1, 2, 2);
         s.layers[0].visible = false;
-        s.frames[0].cels[0].set(0, 0, RED);
+        std::sync::Arc::make_mut(&mut s.frames[0].cels[0]).set(0, 0, RED);
         let without = build(&s, "", &SheetOptions::default());
         assert_eq!(without.image.get(0, 0), CLEAR);
         let with = build(&s, "", &SheetOptions { include_hidden: true, ..Default::default() });

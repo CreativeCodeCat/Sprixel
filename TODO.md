@@ -526,6 +526,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Operation history
 - [x] History panel
 - [x] History snapshots
+- [x] Shared cel history — each step shares the cels it didn't change, so the step count isn't limited by sprite size
 - [x] Undo drawing strokes
 - [x] Undo transformations
 - [x] Undo layer changes

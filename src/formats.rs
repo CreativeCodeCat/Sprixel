@@ -24,6 +24,7 @@ use crate::core::{Rgba, CLEAR};
 use crate::doc::{Animation, Frame, FrameMode, Guide, Image, Layer, Sprite, Tag};
 use std::io::{Read, Write};
 use std::path::Path;
+use std::sync::Arc;
 
 const MAGIC: &[u8; 4] = b"SPRX";
 const VERSION: u32 = 27;
@@ -384,11 +385,11 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
                 // Resolved to colours once the palette has been read, below.
                 let data = r.bytes(w * h * 2)?;
                 raw_cels.push(data.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect());
-                cels.push(Image { w, h, px: Vec::new() });
+                cels.push(Arc::new(Image { w, h, px: Vec::new() }));
             } else {
                 let data = r.bytes(w * h * 4)?;
                 let px = data.as_chunks::<4>().0.to_vec();
-                cels.push(Image { w, h, px });
+                cels.push(Arc::new(Image { w, h, px }));
             }
         }
         // Empty means every layer is shown, as it is in files before version 6.
@@ -468,6 +469,7 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
         let mut raw = raw_cels.into_iter();
         for f in frames.iter_mut() {
             for cel in f.cels.iter_mut() {
+                let cel = Arc::make_mut(cel);
                 let idx = raw.next().ok_or("Missing cel data")?;
                 cel.px = idx
                     .into_iter()
@@ -985,7 +987,7 @@ pub fn load_gif(path: &Path) -> Result<Sprite, String> {
     for (img, duration) in frames {
         let frame = Frame {
             duration,
-            cels: vec![img],
+            cels: vec![Arc::new(img)],
             hidden: Vec::new(),
             links: Vec::new(),
             recolours: Vec::new(),
@@ -1629,7 +1631,7 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
     let mut out_frames = Vec::new();
     for (fi, f) in frames.iter().enumerate() {
         let mut row: Vec<Option<AseBlock>> = vec![None; out_layers.len()];
-        let mut cels: Vec<Image> = (0..out_layers.len()).map(|_| Image::new(w, h)).collect();
+        let mut cels: Vec<Arc<Image>> = (0..out_layers.len()).map(|_| Arc::new(Image::new(w, h))).collect();
         for cel in &f.cels {
             let Some(li) = map.get(cel.layer).copied().flatten() else { continue };
             let (bw, bh, px) = match &cel.body {
@@ -1653,7 +1655,7 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
                     draw_tilemap(set, *cols, *rows, cells, depth, palette.as_deref(), transparent, index_transparent)?
                 }
             };
-            let target = &mut cels[li];
+            let target = Arc::make_mut(&mut cels[li]);
             for yy in 0..bh {
                 for xx in 0..bw {
                     let mut p = px[yy * bw + xx];
@@ -1679,7 +1681,7 @@ fn parse_aseprite(raw: &[u8]) -> Result<(Sprite, Option<Vec<Rgba>>), String> {
     if out_frames.is_empty() {
         out_frames.push(Frame {
             duration: speed.max(1),
-            cels: (0..out_layers.len()).map(|_| Image::new(w, h)).collect(),
+            cels: (0..out_layers.len()).map(|_| Arc::new(Image::new(w, h))).collect(),
             hidden: Vec::new(),
             links: Vec::new(),
             recolours: Vec::new(),
@@ -2478,7 +2480,7 @@ mod tests {
         );
         s.frames.push(Frame {
             duration: 250,
-            cels: vec![Image::new(3, 2), Image::new(3, 2)],
+            cels: vec![Arc::new(Image::new(3, 2)), Arc::new(Image::new(3, 2))],
             hidden: Vec::new(),
             links: Vec::new(),
             recolours: Vec::new(),
@@ -2525,7 +2527,7 @@ mod tests {
             0,
             Frame {
                 duration: 90,
-                cels: vec![Image::new(2, 2); 2],
+                cels: crate::doc::blank_cels(2, 2, 2),
                 hidden: Vec::new(),
                 links: Vec::new(),
                 recolours: Vec::new(),
@@ -2537,7 +2539,7 @@ mod tests {
             1,
             Frame {
                 duration: 90,
-                cels: vec![Image::new(2, 2); 2],
+                cels: crate::doc::blank_cels(2, 2, 2),
                 hidden: Vec::new(),
                 links: Vec::new(),
                 recolours: Vec::new(),
@@ -2564,7 +2566,7 @@ mod tests {
             0,
             Frame {
                 duration: 90,
-                cels: vec![Image::new(2, 2); 2],
+                cels: crate::doc::blank_cels(2, 2, 2),
                 hidden: Vec::new(),
                 links: Vec::new(),
                 recolours: Vec::new(),
@@ -2590,7 +2592,7 @@ mod tests {
             0,
             Frame {
                 duration: 90,
-                cels: vec![Image::new(2, 2); 2],
+                cels: crate::doc::blank_cels(2, 2, 2),
                 hidden: Vec::new(),
                 links: Vec::new(),
                 recolours: Vec::new(),
@@ -2679,7 +2681,7 @@ mod tests {
         let mut s = Sprite::new(2, 2);
         s.frames.push(Frame {
             duration: 90,
-            cels: vec![Image::new(2, 2)],
+            cels: vec![Arc::new(Image::new(2, 2))],
             hidden: Vec::new(),
             links: Vec::new(),
             recolours: Vec::new(),
@@ -2824,7 +2826,7 @@ mod tests {
         let mut s = Sprite::new(3, 2);
         s.indexed = true;
         let px = vec![[10, 20, 30, 255], CLEAR, [200, 100, 50, 255], [10, 20, 30, 255], [200, 100, 50, 255], CLEAR];
-        s.frames[0].cels[0].px = px.clone();
+        std::sync::Arc::make_mut(&mut s.frames[0].cels[0]).px = px.clone();
         let path = std::env::temp_dir().join(format!("sprixel-indexed-{}.sprixel", std::process::id()));
         save_project(&path, &s, &palette).unwrap();
         let (back, pal) = load_project(&path).unwrap();
@@ -2838,7 +2840,7 @@ mod tests {
     fn an_indexed_sprite_with_no_palette_is_saved_as_rgba() {
         let mut s = Sprite::new(2, 1);
         s.indexed = true;
-        s.frames[0].cels[0].px = vec![[1, 2, 3, 255], [4, 5, 6, 128]];
+        std::sync::Arc::make_mut(&mut s.frames[0].cels[0]).px = vec![[1, 2, 3, 255], [4, 5, 6, 128]];
         let path = std::env::temp_dir().join(format!("sprixel-indexed-empty-{}.sprixel", std::process::id()));
         save_project(&path, &s, &[]).unwrap();
         let (back, _) = load_project(&path).unwrap();

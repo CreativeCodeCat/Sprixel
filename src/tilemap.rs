@@ -6,6 +6,7 @@
 
 use crate::core::Rgba;
 use crate::doc::{Image, Sprite, Tileset};
+use std::sync::Arc;
 
 /// Largest tile side, in pixels.
 pub const MAX_TILE: usize = 256;
@@ -287,7 +288,7 @@ impl Sprite {
                     Some(tile) => orient(tile, v),
                     None => Image::new(tw, th),
                 };
-                paste(&mut self.frames[frame].cels[li], c * tw, r * th, &picture);
+                paste(Arc::make_mut(&mut self.frames[frame].cels[li]), c * tw, r * th, &picture);
             }
         }
         Ok(())
@@ -368,7 +369,7 @@ impl Sprite {
         let grid = self.frames[frame].grids.get_mut(li)?.as_mut()?;
         *grid.get_mut(k)? = t;
         let (x0, y0) = self.cell_origin(k);
-        paste(&mut self.frames[frame].cels[li], x0, y0, &tile);
+        paste(Arc::make_mut(&mut self.frames[frame].cels[li]), x0, y0, &tile);
         Some(k)
     }
 
@@ -380,7 +381,7 @@ impl Sprite {
         let k = self.cell_at(p)?;
         let tile = orient(self.tileset.as_ref()?.tiles.get(tile_index(t) as usize)?, t);
         let (x0, y0) = self.cell_origin(k);
-        let cel = self.frames.get_mut(frame)?.cels.get_mut(li)?;
+        let cel = Arc::make_mut(self.frames.get_mut(frame)?.cels.get_mut(li)?);
         for y in 0..tile.h {
             for x in 0..tile.w {
                 let c = tile.get(x as i32, y as i32);
@@ -578,7 +579,7 @@ impl Sprite {
                     }
                     let (x0, y0) = self.cell_origin(k);
                     if cut(&self.frames[f].cels[li], x0, y0, old.w, old.h) == orient(old, g) {
-                        paste(&mut self.frames[f].cels[li], x0, y0, &orient(new, g));
+                        paste(Arc::make_mut(&mut self.frames[f].cels[li]), x0, y0, &orient(new, g));
                         let v = if blank { 0 } else { t | (g & !TILE_MASK) };
                         self.set_grid_cell(f, li, k, v);
                     }
@@ -955,7 +956,7 @@ mod tests {
         s.make_tilemap(0, 2, 2).unwrap();
         let blank = crate::doc::Frame {
             duration: 100,
-            cels: vec![Image::new(4, 2)],
+            cels: vec![Arc::new(Image::new(4, 2))],
             hidden: Vec::new(),
             links: Vec::new(),
             recolours: Vec::new(),

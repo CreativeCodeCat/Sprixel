@@ -1398,7 +1398,7 @@ mod turn_tests {
         let mut app = app_with(4, 2);
         app.doc.layers.push(Layer::new("Top"));
         for f in &mut app.doc.frames {
-            f.cels.push(Image::new(4, 2));
+            f.cels.push(std::sync::Arc::new(Image::new(4, 2)));
         }
         app.doc.cel_mut(0, 0).set(0, 0, RED);
         app.doc.cel_mut(0, 1).set(0, 0, BLUE);
@@ -1427,7 +1427,7 @@ mod turn_tests {
             0,
             crate::doc::Frame {
                 duration: 100,
-                cels: vec![Image::new(3, 1)],
+                cels: vec![std::sync::Arc::new(Image::new(3, 1))],
                 hidden: Vec::new(),
                 links: Vec::new(),
                 recolours: Vec::new(),

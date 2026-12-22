@@ -3,6 +3,7 @@
 
 use crate::doc::{with_opacity, Image, Layer, Sprite};
 use std::ops::Range;
+use std::sync::Arc;
 
 impl Sprite {
     pub fn unique_layer_name(&self) -> String {
@@ -16,12 +17,12 @@ impl Sprite {
         }
     }
 
-    pub fn insert_layer(&mut self, at: usize, layer: Layer, cels: Option<Vec<Image>>) {
+    pub fn insert_layer(&mut self, at: usize, layer: Layer, cels: Option<Vec<Arc<Image>>>) {
         self.layers.insert(at, layer);
         for (fi, f) in self.frames.iter_mut().enumerate() {
             let cel = match &cels {
                 Some(c) => c[fi].clone(),
-                None => Image::new(self.w, self.h),
+                None => Arc::new(Image::new(self.w, self.h)),
             };
             f.cels.insert(at, cel);
             if !f.hidden.is_empty() {
@@ -80,7 +81,7 @@ impl Sprite {
                     }
                 }
             }
-            self.frames[f].cels[at - 1] = merged;
+            self.frames[f].cels[at - 1] = Arc::new(merged);
         }
         self.layers[at - 1].effects.clear();
         self.remove_layer(at);
@@ -103,9 +104,9 @@ impl Sprite {
                     Some(c) => {
                         let mut fitted = Image::new(w, h);
                         fitted.stamp(c, 0, 0);
-                        fitted
+                        Arc::new(fitted)
                     }
-                    None => Image::new(w, h),
+                    None => Arc::new(Image::new(w, h)),
                 })
                 .collect();
             it.hidden.resize(nf, false);
@@ -142,7 +143,7 @@ impl Sprite {
         l.blend = crate::core::BlendMode::Normal;
         l.reference = false;
         for f in &mut self.frames {
-            for p in &mut f.cels[0].px {
+            for p in &mut Arc::make_mut(&mut f.cels[0]).px {
                 *p = crate::core::over(fill, *p);
             }
         }
@@ -155,7 +156,7 @@ impl Sprite {
         self.layers = vec![Layer::new("Flattened")];
         self.tileset = None;
         for (f, picture) in self.frames.iter_mut().zip(pictures) {
-            f.cels = vec![picture];
+            f.cels = vec![Arc::new(picture)];
             f.hidden = Vec::new();
             f.links = Vec::new();
             f.grids = Vec::new();
@@ -169,8 +170,8 @@ impl Sprite {
 #[derive(Clone)]
 pub struct StackedLayer {
     pub layer: Layer,
-    /// One cel per frame.
-    pub cels: Vec<Image>,
+    /// One cel per frame. Shared with the document, so a copied layer costs no pixels until one is changed.
+    pub cels: Vec<Arc<Image>>,
     /// Whether the layer is hidden in each frame.
     pub hidden: Vec<bool>,
     /// The link group of each frame's cel.
@@ -490,7 +491,7 @@ mod tests {
         assert_eq!(names, ["B", "C", "Layer 1"]);
         s.frames.push(Frame {
             duration: 7,
-            cels: vec![Image::new(1, 1); 3],
+            cels: crate::doc::blank_cels(1, 1, 3),
             hidden: Vec::new(),
             links: Vec::new(),
             recolours: Vec::new(),
@@ -515,7 +516,7 @@ mod tests {
         use crate::effects::Filter;
         let mut s = Sprite::new(3, 1);
         s.insert_layer(1, Layer::new("Top"), None);
-        s.frames[0].cels[0].set(1, 0, [200, 0, 0, 255]);
+        std::sync::Arc::make_mut(&mut s.frames[0].cels[0]).set(1, 0, [200, 0, 0, 255]);
         s.layers[0].effects = vec![Filter::Pixelate(2)];
         let shown = s.shown_cel(0, 0).into_owned();
         s.merge_down(1);
@@ -527,8 +528,8 @@ mod tests {
     #[test]
     fn flattening_keeps_what_the_visible_layers_show() {
         let mut s = with_folder();
-        s.frames[0].cels[0].set(0, 0, [255, 0, 0, 255]);
-        s.frames[0].cels[1].set(0, 0, [0, 0, 255, 255]);
+        std::sync::Arc::make_mut(&mut s.frames[0].cels[0]).set(0, 0, [255, 0, 0, 255]);
+        std::sync::Arc::make_mut(&mut s.frames[0].cels[1]).set(0, 0, [0, 0, 255, 255]);
         let shown = s.composite(0);
         s.flatten();
         assert_eq!(names(&s), ["Flattened"]);
@@ -540,8 +541,8 @@ mod tests {
     #[test]
     fn flattening_drops_hidden_layers() {
         let mut s = with_folder();
-        s.frames[0].cels[0].set(0, 0, [255, 0, 0, 255]);
-        s.frames[0].cels[1].set(0, 0, [0, 0, 255, 255]);
+        std::sync::Arc::make_mut(&mut s.frames[0].cels[0]).set(0, 0, [255, 0, 0, 255]);
+        std::sync::Arc::make_mut(&mut s.frames[0].cels[1]).set(0, 0, [0, 0, 255, 255]);
         s.layers[2].visible = false;
         s.flatten();
         assert_eq!(s.frames[0].cels[0].get(0, 0), [255, 0, 0, 255], "the hidden folder's layer is gone");
