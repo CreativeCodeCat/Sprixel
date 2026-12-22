@@ -68,7 +68,12 @@ fn category(key: &str) -> &'static str {
         "grid_size" | "rulers" | "show_grid" | "show_tile_grid" | "show_transparent" | "snap_to_grid" => "canvas",
         "brush" | "contiguous_fill" | "pixel_perfect" | "undo_steps" => "editing",
         "autosave_seconds" | "restore_session" | "check_updates" => "files",
-        "middle_button" | "right_button" | "back_button" | "forward_button" | "side_buttons" | "pen_barrel_button"
+        "middle_button"
+        | "right_button"
+        | "back_button"
+        | "forward_button"
+        | "side_buttons"
+        | "pen_barrel_button"
         | "pen_barrel_button_2"
         | "wheel" => "mouse",
         "custom_title_bar" | "theme" | "ui_scale" | "window" => "interface",
@@ -1039,11 +1044,20 @@ mod tests {
     #[test]
     fn the_pen_barrel_choice_is_saved_and_only_takes_a_side_button_action() {
         use crate::tools::ButtonAction;
-        let s = Settings { pen_barrel_button: Some(ButtonAction::Erase), ..Settings::default() };
-        assert_eq!(Settings::parse(&s.to_text()).pen_barrel_button, Some(ButtonAction::Erase));
+        let s = Settings {
+            pen_barrel_button: Some(ButtonAction::Erase),
+            pen_barrel_button_2: Some(ButtonAction::Pick),
+            ..Settings::default()
+        };
+        let loaded = Settings::parse(&s.to_text());
+        assert_eq!(loaded.pen_barrel_button, Some(ButtonAction::Erase));
+        assert_eq!(loaded.pen_barrel_button_2, Some(ButtonAction::Pick));
         assert_eq!(Settings::default().pen_barrel_button, None, "off unless set");
+        assert_eq!(Settings::default().pen_barrel_button_2, None, "off unless set");
         let odd = Settings::parse("pen_barrel_button = secondary\n");
         assert_eq!(odd.pen_barrel_button, None, "secondary colour is not offered for the barrel");
+        let odd = Settings::parse("pen_barrel_button_2 = secondary\n");
+        assert_eq!(odd.pen_barrel_button_2, None, "secondary colour is not offered for the barrel");
     }
 
     #[test]

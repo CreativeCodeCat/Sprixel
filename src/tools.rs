@@ -1039,7 +1039,13 @@ impl App {
         // and side buttons, and the right button on a painting tool, do what Preferences sets.
         let barrel = if button == 0 {
             inp.pen.and_then(|p| {
-                if p.barrel2 { self.pen_barrel2 } else if p.barrel { self.pen_barrel } else { None }
+                if p.barrel2 {
+                    self.pen_barrel2
+                } else if p.barrel {
+                    self.pen_barrel
+                } else {
+                    None
+                }
             })
         } else {
             None
@@ -2901,6 +2907,13 @@ mod tests {
         app.canvas_press(0, (2, 2), (0, 0), &barrel);
         assert!(app.drag.is_none());
         assert_eq!(app.doc.cel(0, 0).get(2, 2), CLEAR);
+
+        // The second barrel button uses its own mapping.
+        let barrel2 = Input { pen: Some(PenInput { barrel2: true, ..Default::default() }), ..Default::default() };
+        app.pen_barrel = Some(ButtonAction::Nothing);
+        app.pen_barrel2 = Some(ButtonAction::Pick);
+        app.canvas_press(0, (4, 4), (0, 0), &barrel2);
+        assert_eq!(app.primary, [9, 8, 7, 255]);
     }
 
     #[test]
