@@ -18,24 +18,54 @@ pub fn blank_cels(w: usize, h: usize, n: usize) -> Vec<Arc<Image>> {
     vec![blank; n]
 }
 
-/// A picture of `w` × `h` pixels. Its pixels are read and changed through the methods below, so how they are
-/// stored can change without touching the callers.
-#[derive(Clone, PartialEq, Debug)]
+/// Pixels along each side of a storage tile.
+const TILE: usize = 16;
+/// Bytes in one full storage tile.
+pub(crate) const TILE_BYTES: usize = TILE * TILE * 4;
+/// The pixels of one storage tile, row by row. Pixels past the edge of the image stay clear.
+type Tile = [Rgba; TILE * TILE];
+
+/// A picture of `w` × `h` pixels. The pixels are kept in tiles of 16 × 16: a tile with only clear pixels takes no
+/// memory, and changing a pixel copies only its tile, so an undo step shares every tile it did not change. Read
+/// and change pixels through the methods below, so the storage can change without touching the callers.
+#[derive(Clone, Debug)]
 pub struct Image {
     pub w: usize,
     pub h: usize,
-    px: Vec<Rgba>,
+    /// Tiles per row of the tile grid.
+    cols: usize,
+    /// The tiles, row by row. None is a tile of clear pixels.
+    tiles: Vec<Option<Arc<Tile>>>,
+}
+
+impl PartialEq for Image {
+    fn eq(&self, other: &Self) -> bool {
+        self.w == other.w
+            && self.h == other.h
+            && self.tiles.iter().zip(&other.tiles).all(|pair| match pair {
+                (Some(a), Some(b)) => a == b,
+                (Some(t), None) | (None, Some(t)) => t.iter().all(|&p| p == CLEAR),
+                (None, None) => true,
+            })
+    }
 }
 
 impl Image {
     pub fn new(w: usize, h: usize) -> Self {
-        Self { w, h, px: vec![CLEAR; w * h] }
+        let (cols, rows) = (w.div_ceil(TILE), h.div_ceil(TILE));
+        Self { w, h, cols, tiles: vec![None; cols * rows] }
     }
 
     /// An image of `w` × `h` pixels taken from `px`, row by row. `px` must hold exactly `w * h` pixels.
     pub fn from_pixels(w: usize, h: usize, px: Vec<Rgba>) -> Self {
         assert_eq!(px.len(), w * h, "an image holds w × h pixels");
-        Self { w, h, px }
+        let mut img = Self::new(w, h);
+        for (i, c) in px.into_iter().enumerate() {
+            if c != CLEAR {
+                img.put(i % w, i / w, c);
+            }
+        }
+        img
     }
 
     /// How many pixels the image holds.
@@ -43,31 +73,80 @@ impl Image {
         self.w * self.h
     }
 
+    /// The memory the pixels take. A tile is counted once here, however many images share it.
+    pub fn stored_bytes(&self) -> usize {
+        self.stored_tiles().count() * TILE_BYTES
+    }
+
+    /// The tiles that hold pixels, by address, so that a tile shared by several images is counted once.
+    pub(crate) fn stored_tiles(&self) -> impl Iterator<Item = *const Tile> + '_ {
+        self.tiles.iter().flatten().map(Arc::as_ptr)
+    }
+
+    /// The pixel at (x, y), which must be inside the image.
+    fn at(&self, x: usize, y: usize) -> Rgba {
+        match &self.tiles[(y / TILE) * self.cols + x / TILE] {
+            Some(tile) => tile[(y % TILE) * TILE + x % TILE],
+            None => CLEAR,
+        }
+    }
+
+    /// Sets the pixel at (x, y), which must be inside the image. A clear pixel in a clear tile takes no memory.
+    fn put(&mut self, x: usize, y: usize, c: Rgba) {
+        let slot = &mut self.tiles[(y / TILE) * self.cols + x / TILE];
+        if slot.is_none() {
+            if c == CLEAR {
+                return;
+            }
+            *slot = Some(Arc::new([CLEAR; TILE * TILE]));
+        }
+        if let Some(tile) = slot {
+            Arc::make_mut(tile)[(y % TILE) * TILE + x % TILE] = c;
+        }
+    }
+
     /// The pixel at row-major index `i`.
     pub fn pixel(&self, i: usize) -> Rgba {
-        self.px[i]
+        self.at(i % self.w, i / self.w)
     }
 
     /// Sets the pixel at row-major index `i`.
     pub fn set_pixel(&mut self, i: usize, c: Rgba) {
-        self.px[i] = c;
+        self.put(i % self.w, i / self.w, c);
     }
 
     /// Every pixel, row by row.
     pub fn pixels(&self) -> impl Iterator<Item = Rgba> + '_ {
-        self.px.iter().copied()
+        (0..self.pixel_count()).map(move |i| self.pixel(i))
     }
 
-    /// Replaces every pixel with `f` of it.
+    /// Replaces every pixel with `f` of it, in reading order. A tile is copied only if one of its pixels changes.
     pub fn map_pixels(&mut self, mut f: impl FnMut(Rgba) -> Rgba) {
-        for p in &mut self.px {
-            *p = f(*p);
+        for ty in 0..self.h.div_ceil(TILE) {
+            for tx in 0..self.cols {
+                let (x0, y0) = (tx * TILE, ty * TILE);
+                let (x1, y1) = ((x0 + TILE).min(self.w), (y0 + TILE).min(self.h));
+                let slot = ty * self.cols + tx;
+                let mut tile = self.tiles[slot].take();
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        let p = (y - y0) * TILE + (x - x0);
+                        let old = tile.as_ref().map_or(CLEAR, |t| t[p]);
+                        let new = f(old);
+                        if new != old {
+                            let t = tile.get_or_insert_with(|| Arc::new([CLEAR; TILE * TILE]));
+                            Arc::make_mut(t)[p] = new;
+                        }
+                    }
+                }
+                self.tiles[slot] = tile;
+            }
         }
     }
 
     /// A copy of every pixel, row by row.
     pub fn to_pixels(&self) -> Vec<Rgba> {
-        self.px.clone()
+        self.pixels().collect()
     }
 
     pub fn in_bounds(&self, x: i32, y: i32) -> bool {
@@ -76,7 +155,7 @@ impl Image {
 
     pub fn get(&self, x: i32, y: i32) -> Rgba {
         if self.in_bounds(x, y) {
-            self.pixel(y as usize * self.w + x as usize)
+            self.at(x as usize, y as usize)
         } else {
             CLEAR
         }
@@ -84,7 +163,7 @@ impl Image {
 
     pub fn set(&mut self, x: i32, y: i32, c: Rgba) {
         if self.in_bounds(x, y) {
-            self.set_pixel(y as usize * self.w + x as usize, c);
+            self.put(x as usize, y as usize, c);
         }
     }
 
@@ -1873,5 +1952,65 @@ mod transform_tests {
         s.map_cels_where(2, 2, |_, layer| layer == 1, |c| c.flipped_h());
         assert_eq!(s.cel(0, 0).get(0, 0), RED, "the bottom layer is kept");
         assert_eq!(s.cel(0, 1).get(1, 0), RED, "the top layer is flipped");
+    }
+}
+
+#[cfg(test)]
+mod image_storage_tests {
+    use super::*;
+
+    #[test]
+    fn a_blank_image_takes_no_tile_memory_however_big() {
+        let img = Image::new(2048, 2048);
+        assert_eq!(img.stored_bytes(), 0);
+        assert_eq!(img.pixel(2047 * 2048 + 2047), CLEAR);
+    }
+
+    #[test]
+    fn painting_one_pixel_stores_one_tile_and_an_undo_copy_shares_the_rest() {
+        let mut img = Image::new(2048, 2048);
+        img.set(100, 100, [9, 9, 9, 255]);
+        assert_eq!(img.stored_bytes(), TILE_BYTES);
+        let before = img.clone();
+        img.set(1000, 1000, [1, 2, 3, 255]);
+        assert_eq!(img.stored_bytes(), 2 * TILE_BYTES);
+        assert_eq!(before.stored_bytes(), TILE_BYTES);
+        assert_eq!(before.get(1000, 1000), CLEAR, "the earlier copy keeps its old pixels");
+        assert_eq!(img.get(100, 100), [9, 9, 9, 255]);
+        let shared: Vec<_> = img.stored_tiles().collect();
+        assert!(
+            before.stored_tiles().all(|p| shared.contains(&p)),
+            "the earlier copy shares the tile it did not change"
+        );
+    }
+
+    #[test]
+    fn pixels_round_trip_at_odd_sizes_and_outside_the_edges_is_clear() {
+        let (w, h) = (17, 5);
+        let px: Vec<Rgba> = (0..w * h).map(|i| if i % 3 == 0 { [i as u8, 1, 2, 255] } else { CLEAR }).collect();
+        let img = Image::from_pixels(w, h, px.clone());
+        assert_eq!(img.to_pixels(), px);
+        assert_eq!(img.get(16, 4), px[4 * 17 + 16]);
+        assert_eq!(img.get(17, 0), CLEAR);
+        assert_eq!(img.get(0, 5), CLEAR);
+    }
+
+    #[test]
+    fn map_pixels_copies_only_the_tiles_that_change() {
+        let mut img = Image::new(64, 64);
+        img.set(0, 0, [5, 5, 5, 255]);
+        let before = img.clone();
+        img.map_pixels(|p| if p == CLEAR { CLEAR } else { [0, 0, 0, 255] });
+        assert_eq!(img.stored_bytes(), TILE_BYTES, "clear tiles stay unallocated");
+        assert_eq!(img.get(0, 0), [0, 0, 0, 255]);
+        assert_ne!(before, img);
+    }
+
+    #[test]
+    fn an_erased_image_equals_a_blank_one() {
+        let mut img = Image::new(32, 32);
+        img.set(3, 3, [1, 1, 1, 255]);
+        img.set(3, 3, CLEAR);
+        assert_eq!(img, Image::new(32, 32));
     }
 }

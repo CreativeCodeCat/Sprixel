@@ -7,7 +7,6 @@ use crate::app::{App, Cmd, ModalKind};
 use crate::core::{IRect, Rgba};
 use crate::doc::Sprite;
 use std::collections::HashSet;
-use std::sync::Arc;
 
 const MAX_UNDO_BYTES: usize = 512 << 20;
 
@@ -98,18 +97,15 @@ impl History {
         }
     }
 
-    /// The memory the history holds. A cel shared by several steps, which is most of them, is counted once.
+    /// The memory the history holds. A tile shared by several steps, which is most of them, is counted once.
     pub(crate) fn bytes(&self) -> usize {
         let mut seen = HashSet::new();
-        let mut total = 0;
         for snap in self.nodes.iter().filter_map(|n| n.snap.as_ref()) {
             for cel in snap.doc.frames.iter().flat_map(|f| &f.cels) {
-                if seen.insert(Arc::as_ptr(cel)) {
-                    total += cel.w * cel.h * 4;
-                }
+                seen.extend(cel.stored_tiles());
             }
         }
-        total
+        seen.len() * crate::doc::TILE_BYTES
     }
 
     /// Whether nothing was ever recorded.

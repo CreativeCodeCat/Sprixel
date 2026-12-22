@@ -19,7 +19,7 @@ use std::sync::Arc;
 impl Document {
     /// Bytes of pixels and undo history this closed tab keeps. Pixels shared between states are counted once per tab.
     fn bytes(&self) -> usize {
-        let pixels: usize = self.doc.frames.iter().flat_map(|f| &f.cels).map(|c| c.w * c.h * 4).sum();
+        let pixels: usize = self.doc.frames.iter().flat_map(|f| &f.cels).map(|c| c.stored_bytes()).sum();
         pixels + self.history.bytes()
     }
 }
@@ -8252,7 +8252,9 @@ mod tests {
     fn closed_tabs_share_a_memory_budget_and_the_oldest_go_first() {
         let mut app = App::new();
         for _ in 0..3 {
+            // A painted tab, since a blank one takes no pixel memory.
             app.doc = Sprite::new(16, 16);
+            app.doc.cel_mut(0, 0).set(0, 0, [1, 2, 3, 255]);
             let closed = app.stash();
             app.closed.push(closed);
         }

@@ -655,7 +655,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Dirty rectangle updates — upload only changed framebuffer pixels within their bounding rectangle to wgpu; reuse valid software buffers and copy changed regions
 - [ ] Partial canvas redraw
 - [x] Viewport culling
-- [ ] Efficient pixel storage
+- [x] Efficient pixel storage — each picture is kept in 16 × 16 tiles; a tile of clear pixels takes no memory, and an edit copies only the tiles it changes, so undo steps share the rest
 - [~] Large canvas support — up to 2048 × 2048 new, 8192 × 8192 imported
 - [x] High DPI support — interface scale 100–200%
 - [x] VSync configuration
