@@ -227,8 +227,8 @@ impl Replay {
         for picture in &pictures {
             let group = match &picture.scene {
                 Some(scene) => {
-                    let texture = sprites.render(device, queue, scene);
-                    self.group(device, &texture)
+                    let Some(texture) = sprites.render(device, queue, scene) else { return };
+                    self.group(device, texture)
                 }
                 None => {
                     self.upload_picture(device, queue, pooled, picture);
@@ -786,20 +786,13 @@ fn mix_over(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
 }
 ";
 
-/// One layer for `Compositor::composite`: its texture, and how it is shown.
-pub(super) struct Layer<'a> {
-    pub texture: &'a Texture,
-    pub opacity: u8,
-    pub mode: BlendMode,
-}
-
-/// The uniform of one compositing pass, as the shader's `Params`: four vectors of four words. See `words`.
-type Settings = [u32; 16];
+/// The settings of one compositing pass, as the shader's `Params`: four vectors of four words. See `words`.
+type Settings4 = [u32; 16];
 
 /// The settings of a pass. `ints` holds the layer's opacity, its blend mode, the strength of an onion skin ghost (0
 /// to 100), and the checker's cell size (0 for none). `light` and `dark` hold the checker's colours in their first
 /// word, and `bg` the background's red, green, blue and alpha.
-fn words(ints: [u32; 4], light: u32, dark: u32, bg: [u32; 4]) -> Settings {
+fn words(ints: [u32; 4], light: u32, dark: u32, bg: [u32; 4]) -> Settings4 {
     let mut out = [0u32; 16];
     out[..4].copy_from_slice(&ints);
     out[4] = light;
@@ -846,7 +839,8 @@ fn upload_pixels(device: &Device, queue: &Queue, w: u32, h: u32, pixels: &[Rgba]
 }
 
 /// Draws the sprite's layers, backdrop and onion skin on the GPU. The shaders follow `core::blend`, `core::over`
-/// and `core::mix` in the same order of operations, so the results agree with the CPU to within rounding.
+/// and `core::mix` in the same order of operations, so the results agree with the CPU to within rounding. Every
+/// pass writes only the rectangle it is given, so a part of a texture can be drawn again without touching the rest.
 pub(super) struct Compositor {
     blend: RenderPipeline,
     base: RenderPipeline,
@@ -931,22 +925,13 @@ impl Compositor {
         Self { blend: pipeline("blend_layer"), base: pipeline("base_colours"), mix: pipeline("mix_over"), layout }
     }
 
-    /// Blends `layers`, bottom first, into a new `w` by `h` texture, which is returned. Starts from clear pixels,
-    /// as the CPU composite does. The passes are recorded into `encoder`.
-    pub(super) fn composite(
-        &self,
-        device: &Device,
-        encoder: &mut CommandEncoder,
-        w: u32,
-        h: u32,
-        layers: &[Layer],
-    ) -> Texture {
-        let mut below = sprite_texture(device, w, h, "Sprixel composite");
-        let start = view(&below);
+    /// Clears all of `target` to transparent.
+    pub(super) fn clear(&self, encoder: &mut CommandEncoder, target: &Texture) {
+        let target = view(target);
         drop(encoder.begin_render_pass(&RenderPassDescriptor {
-            label: Some("Sprixel composite start"),
+            label: Some("Sprixel clear"),
             color_attachments: &[Some(RenderPassColorAttachment {
-                view: &start,
+                view: &target,
                 depth_slice: None,
                 resolve_target: None,
                 ops: Operations { load: LoadOp::Clear(Color::TRANSPARENT), store: StoreOp::Store },
@@ -955,57 +940,68 @@ impl Compositor {
             timestamp_writes: None,
             occlusion_query_set: None,
         }));
-        for layer in layers {
-            let above = sprite_texture(device, w, h, "Sprixel composite");
-            let mode = BlendMode::ALL.iter().position(|&m| m == layer.mode).unwrap_or(0) as u32;
-            let settings = words([layer.opacity as u32, mode, 0, 0], 0, 0, [0; 4]);
-            self.pass(device, encoder, &self.blend, &view(layer.texture), &view(&below), &settings, &view(&above));
-            below = above;
-        }
-        below
     }
 
-    /// The sprite's backdrop: the checker, or white without one, with the background over it. `scratch` is any
-    /// texture of the same size. The pass binds it but does not read it.
-    pub(super) fn base(
+    /// `layer`, scaled by `opacity` and blended with `mode`, laid over `below` into `target`, within `clip`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn blend_into(
         &self,
         device: &Device,
         encoder: &mut CommandEncoder,
-        (w, h): (u32, u32),
+        layer: &Texture,
+        opacity: u8,
+        mode: BlendMode,
+        below: &Texture,
+        target: &Texture,
+        clip: Rect,
+    ) {
+        let mode = BlendMode::ALL.iter().position(|&m| m == mode).unwrap_or(0) as u32;
+        let settings = words([opacity as u32, mode, 0, 0], 0, 0, [0; 4]);
+        self.pass(device, encoder, &self.blend, &view(layer), &view(below), &settings, &view(target), clip);
+    }
+
+    /// The sprite's backdrop into `target`: the checker, or white without one, with the background over it. `scratch`
+    /// is any texture of the same size. The pass binds it but does not read it.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn base_into(
+        &self,
+        device: &Device,
+        encoder: &mut CommandEncoder,
         scratch: &Texture,
         checker: Option<(i32, u32, u32)>,
         background: Option<Rgba>,
-    ) -> Texture {
-        let out = sprite_texture(device, w, h, "Sprixel backdrop");
+        target: &Texture,
+        clip: Rect,
+    ) {
         let (cell, light, dark) = match checker {
             Some((cell, light, dark)) => (cell.max(1) as u32, light, dark),
             None => (0, 0xffffff, 0xffffff),
         };
         let bg = background.unwrap_or([0; 4]).map(u32::from);
-        let scratch = view(scratch);
+        let scratch_view = view(scratch);
         let settings = words([0, 0, 0, cell], light, dark, bg);
-        self.pass(device, encoder, &self.base, &scratch, &scratch, &settings, &view(&out));
-        out
+        self.pass(device, encoder, &self.base, &scratch_view, &scratch_view, &settings, &view(target), clip);
     }
 
-    /// `source` laid over `below`, with its alpha scaled by `strength` (0 to 100), as `canvas::shade` lays the onion
-    /// skin ghosts and the composite over the backdrop.
-    pub(super) fn over(
+    /// `source` laid over `below` into `target`, with its alpha scaled by `strength` (0 to 100), as `canvas::shade`
+    /// lays the onion skin ghosts and the composite over the backdrop.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn over_into(
         &self,
         device: &Device,
         encoder: &mut CommandEncoder,
-        (w, h): (u32, u32),
         below: &Texture,
         source: &Texture,
         strength: u32,
-    ) -> Texture {
-        let out = sprite_texture(device, w, h, "Sprixel over");
+        target: &Texture,
+        clip: Rect,
+    ) {
         let settings = words([0, 0, strength, 0], 0, 0, [0; 4]);
-        self.pass(device, encoder, &self.mix, &view(source), &view(below), &settings, &view(&out));
-        out
+        self.pass(device, encoder, &self.mix, &view(source), &view(below), &settings, &view(target), clip);
     }
 
-    /// One pass: `pipeline` reads `layer` and `below` with `settings` as its uniform, and writes all of `target`.
+    /// One pass: `pipeline` reads `layer` and `below` with `settings` as its uniform, and writes `target` inside
+    /// `clip`, which must lie within the target.
     #[allow(clippy::too_many_arguments)]
     fn pass(
         &self,
@@ -1014,8 +1010,9 @@ impl Compositor {
         pipeline: &RenderPipeline,
         layer: &TextureView,
         below: &TextureView,
-        settings: &Settings,
+        settings: &Settings4,
         target: &TextureView,
+        clip: Rect,
     ) {
         let bytes: Vec<u8> = settings.iter().flat_map(|word| word.to_le_bytes()).collect();
         let uniform = device.create_buffer_init(&util::BufferInitDescriptor {
@@ -1044,6 +1041,7 @@ impl Compositor {
             timestamp_writes: None,
             occlusion_query_set: None,
         });
+        pass.set_scissor_rect(clip.x as u32, clip.y as u32, clip.w as u32, clip.h as u32);
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &group, &[]);
         pass.draw(0..3, 0..1);
@@ -1488,90 +1486,229 @@ impl Filters {
     }
 }
 
-/// A layer's or ghost's texture in the sprite cache, with the cel and filters it was made from.
-struct Cached {
+/// The settings a sprite's textures are made for. When any of them changes, the textures are made again from the
+/// start.
+#[derive(PartialEq)]
+struct Settings {
+    w: u32,
+    h: u32,
+    layers: Vec<(Vec<Filter>, u8, BlendMode)>,
+    checker: Option<(i32, u32, u32)>,
+    background: Option<Rgba>,
+    ghosts: Vec<u32>,
+    ghosts_in_front: bool,
+}
+
+impl Settings {
+    fn of(s: &SpriteLayers) -> Self {
+        Self {
+            w: s.w as u32,
+            h: s.h as u32,
+            layers: s.layers.iter().map(|l| (l.filters.clone(), l.opacity, l.mode)).collect(),
+            checker: s.checker,
+            background: s.background,
+            ghosts: s.ghosts.iter().map(|(_, strength)| *strength).collect(),
+            ghosts_in_front: s.ghosts_in_front,
+        }
+    }
+}
+
+/// A texture that follows one image: a layer's cel, or an onion skin ghost. The image it was made from is kept, so
+/// that the next frame can tell which of its tiles changed.
+struct Slot {
     cel: Arc<Image>,
     filters: Vec<Filter>,
     texture: Texture,
-    /// Set when the frame being drawn uses the texture. Entries left unused are dropped at the end of the frame.
-    used: bool,
 }
 
-/// Draws a sprite from its parts on the GPU, in the order `canvas::shade` composes them. Each cel is uploaded and
-/// filtered once, and its texture is kept for as long as the cel and its filters stay the same.
+/// The textures of one sprite, made for `settings`. Each frame only the parts that changed are drawn again.
+struct Drawn {
+    settings: Settings,
+    layers: Vec<Option<Slot>>,
+    ghosts: Vec<Option<Slot>>,
+    /// Transparent pixels, which the first layer is blended over.
+    blank: Texture,
+    /// The composite after each layer.
+    stack: Vec<Texture>,
+    /// The sprite after each stage of the backdrop and onion skin. The last one is the sprite's colours.
+    stages: Vec<Texture>,
+}
+
+impl Drawn {
+    fn new(device: &Device, settings: Settings) -> Self {
+        let (w, h) = (settings.w, settings.h);
+        let layers = settings.layers.iter().map(|_| None).collect();
+        let ghosts = settings.ghosts.iter().map(|_| None).collect();
+        let blank = sprite_texture(device, w, h, "Sprixel blank");
+        let stack = settings.layers.iter().map(|_| sprite_texture(device, w, h, "Sprixel composite")).collect();
+        let stages = (0..settings.ghosts.len() + 2).map(|_| sprite_texture(device, w, h, "Sprixel sprite")).collect();
+        Self { settings, layers, ghosts, blank, stack, stages }
+    }
+}
+
+/// One step of the sprite's backdrop and onion skin, in the order they are laid down.
+#[derive(Clone, Copy)]
+enum Stage {
+    Base,
+    /// An onion skin ghost, by its index, at this strength.
+    Ghost(usize, u32),
+    Composite,
+}
+
+/// Brings `slot` up to date with `cel`, drawn with `steps` into a texture of `size`. Returns the part of the texture
+/// that changed, or None when nothing did. A new slot, or any change to filtered content, draws the whole texture.
+/// A change to plain pixels copies only the tiles that changed.
+#[allow(clippy::too_many_arguments)]
+fn refresh(
+    device: &Device,
+    queue: &Queue,
+    filters: &Filters,
+    encoder: &mut CommandEncoder,
+    size: (u32, u32),
+    slot: &mut Option<Slot>,
+    cel: &Arc<Image>,
+    steps: &[Filter],
+) -> Option<Rect> {
+    let (w, h) = size;
+    if let Some(current) = slot.as_mut() {
+        if Arc::ptr_eq(&current.cel, cel) && current.filters == steps {
+            return None;
+        }
+        let same_size = cel.w == w as usize && cel.h == h as usize;
+        if same_size && current.filters.is_empty() && steps.is_empty() {
+            let changed = cel.changed_rect(&current.cel);
+            current.cel = cel.clone();
+            let rect = changed?;
+            write_region(queue, &current.texture, cel, rect);
+            return Some(rect);
+        }
+    }
+    let input = upload_pixels(device, queue, w, h, &cel.to_pixels());
+    let texture = filters.run(device, encoder, input, w, h, steps);
+    *slot = Some(Slot { cel: cel.clone(), filters: steps.to_vec(), texture });
+    Some(Rect::new(0, 0, w as i32, h as i32))
+}
+
+/// Writes the pixels of `image` inside `rect` into `texture`, which is the size of the image.
+fn write_region(queue: &Queue, texture: &Texture, image: &Image, rect: Rect) {
+    let pixels: Vec<Rgba> =
+        (rect.y..rect.bottom()).flat_map(|y| (rect.x..rect.right()).map(move |x| image.get(x, y))).collect();
+    queue.write_texture(
+        TexelCopyTextureInfo {
+            texture,
+            mip_level: 0,
+            origin: Origin3d { x: rect.x as u32, y: rect.y as u32, z: 0 },
+            aspect: TextureAspect::All,
+        },
+        pixels.as_flattened(),
+        TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(rect.w as u32 * 4),
+            rows_per_image: Some(rect.h as u32),
+        },
+        Extent3d { width: rect.w as u32, height: rect.h as u32, depth_or_array_layers: 1 },
+    );
+}
+
+/// The rectangle covering both `a` and `b`, either of which may be absent.
+fn union(a: Option<Rect>, b: Option<Rect>) -> Option<Rect> {
+    match (a, b) {
+        (Some(a), Some(b)) => {
+            let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+            Some(Rect::new(x, y, a.right().max(b.right()) - x, a.bottom().max(b.bottom()) - y))
+        }
+        (a, None) => a,
+        (None, b) => b,
+    }
+}
+
+/// Draws a sprite from its parts on the GPU, in the order `canvas::shade` composes them. Each image is uploaded
+/// once and kept. A change to a cel's plain pixels copies only the tiles that changed, and only the part of the
+/// sprite that the change reaches is composed again. When nothing changed, the last colours are used as they are.
 pub(super) struct Sprites {
     compositor: Compositor,
     filters: Filters,
-    cache: Vec<Cached>,
+    drawn: Option<Drawn>,
 }
 
 impl Sprites {
     pub(super) fn new(device: &Device) -> Self {
-        Self { compositor: Compositor::new(device), filters: Filters::new(device), cache: Vec::new() }
+        Self { compositor: Compositor::new(device), filters: Filters::new(device), drawn: None }
     }
 
-    /// The sprite's colours as a texture of the sprite's size.
-    pub(super) fn render(&mut self, device: &Device, queue: &Queue, s: &SpriteLayers) -> Texture {
+    /// The sprite's colours as a texture of the sprite's size. The texture is kept until the sprite changes, so the
+    /// caller must not hold it across a later call. None if a part of the sprite could not be drawn.
+    pub(super) fn render(&mut self, device: &Device, queue: &Queue, s: &SpriteLayers) -> Option<&Texture> {
+        self.update(device, queue, s)?;
+        self.drawn.as_ref()?.stages.last()
+    }
+
+    /// Brings the sprite's textures up to date with `s`. None if a part of the sprite could not be drawn.
+    fn update(&mut self, device: &Device, queue: &Queue, s: &SpriteLayers) -> Option<()> {
+        let settings = Settings::of(s);
+        let fresh = !self.drawn.as_ref().is_some_and(|d| d.settings == settings);
+        if fresh {
+            self.drawn = Some(Drawn::new(device, settings));
+        }
+        let Sprites { compositor, filters, drawn } = self;
+        let Drawn { layers, ghosts, blank, stack, stages, .. } = drawn.as_mut()?;
         let (w, h) = (s.w as u32, s.h as u32);
-        for entry in &mut self.cache {
-            entry.used = false;
-        }
         let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor::default());
-        let layers: Vec<usize> = s
-            .layers
-            .iter()
-            .map(|layer| self.entry(device, queue, &mut encoder, (w, h), &layer.cel, &layer.filters))
-            .collect();
-        let ghosts: Vec<(usize, u32)> = s
-            .ghosts
-            .iter()
-            .map(|(ghost, strength)| (self.entry(device, queue, &mut encoder, (w, h), ghost, &[]), *strength))
-            .collect();
-        let composed = {
-            let inputs: Vec<Layer> = s
-                .layers
-                .iter()
-                .zip(&layers)
-                .map(|(layer, &i)| Layer { texture: &self.cache[i].texture, opacity: layer.opacity, mode: layer.mode })
-                .collect();
-            self.compositor.composite(device, &mut encoder, w, h, &inputs)
-        };
-        let mut image = self.compositor.base(device, &mut encoder, (w, h), &composed, s.checker, s.background);
-        if !s.ghosts_in_front {
-            for &(i, strength) in &ghosts {
-                image = self.compositor.over(device, &mut encoder, (w, h), &image, &self.cache[i].texture, strength);
-            }
+        let mut damage = None;
+        if fresh {
+            compositor.clear(&mut encoder, blank);
+            damage = Some(Rect::new(0, 0, s.w as i32, s.h as i32));
         }
-        image = self.compositor.over(device, &mut encoder, (w, h), &image, &composed, 100);
+        for (slot, layer) in layers.iter_mut().zip(&s.layers) {
+            let changed = refresh(device, queue, filters, &mut encoder, (w, h), slot, &layer.cel, &layer.filters);
+            damage = union(damage, changed);
+        }
+        for (slot, (ghost, _)) in ghosts.iter_mut().zip(&s.ghosts) {
+            let changed = refresh(device, queue, filters, &mut encoder, (w, h), slot, ghost, &[]);
+            damage = union(damage, changed);
+        }
+        let Some(clip) = damage else { return Some(()) };
+
+        // The layers, each blended over the composite below it, within the damaged part only.
+        for (k, layer) in s.layers.iter().enumerate() {
+            let (done, rest) = stack.split_at_mut(k);
+            let below = done.last().unwrap_or(&*blank);
+            let (Some(Some(slot)), Some(target)) = (layers.get(k), rest.first()) else { return None };
+            compositor.blend_into(device, &mut encoder, &slot.texture, layer.opacity, layer.mode, below, target, clip);
+        }
+        let composed = stack.last().unwrap_or(&*blank);
+
+        // The backdrop, then the onion skin, behind or in front of the composite as the sprite asks.
+        let ghost_stages: Vec<Stage> =
+            s.ghosts.iter().enumerate().map(|(i, (_, strength))| Stage::Ghost(i, *strength)).collect();
+        let mut order = vec![Stage::Base];
+        if !s.ghosts_in_front {
+            order.extend_from_slice(&ghost_stages);
+        }
+        order.push(Stage::Composite);
         if s.ghosts_in_front {
-            for &(i, strength) in &ghosts {
-                image = self.compositor.over(device, &mut encoder, (w, h), &image, &self.cache[i].texture, strength);
+            order.extend_from_slice(&ghost_stages);
+        }
+        for (j, stage) in order.into_iter().enumerate() {
+            let (done, rest) = stages.split_at_mut(j);
+            let target = rest.first()?;
+            let below = done.last();
+            match stage {
+                Stage::Base => {
+                    compositor.base_into(device, &mut encoder, composed, s.checker, s.background, target, clip)
+                }
+                Stage::Ghost(i, strength) => {
+                    let (Some(below), Some(Some(ghost))) = (below, ghosts.get(i)) else { return None };
+                    compositor.over_into(device, &mut encoder, below, &ghost.texture, strength, target, clip);
+                }
+                Stage::Composite => {
+                    let below = below?;
+                    compositor.over_into(device, &mut encoder, below, composed, 100, target, clip);
+                }
             }
         }
         queue.submit([encoder.finish()]);
-        self.cache.retain(|entry| entry.used);
-        image
-    }
-
-    /// The index of the cache entry for `cel` with `steps`, made now when it is not there. Making it uploads the cel
-    /// and records its filter passes into `encoder`.
-    fn entry(
-        &mut self,
-        device: &Device,
-        queue: &Queue,
-        encoder: &mut CommandEncoder,
-        (w, h): (u32, u32),
-        cel: &Arc<Image>,
-        steps: &[Filter],
-    ) -> usize {
-        if let Some(i) = self.cache.iter().position(|e| Arc::ptr_eq(&e.cel, cel) && e.filters == steps) {
-            self.cache[i].used = true;
-            return i;
-        }
-        let input = upload_pixels(device, queue, w, h, &cel.to_pixels());
-        let texture = self.filters.run(device, encoder, input, w, h, steps);
-        self.cache.push(Cached { cel: cel.clone(), filters: steps.to_vec(), texture, used: true });
-        self.cache.len() - 1
+        Some(())
     }
 }
 
@@ -1837,6 +1974,29 @@ mod compositor_tests {
         out
     }
 
+    /// Blends `layers`, bottom first, on the GPU, from clear pixels, as the sprite's composite does.
+    fn gpu_composite(
+        compositor: &Compositor,
+        device: &Device,
+        queue: &Queue,
+        w: u32,
+        h: u32,
+        layers: &[(Vec<Rgba>, u8, BlendMode)],
+    ) -> Texture {
+        let whole = Rect::new(0, 0, w as i32, h as i32);
+        let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor::default());
+        let mut below = sprite_texture(device, w, h, "Sprixel test composite");
+        compositor.clear(&mut encoder, &below);
+        for (pixels, opacity, mode) in layers {
+            let layer = upload_pixels(device, queue, w, h, pixels);
+            let above = sprite_texture(device, w, h, "Sprixel test composite");
+            compositor.blend_into(device, &mut encoder, &layer, *opacity, *mode, &below, &above, whole);
+            below = above;
+        }
+        queue.submit([encoder.finish()]);
+        below
+    }
+
     #[test]
     fn the_gpu_composites_every_blend_mode_like_the_cpu() {
         let Some((device, queue)) = offscreen_device() else {
@@ -1861,16 +2021,7 @@ mod compositor_tests {
 
         let expected = cpu_composite(n, &layers);
         let compositor = Compositor::new(&device);
-        let textures: Vec<Texture> =
-            layers.iter().map(|(pixels, ..)| upload_pixels(&device, &queue, w, h, pixels)).collect();
-        let borrowed: Vec<Layer> = layers
-            .iter()
-            .zip(&textures)
-            .map(|((_, opacity, mode), texture)| Layer { texture, opacity: *opacity, mode: *mode })
-            .collect();
-        let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor::default());
-        let texture = compositor.composite(&device, &mut encoder, w, h, &borrowed);
-        queue.submit([encoder.finish()]);
+        let texture = gpu_composite(&compositor, &device, &queue, w, h, &layers);
         let got = read_rgba(&device, &queue, &texture, w, h);
 
         let mut worst = 0u8;
@@ -1893,15 +2044,54 @@ mod compositor_tests {
         let mut sprites = Sprites::new(&device);
         for ghosts_in_front in [false, true] {
             let scene = sample_scene(ghosts_in_front);
-            let texture = sprites.render(&device, &queue, &scene);
-            let (w, h) = (scene.w as u32, scene.h as u32);
-            let got: Vec<u32> =
-                read_rgba(&device, &queue, &texture, w, h).iter().map(|&c| crate::core::rgba_to_u32(c)).collect();
+            let got = sprite_colours(&mut sprites, &device, &queue, &scene);
             let expected = shade(&scene, 0, 0, scene.w as i32, scene.h as i32);
             let worst = got.iter().zip(&expected).map(|(&g, &e)| largest_difference(g, e)).max().unwrap_or(0);
             eprintln!("ghosts in front: {ghosts_in_front}: largest difference {worst} levels");
             assert!(worst <= 2, "the GPU sprite differs from the CPU by {worst} levels");
         }
+    }
+
+    /// Draws `scene` with `sprites` and reads its colours back as 0xRRGGBB.
+    fn sprite_colours(sprites: &mut Sprites, device: &Device, queue: &Queue, scene: &SpriteLayers) -> Vec<u32> {
+        let texture = sprites.render(device, queue, scene).expect("the sprite draws");
+        let (w, h) = (scene.w as u32, scene.h as u32);
+        read_rgba(device, queue, texture, w, h).iter().map(|&c| crate::core::rgba_to_u32(c)).collect()
+    }
+
+    #[test]
+    fn an_edit_redraws_only_its_part_and_matches_a_full_redraw() {
+        let Some((device, queue)) = offscreen_device() else {
+            eprintln!("no GPU adapter on this machine: the GPU partial redraw was not compared");
+            return;
+        };
+        let mut scene = sample_scene(true);
+        let mut sprites = Sprites::new(&device);
+        sprite_colours(&mut sprites, &device, &queue, &scene);
+        // A plain bottom layer is edited first, then the blurred top layer, which is filtered again in full. Each
+        // time the sprite is drawn from the last frame, and compared with one drawn from nothing.
+        for (layer, colour) in [(0usize, [9u8, 250, 30, 255]), (1, [250, 10, 200, 255])] {
+            let mut image = (*scene.layers[layer].cel).clone();
+            for y in 6..11 {
+                for x in 3..9 {
+                    image.set(x, y, colour);
+                }
+            }
+            scene.layers[layer].cel = Arc::new(image);
+            let partial = sprite_colours(&mut sprites, &device, &queue, &scene);
+            let full = sprite_colours(&mut Sprites::new(&device), &device, &queue, &scene);
+            let expected = shade(&scene, 0, 0, scene.w as i32, scene.h as i32);
+            let worst = partial.iter().zip(&full).map(|(&a, &b)| largest_difference(a, b)).max().unwrap_or(0);
+            let against_cpu = partial.iter().zip(&expected).map(|(&a, &b)| largest_difference(a, b)).max().unwrap_or(0);
+            eprintln!("edit to layer {layer}: partial against full {worst} levels, against CPU {against_cpu} levels");
+            assert!(worst <= 1, "the partial redraw differs from a full redraw by {worst} levels");
+            assert!(against_cpu <= 2, "the partial redraw differs from the CPU by {against_cpu} levels");
+        }
+        // Nothing changed: the same colours come back.
+        let again = sprite_colours(&mut sprites, &device, &queue, &scene);
+        let full = sprite_colours(&mut Sprites::new(&device), &device, &queue, &scene);
+        let worst = again.iter().zip(&full).map(|(&a, &b)| largest_difference(a, b)).max().unwrap_or(0);
+        assert!(worst <= 1, "an unchanged sprite differs from a full redraw by {worst} levels");
     }
 }
 

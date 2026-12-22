@@ -1,7 +1,7 @@
 //! Sprite document: a stack of layers across animation frames. Each
 //! (frame, layer) pair owns one RGBA image ("cel") the size of the sprite.
 
-use crate::core::{blend, over, BlendMode, IRect, Rgba, CLEAR};
+use crate::core::{blend, over, BlendMode, IRect, Rect, Rgba, CLEAR};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -81,6 +81,37 @@ impl Image {
     /// The tiles that hold pixels, by address, so that a tile shared by several images is counted once.
     pub(crate) fn stored_tiles(&self) -> impl Iterator<Item = *const Tile> + '_ {
         self.tiles.iter().flatten().map(Arc::as_ptr)
+    }
+
+    /// The rectangle covering every tile that differs between `self` and `other`, or None when none does. Tiles are
+    /// compared by address, so a tile that was changed is always reported, even if it ends up with the same pixels.
+    /// The images must be the same size; if they are not, the whole of `self` is reported.
+    pub fn changed_rect(&self, other: &Image) -> Option<Rect> {
+        if self.w != other.w || self.h != other.h {
+            return Some(Rect::new(0, 0, self.w as i32, self.h as i32));
+        }
+        let mut out: Option<Rect> = None;
+        for (i, (a, b)) in self.tiles.iter().zip(&other.tiles).enumerate() {
+            let differs = match (a, b) {
+                (None, None) => false,
+                (Some(x), Some(y)) => !Arc::ptr_eq(x, y),
+                _ => true,
+            };
+            if !differs {
+                continue;
+            }
+            let (x0, y0) = ((i % self.cols) * TILE, (i / self.cols) * TILE);
+            let (x1, y1) = ((x0 + TILE).min(self.w), (y0 + TILE).min(self.h));
+            let tile = Rect::new(x0 as i32, y0 as i32, (x1 - x0) as i32, (y1 - y0) as i32);
+            out = Some(match out {
+                None => tile,
+                Some(u) => {
+                    let (x, y) = (u.x.min(tile.x), u.y.min(tile.y));
+                    Rect::new(x, y, u.right().max(tile.right()) - x, u.bottom().max(tile.bottom()) - y)
+                }
+            });
+        }
+        out
     }
 
     /// The pixel at (x, y), which must be inside the image.
@@ -1978,6 +2009,26 @@ mod transform_tests {
         s.map_cels_where(2, 2, |_, layer| layer == 1, |c| c.flipped_h());
         assert_eq!(s.cel(0, 0).get(0, 0), RED, "the bottom layer is kept");
         assert_eq!(s.cel(0, 1).get(1, 0), RED, "the top layer is flipped");
+    }
+}
+
+#[cfg(test)]
+mod changed_rect_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_tiles_that_changed_are_reported() {
+        let mut a = Image::new(40, 20);
+        a.set(1, 1, [9, 9, 9, 255]);
+        // A copy shares every tile, so nothing differs.
+        let mut b = a.clone();
+        assert_eq!(b.changed_rect(&a), None);
+        // Changing one pixel copies its tile; the rectangle is that tile, clipped to the image.
+        b.set(35, 17, [1, 2, 3, 255]);
+        assert_eq!(b.changed_rect(&a), Some(Rect::new(32, 16, 8, 4)));
+        // Changes in two tiles give the rectangle covering both.
+        b.set(0, 0, [4, 4, 4, 255]);
+        assert_eq!(b.changed_rect(&a), Some(Rect::new(0, 0, 40, 20)));
     }
 }
 
