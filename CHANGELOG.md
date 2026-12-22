@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* two fingers pan the view and pinch to zoom it ([fec2faa](https://github.com/Sprixel-Org/Sprixel/commit/fec2faa))
 * pen barrel button can be given an action ([fd0db3d](https://github.com/Sprixel-Org/Sprixel/commit/fd0db3d))
 * back and forward button rows appear on use, with a checkbox to show or hide them ([2fd4a17](https://github.com/Sprixel-Org/Sprixel/commit/2fd4a17))
 * back and forward mouse buttons can be given an action ([b17722d](https://github.com/Sprixel-Org/Sprixel/commit/b17722d))
