@@ -215,7 +215,7 @@ pub fn save_library(presets: &[BrushPreset]) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    std::fs::write(path, presets_to_json(presets)).map_err(|e| e.to_string())
+    crate::formats::write_atomically(&path, presets_to_json(presets).as_bytes()).map_err(|e| e.to_string())
 }
 
 impl App {
@@ -315,7 +315,7 @@ impl App {
     }
 
     pub(crate) fn export_brush_presets_to(&mut self, path: &std::path::Path) {
-        match std::fs::write(path, presets_to_json(&self.brush_presets)) {
+        match crate::formats::write_atomically(path, presets_to_json(&self.brush_presets).as_bytes()) {
             Ok(()) => self.set_status(format!("Exported {} brush presets", self.brush_presets.len())),
             Err(e) => self.set_status(format!("Could not export brush presets: {e}")),
         }

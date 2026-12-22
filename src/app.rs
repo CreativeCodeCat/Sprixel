@@ -2621,7 +2621,8 @@ impl App {
             }
             DialogFor::ExportSlices => {
                 let p = Self::with_ext(path, "json");
-                let r = std::fs::write(&p, formats::slices_json(&self.doc.slices)).map_err(|e| e.to_string());
+                let r = formats::write_atomically(&p, formats::slices_json(&self.doc.slices).as_bytes())
+                    .map_err(|e| e.to_string());
                 self.report("Exported the slices to", &p, r);
             }
             DialogFor::ImportSlices => self.import_slices(&path),
@@ -2938,8 +2939,11 @@ impl App {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let mut r = formats::save_png(path, &sheet.image);
         if r.is_ok() {
-            r = std::fs::write(path.with_extension("json"), sheet::atlas_metadata(&sheet, &name))
-                .map_err(|e| e.to_string());
+            r = formats::write_atomically(
+                &path.with_extension("json"),
+                sheet::atlas_metadata(&sheet, &name).as_bytes(),
+            )
+            .map_err(|e| e.to_string());
         }
         self.report("Exported the texture atlas to", path, r);
     }
@@ -2952,7 +2956,7 @@ impl App {
         let mut r = formats::save_png(&path, &sheet.image);
         if r.is_ok() && opts.json {
             let json = sheet::metadata(&sheet, &self.doc, &opts, &image_name);
-            r = std::fs::write(path.with_extension("json"), json).map_err(|e| e.to_string());
+            r = formats::write_atomically(&path.with_extension("json"), json.as_bytes()).map_err(|e| e.to_string());
         }
         self.report("Exported sprite sheet", &path, r.clone());
         if r.is_ok() && opts.open {

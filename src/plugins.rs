@@ -240,7 +240,8 @@ pub fn write_state(path: &Path, state: &PluginState) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    std::fs::write(path, serde_json::to_string_pretty(&json).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+    crate::formats::write_atomically(path, serde_json::to_string_pretty(&json).map_err(|e| e.to_string())?.as_bytes())
+        .map_err(|e| e.to_string())
 }
 
 /// Evaluates a plugin's table in `lua` and returns the function `field` of item `index` in its list `list`.

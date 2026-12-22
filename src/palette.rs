@@ -207,7 +207,7 @@ pub fn load_palette(path: &Path) -> Result<Vec<Rgba>, String> {
 pub fn save_palette(path: &Path, colors: &[Rgba]) -> Result<(), String> {
     let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     let text = if ext == "hex" { format_hex_list(colors) } else { format_gpl(colors, "Sprixel") };
-    std::fs::write(path, text).map_err(|e| e.to_string())
+    crate::formats::write_atomically(path, text.as_bytes()).map_err(|e| e.to_string())
 }
 
 fn parse_gpl(text: &str) -> Result<Vec<Rgba>, String> {
@@ -374,7 +374,7 @@ pub fn rename_preset_in(
     if new != old && new.exists() {
         return Err(format!("A file named \"{name}.gpl\" already exists"));
     }
-    std::fs::write(&new, format_gpl(&p.colours, name)).map_err(|e| e.to_string())?;
+    crate::formats::write_atomically(&new, format_gpl(&p.colours, name).as_bytes()).map_err(|e| e.to_string())?;
     if new != old {
         std::fs::remove_file(&old).map_err(|e| e.to_string())?;
     }
@@ -400,7 +400,7 @@ pub fn save_preset_in(dir: &Path, name: &str, colours: &[Rgba], existing: &[Pale
         return Err(format!("A file named \"{name}.gpl\" already exists"));
     }
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    std::fs::write(&path, format_gpl(colours, name)).map_err(|e| e.to_string())?;
+    crate::formats::write_atomically(&path, format_gpl(colours, name).as_bytes()).map_err(|e| e.to_string())?;
     Ok(path)
 }
 

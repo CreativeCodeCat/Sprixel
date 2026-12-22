@@ -40,37 +40,55 @@ static TEMP_FILE_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Writes beside the destination and renames the complete file over it, so a failed write leaves an existing file intact.
 pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    replace_file(path, bytes, || Ok(()))
+    replace_file(path, |file| file.write_all(bytes), || Ok(()))
 }
 
 /// Run the backup only once the new file is complete and synced.
-fn replace_file(path: &Path, bytes: &[u8], before_replace: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
-    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
-    let name = path.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "file name is missing"))?;
-
+fn replace_file(
+    path: &Path,
+    write: impl FnOnce(&mut std::fs::File) -> io::Result<()>,
+    before_replace: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    // Follow existing links without replacing the link itself. Refuse dangling links and special files.
+    let resolved;
+    let (path, existing) = match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_symlink() => {
+            resolved = path.canonicalize()?;
+            (resolved.as_path(), Some(std::fs::metadata(&resolved)?))
+        }
+        Ok(meta) => (path, Some(meta)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => (path, None),
+        Err(e) => return Err(e),
+    };
+    if existing.as_ref().is_some_and(|meta| !meta.is_file() || meta.permissions().readonly()) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Destination is not a writable file"));
+    }
+    if path.file_name().is_none() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "File name is missing"));
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        if path.extension().is_some_and(|ext| ext == "bak") {
+            options.mode(0o600);
+        } else if let Some(meta) = existing {
+            options.mode(meta.permissions().mode() & 0o777);
+        }
+    }
     for _ in 0..128 {
         let id = TEMP_FILE_ID.fetch_add(1, Ordering::Relaxed);
-        let mut temp_name = std::ffi::OsString::from(".");
-        temp_name.push(name);
-        temp_name.push(format!(".sprixel-{}-{id}.tmp", std::process::id()));
-        let temp = parent.join(temp_name);
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-            if path.extension().is_some_and(|ext| ext == "bak") {
-                options.mode(0o600);
-            } else if path.try_exists()? {
-                options.mode(std::fs::metadata(path)?.permissions().mode() & 0o777);
-            }
+        let temp = path.with_file_name(format!(".sprixel-{}-{id}.tmp", std::process::id()));
+        if temp == path {
+            continue;
         }
         let mut file = match options.open(&temp) {
             Ok(file) => file,
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
         };
-        let result = file.write_all(bytes).and_then(|()| file.sync_all());
+        let result = write(&mut file).and_then(|()| file.sync_all());
         drop(file);
         if let Err(e) = result {
             std::fs::remove_file(&temp).ok();
@@ -95,10 +113,14 @@ pub fn save_project_with_backup(path: &Path, sprite: &Sprite, palette: &[Rgba]) 
     let mut name = path.as_os_str().to_owned();
     name.push(".bak");
     let backup = Path::new(&name);
-    replace_file(path, &bytes, || {
-        back_up_previous(path, backup, &bytes)
-            .map_err(|e| io::Error::new(e.kind(), format!("Could not back up to {}: {e}", backup.display())))
-    })
+    replace_file(
+        path,
+        |file| file.write_all(&bytes),
+        || {
+            back_up_previous(path, backup, &bytes)
+                .map_err(|e| io::Error::new(e.kind(), format!("Could not back up to {}: {e}", backup.display())))
+        },
+    )
     .map_err(|e| e.to_string())
 }
 
@@ -986,8 +1008,29 @@ fn to_rgba_image(img: &Image) -> image::RgbaImage {
     image::RgbaImage::from_raw(img.w as u32, img.h as u32, raw).expect("buffer size matches")
 }
 
+/// Stream encoded images to the temporary file and surface buffered write errors before replacement.
+fn write_image(
+    path: &Path,
+    encode: impl FnOnce(&mut io::BufWriter<&mut std::fs::File>) -> io::Result<()>,
+) -> Result<(), String> {
+    replace_file(
+        path,
+        |file| {
+            let mut writer = io::BufWriter::new(file);
+            encode(&mut writer)?;
+            writer.flush()
+        },
+        || Ok(()),
+    )
+    .map_err(|e| e.to_string())
+}
+
+fn save_rgba(path: &Path, img: &Image, format: image::ImageFormat) -> Result<(), String> {
+    write_image(path, |writer| to_rgba_image(img).write_to(writer, format).map_err(io::Error::other))
+}
+
 pub fn save_png(path: &Path, img: &Image) -> Result<(), String> {
-    to_rgba_image(img).save_with_format(path, image::ImageFormat::Png).map_err(|e| e.to_string())
+    save_rgba(path, img, image::ImageFormat::Png)
 }
 
 // ------------------------------------------------------------ Other still images
@@ -1005,17 +1048,15 @@ pub fn extension_of(path: &Path) -> String {
 pub fn save_image(path: &Path, img: &Image) -> Result<(), String> {
     use image::ImageEncoder;
     match extension_of(path).as_str() {
-        "bmp" => to_rgba_image(img).save_with_format(path, image::ImageFormat::Bmp).map_err(|e| e.to_string()),
-        "tga" => to_rgba_image(img).save_with_format(path, image::ImageFormat::Tga).map_err(|e| e.to_string()),
-        "jpg" | "jpeg" => {
+        "bmp" => save_rgba(path, img, image::ImageFormat::Bmp),
+        "tga" => save_rgba(path, img, image::ImageFormat::Tga),
+        "jpg" | "jpeg" => write_image(path, |writer| {
             let raw: Vec<u8> = flatten_on_white(img).concat();
-            let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
-            let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(std::io::BufWriter::new(file), 92);
-            encoder
+            image::codecs::jpeg::JpegEncoder::new_with_quality(writer, 92)
                 .write_image(&raw, img.w as u32, img.h as u32, image::ExtendedColorType::Rgb8)
-                .map_err(|e| e.to_string())
-        }
-        "pcx" => std::fs::write(path, encode_pcx(img)?).map_err(|e| e.to_string()),
+                .map_err(io::Error::other)
+        }),
+        "pcx" => write_atomically(path, &encode_pcx(img)?).map_err(|e| e.to_string()),
         _ => save_png(path, img),
     }
 }
@@ -1166,7 +1207,7 @@ pub fn write_converted(
                 return Ok(1);
             }
             let json = crate::sheet::metadata(&built, sprite, sheet, &image_name);
-            std::fs::write(out.with_extension("json"), json).map_err(|e| e.to_string())?;
+            write_atomically(&out.with_extension("json"), json.as_bytes()).map_err(|e| e.to_string())?;
             Ok(2)
         }
         _ => {
@@ -1432,27 +1473,38 @@ pub fn export_tilemaps(png: &Path, sprite: &Sprite) -> Result<usize, String> {
         }).collect::<Vec<_>>(),
     });
     let text = serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?;
-    std::fs::write(png.with_extension("json"), text).map_err(|e| e.to_string())?;
+    write_atomically(&png.with_extension("json"), text.as_bytes()).map_err(|e| e.to_string())?;
     Ok(ts.tiles.len())
 }
 
 /// Writes the sprite as an animated GIF, with the palette animation of `palette` (per-frame recolours
 /// and colour cycles) applied to each frame.
 pub fn save_gif(path: &Path, sprite: &Sprite, palette: &[Rgba], scale: usize) -> Result<(), String> {
-    use image::codecs::gif::{GifEncoder, Repeat};
-    use image::{Delay, Frame as GifFrame};
-    let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
-    let mut enc = GifEncoder::new_with_speed(file, 10);
-    enc.set_repeat(Repeat::Infinite).map_err(|e| e.to_string())?;
-    for f in 0..sprite.frames.len() {
-        let mut img = sprite.exported_animated(f, palette);
-        if scale > 1 {
-            img = upscale(&img, scale);
+    let scale = scale.max(1);
+    let dimension = |side: usize| {
+        side.checked_mul(scale)
+            .and_then(|n| u16::try_from(n).ok())
+            .filter(|&n| n > 0)
+            .ok_or("GIF dimensions must be between 1 and 65535 pixels")
+    };
+    let (w, h) = (dimension(sprite.w)?, dimension(sprite.h)?);
+    write_image(path, |writer| {
+        let mut enc = gif::Encoder::new(writer, w, h, &[]).map_err(io::Error::other)?;
+        enc.set_repeat(gif::Repeat::Infinite).map_err(io::Error::other)?;
+        for (f, source) in sprite.frames.iter().enumerate() {
+            let mut img = sprite.exported_animated(f, palette);
+            if scale > 1 {
+                img = upscale(&img, scale);
+            }
+            let mut frame = gif::Frame::from_rgba_speed(w, h, img.px.as_flattened_mut(), 10);
+            frame.delay = (source.duration / 10).min(u16::MAX as u32) as u16;
+            frame.dispose = gif::DisposalMethod::Background;
+            enc.write_frame(&frame).map_err(io::Error::other)?;
         }
-        let delay = Delay::from_numer_denom_ms(sprite.frames[f].duration, 1);
-        enc.encode_frame(GifFrame::from_parts(to_rgba_image(&img), 0, 0, delay)).map_err(|e| e.to_string())?;
-    }
-    Ok(())
+        // Explicitly finish the trailer so errors aren't lost when the encoder is dropped.
+        enc.into_inner().map_err(io::Error::other)?;
+        Ok(())
+    })
 }
 
 fn upscale(img: &Image, s: usize) -> Image {

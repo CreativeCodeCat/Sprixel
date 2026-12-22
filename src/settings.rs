@@ -200,7 +200,7 @@ pub fn write_shortcut_profile(
         std::fs::create_dir_all(dir).map_err(|e| format!("could not make the profiles folder: {e}"))?;
     }
     let text: String = entries.iter().map(|(id, c)| format!("{id}|{}\n", shortcut_text(*c))).collect();
-    std::fs::write(path, text).map_err(|e| format!("could not save the profile: {e}"))
+    formats::write_atomically(path, text.as_bytes()).map_err(|e| format!("could not save the profile: {e}"))
 }
 
 /// The files Sprixel remembers between sessions, kept in `history.json`.
@@ -259,7 +259,7 @@ impl History {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
-        std::fs::write(path, self.to_json()).map_err(|e| e.to_string())
+        formats::write_atomically(&path, self.to_json().as_bytes()).map_err(|e| e.to_string())
     }
 }
 
@@ -733,7 +733,7 @@ impl Settings {
     pub fn save(&self) -> Result<(), String> {
         let dir = config_dir().ok_or("No configuration directory")?;
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        std::fs::write(dir.join("settings.lua"), self.to_lua()).map_err(|e| e.to_string())?;
+        formats::write_atomically(&dir.join("settings.lua"), self.to_lua().as_bytes()).map_err(|e| e.to_string())?;
         self.history().save()
     }
 }

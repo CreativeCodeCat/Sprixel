@@ -635,7 +635,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Automatic backups — Save and Save As keep one previous version beside the project when its contents change
 - [x] Save confirmation
 - [x] Unsaved document indicators
-- [~] Safe file replacement — `.sprixel` projects and recovery metadata are written to a same-directory temporary file before replacement; other exports still write directly
+- [x] Safe file replacement — projects, recovery files, exports and settings are written and synced beside the destination before replacement, one file at a time
 - [x] Corrupt file detection
 - [x] File validation
 - [ ] Recovery manager
