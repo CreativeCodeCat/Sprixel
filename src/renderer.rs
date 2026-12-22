@@ -3,6 +3,14 @@
 
 use crate::core::{mix, Rect};
 use std::collections::HashMap;
+use std::rc::Rc;
+
+/// A grid of opaque 0xRRGGBB colours, `w` across, that is drawn as one step. See `Canvas::picture`.
+pub struct Picture {
+    pub w: usize,
+    pub h: usize,
+    pub pixels: Vec<u32>,
+}
 
 /// The narrowest icon atlas, in texels.
 pub const ATLAS_MIN_WIDTH: u32 = 512;
@@ -28,6 +36,15 @@ pub enum Op {
         y: i32,
         color: u32,
         a: u32,
+    },
+    /// Each picture pixel as a `bw` by `bh` block; the picture's top-left block is at (x, y). Clipped like the rest.
+    Picture {
+        picture: Rc<Picture>,
+        x: i32,
+        y: i32,
+        bw: i32,
+        bh: i32,
+        clip: Rect,
     },
     /// The icon's alpha mask at `size` by `size` pixels, drawn at (x, y) inside `clip`. The mask is looked up in
     /// the atlas when the list is drawn, so the atlas can be packed again while a frame is being recorded.
@@ -63,6 +80,19 @@ fn replay(buf: &mut [u32], w: i32, ops: &[Op], atlas: &IconAtlas) {
             Op::BlendPx { x, y, color, a } => {
                 let i = (y * w + x) as usize;
                 buf[i] = mix(buf[i], *color, *a);
+            }
+            Op::Picture { picture, x, y, bw, bh, clip } => {
+                let x0 = clip.x.max(*x);
+                let y0 = clip.y.max(*y);
+                let x1 = clip.right().min(x + bw * picture.w as i32);
+                let y1 = clip.bottom().min(y + bh * picture.h as i32);
+                for py in y0..y1 {
+                    let j = ((py - y) / bh) as usize;
+                    for px in x0..x1 {
+                        let i = ((px - x) / bw) as usize;
+                        buf[(py * w + px) as usize] = picture.pixels[j * picture.w + i];
+                    }
+                }
             }
             Op::Icon { icon, size, x, y, color, clip } => {
                 let Some(p) = atlas.place(*icon, *size) else { continue };
@@ -208,6 +238,15 @@ impl Canvas {
         let r = r.intersect(&self.clip);
         if !r.is_empty() {
             self.ops.push(Op::Fill { r, color });
+        }
+    }
+
+    /// Draws `picture` with each of its pixels as a `bw` by `bh` block, the top-left block at (x, y). Pictures
+    /// are opaque and replace what is below them. Use this rather than one `fill_p` per block: the GPU draws the
+    /// whole picture as one step.
+    pub fn picture(&mut self, picture: Rc<Picture>, x: i32, y: i32, bw: i32, bh: i32) {
+        if picture.w > 0 && picture.h > 0 && bw > 0 && bh > 0 {
+            self.ops.push(Op::Picture { picture, x, y, bw, bh, clip: self.clip });
         }
     }
 
@@ -653,6 +692,28 @@ mod display_list_tests {
         cv.clear(3);
         assert_eq!(cv.ops().len(), 1, "only the new clear is left");
         assert!(cv.buffer().iter().all(|&p| p == 3));
+    }
+
+    #[test]
+    fn a_picture_draws_the_same_pixels_as_one_fill_per_block() {
+        let pixels = vec![0xff0000, 0x00ff00, 0x0000ff, 0xffff00, 0x00ffff, 0xff00ff];
+        let mut blocks = Canvas::new(40, 24);
+        blocks.clear(0x101010);
+        let old = blocks.push_clip(Rect::new(6, 0, 30, 24));
+        for j in 0..2 {
+            for i in 0..3 {
+                blocks.fill_p(Rect::new(4 + i * 5, 3 + j * 4, 5, 4), pixels[(j * 3 + i) as usize]);
+            }
+        }
+        blocks.pop_clip(old);
+        let expected = blocks.buffer().to_vec();
+
+        let mut picture = Canvas::new(40, 24);
+        picture.clear(0x101010);
+        let old = picture.push_clip(Rect::new(6, 0, 30, 24));
+        picture.picture(Rc::new(Picture { w: 3, h: 2, pixels }), 4, 3, 5, 4);
+        picture.pop_clip(old);
+        assert_eq!(picture.buffer(), expected.as_slice());
     }
 
     #[test]

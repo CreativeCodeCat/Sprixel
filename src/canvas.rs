@@ -6,8 +6,10 @@ use crate::app::App;
 use crate::core::{mix, over, rgba_to_u32, Rect, Rgba};
 use crate::doc::Guide;
 use crate::platform::CursorStyle;
+use crate::renderer::Picture;
 use crate::tools::Tool;
 use crate::ui::{Ctx, WHITE};
+use std::rc::Rc;
 
 /// Zoom factors (screen pixels per sprite pixel). Levels below 1 halve, so
 /// every sprite pixel still starts on an exact screen pixel.
@@ -547,11 +549,15 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
         let x1 = ((vis.right() - ox + zx - 1) / zx).min(w);
         let y0 = (vis.y - oy) / zi;
         let y1 = ((vis.bottom() - oy + zi - 1) / zi).min(h);
+        // The visible pixels go to the renderer as one picture, so the GPU draws them in one step.
+        let mut pixels = Vec::with_capacity(((x1 - x0).max(0) * (y1 - y0).max(0)) as usize);
         for y in y0..y1 {
             for x in x0..x1 {
-                c.cv.fill_p(Rect::new(ox + x * zx, oy + y * zi, zx, zi), pixel(x, y));
+                pixels.push(pixel(x, y));
             }
         }
+        let picture = Picture { w: (x1 - x0).max(0) as usize, h: (y1 - y0).max(0) as usize, pixels };
+        c.cv.picture(Rc::new(picture), ox + x0 * zx, oy + y0 * zi, zx, zi);
 
         // Grid: faint pixel grid when zoomed in, stronger line every grid_size pixels.
         if app.show_grid {

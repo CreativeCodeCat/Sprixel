@@ -2,7 +2,8 @@
 //! Window and surface ownership stay in the platform layer, and the software path can still render without a GPU.
 
 use crate::core::Rect;
-use crate::renderer::{Canvas, IconAtlas, Op};
+use crate::renderer::{Canvas, IconAtlas, Op, Picture};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use wgpu::*;
@@ -47,7 +48,7 @@ struct Varyings {
     @location(2) solid: f32,
 };
 
-@group(0) @binding(0) var atlas: texture_2d<f32>;
+@group(0) @binding(0) var source: texture_2d<f32>;
 @group(0) @binding(1) var nearest: sampler;
 
 @vertex
@@ -60,21 +61,45 @@ fn vertex(v: Vertex) -> Varyings {
     return out;
 }
 
+// Solid colours, and icon masks from the atlas (coverage in the red channel).
 @fragment
 fn fragment(v: Varyings) -> @location(0) vec4<f32> {
-    let coverage = select(textureSampleLevel(atlas, nearest, v.uv, 0.0).r, 1.0, v.solid > 0.5);
+    let coverage = select(textureSampleLevel(source, nearest, v.uv, 0.0).r, 1.0, v.solid > 0.5);
     return vec4<f32>(v.color.rgb, v.color.a * coverage);
+}
+
+// A picture: the texel's colour, opaque.
+@fragment
+fn picture(v: Varyings) -> @location(0) vec4<f32> {
+    return vec4<f32>(textureSampleLevel(source, nearest, v.uv, 0.0).rgb, 1.0);
 }
 ";
 
+/// A picture's texture on the GPU, with the bind group that samples it.
+struct PictureSlot {
+    size: (u32, u32),
+    texture: Texture,
+    group: BindGroup,
+}
+
+/// One part of a frame's draw, in order: a run of quads, or one picture.
+enum Step {
+    Quads { first: u32, count: u32 },
+    Picture { first: u32, slot: usize },
+}
+
 /// Draws a frame's list in one pass. Every primitive is two triangles, and the triangles are in drawing order, so
-/// overlapping primitives blend as they do on the software path.
+/// overlapping primitives blend as they do on the software path. Pictures sample their own textures, so each one
+/// is a step of its own within the pass.
 pub(super) struct Replay {
     pipeline: RenderPipeline,
+    picture_pipeline: RenderPipeline,
     layout: BindGroupLayout,
     sampler: Sampler,
     /// The atlas version the bind group was made for, and the group itself.
     atlas: Option<(u64, BindGroup)>,
+    /// Picture textures, reused from frame to frame.
+    pictures: Vec<PictureSlot>,
     /// The vertex buffer and its capacity in bytes.
     vertices: Option<(Buffer, u64)>,
 }
@@ -86,7 +111,7 @@ impl Replay {
             source: ShaderSource::Wgsl(SHADER.into()),
         });
         let layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
-            label: Some("Sprixel icon atlas"),
+            label: Some("Sprixel texture"),
             entries: &[
                 BindGroupLayoutEntry {
                     binding: 0,
@@ -117,36 +142,46 @@ impl Replay {
             bind_group_layouts: &[&layout],
             push_constant_ranges: &[],
         });
-        let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
-            label: Some("Sprixel draw list"),
-            layout: Some(&pipeline_layout),
-            vertex: VertexState {
-                module: &shader,
-                entry_point: Some("vertex"),
-                compilation_options: Default::default(),
-                buffers: &[VertexBufferLayout {
-                    array_stride: (FLOATS * 4) as u64,
-                    step_mode: VertexStepMode::Vertex,
-                    attributes: &VERTEX_ATTRIBUTES,
-                }],
-            },
-            primitive: PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: MultisampleState::default(),
-            fragment: Some(FragmentState {
-                module: &shader,
-                entry_point: Some("fragment"),
-                compilation_options: Default::default(),
-                targets: &[Some(ColorTargetState {
-                    format: TextureFormat::Rgba8Unorm,
-                    blend: Some(BLEND),
-                    write_mask: ColorWrites::ALL,
-                })],
-            }),
-            multiview: None,
-            cache: None,
-        });
-        Self { pipeline, layout, sampler, atlas: None, vertices: None }
+        let pipeline = |entry: &str| {
+            device.create_render_pipeline(&RenderPipelineDescriptor {
+                label: Some("Sprixel draw list"),
+                layout: Some(&pipeline_layout),
+                vertex: VertexState {
+                    module: &shader,
+                    entry_point: Some("vertex"),
+                    compilation_options: Default::default(),
+                    buffers: &[VertexBufferLayout {
+                        array_stride: (FLOATS * 4) as u64,
+                        step_mode: VertexStepMode::Vertex,
+                        attributes: &VERTEX_ATTRIBUTES,
+                    }],
+                },
+                primitive: PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: MultisampleState::default(),
+                fragment: Some(FragmentState {
+                    module: &shader,
+                    entry_point: Some(entry),
+                    compilation_options: Default::default(),
+                    targets: &[Some(ColorTargetState {
+                        format: TextureFormat::Rgba8Unorm,
+                        blend: Some(BLEND),
+                        write_mask: ColorWrites::ALL,
+                    })],
+                }),
+                multiview: None,
+                cache: None,
+            })
+        };
+        Self {
+            pipeline: pipeline("fragment"),
+            picture_pipeline: pipeline("picture"),
+            layout,
+            sampler,
+            atlas: None,
+            pictures: Vec::new(),
+            vertices: None,
+        }
     }
 
     /// Draws `cv`'s frame into `target`, an `Rgba8Unorm` view of the canvas size. The target keeps what it held
@@ -160,7 +195,9 @@ impl Replay {
         cv: &Canvas,
     ) {
         self.upload_atlas(device, queue, cv.atlas());
-        let floats = vertices(cv.ops(), cv.atlas(), cv.w, cv.h);
+        let mut steps = Vec::new();
+        let mut pictures = Vec::new();
+        let floats = vertices(cv.ops(), cv.atlas(), cv.w, cv.h, &mut steps, &mut pictures);
         let count = (floats.len() / FLOATS) as u32;
         if count == 0 {
             return;
@@ -177,6 +214,9 @@ impl Replay {
             });
             self.vertices = Some((buffer, capacity));
         }
+        for (slot, picture) in pictures.iter().enumerate() {
+            self.upload_picture(device, queue, slot, picture);
+        }
         let Some((buffer, _)) = &self.vertices else { return };
         queue.write_buffer(buffer, 0, &bytes);
 
@@ -192,11 +232,22 @@ impl Replay {
             timestamp_writes: None,
             occlusion_query_set: None,
         });
-        let Some((_, group)) = &self.atlas else { return };
-        pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, group, &[]);
+        let Some((_, atlas)) = &self.atlas else { return };
         pass.set_vertex_buffer(0, buffer.slice(..needed));
-        pass.draw(0..count, 0..1);
+        for step in &steps {
+            match *step {
+                Step::Quads { first, count } => {
+                    pass.set_pipeline(&self.pipeline);
+                    pass.set_bind_group(0, atlas, &[]);
+                    pass.draw(first..first + count, 0..1);
+                }
+                Step::Picture { first, slot } => {
+                    pass.set_pipeline(&self.picture_pipeline);
+                    pass.set_bind_group(0, &self.pictures[slot].group, &[]);
+                    pass.draw(first..first + 6, 0..1);
+                }
+            }
+        }
     }
 
     /// Uploads the atlas if it differs from the one on the GPU.
@@ -225,24 +276,94 @@ impl Replay {
             },
             size,
         );
+        let group = self.group(device, &texture);
+        self.atlas = Some((atlas.version(), group));
+    }
+
+    /// Uploads `picture` into pool slot `slot`. Slots are used in order, so a new slot is always the next one. The
+    /// texture is reused while the picture keeps its size.
+    fn upload_picture(&mut self, device: &Device, queue: &Queue, slot: usize, picture: &Picture) {
+        let size = (picture.w as u32, picture.h as u32);
+        let extent = Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 };
+        if self.pictures.get(slot).is_none_or(|existing| existing.size != size) {
+            let texture = device.create_texture(&TextureDescriptor {
+                label: Some("Sprixel picture"),
+                size: extent,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: TextureFormat::Rgba8Unorm,
+                usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let group = self.group(device, &texture);
+            let fresh = PictureSlot { size, texture, group };
+            if slot < self.pictures.len() {
+                self.pictures[slot] = fresh;
+            } else {
+                self.pictures.push(fresh);
+            }
+        }
+        let bytes: Vec<u8> =
+            picture.pixels.iter().flat_map(|&p| [(p >> 16) as u8, (p >> 8) as u8, p as u8, 255]).collect();
+        queue.write_texture(
+            self.pictures[slot].texture.as_image_copy(),
+            &bytes,
+            TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(size.0 * 4), rows_per_image: Some(size.1) },
+            extent,
+        );
+    }
+
+    fn group(&self, device: &Device, texture: &Texture) -> BindGroup {
         let view = texture.create_view(&TextureViewDescriptor::default());
-        let group = device.create_bind_group(&BindGroupDescriptor {
-            label: Some("Sprixel icon atlas"),
+        device.create_bind_group(&BindGroupDescriptor {
+            label: Some("Sprixel texture"),
             layout: &self.layout,
             entries: &[
                 BindGroupEntry { binding: 0, resource: BindingResource::TextureView(&view) },
                 BindGroupEntry { binding: 1, resource: BindingResource::Sampler(&self.sampler) },
             ],
-        });
-        self.atlas = Some((atlas.version(), group));
+        })
     }
 }
 
-/// The vertices of `ops` in drawing order, as floats, for a `cv`-sized target. Icons whose atlas entry is missing,
-/// or which are fully clipped, draw nothing.
-fn vertices(ops: &[Op], atlas: &IconAtlas, w: i32, h: i32) -> Vec<f32> {
+/// The vertices of `ops` in drawing order, as floats, for a `w` by `h` target. Each run of solid and atlas
+/// primitives becomes a `Step::Quads`, and each picture a `Step::Picture` that samples `pictures[slot]`. Icons whose
+/// atlas entry is missing, or which are fully clipped, draw nothing.
+fn vertices(
+    ops: &[Op],
+    atlas: &IconAtlas,
+    w: i32,
+    h: i32,
+    steps: &mut Vec<Step>,
+    pictures: &mut Vec<Rc<Picture>>,
+) -> Vec<f32> {
     let mut out = Vec::new();
+    let mut run = 0u32;
     for op in ops {
+        if let Op::Picture { picture, x, y, bw, bh, clip } = op {
+            if vertex_count(&out) > run {
+                steps.push(Step::Quads { first: run, count: vertex_count(&out) - run });
+            }
+            let first = vertex_count(&out);
+            let whole = Rect::new(*x, *y, bw * picture.w as i32, bh * picture.h as i32);
+            let r = whole.intersect(clip);
+            if !r.is_empty() {
+                // Picture pixel (i, j) covers screen pixels from x + i·bw, as on the software path.
+                let (tw, th) = ((bw * picture.w as i32) as f32, (bh * picture.h as i32) as f32);
+                let uv = [
+                    (r.x - x) as f32 / tw,
+                    (r.y - y) as f32 / th,
+                    (r.right() - x) as f32 / tw,
+                    (r.bottom() - y) as f32 / th,
+                ];
+                push_rect(&mut out, r, (w, h), Some(uv), [1.0; 4]);
+                steps.push(Step::Picture { first, slot: pictures.len() });
+                pictures.push(picture.clone());
+            }
+            run = vertex_count(&out);
+            continue;
+        }
         match op {
             Op::Clear(color) => push_rect(&mut out, Rect::new(0, 0, w, h), (w, h), None, solid(*color, 255)),
             Op::Fill { r, color } => push_rect(&mut out, *r, (w, h), None, solid(*color, 255)),
@@ -264,9 +385,19 @@ fn vertices(ops: &[Op], atlas: &IconAtlas, w: i32, h: i32) -> Vec<f32> {
                 let [cr, cg, cb] = rgb(*color);
                 push_rect(&mut out, r, (w, h), Some(uv), [cr, cg, cb, 1.0]);
             }
+            Op::Picture { .. } => unreachable!("handled above"),
         }
     }
+    let count = vertex_count(&out);
+    if count > run {
+        steps.push(Step::Quads { first: run, count: count - run });
+    }
     out
+}
+
+/// The number of vertices in `out`.
+fn vertex_count(out: &[f32]) -> u32 {
+    (out.len() / FLOATS) as u32
 }
 
 /// A solid colour (`a` out of 255) for a rectangle, as the colour and alpha of the vertices.
@@ -383,6 +514,10 @@ impl Gpu {
             || h > limit
             || atlas.width() > limit
             || atlas.height() > limit
+            || cv.ops().iter().any(|op| match op {
+                Op::Picture { picture, .. } => picture.w as u32 > limit || picture.h as u32 > limit,
+                _ => false,
+            })
         {
             return false;
         }
@@ -573,6 +708,11 @@ mod replay_tests {
         // A larger UI scale needs a larger icon size, so the atlas is packed again in the middle of the frame.
         cv.scale = 1.5;
         cv.icon(Icon::Pencil, 6, 6, 16, 0xffd040);
+        // A picture of blocks, clipped on one side, drawn over the panel.
+        let pixels = vec![0xff0000, 0x00ff00, 0x0000ff, 0xffff00, 0x00ffff, 0xff00ff];
+        let old = cv.push_clip(Rect::new(52, 0, 40, 40));
+        cv.picture(Rc::new(Picture { w: 3, h: 2, pixels }), 50, 2, 5, 4);
+        cv.pop_clip(old);
         let software = cv.buffer().to_vec();
         let gpu = draw_on_gpu(&device, &queue, &cv);
         let worst = software.iter().zip(&gpu).map(|(&a, &b)| largest_difference(a, b)).max().unwrap_or(0);
