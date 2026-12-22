@@ -282,6 +282,36 @@ fn convert_one(job: &ConvertJob, file: &std::path::Path) -> Result<(usize, Vec<S
     Ok((written, printed))
 }
 
+/// What converting one file gives: how many files were written and the script output to print.
+type Converted = Result<(usize, Vec<String>), String>;
+
+/// Converts every file of `job` on as many threads as the machine has (at most one per file), and returns each
+/// file's result in the order the files were given. A conversion shares nothing with the others but the job, and
+/// each worker takes the next file from an atomic counter and writes into that file's own slot.
+fn convert_all(job: &ConvertJob) -> Vec<Converted> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Mutex, PoisonError};
+    let slots: Vec<Mutex<Option<Converted>>> = job.files.iter().map(|_| Mutex::new(None)).collect();
+    let next = AtomicUsize::new(0);
+    let threads = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get).min(slots.len());
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                let Some(file) = job.files.get(i) else { break };
+                let result = convert_one(job, file);
+                *slots[i].lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
+            });
+        }
+    });
+    slots
+        .into_iter()
+        .map(|slot| {
+            slot.into_inner().unwrap_or_else(PoisonError::into_inner).unwrap_or_else(|| Err("not converted".into()))
+        })
+        .collect()
+}
+
 /// `sprixel --convert FORMAT [OPTIONS] FILE...` (see `CONVERT_USAGE`): converts each file without opening a
 /// window, printing a numbered line for each. Returns the exit status: 0 when every file converted, 1 when one
 /// did not, 2 for a bad command line.
@@ -305,9 +335,10 @@ fn convert_command(args: &[std::ffi::OsString]) -> i32 {
     }
     let total = job.files.len();
     let mut failed = 0;
-    for (i, file) in job.files.iter().enumerate() {
+    // The files convert on several threads, and their reports still come out in the order given.
+    for (i, (file, result)) in job.files.iter().zip(convert_all(&job)).enumerate() {
         let tag = format!("[{}/{total}] {}", i + 1, file.display());
-        match convert_one(&job, file) {
+        match result {
             Ok((n, printed)) => {
                 if !job.quiet {
                     println!("{tag}: wrote {n} file{}", if n == 1 { "" } else { "s" });
@@ -519,7 +550,7 @@ impl platform::Program for Editors {
 
 #[cfg(test)]
 mod tests {
-    use super::convert_command;
+    use super::{convert_all, convert_command, parse_convert};
     use std::ffi::OsString;
 
     fn args(list: &[&str]) -> Vec<OsString> {
@@ -622,5 +653,37 @@ mod tests {
         assert_eq!(convert_command(&args(&["xyz", &input_s])), 2, "an unknown format is a usage error");
         assert_eq!(convert_command(&args(&["png"])), 2, "no files is a usage error");
         assert_eq!(convert_command(&args(&["png", &input_s])), 1, "writing over the input is refused");
+    }
+
+    #[test]
+    fn files_convert_on_several_threads_and_report_in_the_order_given() {
+        let dir = temp("parallel");
+        let out = dir.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let mut files = Vec::new();
+        for i in 0..8u8 {
+            let p = dir.join(format!("in{i}.png"));
+            let mut img = crate::doc::Image::new(3, 3);
+            img.set(0, 0, [i, 0, 0, 255]);
+            crate::formats::save_image(&p, &img).unwrap();
+            files.push(p);
+        }
+        // A file that is not a picture fails in its own place, and the others still convert.
+        let broken = dir.join("broken.png");
+        std::fs::write(&broken, b"not a picture").unwrap();
+        files.insert(4, broken);
+
+        let mut argv = vec![OsString::from("sprixel"), OsString::from("--out"), OsString::from(s(&out))];
+        argv.extend(files.iter().map(|f| OsString::from(s(f))));
+        let job = parse_convert(&argv).unwrap();
+        let results = convert_all(&job);
+
+        assert_eq!(results.len(), files.len(), "one result per file");
+        assert!(results[4].is_err(), "the broken file is reported where it was given");
+        assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 8);
+        for i in 0..8u8 {
+            let (sprite, _) = crate::formats::load_project(&out.join(format!("in{i}.sprixel"))).unwrap();
+            assert_eq!(sprite.frames[0].cels[0].get(0, 0), [i, 0, 0, 255], "each file keeps its own pixel");
+        }
     }
 }

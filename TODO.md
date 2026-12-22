@@ -662,7 +662,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Frame rate control
 - [ ] Memory management
 - [ ] Background processing
-- [ ] Multithreaded operations
+- [~] Multithreaded operations — batch conversion (`--convert`) runs files on several threads; editing and export still run on the main thread
 
 ## 25. Advanced editing
 

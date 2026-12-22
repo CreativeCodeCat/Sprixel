@@ -147,7 +147,7 @@ sprixel --convert sheet --layout grid --columns 8 --json walk.sprixel
 sprixel --convert sprixel --script outline.lua --scale 2 --out big/ *.png
 ```
 
-The exit status is 0 when every file converted, 1 when one or more could not be, and 2 for a bad command line. `sprixel --help` and `sprixel --convert --help` list everything, and `sprixel --version` prints the version.
+Files convert on several threads at once, one per CPU core at most, and their messages are printed in the order the files were given once the batch is done. The exit status is 0 when every file converted, 1 when one or more could not be, and 2 for a bad command line. `sprixel --help` and `sprixel --convert --help` list everything, and `sprixel --version` prints the version.
 
 ## Install
 
