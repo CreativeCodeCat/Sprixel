@@ -20,6 +20,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :books: Documentation:
 
+* update tablet support status ([0fb3ad2](https://github.com/Sprixel-Org/Sprixel/commit/0fb3ad2))
 * release steps include keeping the update list current ([14ff10d](https://github.com/Sprixel-Org/Sprixel/commit/14ff10d))
 
 ### :gear: Meta:
