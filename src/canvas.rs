@@ -208,6 +208,17 @@ fn canvas_pane(app: &mut App, c: &mut Ctx, area: Rect, inactive: bool) {
             app.zoom_at(z, mx, my);
         }
     }
+    // Two fingers pan the view, and pinch to zoom it about the point between them. The gesture comes in
+    // physical pixels, so it is divided by the UI scale as the pointer is.
+    if let Some(g) = c.inp.touch {
+        let s = c.cv.scale;
+        app.pan.0 += g.pan.0 / s;
+        app.pan.1 += g.pan.1 / s;
+        if (g.zoom - 1.0).abs() > 1e-4 {
+            let at = ((g.centre.0 as f32 / s).floor() as i32, (g.centre.1 as f32 / s).floor() as i32);
+            app.zoom_at(app.zoom * g.zoom, at.0, at.1);
+        }
+    }
     match &app.drag {
         None => {
             if over && !c.inp.used {

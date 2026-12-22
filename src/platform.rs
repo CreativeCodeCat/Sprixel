@@ -197,6 +197,8 @@ pub struct Input {
     /// How hard a pen or finger presses, from 0 to 1, while it touches the window. None for a mouse,
     /// and for a touch whose system reports no pressure.
     pub contact_pressure: Option<f32>,
+    /// What two fingers did since the last frame, when two are on the window.
+    pub touch: Option<TouchGesture>,
     /// Files dropped on the window since the last frame.
     pub dropped: Vec<std::path::PathBuf>,
     /// Where they were dropped, in physical pixels, when the window system says (Wayland does). The
@@ -221,6 +223,34 @@ pub struct PenInput {
     pub pressure: Option<f32>,
     /// Whether the barrel button is held.
     pub barrel: bool,
+}
+
+/// What two fingers did since the last frame: where they are, how far the pair moved and how far apart they spread.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TouchGesture {
+    /// The midpoint between the two fingers, in physical pixels.
+    pub centre: (i32, i32),
+    /// How far the midpoint moved, in physical pixels.
+    pub pan: (f32, f32),
+    /// How much further apart (above 1) or closer (below 1) the fingers are than last frame.
+    pub zoom: f32,
+}
+
+/// One frame of a two-finger gesture. `prev` is the midpoint and spread of the last frame's pair (None when the
+/// pair is new). Returns the gesture, once there is a last frame to compare with, and the state for the next frame.
+fn two_finger_step(
+    prev: Option<(f32, f32, f32)>,
+    a: (f64, f64),
+    b: (f64, f64),
+) -> (Option<TouchGesture>, Option<(f32, f32, f32)>) {
+    let (cx, cy) = (((a.0 + b.0) / 2.0) as f32, ((a.1 + b.1) / 2.0) as f32);
+    let spread = (((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt() as f32).max(1.0);
+    let gesture = prev.map(|(px, py, pspread)| TouchGesture {
+        centre: (cx as i32, cy as i32),
+        pan: (cx - px, cy - py),
+        zoom: spread / pspread,
+    });
+    (gesture, Some((cx, cy, spread)))
 }
 
 impl Input {
@@ -536,6 +566,10 @@ struct Gathered {
     mods: ModifiersState,
     last_click: Option<(f64, i32, i32)>,
     contact: Option<f32>,
+    /// The fingers on the window, by touch id, in the order they went down.
+    touches: Vec<(u64, (f64, f64))>,
+    /// The pair of fingers' midpoint and spread at the last frame, for a two-finger gesture.
+    pinch: Option<(f32, f32, f32)>,
     pen: Option<PenInput>,
     dropped: Vec<std::path::PathBuf>,
     drop_at: Option<(i32, i32)>,
@@ -556,17 +590,36 @@ impl Gathered {
             // A finger or pen on the window acts as the left button. Systems that also send mouse
             // events for it set the same button state twice, which is harmless.
             WindowEvent::Touch(touch) => {
-                self.mouse = (touch.location.x as i32, touch.location.y as i32);
-                self.contact = contact_pressure(touch.force);
+                let at = (touch.location.x, touch.location.y);
+                let primary = self.touches.first().is_none_or(|t| t.0 == touch.id);
                 match touch.phase {
                     TouchPhase::Started => {
-                        self.down[0] = true;
-                        self.pressed[0] = true;
+                        self.touches.push((touch.id, at));
+                        if self.touches.len() == 1 {
+                            self.mouse = (at.0 as i32, at.1 as i32);
+                            self.contact = contact_pressure(touch.force);
+                            self.down[0] = true;
+                            self.pressed[0] = true;
+                        } else {
+                            // A second finger ends the first one's stroke: the pair pans and zooms the view instead.
+                            self.down[0] = false;
+                        }
                     }
-                    TouchPhase::Moved => {}
+                    TouchPhase::Moved => {
+                        if let Some(t) = self.touches.iter_mut().find(|t| t.0 == touch.id) {
+                            t.1 = at;
+                        }
+                        if primary {
+                            self.mouse = (at.0 as i32, at.1 as i32);
+                            self.contact = contact_pressure(touch.force);
+                        }
+                    }
                     TouchPhase::Ended | TouchPhase::Cancelled => {
-                        self.down[0] = false;
-                        self.contact = None;
+                        self.touches.retain(|t| t.0 != touch.id);
+                        if self.touches.is_empty() {
+                            self.down[0] = false;
+                            self.contact = None;
+                        }
                     }
                 }
             }
@@ -639,7 +692,13 @@ impl Gathered {
 
     /// Takes this frame's input, clearing the one-off events.
     fn take_frame(&mut self) -> Input {
+        let (touch, pinch) = match self.touches.as_slice() {
+            [a, b, ..] => two_finger_step(self.pinch, a.1, b.1),
+            _ => (None, None),
+        };
+        self.pinch = pinch;
         Input {
+            touch,
             mx: self.mouse.0,
             my: self.mouse.1,
             pmx: self.mouse.0,
@@ -1369,5 +1428,39 @@ mod pressure_tests {
         assert_eq!(contact_pressure(Some(Force::Normalized(1.5))), Some(1.0), "clamped to 1");
         let no_maximum = Force::Calibrated { force: 1.0, max_possible_force: 0.0, altitude_angle: None };
         assert_eq!(contact_pressure(Some(no_maximum)), None, "no maximum means no scale");
+    }
+}
+
+#[cfg(test)]
+mod touch_gesture_tests {
+    use super::*;
+
+    #[test]
+    fn two_fingers_pan_and_pinch_from_frame_to_frame() {
+        // The first frame of a pair has nothing to compare with.
+        let (g, state) = two_finger_step(None, (0.0, 0.0), (100.0, 0.0));
+        assert_eq!(g, None);
+        // Spreading from 100 to 200 px apart about the same midpoint zooms by 2.
+        let (g, state) = two_finger_step(state, (-50.0, 0.0), (150.0, 0.0));
+        let g = g.expect("a gesture once there is a last frame");
+        assert!((g.zoom - 2.0).abs() < 1e-4);
+        assert_eq!(g.pan, (0.0, 0.0));
+        // Both fingers moving right by 10 pans by 10, with the spread unchanged.
+        let (g, state) = two_finger_step(state, (-40.0, 0.0), (160.0, 0.0));
+        let g = g.unwrap();
+        assert_eq!(g.pan, (10.0, 0.0));
+        assert!((g.zoom - 1.0).abs() < 1e-4);
+        // Pinching in to half the spread zooms by one half, about the midpoint.
+        let (g, _) = two_finger_step(state, (30.0, 0.0), (130.0, 0.0));
+        let g = g.unwrap();
+        assert!((g.zoom - 0.5).abs() < 1e-4);
+        assert_eq!(g.centre, (80, 0));
+    }
+
+    #[test]
+    fn two_fingers_on_one_spot_do_not_divide_by_zero() {
+        let (_, state) = two_finger_step(None, (5.0, 5.0), (5.0, 5.0));
+        let (g, _) = two_finger_step(state, (5.0, 5.0), (5.0, 5.0));
+        assert!(g.unwrap().zoom.is_finite());
     }
 }
