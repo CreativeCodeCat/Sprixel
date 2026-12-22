@@ -1,15 +1,76 @@
 //! Software renderer: a clipped 0xRRGGBB framebuffer with rectangles,
 //! rounded panels, alpha blending, the built-in 5×7 pixel font and icon masks.
 
-use crate::core::{mix, Rect};
+use crate::core::{mix, Rect, Rgba};
+use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
-/// A grid of opaque 0xRRGGBB colours, `w` across, that is drawn as one step. See `Canvas::picture`.
-pub struct Picture {
+/// The sprite as its parts, so that the GPU can build its picture from them. The software path builds the same
+/// colours from these on the CPU, only when a software draw needs them. See `canvas::shade`.
+pub struct SpriteLayers {
+    /// The document's size.
     pub w: usize,
     pub h: usize,
-    pub pixels: Vec<u32>,
+    /// The visible layers, bottom first, blended onto clear pixels to make the composite.
+    pub layers: Vec<crate::doc::BlendedLayer>,
+    /// The checker's cell size and its two colours. None draws plain white.
+    pub checker: Option<(i32, u32, u32)>,
+    pub background: Option<Rgba>,
+    /// Onion skin ghosts with their strengths (0 to 100), drawn in front of the composite when `ghosts_in_front`,
+    /// and behind it otherwise.
+    pub ghosts: Vec<(Arc<crate::doc::Image>, u32)>,
+    pub ghosts_in_front: bool,
+}
+
+/// A rectangle of opaque 0xRRGGBB colours that is drawn as one step. See `Canvas::picture`.
+///
+/// The colours are either given (`from_pixels`), or worked out on the CPU only when a software draw needs them
+/// (`lazy`). A GPU draw samples `scene`, the sprite's parts, instead. The drawn part starts at `origin` within a
+/// source of `source` pixels.
+pub struct Picture {
+    /// The drawn part's size, in pixels.
+    pub w: usize,
+    pub h: usize,
+    pub origin: (usize, usize),
+    pub source: (usize, usize),
+    pub scene: Option<Rc<SpriteLayers>>,
+    pixels: OnceCell<Vec<u32>>,
+    cpu: Option<Box<dyn Fn() -> Vec<u32>>>,
+}
+
+impl Picture {
+    /// A picture of the given colours, `w` across.
+    #[cfg(test)]
+    pub fn from_pixels(w: usize, h: usize, pixels: Vec<u32>) -> Self {
+        Self { w, h, origin: (0, 0), source: (w, h), scene: None, pixels: OnceCell::from(pixels), cpu: None }
+    }
+
+    /// The sprite's part at `origin` with size `w` by `h`, from `scene`. `cpu` gives the same colours on the CPU,
+    /// and is called at most once, and only if they are needed.
+    pub fn lazy(
+        w: usize,
+        h: usize,
+        origin: (usize, usize),
+        scene: Rc<SpriteLayers>,
+        cpu: impl Fn() -> Vec<u32> + 'static,
+    ) -> Self {
+        Self {
+            w,
+            h,
+            origin,
+            source: (scene.w, scene.h),
+            scene: Some(scene),
+            pixels: OnceCell::new(),
+            cpu: Some(Box::new(cpu)),
+        }
+    }
+
+    /// The colours of the drawn part, row by row.
+    pub fn pixels(&self) -> &[u32] {
+        self.pixels.get_or_init(|| self.cpu.as_ref().map(|cpu| cpu()).unwrap_or_default())
+    }
 }
 
 /// The narrowest icon atlas, in texels.
@@ -82,6 +143,7 @@ fn replay(buf: &mut [u32], w: i32, ops: &[Op], atlas: &IconAtlas) {
                 buf[i] = mix(buf[i], *color, *a);
             }
             Op::Picture { picture, x, y, bw, bh, clip } => {
+                let pixels = picture.pixels();
                 let x0 = clip.x.max(*x);
                 let y0 = clip.y.max(*y);
                 let x1 = clip.right().min(x + bw * picture.w as i32);
@@ -90,7 +152,7 @@ fn replay(buf: &mut [u32], w: i32, ops: &[Op], atlas: &IconAtlas) {
                     let j = ((py - y) / bh) as usize;
                     for px in x0..x1 {
                         let i = ((px - x) / bw) as usize;
-                        buf[(py * w + px) as usize] = picture.pixels[j * picture.w + i];
+                        buf[(py * w + px) as usize] = pixels[j * picture.w + i];
                     }
                 }
             }
@@ -711,7 +773,7 @@ mod display_list_tests {
         let mut picture = Canvas::new(40, 24);
         picture.clear(0x101010);
         let old = picture.push_clip(Rect::new(6, 0, 30, 24));
-        picture.picture(Rc::new(Picture { w: 3, h: 2, pixels }), 4, 3, 5, 4);
+        picture.picture(Rc::new(Picture::from_pixels(3, 2, pixels)), 4, 3, 5, 4);
         picture.pop_clip(old);
         assert_eq!(picture.buffer(), expected.as_slice());
     }

@@ -1,9 +1,12 @@
 //! wgpu presentation. Each frame's draw list is replayed on the GPU into a texture, which is then copied to the window.
 //! Window and surface ownership stay in the platform layer, and the software path can still render without a GPU.
 
-use crate::core::{BlendMode, Rect, Rgba};
+use crate::core::{BlendMode, Rect, Rgba, CLEAR};
+#[cfg(test)]
+use crate::doc::BlendedLayer;
+use crate::doc::Image;
 use crate::effects::{Filter, Kernel, BLUR, SHARPEN};
-use crate::renderer::{Canvas, IconAtlas, Op, Picture};
+use crate::renderer::{Canvas, IconAtlas, Op, Picture, SpriteLayers};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -187,11 +190,13 @@ impl Replay {
     }
 
     /// Draws `cv`'s frame into `target`, an `Rgba8Unorm` view of the canvas size. The target keeps what it held
-    /// where the frame draws nothing, as the software framebuffer does.
+    /// where the frame draws nothing, as the software framebuffer does. A picture of the sprite samples the sprite
+    /// as the GPU renders it from its parts (`sprites`); other pictures are uploaded.
     pub(super) fn draw(
         &mut self,
         device: &Device,
         queue: &Queue,
+        sprites: &mut Sprites,
         encoder: &mut CommandEncoder,
         target: &TextureView,
         cv: &Canvas,
@@ -216,8 +221,22 @@ impl Replay {
             });
             self.vertices = Some((buffer, capacity));
         }
-        for (slot, picture) in pictures.iter().enumerate() {
-            self.upload_picture(device, queue, slot, picture);
+        // One bind group per picture, in the order of `pictures`. Scenes are rendered before the pass begins.
+        let mut groups = Vec::with_capacity(pictures.len());
+        let mut pooled = 0;
+        for picture in &pictures {
+            let group = match &picture.scene {
+                Some(scene) => {
+                    let texture = sprites.render(device, queue, scene);
+                    self.group(device, &texture)
+                }
+                None => {
+                    self.upload_picture(device, queue, pooled, picture);
+                    pooled += 1;
+                    self.pictures[pooled - 1].group.clone()
+                }
+            };
+            groups.push(group);
         }
         let Some((buffer, _)) = &self.vertices else { return };
         queue.write_buffer(buffer, 0, &bytes);
@@ -245,7 +264,7 @@ impl Replay {
                 }
                 Step::Picture { first, slot } => {
                     pass.set_pipeline(&self.picture_pipeline);
-                    pass.set_bind_group(0, &self.pictures[slot].group, &[]);
+                    pass.set_bind_group(0, &groups[slot], &[]);
                     pass.draw(first..first + 6, 0..1);
                 }
             }
@@ -307,7 +326,7 @@ impl Replay {
             }
         }
         let bytes: Vec<u8> =
-            picture.pixels.iter().flat_map(|&p| [(p >> 16) as u8, (p >> 8) as u8, p as u8, 255]).collect();
+            picture.pixels().iter().flat_map(|&p| [(p >> 16) as u8, (p >> 8) as u8, p as u8, 255]).collect();
         queue.write_texture(
             self.pictures[slot].texture.as_image_copy(),
             &bytes,
@@ -351,14 +370,13 @@ fn vertices(
             let whole = Rect::new(*x, *y, bw * picture.w as i32, bh * picture.h as i32);
             let r = whole.intersect(clip);
             if !r.is_empty() {
-                // Picture pixel (i, j) covers screen pixels from x + i·bw, as on the software path.
-                let (tw, th) = ((bw * picture.w as i32) as f32, (bh * picture.h as i32) as f32);
-                let uv = [
-                    (r.x - x) as f32 / tw,
-                    (r.y - y) as f32 / th,
-                    (r.right() - x) as f32 / tw,
-                    (r.bottom() - y) as f32 / th,
-                ];
+                // Picture pixel (i, j) covers screen pixels from x + i·bw, as on the software path. The drawn part
+                // starts at `origin` within the source texture, so texel coordinates are offset and then scaled.
+                let (sw, sh) = (picture.source.0 as f32, picture.source.1 as f32);
+                let (fbw, fbh) = (*bw as f32, *bh as f32);
+                let u = |sx: i32| (picture.origin.0 as f32 + (sx - *x) as f32 / fbw) / sw;
+                let v = |sy: i32| (picture.origin.1 as f32 + (sy - *y) as f32 / fbh) / sh;
+                let uv = [u(r.x), v(r.y), u(r.right()), v(r.bottom())];
                 push_rect(&mut out, r, (w, h), Some(uv), [1.0; 4]);
                 steps.push(Step::Picture { first, slot: pictures.len() });
                 pictures.push(picture.clone());
@@ -453,6 +471,7 @@ pub(super) struct Gpu {
     present_modes: Vec<PresentMode>,
     blitter: util::TextureBlitter,
     replay: Replay,
+    sprites: Sprites,
     target: Option<Target>,
     failed: Arc<AtomicBool>,
 }
@@ -493,7 +512,8 @@ impl Gpu {
         }));
         let blitter = util::TextureBlitter::new(&device, config.format);
         let replay = Replay::new(&device);
-        Ok(Self { surface, device, queue, config, present_modes, blitter, replay, target: None, failed })
+        let sprites = Sprites::new(&device);
+        Ok(Self { surface, device, queue, config, present_modes, blitter, replay, sprites, target: None, failed })
     }
 
     /// Switches between waiting for the display's refresh (`on`) and presenting as soon as a frame is ready.
@@ -517,7 +537,7 @@ impl Gpu {
             || atlas.width() > limit
             || atlas.height() > limit
             || cv.ops().iter().any(|op| match op {
-                Op::Picture { picture, .. } => picture.w as u32 > limit || picture.h as u32 > limit,
+                Op::Picture { picture, .. } => picture.source.0 as u32 > limit || picture.source.1 as u32 > limit,
                 _ => false,
             })
         {
@@ -565,7 +585,7 @@ impl Gpu {
         };
         let Some(target) = &self.target else { return false };
         let mut encoder = self.device.create_command_encoder(&CommandEncoderDescriptor::default());
-        self.replay.draw(&self.device, &self.queue, &mut encoder, &target.render, cv);
+        self.replay.draw(&self.device, &self.queue, &mut self.sprites, &mut encoder, &target.render, cv);
         self.blitter.copy(
             &self.device,
             &mut encoder,
@@ -594,10 +614,14 @@ fn present_mode_for(vsync: bool, supported: &[PresentMode]) -> PresentMode {
 /// The layer compositor's shader. `channel` follows `core::BlendMode::channel` and `blend_px` follows
 /// `core::blend`, in the same order of operations, so the two agree to within rounding.
 const COMPOSITE_SHADER: &str = "
+// `ints`: the layer's opacity, its blend mode, an onion skin strength (0 to 100) and the checker's cell size (0 for
+// none). `light` and `dark` hold the checker colours in their first word, 0xRRGGBB. `bg` is the background's red,
+// green, blue and alpha.
 struct Params {
-    opacity: u32,
-    mode: u32,
-    pad: vec2<u32>,
+    ints: vec4<u32>,
+    light: vec4<u32>,
+    dark: vec4<u32>,
+    bg: vec4<u32>,
 };
 
 @group(0) @binding(0) var layer: texture_2d<f32>;
@@ -715,29 +739,121 @@ fn blend_layer(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let s = to_bytes(textureLoad(layer, xy, 0));
     let d = to_bytes(textureLoad(below, xy, 0));
     // The layer's alpha is scaled by its opacity, as `doc::with_opacity` does.
-    let scaled = vec4<u32>(s.rgb, s.a * params.opacity / 255u);
-    return vec4<f32>(blend_px(d, scaled, params.mode)) / 255.0;
+    let scaled = vec4<u32>(s.rgb, s.a * params.ints.x / 255u);
+    return vec4<f32>(blend_px(d, scaled, params.ints.y)) / 255.0;
+}
+
+// `core::mix` on 8-bit channels: `d` laid under `s` with alpha `a` (0 to 255).
+fn mix_px(d: vec3<u32>, s: vec3<u32>, a: u32) -> vec3<u32> {
+    if (a == 0u) {
+        return d;
+    }
+    if (a >= 255u) {
+        return s;
+    }
+    return (s * a + d * (255u - a)) / 255u;
+}
+
+fn unpack_rgb(c: u32) -> vec3<u32> {
+    return vec3<u32>((c >> 16u) & 255u, (c >> 8u) & 255u, c & 255u);
+}
+
+// The sprite's backdrop: the checker (or white), with the background mixed over it. Opaque.
+@fragment
+fn base_colours(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let xy = vec2<u32>(floor(pos.xy));
+    var col = vec3<u32>(255u, 255u, 255u);
+    let cell = params.ints.w;
+    if (cell > 0u) {
+        if (((xy.x / cell) + (xy.y / cell)) % 2u == 0u) {
+            col = unpack_rgb(params.light.x);
+        } else {
+            col = unpack_rgb(params.dark.x);
+        }
+    }
+    col = mix_px(col, params.bg.rgb, params.bg.a);
+    return vec4<f32>(vec3<f32>(col), 255.0) / 255.0;
+}
+
+// `source` (the layer texture) mixed over `below`, with its alpha scaled by the strength, as `canvas::shade` does.
+@fragment
+fn mix_over(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let xy = vec2<i32>(floor(pos.xy));
+    let s = to_bytes(textureLoad(layer, xy, 0));
+    let d = to_bytes(textureLoad(below, xy, 0));
+    let col = mix_px(d.rgb, s.rgb, s.a * params.ints.z / 100u);
+    return vec4<f32>(vec3<f32>(col), 255.0) / 255.0;
 }
 ";
 
-// Used by the tests until the sprite canvas composites its layers on the GPU.
-#[allow(dead_code)]
-/// One layer for `Compositor::composite`: its pixels, row by row, and how it is shown.
+/// One layer for `Compositor::composite`: its texture, and how it is shown.
 pub(super) struct Layer<'a> {
-    pub pixels: &'a [Rgba],
+    pub texture: &'a Texture,
     pub opacity: u8,
     pub mode: BlendMode,
 }
 
-/// Blends layers on the GPU, one pass per layer, in the same order and with the same rounding as the CPU's
-/// `composite_layers`. Each pass reads the result so far and writes the result with one layer added.
-#[allow(dead_code)]
+/// The uniform of one compositing pass, as the shader's `Params`: four vectors of four words. See `words`.
+type Settings = [u32; 16];
+
+/// The settings of a pass. `ints` holds the layer's opacity, its blend mode, the strength of an onion skin ghost (0
+/// to 100), and the checker's cell size (0 for none). `light` and `dark` hold the checker's colours in their first
+/// word, and `bg` the background's red, green, blue and alpha.
+fn words(ints: [u32; 4], light: u32, dark: u32, bg: [u32; 4]) -> Settings {
+    let mut out = [0u32; 16];
+    out[..4].copy_from_slice(&ints);
+    out[4] = light;
+    out[8] = dark;
+    out[12..].copy_from_slice(&bg);
+    out
+}
+
+fn view(texture: &Texture) -> TextureView {
+    texture.create_view(&TextureViewDescriptor::default())
+}
+
+/// A `w` by `h` texture for the sprite's intermediate images. It can be drawn to, sampled and copied.
+fn sprite_texture(device: &Device, w: u32, h: u32, label: &str) -> Texture {
+    device.create_texture(&TextureDescriptor {
+        label: Some(label),
+        size: Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: TextureFormat::Rgba8Unorm,
+        usage: TextureUsages::RENDER_ATTACHMENT
+            | TextureUsages::TEXTURE_BINDING
+            | TextureUsages::COPY_SRC
+            | TextureUsages::COPY_DST,
+        view_formats: &[],
+    })
+}
+
+/// A texture holding `pixels` as a `w` by `h` image. Pixels of the wrong count are read as clear, so that a bad
+/// image cannot break the upload.
+fn upload_pixels(device: &Device, queue: &Queue, w: u32, h: u32, pixels: &[Rgba]) -> Texture {
+    let texture = sprite_texture(device, w, h, "Sprixel image");
+    let count = (w * h) as usize;
+    let pixels: std::borrow::Cow<[Rgba]> =
+        if pixels.len() == count { pixels.into() } else { vec![CLEAR; count].into() };
+    queue.write_texture(
+        texture.as_image_copy(),
+        pixels.as_flattened(),
+        TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) },
+        Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+    );
+    texture
+}
+
+/// Draws the sprite's layers, backdrop and onion skin on the GPU. The shaders follow `core::blend`, `core::over`
+/// and `core::mix` in the same order of operations, so the results agree with the CPU to within rounding.
 pub(super) struct Compositor {
-    pipeline: RenderPipeline,
+    blend: RenderPipeline,
+    base: RenderPipeline,
+    mix: RenderPipeline,
     layout: BindGroupLayout,
 }
 
-#[allow(dead_code)]
 impl Compositor {
     pub(super) fn new(device: &Device) -> Self {
         let shader = device.create_shader_module(ShaderModuleDescriptor {
@@ -784,64 +900,53 @@ impl Compositor {
             bind_group_layouts: &[&layout],
             push_constant_ranges: &[],
         });
-        let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
-            label: Some("Sprixel layer compositing"),
-            layout: Some(&pipeline_layout),
-            vertex: VertexState {
-                module: &shader,
-                entry_point: Some("full_screen"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: MultisampleState::default(),
-            fragment: Some(FragmentState {
-                module: &shader,
-                entry_point: Some("blend_layer"),
-                compilation_options: Default::default(),
-                // The shader writes the whole blended pixel, so the target is replaced, not blended.
-                targets: &[Some(ColorTargetState {
-                    format: TextureFormat::Rgba8Unorm,
-                    blend: None,
-                    write_mask: ColorWrites::ALL,
-                })],
-            }),
-            multiview: None,
-            cache: None,
-        });
-        Self { pipeline, layout }
+        let pipeline = |entry: &str| {
+            device.create_render_pipeline(&RenderPipelineDescriptor {
+                label: Some("Sprixel layer compositing"),
+                layout: Some(&pipeline_layout),
+                vertex: VertexState {
+                    module: &shader,
+                    entry_point: Some("full_screen"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: MultisampleState::default(),
+                fragment: Some(FragmentState {
+                    module: &shader,
+                    entry_point: Some(entry),
+                    compilation_options: Default::default(),
+                    // Each shader writes the whole pixel, so the target is replaced, not blended.
+                    targets: &[Some(ColorTargetState {
+                        format: TextureFormat::Rgba8Unorm,
+                        blend: None,
+                        write_mask: ColorWrites::ALL,
+                    })],
+                }),
+                multiview: None,
+                cache: None,
+            })
+        };
+        Self { blend: pipeline("blend_layer"), base: pipeline("base_colours"), mix: pipeline("mix_over"), layout }
     }
 
     /// Blends `layers`, bottom first, into a new `w` by `h` texture, which is returned. Starts from clear pixels,
-    /// as the CPU composite does.
-    pub(super) fn composite(&self, device: &Device, queue: &Queue, w: u32, h: u32, layers: &[Layer]) -> Texture {
-        let size = Extent3d { width: w, height: h, depth_or_array_layers: 1 };
-        let make = |usage: TextureUsages| {
-            device.create_texture(&TextureDescriptor {
-                label: Some("Sprixel composite"),
-                size,
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: TextureDimension::D2,
-                format: TextureFormat::Rgba8Unorm,
-                usage,
-                view_formats: &[],
-            })
-        };
-        let usage = TextureUsages::RENDER_ATTACHMENT
-            | TextureUsages::TEXTURE_BINDING
-            | TextureUsages::COPY_SRC
-            | TextureUsages::COPY_DST;
-        let mut below = make(usage);
-        let mut above = make(usage);
-        let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor::default());
-        // Start from clear pixels with a pass that does nothing but clear.
-        let below_view = below.create_view(&TextureViewDescriptor::default());
-        let clear = encoder.begin_render_pass(&RenderPassDescriptor {
+    /// as the CPU composite does. The passes are recorded into `encoder`.
+    pub(super) fn composite(
+        &self,
+        device: &Device,
+        encoder: &mut CommandEncoder,
+        w: u32,
+        h: u32,
+        layers: &[Layer],
+    ) -> Texture {
+        let mut below = sprite_texture(device, w, h, "Sprixel composite");
+        let start = view(&below);
+        drop(encoder.begin_render_pass(&RenderPassDescriptor {
             label: Some("Sprixel composite start"),
             color_attachments: &[Some(RenderPassColorAttachment {
-                view: &below_view,
+                view: &start,
                 depth_slice: None,
                 resolve_target: None,
                 ops: Operations { load: LoadOp::Clear(Color::TRANSPARENT), store: StoreOp::Store },
@@ -849,66 +954,99 @@ impl Compositor {
             depth_stencil_attachment: None,
             timestamp_writes: None,
             occlusion_query_set: None,
-        });
-        drop(clear);
+        }));
         for layer in layers {
-            let pixels = device.create_texture(&TextureDescriptor {
-                label: Some("Sprixel layer"),
-                size,
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: TextureDimension::D2,
-                format: TextureFormat::Rgba8Unorm,
-                usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
-                view_formats: &[],
-            });
-            queue.write_texture(
-                pixels.as_image_copy(),
-                layer.pixels.as_flattened(),
-                TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) },
-                size,
-            );
+            let above = sprite_texture(device, w, h, "Sprixel composite");
             let mode = BlendMode::ALL.iter().position(|&m| m == layer.mode).unwrap_or(0) as u32;
-            let mut params = [0u8; 16];
-            params[..4].copy_from_slice(&(layer.opacity as u32).to_le_bytes());
-            params[4..8].copy_from_slice(&mode.to_le_bytes());
-            let params = device.create_buffer_init(&util::BufferInitDescriptor {
-                label: Some("Sprixel layer parameters"),
-                contents: &params,
-                usage: BufferUsages::UNIFORM,
-            });
-            let pixels_view = pixels.create_view(&TextureViewDescriptor::default());
-            let below_view = below.create_view(&TextureViewDescriptor::default());
-            let group = device.create_bind_group(&BindGroupDescriptor {
-                label: Some("Sprixel layer compositing"),
-                layout: &self.layout,
-                entries: &[
-                    BindGroupEntry { binding: 0, resource: BindingResource::TextureView(&pixels_view) },
-                    BindGroupEntry { binding: 1, resource: BindingResource::TextureView(&below_view) },
-                    BindGroupEntry { binding: 2, resource: params.as_entire_binding() },
-                ],
-            });
-            let above_view = above.create_view(&TextureViewDescriptor::default());
-            let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-                label: Some("Sprixel layer compositing"),
-                color_attachments: &[Some(RenderPassColorAttachment {
-                    view: &above_view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: Operations { load: LoadOp::Load, store: StoreOp::Store },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
-            pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &group, &[]);
-            pass.draw(0..3, 0..1);
-            drop(pass);
-            std::mem::swap(&mut below, &mut above);
+            let settings = words([layer.opacity as u32, mode, 0, 0], 0, 0, [0; 4]);
+            self.pass(device, encoder, &self.blend, &view(layer.texture), &view(&below), &settings, &view(&above));
+            below = above;
         }
-        queue.submit([encoder.finish()]);
         below
+    }
+
+    /// The sprite's backdrop: the checker, or white without one, with the background over it. `scratch` is any
+    /// texture of the same size. The pass binds it but does not read it.
+    pub(super) fn base(
+        &self,
+        device: &Device,
+        encoder: &mut CommandEncoder,
+        (w, h): (u32, u32),
+        scratch: &Texture,
+        checker: Option<(i32, u32, u32)>,
+        background: Option<Rgba>,
+    ) -> Texture {
+        let out = sprite_texture(device, w, h, "Sprixel backdrop");
+        let (cell, light, dark) = match checker {
+            Some((cell, light, dark)) => (cell.max(1) as u32, light, dark),
+            None => (0, 0xffffff, 0xffffff),
+        };
+        let bg = background.unwrap_or([0; 4]).map(u32::from);
+        let scratch = view(scratch);
+        let settings = words([0, 0, 0, cell], light, dark, bg);
+        self.pass(device, encoder, &self.base, &scratch, &scratch, &settings, &view(&out));
+        out
+    }
+
+    /// `source` laid over `below`, with its alpha scaled by `strength` (0 to 100), as `canvas::shade` lays the onion
+    /// skin ghosts and the composite over the backdrop.
+    pub(super) fn over(
+        &self,
+        device: &Device,
+        encoder: &mut CommandEncoder,
+        (w, h): (u32, u32),
+        below: &Texture,
+        source: &Texture,
+        strength: u32,
+    ) -> Texture {
+        let out = sprite_texture(device, w, h, "Sprixel over");
+        let settings = words([0, 0, strength, 0], 0, 0, [0; 4]);
+        self.pass(device, encoder, &self.mix, &view(source), &view(below), &settings, &view(&out));
+        out
+    }
+
+    /// One pass: `pipeline` reads `layer` and `below` with `settings` as its uniform, and writes all of `target`.
+    #[allow(clippy::too_many_arguments)]
+    fn pass(
+        &self,
+        device: &Device,
+        encoder: &mut CommandEncoder,
+        pipeline: &RenderPipeline,
+        layer: &TextureView,
+        below: &TextureView,
+        settings: &Settings,
+        target: &TextureView,
+    ) {
+        let bytes: Vec<u8> = settings.iter().flat_map(|word| word.to_le_bytes()).collect();
+        let uniform = device.create_buffer_init(&util::BufferInitDescriptor {
+            label: Some("Sprixel compositing settings"),
+            contents: &bytes,
+            usage: BufferUsages::UNIFORM,
+        });
+        let group = device.create_bind_group(&BindGroupDescriptor {
+            label: Some("Sprixel layer compositing"),
+            layout: &self.layout,
+            entries: &[
+                BindGroupEntry { binding: 0, resource: BindingResource::TextureView(layer) },
+                BindGroupEntry { binding: 1, resource: BindingResource::TextureView(below) },
+                BindGroupEntry { binding: 2, resource: uniform.as_entire_binding() },
+            ],
+        });
+        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+            label: Some("Sprixel layer compositing"),
+            color_attachments: &[Some(RenderPassColorAttachment {
+                view: target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: Operations { load: LoadOp::Load, store: StoreOp::Store },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, &group, &[]);
+        pass.draw(0..3, 0..1);
     }
 }
 
@@ -1217,8 +1355,6 @@ impl FilterParams {
 const FILTER_ENTRIES: [&str; 8] =
     ["f_convolve", "f_pixelate", "f_outline", "f_drop_shadow", "f_glow", "f_gradient_map", "f_noise", "f_dither"];
 
-// Used by the tests until the sprite canvas runs its effects on the GPU.
-#[allow(dead_code)]
 /// Runs effect filters on the GPU, one pass per filter, in the same order and with the same rounding as
 /// `effects::run_pipeline`.
 pub(super) struct Filters {
@@ -1226,7 +1362,6 @@ pub(super) struct Filters {
     layout: BindGroupLayout,
 }
 
-#[allow(dead_code)]
 impl Filters {
     pub(super) fn new(device: &Device) -> Self {
         let shader = device.create_shader_module(ShaderModuleDescriptor {
@@ -1297,40 +1432,22 @@ impl Filters {
         Self { pipelines, layout }
     }
 
-    /// Runs `steps` in order on the `w` by `h` image `pixels`, returning the result as a texture.
-    pub(super) fn apply(
+    /// Runs `steps` in order on `input`, a `w` by `h` texture, recording the passes into `encoder`. Returns the
+    /// result, which is `input` itself when there are no steps.
+    pub(super) fn run(
         &self,
         device: &Device,
-        queue: &Queue,
+        encoder: &mut CommandEncoder,
+        input: Texture,
         w: u32,
         h: u32,
-        pixels: &[Rgba],
         steps: &[Filter],
     ) -> Texture {
-        let size = Extent3d { width: w, height: h, depth_or_array_layers: 1 };
-        let make = || {
-            device.create_texture(&TextureDescriptor {
-                label: Some("Sprixel filtered image"),
-                size,
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: TextureDimension::D2,
-                format: TextureFormat::Rgba8Unorm,
-                usage: TextureUsages::RENDER_ATTACHMENT
-                    | TextureUsages::TEXTURE_BINDING
-                    | TextureUsages::COPY_SRC
-                    | TextureUsages::COPY_DST,
-                view_formats: &[],
-            })
-        };
-        let mut current = make();
-        queue.write_texture(
-            current.as_image_copy(),
-            pixels.as_flattened(),
-            TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) },
-            size,
-        );
-        let mut next = make();
+        let mut current = input;
+        if steps.is_empty() {
+            return current;
+        }
+        let mut next = sprite_texture(device, w, h, "Sprixel filtered image");
         for &step in steps {
             let (entry, params) = filter_plan(step, w, h);
             let Some((_, pipeline)) = self.pipelines.iter().find(|(name, _)| *name == entry) else { continue };
@@ -1349,7 +1466,6 @@ impl Filters {
                 ],
             });
             let target = next.create_view(&TextureViewDescriptor::default());
-            let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor::default());
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
                 label: Some("Sprixel filter"),
                 color_attachments: &[Some(RenderPassColorAttachment {
@@ -1366,10 +1482,96 @@ impl Filters {
             pass.set_bind_group(0, &group, &[]);
             pass.draw(0..3, 0..1);
             drop(pass);
-            queue.submit([encoder.finish()]);
             std::mem::swap(&mut current, &mut next);
         }
         current
+    }
+}
+
+/// A layer's or ghost's texture in the sprite cache, with the cel and filters it was made from.
+struct Cached {
+    cel: Arc<Image>,
+    filters: Vec<Filter>,
+    texture: Texture,
+    /// Set when the frame being drawn uses the texture. Entries left unused are dropped at the end of the frame.
+    used: bool,
+}
+
+/// Draws a sprite from its parts on the GPU, in the order `canvas::shade` composes them. Each cel is uploaded and
+/// filtered once, and its texture is kept for as long as the cel and its filters stay the same.
+pub(super) struct Sprites {
+    compositor: Compositor,
+    filters: Filters,
+    cache: Vec<Cached>,
+}
+
+impl Sprites {
+    pub(super) fn new(device: &Device) -> Self {
+        Self { compositor: Compositor::new(device), filters: Filters::new(device), cache: Vec::new() }
+    }
+
+    /// The sprite's colours as a texture of the sprite's size.
+    pub(super) fn render(&mut self, device: &Device, queue: &Queue, s: &SpriteLayers) -> Texture {
+        let (w, h) = (s.w as u32, s.h as u32);
+        for entry in &mut self.cache {
+            entry.used = false;
+        }
+        let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor::default());
+        let layers: Vec<usize> = s
+            .layers
+            .iter()
+            .map(|layer| self.entry(device, queue, &mut encoder, (w, h), &layer.cel, &layer.filters))
+            .collect();
+        let ghosts: Vec<(usize, u32)> = s
+            .ghosts
+            .iter()
+            .map(|(ghost, strength)| (self.entry(device, queue, &mut encoder, (w, h), ghost, &[]), *strength))
+            .collect();
+        let composed = {
+            let inputs: Vec<Layer> = s
+                .layers
+                .iter()
+                .zip(&layers)
+                .map(|(layer, &i)| Layer { texture: &self.cache[i].texture, opacity: layer.opacity, mode: layer.mode })
+                .collect();
+            self.compositor.composite(device, &mut encoder, w, h, &inputs)
+        };
+        let mut image = self.compositor.base(device, &mut encoder, (w, h), &composed, s.checker, s.background);
+        if !s.ghosts_in_front {
+            for &(i, strength) in &ghosts {
+                image = self.compositor.over(device, &mut encoder, (w, h), &image, &self.cache[i].texture, strength);
+            }
+        }
+        image = self.compositor.over(device, &mut encoder, (w, h), &image, &composed, 100);
+        if s.ghosts_in_front {
+            for &(i, strength) in &ghosts {
+                image = self.compositor.over(device, &mut encoder, (w, h), &image, &self.cache[i].texture, strength);
+            }
+        }
+        queue.submit([encoder.finish()]);
+        self.cache.retain(|entry| entry.used);
+        image
+    }
+
+    /// The index of the cache entry for `cel` with `steps`, made now when it is not there. Making it uploads the cel
+    /// and records its filter passes into `encoder`.
+    fn entry(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        encoder: &mut CommandEncoder,
+        (w, h): (u32, u32),
+        cel: &Arc<Image>,
+        steps: &[Filter],
+    ) -> usize {
+        if let Some(i) = self.cache.iter().position(|e| Arc::ptr_eq(&e.cel, cel) && e.filters == steps) {
+            self.cache[i].used = true;
+            return i;
+        }
+        let input = upload_pixels(device, queue, w, h, &cel.to_pixels());
+        let texture = self.filters.run(device, encoder, input, w, h, steps);
+        self.cache.push(Cached { cel: cel.clone(), filters: steps.to_vec(), texture, used: true });
+        self.cache.len() - 1
     }
 }
 
@@ -1404,17 +1606,111 @@ mod tests {
     }
 }
 
+/// A device for drawing offscreen, or None when this machine has no adapter.
+#[cfg(test)]
+fn offscreen_device() -> Option<(Device, Queue)> {
+    let instance = Instance::new(&InstanceDescriptor { backends: Backends::PRIMARY, ..Default::default() });
+    let adapter = pollster::block_on(instance.request_adapter(&RequestAdapterOptions::default())).ok()?;
+    pollster::block_on(adapter.request_device(&DeviceDescriptor::default())).ok()
+}
+
+/// Reads a texture back as RGBA pixels.
+#[cfg(test)]
+fn read_rgba(device: &Device, queue: &Queue, texture: &Texture, w: u32, h: u32) -> Vec<Rgba> {
+    let row = (w * 4).next_multiple_of(256);
+    let readback = device.create_buffer(&BufferDescriptor {
+        label: Some("Sprixel test readback"),
+        size: (row * h) as u64,
+        usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor::default());
+    encoder.copy_texture_to_buffer(
+        TexelCopyTextureInfo { texture, mip_level: 0, origin: Origin3d::ZERO, aspect: TextureAspect::All },
+        TexelCopyBufferInfo {
+            buffer: &readback,
+            layout: TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(h) },
+        },
+        Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+    );
+    queue.submit([encoder.finish()]);
+    let slice = readback.slice(..);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(MapMode::Read, move |result| {
+        let _ = tx.send(result);
+    });
+    device.poll(PollType::wait_indefinitely()).expect("GPU poll");
+    rx.recv().expect("map callback").expect("map readback");
+    let data = slice.get_mapped_range();
+    let mut pixels = Vec::with_capacity((w * h) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let i = (y * row + x * 4) as usize;
+            pixels.push([data[i], data[i + 1], data[i + 2], data[i + 3]]);
+        }
+    }
+    drop(data);
+    readback.unmap();
+    pixels
+}
+
+/// The largest difference in any channel between two 0xRRGGBB colours.
+#[cfg(test)]
+fn largest_difference(a: u32, b: u32) -> u32 {
+    (0..3).map(|i| ((a >> (8 * i)) & 255).abs_diff((b >> (8 * i)) & 255)).max().unwrap_or(0)
+}
+
+/// A fixed pattern with some clear pixels, so the tests are the same every run.
+#[cfg(test)]
+fn pattern(w: usize, h: usize, seed: u32) -> Vec<Rgba> {
+    let mut seed = seed;
+    let mut next = move || {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 24) as u8
+    };
+    (0..w * h)
+        .map(|_| {
+            let (r, g, b, a) = (next(), next(), next(), next());
+            if a < 80 {
+                [0, 0, 0, 0]
+            } else {
+                [r, g, b, 255]
+            }
+        })
+        .collect()
+}
+
+/// A sprite of 40 by 30 pixels with two visible layers (the upper one blurred and multiplied at 180), a checker,
+/// a translucent background and one onion skin ghost, in front of the composite or behind it.
+#[cfg(test)]
+fn sample_scene(ghosts_in_front: bool) -> SpriteLayers {
+    let (w, h) = (40usize, 30usize);
+    let layer = |index: usize, cel: Vec<Rgba>, filters: Vec<Filter>, opacity: u8, mode: BlendMode| BlendedLayer {
+        index,
+        cel: Arc::new(Image::from_pixels(w, h, cel)),
+        filters,
+        opacity,
+        mode,
+    };
+    SpriteLayers {
+        w,
+        h,
+        layers: vec![
+            layer(0, pattern(w, h, 0x9e37_79b9), vec![], 255, BlendMode::Normal),
+            layer(1, pattern(w, h, 0x2545_f491), vec![Filter::Blur], 180, BlendMode::Multiply),
+        ],
+        checker: Some((4, 0xf0f0f0, 0xd0d0d0)),
+        background: Some([10, 200, 90, 120]),
+        ghosts: vec![(Arc::new(Image::from_pixels(w, h, pattern(w, h, 0x0bad_f00d))), 60)],
+        ghosts_in_front,
+    }
+}
+
 #[cfg(test)]
 mod replay_tests {
     use super::*;
+    use crate::canvas::shade;
     use crate::icons::Icon;
-
-    /// A device for drawing offscreen, or None when this machine has no adapter.
-    fn offscreen_device() -> Option<(Device, Queue)> {
-        let instance = Instance::new(&InstanceDescriptor { backends: Backends::PRIMARY, ..Default::default() });
-        let adapter = pollster::block_on(instance.request_adapter(&RequestAdapterOptions::default())).ok()?;
-        pollster::block_on(adapter.request_device(&DeviceDescriptor::default())).ok()
-    }
 
     /// Draws the frame on the GPU and reads the target back as 0xRRGGBB pixels.
     fn draw_on_gpu(device: &Device, queue: &Queue, cv: &Canvas) -> Vec<u32> {
@@ -1431,8 +1727,9 @@ mod replay_tests {
         });
         let view = target.create_view(&TextureViewDescriptor::default());
         let mut replay = Replay::new(device);
+        let mut sprites = Sprites::new(device);
         let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor::default());
-        replay.draw(device, queue, &mut encoder, &view, cv);
+        replay.draw(device, queue, &mut sprites, &mut encoder, &view, cv);
         let row = (w * 4).next_multiple_of(256);
         let readback = device.create_buffer(&BufferDescriptor {
             label: Some("Sprixel test readback"),
@@ -1469,10 +1766,6 @@ mod replay_tests {
         pixels
     }
 
-    fn largest_difference(a: u32, b: u32) -> u32 {
-        (0..3).map(|i| ((a >> (8 * i)) & 255).abs_diff((b >> (8 * i)) & 255)).max().unwrap_or(0)
-    }
-
     #[test]
     fn the_gpu_draws_a_frame_like_the_software_path() {
         let Some((device, queue)) = offscreen_device() else {
@@ -1495,7 +1788,7 @@ mod replay_tests {
         // A picture of blocks, clipped on one side, drawn over the panel.
         let pixels = vec![0xff0000, 0x00ff00, 0x0000ff, 0xffff00, 0x00ffff, 0xff00ff];
         let old = cv.push_clip(Rect::new(52, 0, 40, 40));
-        cv.picture(Rc::new(Picture { w: 3, h: 2, pixels }), 50, 2, 5, 4);
+        cv.picture(Rc::new(Picture::from_pixels(3, 2, pixels)), 50, 2, 5, 4);
         cv.pop_clip(old);
         let software = cv.buffer().to_vec();
         let gpu = draw_on_gpu(&device, &queue, &cv);
@@ -1503,57 +1796,33 @@ mod replay_tests {
         // The GPU blends in floating point and the software path in integers, so they may differ by one level.
         assert!(worst <= 1, "the GPU differs from the software path by {worst} levels");
     }
+
+    #[test]
+    fn the_gpu_draws_a_sprite_picture_like_the_software_path() {
+        let Some((device, queue)) = offscreen_device() else {
+            eprintln!("no GPU adapter on this machine: the GPU sprite comparison was not run");
+            return;
+        };
+        // Only a part of the sprite is drawn, from its own origin, with two screen pixels to each picture pixel.
+        let scene = Rc::new(sample_scene(true));
+        let cpu_scene = scene.clone();
+        let picture = Picture::lazy(20, 15, (5, 3), scene, move || shade(&cpu_scene, 5, 3, 25, 18));
+        let mut cv = Canvas::new(64, 48);
+        cv.clear(0x101010);
+        cv.picture(Rc::new(picture), 10, 8, 2, 2);
+        let software = cv.buffer().to_vec();
+        let gpu = draw_on_gpu(&device, &queue, &cv);
+        let worst = software.iter().zip(&gpu).map(|(&a, &b)| largest_difference(a, b)).max().unwrap_or(0);
+        eprintln!("sprite picture: largest difference {worst} levels");
+        assert!(worst <= 2, "the GPU sprite differs from the software path by {worst} levels");
+    }
 }
 
 #[cfg(test)]
 mod compositor_tests {
     use super::*;
+    use crate::canvas::shade;
     use crate::doc::with_opacity;
-
-    fn offscreen_device() -> Option<(Device, Queue)> {
-        let instance = Instance::new(&InstanceDescriptor { backends: Backends::PRIMARY, ..Default::default() });
-        let adapter = pollster::block_on(instance.request_adapter(&RequestAdapterOptions::default())).ok()?;
-        pollster::block_on(adapter.request_device(&DeviceDescriptor::default())).ok()
-    }
-
-    /// Reads a texture back as RGBA pixels.
-    fn read_rgba(device: &Device, queue: &Queue, texture: &Texture, w: u32, h: u32) -> Vec<Rgba> {
-        let row = (w * 4).next_multiple_of(256);
-        let readback = device.create_buffer(&BufferDescriptor {
-            label: Some("Sprixel test readback"),
-            size: (row * h) as u64,
-            usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor::default());
-        encoder.copy_texture_to_buffer(
-            TexelCopyTextureInfo { texture, mip_level: 0, origin: Origin3d::ZERO, aspect: TextureAspect::All },
-            TexelCopyBufferInfo {
-                buffer: &readback,
-                layout: TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(h) },
-            },
-            Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-        );
-        queue.submit([encoder.finish()]);
-        let slice = readback.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(MapMode::Read, move |result| {
-            let _ = tx.send(result);
-        });
-        device.poll(PollType::wait_indefinitely()).expect("GPU poll");
-        rx.recv().expect("map callback").expect("map readback");
-        let data = slice.get_mapped_range();
-        let mut pixels = Vec::with_capacity((w * h) as usize);
-        for y in 0..h {
-            for x in 0..w {
-                let i = (y * row + x * 4) as usize;
-                pixels.push([data[i], data[i + 1], data[i + 2], data[i + 3]]);
-            }
-        }
-        drop(data);
-        readback.unmap();
-        pixels
-    }
 
     /// The CPU compositing of `doc::composite_layers`, for the same layers.
     fn cpu_composite(n: usize, layers: &[(Vec<Rgba>, u8, BlendMode)]) -> Vec<Rgba> {
@@ -1592,9 +1861,16 @@ mod compositor_tests {
 
         let expected = cpu_composite(n, &layers);
         let compositor = Compositor::new(&device);
-        let borrowed: Vec<Layer> =
-            layers.iter().map(|(pixels, opacity, mode)| Layer { pixels, opacity: *opacity, mode: *mode }).collect();
-        let texture = compositor.composite(&device, &queue, w, h, &borrowed);
+        let textures: Vec<Texture> =
+            layers.iter().map(|(pixels, ..)| upload_pixels(&device, &queue, w, h, pixels)).collect();
+        let borrowed: Vec<Layer> = layers
+            .iter()
+            .zip(&textures)
+            .map(|((_, opacity, mode), texture)| Layer { texture, opacity: *opacity, mode: *mode })
+            .collect();
+        let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor::default());
+        let texture = compositor.composite(&device, &mut encoder, w, h, &borrowed);
+        queue.submit([encoder.finish()]);
         let got = read_rgba(&device, &queue, &texture, w, h);
 
         let mut worst = 0u8;
@@ -1607,6 +1883,26 @@ mod compositor_tests {
         // Each layer is rounded to 8 bits on both sides, and float rounding can land one level away.
         assert!(worst <= 2, "the GPU differs from the CPU by {worst} levels");
     }
+
+    #[test]
+    fn the_gpu_renders_a_sprite_like_the_cpu() {
+        let Some((device, queue)) = offscreen_device() else {
+            eprintln!("no GPU adapter on this machine: the GPU sprite render was not compared");
+            return;
+        };
+        let mut sprites = Sprites::new(&device);
+        for ghosts_in_front in [false, true] {
+            let scene = sample_scene(ghosts_in_front);
+            let texture = sprites.render(&device, &queue, &scene);
+            let (w, h) = (scene.w as u32, scene.h as u32);
+            let got: Vec<u32> =
+                read_rgba(&device, &queue, &texture, w, h).iter().map(|&c| crate::core::rgba_to_u32(c)).collect();
+            let expected = shade(&scene, 0, 0, scene.w as i32, scene.h as i32);
+            let worst = got.iter().zip(&expected).map(|(&g, &e)| largest_difference(g, e)).max().unwrap_or(0);
+            eprintln!("ghosts in front: {ghosts_in_front}: largest difference {worst} levels");
+            assert!(worst <= 2, "the GPU sprite differs from the CPU by {worst} levels");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1614,68 +1910,21 @@ mod filter_tests {
     use super::*;
     use crate::doc::Image;
 
-    fn offscreen_device() -> Option<(Device, Queue)> {
-        let instance = Instance::new(&InstanceDescriptor { backends: Backends::PRIMARY, ..Default::default() });
-        let adapter = pollster::block_on(instance.request_adapter(&RequestAdapterOptions::default())).ok()?;
-        pollster::block_on(adapter.request_device(&DeviceDescriptor::default())).ok()
-    }
-
-    /// Reads a texture back as RGBA pixels.
-    fn read_rgba(device: &Device, queue: &Queue, texture: &Texture, w: u32, h: u32) -> Vec<Rgba> {
-        let row = (w * 4).next_multiple_of(256);
-        let readback = device.create_buffer(&BufferDescriptor {
-            label: Some("Sprixel test readback"),
-            size: (row * h) as u64,
-            usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
+    /// Runs `steps` on the GPU over `pixels` and returns the result as a texture.
+    fn apply(
+        filters: &Filters,
+        device: &Device,
+        queue: &Queue,
+        w: u32,
+        h: u32,
+        pixels: &[Rgba],
+        steps: &[Filter],
+    ) -> Texture {
+        let input = upload_pixels(device, queue, w, h, pixels);
         let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor::default());
-        encoder.copy_texture_to_buffer(
-            TexelCopyTextureInfo { texture, mip_level: 0, origin: Origin3d::ZERO, aspect: TextureAspect::All },
-            TexelCopyBufferInfo {
-                buffer: &readback,
-                layout: TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(h) },
-            },
-            Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-        );
+        let output = filters.run(device, &mut encoder, input, w, h, steps);
         queue.submit([encoder.finish()]);
-        let slice = readback.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(MapMode::Read, move |result| {
-            let _ = tx.send(result);
-        });
-        device.poll(PollType::wait_indefinitely()).expect("GPU poll");
-        rx.recv().expect("map callback").expect("map readback");
-        let data = slice.get_mapped_range();
-        let mut pixels = Vec::with_capacity((w * h) as usize);
-        for y in 0..h {
-            for x in 0..w {
-                let i = (y * row + x * 4) as usize;
-                pixels.push([data[i], data[i + 1], data[i + 2], data[i + 3]]);
-            }
-        }
-        drop(data);
-        readback.unmap();
-        pixels
-    }
-
-    /// A fixed pattern with some clear pixels, so the test is the same every run.
-    fn pattern(w: usize, h: usize) -> Vec<Rgba> {
-        let mut seed = 0x2545_f491u32;
-        let mut next = move || {
-            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            (seed >> 24) as u8
-        };
-        (0..w * h)
-            .map(|_| {
-                let (r, g, b, a) = (next(), next(), next(), next());
-                if a < 80 {
-                    [0, 0, 0, 0]
-                } else {
-                    [r, g, b, 255]
-                }
-            })
-            .collect()
+        output
     }
 
     #[test]
@@ -1685,7 +1934,7 @@ mod filter_tests {
             return;
         };
         let (w, h) = (19usize, 13usize);
-        let pixels = pattern(w, h);
+        let pixels = pattern(w, h, 0x2545_f491);
         let img = Image::from_pixels(w, h, pixels.clone());
         let filters = Filters::new(&device);
         let cases: Vec<(&str, Vec<Filter>)> = vec![
@@ -1702,7 +1951,7 @@ mod filter_tests {
         ];
         for (name, steps) in cases {
             let expected = crate::effects::run_pipeline(&steps, &img).to_pixels();
-            let texture = filters.apply(&device, &queue, w as u32, h as u32, &pixels, &steps);
+            let texture = apply(&filters, &device, &queue, w as u32, h as u32, &pixels, &steps);
             let got = read_rgba(&device, &queue, &texture, w as u32, h as u32);
             let mut worst = 0u8;
             for (g, e) in got.iter().zip(&expected) {

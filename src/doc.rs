@@ -471,6 +471,17 @@ pub(crate) fn with_opacity(s: Rgba, opacity: u8) -> Rgba {
     [s[0], s[1], s[2], (s[3] as u32 * opacity as u32 / 255) as u8]
 }
 
+/// One layer's share of a frame's composite, as `Document::blended_layers` gives it.
+#[derive(Clone)]
+pub struct BlendedLayer {
+    /// The layer's index in the document.
+    pub index: usize,
+    pub cel: std::sync::Arc<Image>,
+    pub filters: Vec<crate::effects::Filter>,
+    pub opacity: u8,
+    pub mode: crate::core::BlendMode,
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct Frame {
     pub duration: u32,
@@ -1032,6 +1043,21 @@ impl Sprite {
 
     fn composite_where(&self, frame: usize, include: impl Fn(usize) -> bool) -> Image {
         self.composite_layers(frame, |li| include(li) && self.layer_shown(frame, li))
+    }
+
+    /// The layers `keep` accepts, bottom first, with what each one adds to the composite of `frame`: its cel
+    /// before effects, its effects, and how it is blended. Blending them in order gives `composite`.
+    pub fn blended_layers(&self, frame: usize, keep: impl Fn(usize) -> bool) -> Vec<BlendedLayer> {
+        (0..self.layers.len())
+            .filter(|&li| keep(li))
+            .map(|li| BlendedLayer {
+                index: li,
+                cel: self.frames[frame].cels[li].clone(),
+                filters: self.layers[li].effects.clone(),
+                opacity: (self.layer_opacity(li) as u32 * self.frames[frame].cel_alpha(li) as u32 / 255) as u8,
+                mode: self.layers[li].blend,
+            })
+            .collect()
     }
 
     /// Blends the cels of the layers `keep` accepts, bottom first.

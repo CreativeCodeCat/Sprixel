@@ -128,7 +128,7 @@ cargo run --release -- art.png   # open a .sprixel project or import a PNG
 
 Window presentation uses Vulkan on Linux, Metal on macOS or DX12/Vulkan on Windows when available. If GPU initialisation or presentation fails, Sprixel switches to software presentation. Set the environment variable `SPRIXEL_RENDERER=software` to force software presentation. Preferences' frame rate sets how often the window is drawn (60 by default; "Unlimited" draws as often as the loop allows, which can use a whole CPU core). VSync, on by default, makes GPU presentation wait for the display's refresh; turning it off presents as soon as a frame is ready, using Immediate or Mailbox when the surface supports it. Software presentation ignores VSync.
 
-The GPU keeps a copy of the framebuffer between frames and receives only the rectangle containing changed pixels. Unchanged frames need no texture upload. The software backend also updates only changed regions of valid buffers.
+The software backend copies only the rectangle containing changed pixels to the window. The GPU replays each frame's whole drawing list, and draws the sprite's layers, effects, checker, background and onion skin on the GPU too, so it does not use dirty rectangles.
 
 To work on files without opening a window, use `--convert`. Each file is read, any scripts are run on it, it is resized if asked, and then it is written in the format named, beside the file or in the folder given with `--out`:
 

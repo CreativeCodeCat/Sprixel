@@ -3,10 +3,12 @@
 
 use crate::animation::OnionMode;
 use crate::app::App;
-use crate::core::{mix, over, rgba_to_u32, Rect, Rgba};
+use crate::core::{blend, mix, over, rgba_to_u32, Rect, Rgba, CLEAR};
+use crate::doc::with_opacity;
 use crate::doc::Guide;
+use crate::effects::run_pipeline;
 use crate::platform::CursorStyle;
-use crate::renderer::Picture;
+use crate::renderer::{Picture, SpriteLayers};
 use crate::tools::Tool;
 use crate::ui::{Ctx, WHITE};
 use std::rc::Rc;
@@ -459,7 +461,17 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
     // Drop shadow under the sprite.
     c.cv.blend_fill_p(Rect::new(ox + 4, oy + 5, sprite.w, sprite.h), 0, 70);
 
-    let comp = app.display_composite();
+    // The sprite as its parts. The GPU builds the picture from them; the CPU builds the same colours in `shade`
+    // only when a software draw needs them.
+    let mut blended = app.doc.blended_layers(app.frame, |li| app.doc.layer_shown(app.frame, li));
+    // While a dialog previews an edit, the preview's cel stands in for the layer's cel, as `display_composite` does.
+    if app.modal.is_some() {
+        if let Some(p) = app.preview.as_ref().filter(|p| p.frame == app.frame && p.layer == app.layer) {
+            for layer in blended.iter_mut().filter(|l| l.index == p.layer) {
+                layer.cel = std::sync::Arc::new(p.cel.clone());
+            }
+        }
+    }
     // The onion skin shows the nearby frames of the same animation, fainter the further away they are.
     // With a frame tag chosen, the frames before and after wrap round within the tag when looping.
     let range = app.doc.frames_of(app.frame);
@@ -502,43 +514,18 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
         OnionMode::Merged => merged_ghost(&ghosts).into_iter().collect(),
         _ => ghosts,
     };
-    // The ghosts go behind the frame's pixels, or over them when the onion skin is in front.
-    let in_front = app.onion_in_front;
-    let ghosts_over = |mut col: u32, i: usize| {
-        for (o, strength) in &onions {
-            let p = o.pixel(i);
-            if p[3] > 0 {
-                col = mix(col, rgba_to_u32(p), p[3] as u32 * strength / 100);
-            }
-        }
-        col
-    };
     // Checker squares stay about 16 screen pixels at every zoom.
     let cell = ((16.0 / z).round() as i32).max(1);
-    let pixel = |x: i32, y: i32| {
-        let mut col = if !app.show_transparent {
-            WHITE
-        } else if ((x / cell) + (y / cell)) % 2 == 0 {
-            th.checker_light
-        } else {
-            th.checker_dark
-        };
-        let i = (y * w + x) as usize;
-        if let Some(bg) = app.doc.background {
-            col = mix(col, rgba_to_u32(bg), bg[3] as u32);
-        }
-        if !in_front {
-            col = ghosts_over(col, i);
-        }
-        let p = comp.pixel(i);
-        if p[3] > 0 {
-            col = mix(col, rgba_to_u32(p), p[3] as u32);
-        }
-        if in_front {
-            col = ghosts_over(col, i);
-        }
-        col
-    };
+    let scene = std::rc::Rc::new(SpriteLayers {
+        w: app.doc.w,
+        h: app.doc.h,
+        layers: blended,
+        checker: app.show_transparent.then_some((cell, th.checker_light, th.checker_dark)),
+        background: app.doc.background,
+        ghosts: onions.into_iter().map(|(g, s)| (std::sync::Arc::new(g), s)).collect(),
+        // The onion skin goes in front of the frame's pixels when it is set to.
+        ghosts_in_front: app.onion_in_front,
+    });
 
     if z >= 1.0 {
         // One block per visible sprite pixel: zi screen pixels tall and zx wide, where zx is
@@ -549,14 +536,11 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
         let x1 = ((vis.right() - ox + zx - 1) / zx).min(w);
         let y0 = (vis.y - oy) / zi;
         let y1 = ((vis.bottom() - oy + zi - 1) / zi).min(h);
-        // The visible pixels go to the renderer as one picture, so the GPU draws them in one step.
-        let mut pixels = Vec::with_capacity(((x1 - x0).max(0) * (y1 - y0).max(0)) as usize);
-        for y in y0..y1 {
-            for x in x0..x1 {
-                pixels.push(pixel(x, y));
-            }
-        }
-        let picture = Picture { w: (x1 - x0).max(0) as usize, h: (y1 - y0).max(0) as usize, pixels };
+        // The visible part goes to the renderer as one picture, so the GPU draws it in one step.
+        let (pw, ph) = ((x1 - x0).max(0) as usize, (y1 - y0).max(0) as usize);
+        let cpu_scene = std::rc::Rc::clone(&scene);
+        let picture =
+            Picture::lazy(pw, ph, (x0 as usize, y0 as usize), scene.clone(), move || shade(&cpu_scene, x0, y0, x1, y1));
         c.cv.picture(Rc::new(picture), ox + x0 * zx, oy + y0 * zi, zx, zi);
 
         // Grid: faint pixel grid when zoomed in, stronger line every grid_size pixels.
@@ -605,6 +589,8 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
         // Zoomed out: each screen pixel shows the sprite pixel at its top-left
         // (nearest neighbour keeps pixel art crisp). No grid at this size.
         let step = (1.0 / z).round() as i32;
+        let all = shade(&scene, 0, 0, w, h);
+        let pixel = |dx: i32, dy: i32| all[(dy * w + dx) as usize];
         for py in vis.y..vis.bottom() {
             let dy = ((py - oy) * step).min(h - 1);
             for px in vis.x..vis.right() {
@@ -832,6 +818,67 @@ fn onion_frames(
     }
     found.sort_by_key(|&(_, d, _)| std::cmp::Reverse(d));
     found.into_iter().map(|(f, d, before)| (f, strength / d as u32, before)).collect()
+}
+
+/// The sprite's colours for the pixels `x0..x1` by `y0..y1`, row by row, worked out on the CPU: the composite,
+/// laid over the background and checker, with the onion skin behind or in front of it. The GPU builds the same
+/// colours from the same parts.
+pub(crate) fn shade(s: &SpriteLayers, x0: i32, y0: i32, x1: i32, y1: i32) -> Vec<u32> {
+    let (w, h) = (s.w, s.h);
+    let mut comp = vec![CLEAR; w * h];
+    for layer in &s.layers {
+        let cel = if layer.filters.is_empty() {
+            std::borrow::Cow::Borrowed(&*layer.cel)
+        } else {
+            std::borrow::Cow::Owned(run_pipeline(&layer.filters, &layer.cel))
+        };
+        for (i, d) in comp.iter_mut().enumerate() {
+            let sp = cel.pixel(i);
+            if sp[3] > 0 {
+                *d = blend(*d, with_opacity(sp, layer.opacity), layer.mode);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let i = (y * w as i32 + x) as usize;
+            let mut col = match s.checker {
+                None => WHITE,
+                Some((cell, light, dark)) => {
+                    if ((x / cell) + (y / cell)) % 2 == 0 {
+                        light
+                    } else {
+                        dark
+                    }
+                }
+            };
+            if let Some(bg) = s.background {
+                col = mix(col, rgba_to_u32(bg), bg[3] as u32);
+            }
+            let ghosts_over = |mut col: u32| {
+                for (ghost, strength) in &s.ghosts {
+                    let p = ghost.pixel(i);
+                    if p[3] > 0 {
+                        col = mix(col, rgba_to_u32(p), p[3] as u32 * strength / 100);
+                    }
+                }
+                col
+            };
+            if !s.ghosts_in_front {
+                col = ghosts_over(col);
+            }
+            let p = comp[i];
+            if p[3] > 0 {
+                col = mix(col, rgba_to_u32(p), p[3] as u32);
+            }
+            if s.ghosts_in_front {
+                col = ghosts_over(col);
+            }
+            out.push(col);
+        }
+    }
+    out
 }
 
 /// The onion skin ghosts combined into one, for the merged mode. Each ghost's alpha is scaled by its
