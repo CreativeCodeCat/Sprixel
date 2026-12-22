@@ -268,26 +268,101 @@ pub fn history_path() -> Option<PathBuf> {
     state_dir().map(|d| d.join("history.json"))
 }
 
-/// Every recovery file in the state folder, as (document, description)
-/// pairs, sorted. A document is `recovery-{tag}-{i}.sprixel` and its
-/// description is the same name with `.txt`; `tag` is `{pid}-{window}`.
-/// Files from older versions (`recovery.sprixel`) have no tag.
-fn all_recovery_files() -> Vec<(PathBuf, PathBuf)> {
-    let Some(dir) = state_dir() else { return Vec::new() };
+const HISTORY_LIMIT: usize = 20;
+type RecoveryPair = (PathBuf, PathBuf);
+
+/// Only recognise Sprixel's numbered recovery files and the original unnumbered one.
+fn recovery_pairs(dir: &Path) -> Vec<RecoveryPair> {
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
-    let mut files: Vec<(PathBuf, PathBuf)> = entries
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| {
-            p.extension().is_some_and(|e| e == "sprixel")
-                && p.file_stem().is_some_and(|s| s.to_string_lossy().starts_with("recovery"))
-        })
-        .map(|p| {
-            let meta = p.with_extension("txt");
-            (p, meta)
-        })
-        .collect();
+    let mut files = Vec::new();
+    for entry in entries.flatten() {
+        let p = entry.path();
+        let Some(stem) = p.file_stem().and_then(|s| s.to_str()) else { continue };
+        let numbered = stem.strip_prefix("recovery-").is_some_and(|suffix| {
+            suffix.split(['-', '_']).all(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+        });
+        if (stem == "recovery" || numbered)
+            && p.extension().is_some_and(|e| e == "sprixel")
+            && entry.file_type().is_ok_and(|t| t.is_file())
+        {
+            files.push((p.clone(), p.with_extension("txt")));
+        }
+    }
     files.sort();
     files
+}
+
+fn all_recovery_files() -> Vec<RecoveryPair> {
+    state_dir().map_or_else(Vec::new, |d| recovery_pairs(&d))
+}
+
+fn modified(path: &Path) -> std::time::SystemTime {
+    path.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH)
+}
+
+fn remove_pair(path: &Path) -> std::io::Result<()> {
+    std::fs::remove_file(path)?;
+    match std::fs::remove_file(path.with_extension("txt")) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// Publish the description first. A snapshot is visible only once its project arrives.
+fn archive(path: &Path) -> std::io::Result<()> {
+    let dir = path.parent().ok_or_else(|| std::io::Error::other("Missing state folder"))?.join("recovery-history");
+    std::fs::create_dir_all(&dir)?;
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let target = dir.join(format!("recovery-{}-{stamp}_{id}.sprixel", std::process::id()));
+    let meta = path.with_extension("txt");
+    let description = target.with_extension("txt");
+    if meta.try_exists()? {
+        formats::write_atomically(&description, &std::fs::read(&meta)?)?;
+    }
+    if let Err(e) = std::fs::rename(path, &target) {
+        std::fs::remove_file(description).ok();
+        return Err(e);
+    }
+    std::fs::remove_file(meta).ok();
+    let mut history = recovery_pairs(&dir);
+    history.sort_by_cached_key(|(p, _)| std::cmp::Reverse(modified(p)));
+    for (p, _) in history.into_iter().skip(HISTORY_LIMIT) {
+        remove_pair(&p)?;
+    }
+    Ok(())
+}
+
+/// The manager keeps a stable selection even if another window writes an autosave.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecoveryEntry {
+    path: PathBuf,
+    pub name: String,
+    pub original: String,
+    pub history: bool,
+    pub modified: std::time::SystemTime,
+}
+
+fn recovery_entries() -> Vec<RecoveryEntry> {
+    let mut files = orphaned_recovery_files();
+    let pending = files.len();
+    if let Some(dir) = state_dir() {
+        files.extend(recovery_pairs(&dir.join("recovery-history")));
+    }
+    let mut entries: Vec<_> = files
+        .into_iter()
+        .enumerate()
+        .map(|(i, (path, meta))| {
+            let text = std::fs::read_to_string(meta).unwrap_or_default();
+            let mut lines = text.lines();
+            let original = lines.next().unwrap_or_default().to_string();
+            let name = lines.next().filter(|n| !n.is_empty()).unwrap_or("Untitled").to_string();
+            RecoveryEntry { modified: modified(&path), path, name, original, history: i >= pending }
+        })
+        .collect();
+    entries.sort_by_key(|e| (e.history, std::cmp::Reverse(e.modified)));
+    entries
 }
 
 /// The tag in a recovery file's name (`{pid}-{window}`), if it has one.
@@ -303,6 +378,24 @@ fn window_running(tag: &str) -> bool {
     if pid == std::process::id() {
         return true;
     }
+    process_running(pid)
+}
+
+#[cfg(windows)]
+fn process_running(pid: u32) -> bool {
+    use std::os::windows::process::CommandExt;
+    // Keep files out of the manager if the process list is unavailable.
+    let Some(root) = std::env::var_os("SystemRoot") else { return true };
+    let result = std::process::Command::new(PathBuf::from(root).join("System32/tasklist.exe"))
+        .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
+        .creation_flags(0x08000000) // CREATE_NO_WINDOW
+        .output();
+    let Ok(output) = result else { return true };
+    !output.status.success() || String::from_utf8_lossy(&output.stdout).lines().any(|line| line.starts_with('"'))
+}
+
+#[cfg(not(windows))]
+fn process_running(pid: u32) -> bool {
     if Path::new("/proc").exists() {
         return Path::new(&format!("/proc/{pid}")).exists();
     }
@@ -321,7 +414,11 @@ pub fn recovery_files_of(tag: &str) -> Vec<(PathBuf, PathBuf)> {
 /// Recovery files whose window is no longer running (or that came from an
 /// older version): the unsaved work of windows that closed without saving.
 pub fn orphaned_recovery_files() -> Vec<(PathBuf, PathBuf)> {
-    all_recovery_files().into_iter().filter(|(p, _)| file_tag(p).is_none_or(|t| !window_running(&t))).collect()
+    let mut running = std::collections::HashMap::new();
+    all_recovery_files()
+        .into_iter()
+        .filter(|(p, _)| file_tag(p).is_none_or(|t| !*running.entry(t.clone()).or_insert_with(|| window_running(&t))))
+        .collect()
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -839,28 +936,36 @@ impl App {
         self.settings_dirty = true;
     }
 
-    /// Saves the document to the recovery location (with its original path
-    /// and name alongside).
-    /// Saves this window's unsaved documents to its recovery files.
+    /// Give changed snapshots fresh names so a failed autosave cannot mix up two tabs' files.
     pub fn write_recovery(&self) -> Result<(), String> {
         let dir = state_dir().ok_or("No state directory")?;
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let previous = recovery_files_of(&self.recovery_tag);
         let mut keep = Vec::new();
-        let unsaved = self.documents().into_iter().filter(|d| d.dirty);
-        for (i, d) in unsaved.enumerate() {
-            let stem = format!("recovery-{}-{i}", self.recovery_tag);
-            let doc_path = dir.join(format!("{stem}.sprixel"));
-            let meta_path = dir.join(format!("{stem}.txt"));
-            formats::save_project(&doc_path, d.doc, d.palette)?;
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+        for (i, d) in self.documents().into_iter().filter(|d| d.dirty).enumerate() {
             let original = d.path.map(|p| p.display().to_string()).unwrap_or_default();
-            formats::write_atomically(&meta_path, format!("{original}\n{}\n", d.name).as_bytes())
-                .map_err(|e| e.to_string())?;
-            keep.push((doc_path, meta_path));
+            let description = format!("{original}\n{}\n", d.name);
+            let bytes = formats::encode_project(d.doc, d.palette)?;
+            if let Some((p, m)) = previous.get(i) {
+                if std::fs::read_to_string(m).is_ok_and(|t| t == description)
+                    && std::fs::read(p).is_ok_and(|old| old == bytes)
+                {
+                    keep.push(p.clone());
+                    continue;
+                }
+            }
+            let path = dir.join(format!("recovery-{}-{i:08}_{stamp}.sprixel", self.recovery_tag));
+            let meta = path.with_extension("txt");
+            formats::write_atomically(&meta, description.as_bytes()).map_err(|e| e.to_string())?;
+            if let Err(e) = formats::write_atomically(&path, &bytes) {
+                std::fs::remove_file(meta).ok();
+                return Err(e.to_string());
+            }
         }
-        for (doc_path, meta_path) in recovery_files_of(&self.recovery_tag) {
-            if !keep.iter().any(|(doc, meta)| doc == &doc_path && meta == &meta_path) {
-                std::fs::remove_file(doc_path).ok();
-                std::fs::remove_file(meta_path).ok();
+        for (p, _) in previous {
+            if !keep.contains(&p) {
+                archive(&p).map_err(|e| e.to_string())?;
             }
         }
         Ok(())
@@ -879,21 +984,42 @@ impl App {
 
     /// Offers to restore work left by windows that closed unsaved.
     pub fn check_recovery(&mut self) {
-        if !orphaned_recovery_files().is_empty() {
+        let files = orphaned_recovery_files();
+        if !files.is_empty() {
+            self.recovery_prompt = Self::recovery_summary(&files);
             self.modal = Some(Modal::new(ModalKind::Recover, vec![]));
         }
     }
 
-    /// Deletes the work left by closed windows, without restoring it.
-    pub fn discard_recovery(&self) {
-        for (doc_path, meta_path) in orphaned_recovery_files() {
-            std::fs::remove_file(doc_path).ok();
-            std::fs::remove_file(meta_path).ok();
-        }
+    pub(crate) fn recovery_manager(&mut self) {
+        self.modal = Some(Modal::new(ModalKind::RecoveryManager(recovery_entries()), vec![]));
     }
 
-    pub fn recovery_name(&self) -> String {
-        let files = orphaned_recovery_files();
+    pub(crate) fn manage_recovery(&mut self, entry: &RecoveryEntry, delete: bool) -> Result<(), String> {
+        if !entry.history && file_tag(&entry.path).is_some_and(|tag| window_running(&tag)) {
+            return Err("This copy belongs to an open window".into());
+        }
+        if modified(&entry.path) != entry.modified {
+            return Err("This copy has changed. Reopen Recovery Manager.".into());
+        }
+        if delete {
+            remove_pair(&entry.path).map_err(|e| e.to_string())?;
+            self.recovery_manager();
+        } else {
+            self.open_snapshot(&entry.path, None, format!("{} (recovered)", entry.name))?;
+            self.set_status("Recovered a copy — use Save As to keep it");
+            if !entry.history && archive(&entry.path).is_err() {
+                self.set_status("Recovered a copy but could not archive the original");
+            }
+        }
+        Ok(())
+    }
+
+    pub fn recovery_name(&self) -> &str {
+        &self.recovery_prompt
+    }
+
+    fn recovery_summary(files: &[RecoveryPair]) -> String {
         if files.len() > 1 {
             return format!("{} documents", files.len());
         }
@@ -906,31 +1032,42 @@ impl App {
         format!("“{name}”")
     }
 
-    /// Opens the work left by closed windows as tabs, then deletes it.
+    fn open_snapshot(&mut self, snapshot: &Path, original: Option<PathBuf>, name: String) -> Result<(), String> {
+        let (doc, palette) = formats::load_project(snapshot)?;
+        self.open_tab_slot(false);
+        self.reset_document(doc, original, name);
+        if let Some(p) = palette {
+            self.palette = p;
+            self.palette_sel = 0;
+            self.tidy_sections();
+        }
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// Only archive a crash copy after it opens successfully.
     pub(crate) fn restore_recovery(&mut self) {
         let files = orphaned_recovery_files();
         let mut restored = 0;
+        let mut failure = None;
         for (doc_path, meta_path) in &files {
-            match formats::load_project(doc_path) {
-                Ok((doc, palette)) => {
-                    let meta = std::fs::read_to_string(meta_path).unwrap_or_default();
-                    let mut lines = meta.lines();
-                    let path = lines.next().filter(|l| !l.is_empty()).map(PathBuf::from);
-                    let name = lines.next().filter(|l| !l.is_empty()).unwrap_or("Untitled").to_string();
-                    self.open_tab_slot(false);
-                    self.reset_document(doc, path, name);
-                    if let Some(p) = palette {
-                        self.palette = p;
-                    }
-                    self.dirty = true;
+            let meta = std::fs::read_to_string(meta_path).unwrap_or_default();
+            let mut lines = meta.lines();
+            let path = lines.next().filter(|l| !l.is_empty()).map(PathBuf::from);
+            let name = lines.next().filter(|l| !l.is_empty()).unwrap_or("Untitled").to_string();
+            match self.open_snapshot(doc_path, path, name) {
+                Ok(()) => {
                     restored += 1;
-                    std::fs::remove_file(doc_path).ok();
-                    std::fs::remove_file(meta_path).ok();
+                    if let Err(e) = archive(doc_path) {
+                        failure = Some(format!("Could not archive recovery copy: {e}"));
+                    }
                 }
-                Err(e) => self.set_status(format!("Could not recover {}: {e}", doc_path.display())),
+                Err(e) => failure = Some(format!("Could not recover {}: {e}", doc_path.display())),
             }
         }
-        if restored > 0 {
+        if let Some(error) = failure {
+            self.set_status(format!("Recovered {restored} of {}. {error}", files.len()));
+        } else if restored > 0 {
             self.set_status("Recovered unsaved work — save it to keep it");
         }
     }

@@ -2143,6 +2143,7 @@ fn file_menu_rest(app: &App) -> Vec<Item> {
         act("Save As…", "Ctrl+Shift+S", Cmd::SaveAs, true),
         Item::Sep,
         act("Close", "Ctrl+W", Cmd::CloseTab, true),
+        act("Recovery Manager…", "", Cmd::RecoveryManager, true),
         act("Reopen Closed", "Ctrl+Shift+T", Cmd::ReopenClosed, app.has_closed_tabs()),
         Item::Sep,
         Item::Submenu { label: "Export", kind: PopupKind::FileExport },
@@ -6180,11 +6181,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         Some(&ModalKind::LayerProperties(li)) => app.layer_properties(li),
         _ => Vec::new(),
     };
-    let recovery_name = if matches!(app.modal, Some(ref m) if m.kind == ModalKind::Recover) {
-        app.recovery_name()
-    } else {
-        String::new()
-    };
+    let recovery_name = app.recovery_name().to_owned();
     let primary = app.primary;
     let prefs = Prefs {
         themes: app.themes.iter().map(|(n, _)| n.clone()).collect(),
@@ -6381,7 +6378,10 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ),
         ModalKind::Confirm(Pending::ReassignShortcut { .. }) => ("Shortcut in Use", vec![], vec!["Accept", "Decline"]),
         ModalKind::Confirm(_) => ("Unsaved Changes", vec![], vec!["Save", "Don't Save", "Cancel"]),
-        ModalKind::Recover => ("Recover Unsaved Work", vec![], vec!["Recover", "Discard"]),
+        ModalKind::Recover => ("Recover Unsaved Work", vec![], vec!["Recover All", "Manage…", "Later"]),
+        ModalKind::RecoveryManager(entries) if entries.is_empty() => ("Recovery Manager", vec![], vec!["Close"]),
+        ModalKind::RecoveryManager(_) => ("Recovery Manager", vec![], vec!["Open Copy", "Delete…", "Close"]),
+        ModalKind::DeleteRecovery(_) => ("Delete Recovery Copy", vec![], vec!["Delete", "Cancel"]),
         ModalKind::Preferences => {
             ("Preferences", vec!["Autosave every (seconds, 0 = off)", "Undo steps kept (0 = unlimited)"], vec!["Done"])
         }
@@ -6415,8 +6415,10 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::Confirm(_) => vec![format!("Save changes to “{name}” before continuing?")],
         ModalKind::Recover => vec![
             format!("Sprixel closed with unsaved changes to {recovery_name}."),
-            "Recover them now? Discarding deletes the recovery copy.".into(),
+            "Recover all documents or choose a copy in Recovery Manager.".into(),
         ],
+        ModalKind::RecoveryManager(entries) if entries.is_empty() => vec!["No recovery copies are available.".into()],
+        ModalKind::DeleteRecovery(entry) => vec![format!("Delete this recovery copy of “{}”? This cannot be undone.", shorten(&entry.name, 36))],
         ModalKind::DeleteFolder(i) => match app.doc.layers.get(*i) {
             Some(l) => {
                 let n = app.doc.block(*i).len() - 1;
@@ -6507,6 +6509,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
     let shortcut_size = shortcut_fit(&shortcut_list, full);
     let width = match m.kind {
         ModalKind::Shortcuts => shortcut_size.1,
+        ModalKind::RecoveryManager(_) => 620.min(full.w - 24),
         ModalKind::ChangeShortcuts => 560,
         ModalKind::EditColor(_) => 460,
         ModalKind::Preferences => 580,
@@ -6517,6 +6520,12 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
     let presets = m.kind == ModalKind::NewSprite;
     let preview = matches!(m.kind, ModalKind::EditColor(_)) && m.picker.is_none();
     let mut height = 56 + body_lines.len() as i32 * 22 + labels.len() as i32 * 62 + 64;
+    let recovery_rows = ((full.h - 196) / 32).clamp(1, 9) as usize;
+    if let ModalKind::RecoveryManager(entries) = &m.kind {
+        if !entries.is_empty() {
+            height += 56 + 32 * entries.len().min(recovery_rows) as i32;
+        }
+    }
     if m.picker.is_some() {
         height += PICK + SLIDERS_H + 16;
     }
@@ -6560,6 +6569,53 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
     }
     if !body_lines.is_empty() {
         y += 8;
+    }
+
+    if let ModalKind::RecoveryManager(entries) = &m.kind {
+        if !entries.is_empty() {
+            let rows = entries.len().min(recovery_rows);
+            let list = Rect::new(r.x + 16, y, width - 32, rows as i32 * 32);
+            let wheel = c.take_wheel(list);
+            if wheel < 0.0 || c.inp.keys.contains(&Key::Down) {
+                m.choice = (m.choice + 1).min(entries.len() - 1);
+            } else if wheel > 0.0 || c.inp.keys.contains(&Key::Up) {
+                m.choice = m.choice.saturating_sub(1);
+            }
+            m.scroll = m.scroll.clamp((m.choice + 1).saturating_sub(rows), m.choice);
+            for (i, entry) in entries.iter().enumerate().skip(m.scroll).take(rows) {
+                let row = Rect::new(list.x, y, list.w, 32);
+                if c.click(row) {
+                    m.choice = i;
+                    m.error = None;
+                }
+                let selected = i == m.choice;
+                let fg = if selected { th.on_accent } else { th.text };
+                let dim = if selected { th.on_accent } else { th.dim };
+                if selected || c.hover(row) {
+                    c.cv.fill_round(row, 5, if selected { th.accent } else { th.field });
+                }
+                let kind = if entry.history { "History" } else { "Unsaved" };
+                let secs = entry.modified.elapsed().unwrap_or_default().as_secs();
+                let age = match secs {
+                    0..60 => format!("{secs}s ago"),
+                    60..3600 => format!("{}m {}s ago", secs / 60, secs % 60),
+                    3600..86400 => format!("{}h {}m ago", secs / 3600, secs / 60 % 60),
+                    _ => format!("{}d {}h ago", secs / 86400, secs / 3600 % 24),
+                };
+                let label = fit_text(&c.cv, &shorten(&entry.name, 100), row.w - 198, FS);
+                c.cv.text_mid(row.x + 10, row, kind, FS_SMALL, dim);
+                c.cv.text_mid(row.x + 86, row, &label, FS, fg);
+                c.cv.text_mid(row.right() - 10 - c.cv.measure(&age, FS_SMALL), row, &age, FS_SMALL, dim);
+                y += 32;
+            }
+            let path = &entries[m.choice].original;
+            let path = if path.is_empty() { "No original file" } else { path.as_str() };
+            let detail = format!("{} of {}   ·   {}", m.choice + 1, entries.len(), shorten(path, 80));
+            let detail = fit_text(&c.cv, &detail, width - 40, FS_SMALL);
+            c.cv.text(r.x + 20, y + 20, &detail, FS_SMALL, th.dim);
+            c.cv.text(r.x + 20, y + 42, "Open Copy creates an unsaved tab.", FS_SMALL, th.dim);
+            y += 56;
+        }
     }
 
     if m.kind == ModalKind::Preferences {
@@ -6778,7 +6834,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
     let closes_only =
         matches!(m.kind, ModalKind::Shortcuts | ModalKind::ChangeShortcuts | ModalKind::About | ModalKind::OnionSkin);
     if let Some(i) = choice {
-        let cancels = i == cancel_index && buttons.len() > 1 && m.kind != ModalKind::Recover;
+        let cancels = i == cancel_index && buttons.len() > 1;
         if closes_only || cancels {
             app.modal = None;
         } else {

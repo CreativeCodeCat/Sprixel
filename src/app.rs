@@ -321,6 +321,7 @@ pub enum Cmd {
     CloseTab,
     CloseTabAt(usize),
     ReopenClosed,
+    RecoveryManager,
     SwitchTab(usize),
     NextTab,
     PrevTab,
@@ -735,6 +736,8 @@ pub enum ModalKind {
     Confirm(Pending),
     /// Offer to restore work found in the recovery files.
     Recover,
+    RecoveryManager(Vec<crate::settings::RecoveryEntry>),
+    DeleteRecovery(crate::settings::RecoveryEntry),
     Preferences,
     /// The onion skin settings, from the Frames header.
     OnionSkin,
@@ -1594,6 +1597,7 @@ pub struct App {
     pub(crate) closed: Vec<Document>,
     /// Names this window's recovery files (see `settings::recovery_files_of`).
     pub recovery_tag: String,
+    pub(crate) recovery_prompt: String,
     /// Draw Sprixel's own title bar (window buttons in the top bar, drag to
     /// move, resizable edges) instead of the system one.
     pub custom_title_bar: bool,
@@ -1791,6 +1795,7 @@ impl App {
             active_tab: 0,
             closed: Vec::new(),
             recovery_tag: "0-0".into(),
+            recovery_prompt: String::new(),
             custom_title_bar: true,
             maximized: false,
             fullscreen: false,
@@ -2726,7 +2731,11 @@ impl App {
                 self.file = Some(path.clone());
                 self.path = Some(path);
                 self.dirty = false;
-                self.clear_recovery();
+                if self.autosave && !crate::settings::recovery_files_of(&self.recovery_tag).is_empty() {
+                    if let Err(e) = self.write_recovery() {
+                        self.set_status(format!("Project saved, but could not update recovery files: {e}"));
+                    }
+                }
                 true
             }
             Err(e) => {
@@ -3642,6 +3651,7 @@ impl App {
                 self.guard(Pending::CloseTab);
             }
             ReopenClosed => self.reopen_closed(),
+            RecoveryManager => self.recovery_manager(),
             SwitchTab(i) => self.switch_tab(i),
             NextTab => self.switch_tab((self.active_tab + 1) % self.tabs.len()),
             PrevTab => self.switch_tab((self.active_tab + self.tabs.len() - 1) % self.tabs.len()),
@@ -6071,14 +6081,24 @@ impl App {
                 Ok(())
             }
             ModalKind::Recover => {
-                // 0 = Recover, 1 = Discard
+                // Recover all, browse individual copies, or leave them for later.
                 if choice == 0 {
                     self.restore_recovery();
-                } else {
-                    self.discard_recovery();
+                } else if choice == 1 {
+                    self.recovery_manager();
                 }
                 Ok(())
             }
+            ModalKind::RecoveryManager(entries) => {
+                let Some(entry) = entries.get(m.choice) else { return };
+                if choice == 1 {
+                    self.modal_behind = Some(m);
+                    self.modal = Some(Modal::new(ModalKind::DeleteRecovery(entry.clone()), vec![]));
+                    return;
+                }
+                self.manage_recovery(entry, false)
+            }
+            ModalKind::DeleteRecovery(entry) => self.manage_recovery(&entry, true).map(|()| self.modal_behind = None),
             ModalKind::Preferences => match (num(&m.fields[0]), num(&m.fields[1])) {
                 (Some(secs @ 0..=3600), Some(steps @ 0..=1000)) => {
                     self.autosave_secs = secs as f64;

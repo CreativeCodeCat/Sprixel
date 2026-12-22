@@ -152,7 +152,7 @@ fn back_up_previous(path: &Path, backup: &Path, bytes: &[u8]) -> io::Result<()> 
     write_atomically(backup, &old)
 }
 
-fn encode_project(sprite: &Sprite, palette: &[Rgba]) -> Result<Vec<u8>, String> {
+pub(crate) fn encode_project(sprite: &Sprite, palette: &[Rgba]) -> Result<Vec<u8>, String> {
     let mut body = Vec::new();
     let put = |b: &mut Vec<u8>, v: u32| b.extend_from_slice(&v.to_le_bytes());
     // An indexed sprite needs a palette of up to 65535 colours; without one it is saved as RGBA.
