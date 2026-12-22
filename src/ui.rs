@@ -2786,6 +2786,7 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             Sep,
             act("Grid Size…", "", Cmd::GridSize, true),
             act("Tile Size…", "", Cmd::TileSize, app.doc.tileset.is_some()),
+            act("Repeat Cells…", "", Cmd::RepeatCells, true),
             act("Clear Guides", "", Cmd::ClearGuides, !app.doc.guides.is_empty()),
         ],
         PopupKind::ViewAspect => vec![
@@ -6238,6 +6239,9 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::TilemapSize(_) => {
             ("Convert to Tilemap", vec!["Tile width (1–256)", "Tile height (1–256)"], vec!["Convert", "Cancel"])
         }
+        ModalKind::RepeatCells => {
+            ("Repeat Cells", vec!["Cell width (px, 0 = off)", "Cell height (px, 0 = off)"], vec!["Set", "Cancel"])
+        }
         ModalKind::TileSize => ("Tile Size", vec!["Tile width (1–256)", "Tile height (1–256)"], vec!["Set", "Cancel"]),
         ModalKind::LayerProperties(_) => {
             ("Layer Properties", vec!["Name", "Opacity (0–100%)"], vec!["Apply", "Cancel"])
@@ -6342,6 +6346,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::PaletteCycle => {
             vec!["The colours of these swatches move along by one each step in the Preview panel.".into()]
         }
+        ModalKind::RepeatCells => vec!["Each stroke is copied into every cell of this size across the sprite. 0 turns it off.".into()],
         ModalKind::TileSize => vec![
             "Every tilemap layer is cut again at this size; the pictures stay the same.".into(),
             "The tiles are new, so their names and solid flags are lost.".into(),

@@ -423,6 +423,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Pattern editing — the 3 × 3 preview redraws as you paint, and the tiling modes paint the pattern across its edges
 - [x] Seamless brush strokes — in a tiling mode, brush and pencil strokes that leave the sprite come back in at the other side
 - [x] Tile boundary guides — a line along each edge that strokes wrap across
+- [x] Repeat cells — View › Grid and Rulers › Repeat Cells…: each stroke is copied into every cell of a width and height you set (0 turns it off); the bucket fill is not copied
 
 ## 14. Slices and sprite sheets
 

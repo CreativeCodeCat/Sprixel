@@ -2378,6 +2378,39 @@ mod tests {
     }
 
     #[test]
+    fn repeat_cells_copy_each_stroke_into_every_cell() {
+        let mut app = sketch_app();
+        app.doc = crate::doc::Sprite::new(64, 64);
+        app.tool = Tool::Pencil;
+        app.repeat_cell = Some((16, 16));
+        app.canvas_press(0, (5, 5), (0, 0), &input());
+        app.canvas_release();
+        for j in 0..4 {
+            for i in 0..4 {
+                assert_ne!(app.doc.cel(0, 0).get(5 + 16 * i, 5 + 16 * j)[3], 0, "cell {i},{j} has the stroke");
+            }
+        }
+        // Off, the stroke stays in one cell.
+        app.repeat_cell = None;
+        app.canvas_press(0, (40, 40), (0, 0), &input());
+        app.canvas_release();
+        assert_eq!(app.doc.cel(0, 0).get(56, 40)[3], 0, "no copy when the mode is off");
+    }
+
+    #[test]
+    fn repeat_cells_copy_lines_and_shapes_too() {
+        let mut app = sketch_app();
+        app.doc = crate::doc::Sprite::new(64, 64);
+        app.tool = Tool::Line;
+        app.repeat_cell = Some((16, 16));
+        app.canvas_press(0, (2, 2), (0, 0), &input());
+        app.canvas_drag((6, 2), (0, 0), false);
+        app.canvas_release();
+        assert_ne!(app.doc.cel(0, 0).get(18, 2)[3], 0, "the line's copy in the next cell");
+        assert_ne!(app.doc.cel(0, 0).get(50, 2)[3], 0, "and in the cell after that");
+    }
+
+    #[test]
     fn pen_pressure_sets_the_spray_and_airbrush_size() {
         let mut app = sketch_app();
         app.brush = 4;

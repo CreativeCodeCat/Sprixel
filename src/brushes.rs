@@ -5,6 +5,7 @@ use crate::app::{App, Tiling};
 use crate::core::Rgba;
 use crate::doc::Image;
 use crate::tools::Tool;
+use std::collections::HashSet;
 
 /// Offsets (relative to the brush centre) covered by a brush of `size`
 /// pixels: square for sizes 1–2, round from 3 up (3 is a plus shape).
@@ -35,6 +36,24 @@ pub struct BrushTip {
     pub h: usize,
     /// `w * h` alpha values, row by row.
     pub alpha: Vec<u8>,
+}
+
+/// Copies each point into every cell of a `cw` × `ch` grid across a `w` × `h` sprite, at the same place in its cell.
+fn repeat_in_cells(points: &[(i32, i32)], cw: i32, ch: i32, w: i32, h: i32) -> Vec<(i32, i32)> {
+    let mut out: HashSet<(i32, i32)> = HashSet::new();
+    for &(x, y) in points {
+        let (x0, y0) = (x.rem_euclid(cw), y.rem_euclid(ch));
+        let mut yy = y0;
+        while yy < h {
+            let mut xx = x0;
+            while xx < w {
+                out.insert((xx, yy));
+                xx += cw;
+            }
+            yy += ch;
+        }
+    }
+    out.into_iter().collect()
 }
 
 impl BrushTip {
@@ -596,11 +615,14 @@ impl App {
         if self.mirror_x && self.mirror_y {
             v.push((sx - x, sy - y));
         }
+        let (w, h) = (self.doc.w as i32, self.doc.h as i32);
+        if let Some((cw, ch)) = self.repeat_cell {
+            v = repeat_in_cells(&v, cw, ch, w, h);
+        }
         if self.tiling == Tiling::Off {
             return v;
         }
         // Tiled drawing: a point off the sprite comes back in at the other side, as it would in the repeated picture.
-        let (w, h) = (self.doc.w as i32, self.doc.h as i32);
         let mut out: Vec<(i32, i32)> = Vec::with_capacity(v.len());
         for (px, py) in v {
             let px = if self.tiling.wraps_x() { px.rem_euclid(w) } else { px };

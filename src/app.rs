@@ -339,6 +339,7 @@ pub enum Cmd {
     ToggleTileGrid,
     /// Opens the dialog that cuts every tilemap layer at a new tile size.
     TileSize,
+    RepeatCells,
     ToggleSnapGrid,
     /// Turns tiled drawing on for one axis or both, or off again when that one is already on.
     SetTiling(Tiling),
@@ -706,6 +707,7 @@ pub enum ModalKind {
     TilemapSize(usize),
     /// The tile size every tilemap layer is cut at again.
     TileSize,
+    RepeatCells,
     Background,
     Rename,
     Duration,
@@ -956,6 +958,7 @@ impl Modal {
                 | ModalKind::TilesetSize
                 | ModalKind::TileProperties(_)
                 | ModalKind::TileSize
+                | ModalKind::RepeatCells
                 | ModalKind::SliceProperties(_)
                 | ModalKind::Preferences
                 | ModalKind::AdjustColours(_)
@@ -1334,6 +1337,8 @@ pub struct App {
     pub mirror_axis_y: Option<i32>,
     /// Tiled drawing: strokes wrap across the sprite's edges (see `mirrored`).
     pub tiling: Tiling,
+    /// The size of the cell each stroke is copied into across the sprite, or None when off.
+    pub repeat_cell: Option<(i32, i32)>,
     /// Shows the sprite's picture faded in the eight places around it, to check a tile's edges.
     pub tile_preview: bool,
     /// Outline tool: draw inside the shapes' edges instead of outside.
@@ -1624,6 +1629,7 @@ impl App {
             mirror_axis_x: None,
             mirror_axis_y: None,
             tiling: Tiling::Off,
+            repeat_cell: None,
             tile_preview: false,
             outline_inner: false,
             fill_shapes: false,
@@ -4634,6 +4640,10 @@ impl App {
                 let f = vec![self.grid_size.to_string()];
                 self.modal = Some(Modal::new(ModalKind::GridSize, f));
             }
+            RepeatCells => {
+                let (w, h) = self.repeat_cell.unwrap_or((0, 0));
+                self.modal = Some(Modal::new(ModalKind::RepeatCells, vec![w.to_string(), h.to_string()]));
+            }
             TileSize => match self.doc.tileset.as_ref().map(|t| (t.w, t.h)) {
                 Some((w, h)) => {
                     self.modal = Some(Modal::new(ModalKind::TileSize, vec![w.to_string(), h.to_string()]));
@@ -5509,6 +5519,17 @@ impl App {
                 _ => Err(format!("Width and height must be 1–{MAX_SIDE}")),
             },
             ModalKind::SpriteProperties => Ok(()),
+            ModalKind::RepeatCells => match (num(&m.fields[0]), num(&m.fields[1])) {
+                (Some(0), _) | (_, Some(0)) => {
+                    self.repeat_cell = None;
+                    Ok(())
+                }
+                (Some(w @ 1..=MAX_SIDE), Some(h @ 1..=MAX_SIDE)) => {
+                    self.repeat_cell = Some((w as i32, h as i32));
+                    Ok(())
+                }
+                _ => Err(format!("Width and height must be 0 (off) or 1–{MAX_SIDE}")),
+            },
             ModalKind::TileSize => match (num(&m.fields[0]), num(&m.fields[1])) {
                 (Some(w), Some(h)) => {
                     if self.doc.tileset.as_ref().is_some_and(|t| (t.w, t.h) == (w, h)) {
@@ -6574,6 +6595,7 @@ pub const REBINDABLE: &[(&str, &str, Cmd, Option<Chord>)] = &[
     ("tilemap_flip_y", "Flip Tilemap Cells Vertically", Cmd::TilemapFlipY, None),
     ("tilemap_turn", "Turn Tilemap Cells", Cmd::TilemapTurn, None),
     ("tile_size", "Tile Size", Cmd::TileSize, None),
+    ("repeat_cells", "Repeat Cells", Cmd::RepeatCells, None),
     (
         "toggle_canvas_only",
         "Hide Panels and Bars",
@@ -7170,6 +7192,19 @@ mod tests {
         app.modal = Some(Modal::new(ModalKind::GridSize, vec!["16".into()]));
         press(&mut app, vec![], "x", false, false);
         assert_eq!(app.modal.as_ref().unwrap().fields[0], "16");
+    }
+
+    #[test]
+    fn the_repeat_cells_dialog_sets_and_clears_the_cell() {
+        let mut app = App::new();
+        app.run(Cmd::RepeatCells);
+        app.modal.as_mut().unwrap().fields = vec!["16".into(), "16".into()];
+        app.modal_accept(0);
+        assert_eq!(app.repeat_cell, Some((16, 16)));
+        app.run(Cmd::RepeatCells);
+        app.modal.as_mut().unwrap().fields = vec!["0".into(), "0".into()];
+        app.modal_accept(0);
+        assert_eq!(app.repeat_cell, None, "0 turns it off");
     }
 
     #[test]
