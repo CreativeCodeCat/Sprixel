@@ -2,6 +2,7 @@
 //! Window and surface ownership stay in the platform layer, and the software path can still render without a GPU.
 
 use crate::core::{BlendMode, Rect, Rgba};
+use crate::effects::{Filter, Kernel, BLUR, SHARPEN};
 use crate::renderer::{Canvas, IconAtlas, Op, Picture};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -911,6 +912,467 @@ impl Compositor {
     }
 }
 
+/// The effect filters' shader. Each entry point is one filter, with the formulas and constants of `effects.rs`.
+/// Pixels outside the image are clear, as `Image::get` gives them.
+const FILTER_SHADER: &str = "
+struct Params {
+    size: vec2<i32>,
+    ints: vec2<i32>,
+    colour0: vec4<u32>,
+    colour1: vec4<u32>,
+    kernel: array<vec4<f32>, 3>,
+    extra: vec4<f32>,
+};
+
+@group(0) @binding(0) var src: texture_2d<f32>;
+@group(0) @binding(1) var<uniform> params: Params;
+
+var<private> BAYER: array<f32, 16> = array<f32, 16>(
+    0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0,
+);
+
+@vertex
+fn full_screen(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+    let x = f32(i32(i & 1u) * 4 - 1);
+    let y = f32(i32(i >> 1u) * 4 - 1);
+    return vec4<f32>(x, y, 0.0, 1.0);
+}
+
+fn texel(x: i32, y: i32) -> vec4<u32> {
+    return vec4<u32>(round(textureLoad(src, vec2<i32>(x, y), 0) * 255.0));
+}
+
+fn texel_or_clear(x: i32, y: i32) -> vec4<u32> {
+    if (x < 0 || y < 0 || x >= params.size.x || y >= params.size.y) {
+        return vec4<u32>(0u, 0u, 0u, 0u);
+    }
+    return texel(x, y);
+}
+
+fn to_u8(v: f32) -> u32 {
+    return u32(clamp(round(v), 0.0, 255.0));
+}
+
+fn to_u8_rgb(v: vec3<f32>) -> vec3<u32> {
+    return vec3<u32>(clamp(round(v), vec3<f32>(0.0), vec3<f32>(255.0)));
+}
+
+fn shown(c: vec4<u32>) -> vec4<f32> {
+    return vec4<f32>(c) / 255.0;
+}
+
+fn coords(pos: vec4<f32>) -> vec2<i32> {
+    return vec2<i32>(floor(pos.xy));
+}
+
+fn hash(x: u32, y: u32) -> u32 {
+    var h = (x * 0x9E3779B1u) ^ (y * 0x85EBCA77u);
+    h = h ^ (h >> 15u);
+    h = h * 0x2C1B3C6Du;
+    return h ^ (h >> 12u);
+}
+
+// Convolve: sharpen and blur. Colours are weighted by alpha, as `effects::convolve` does.
+@fragment
+fn f_convolve(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let xy = coords(pos);
+    let x = xy.x;
+    let y = xy.y;
+    let centre = texel(x, y);
+    var weight = 0.0;
+    var alpha = 0.0;
+    var rgb = vec3<f32>(0.0, 0.0, 0.0);
+    for (var dy = 0; dy < 3; dy = dy + 1) {
+        for (var dx = 0; dx < 3; dx = dx + 1) {
+            let k = params.kernel[dy][dx];
+            if (k != 0.0) {
+                let p = texel(clamp(x + dx - 1, 0, params.size.x - 1), clamp(y + dy - 1, 0, params.size.y - 1));
+                let a = f32(p.a) / 255.0;
+                weight = weight + k * a;
+                alpha = alpha + k * a;
+                rgb = rgb + k * a * vec3<f32>(f32(p.r), f32(p.g), f32(p.b));
+            }
+        }
+    }
+    var colour = vec3<f32>(f32(centre.r), f32(centre.g), f32(centre.b));
+    if (abs(weight) > 0.000001) {
+        colour = rgb / weight;
+    }
+    return shown(vec4<u32>(to_u8_rgb(colour), to_u8(alpha * 255.0 / params.extra.x)));
+}
+
+// Pixelate: each block becomes the average of its pixels.
+@fragment
+fn f_pixelate(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let xy = coords(pos);
+    let block = max(params.ints.x, 1);
+    let bx = (xy.x / block) * block;
+    let by = (xy.y / block) * block;
+    let x_end = min(bx + block, params.size.x);
+    let y_end = min(by + block, params.size.y);
+    let count = f32((x_end - bx) * (y_end - by));
+    var alpha_sum = 0.0;
+    var rgb = vec3<f32>(0.0, 0.0, 0.0);
+    for (var y = by; y < y_end; y = y + 1) {
+        for (var x = bx; x < x_end; x = x + 1) {
+            let p = texel(x, y);
+            let a = f32(p.a) / 255.0;
+            alpha_sum = alpha_sum + a;
+            rgb = rgb + a * vec3<f32>(f32(p.r), f32(p.g), f32(p.b));
+        }
+    }
+    var colour = vec3<u32>(0u, 0u, 0u);
+    if (alpha_sum > 0.0) {
+        colour = to_u8_rgb(rgb / alpha_sum);
+    }
+    return shown(vec4<u32>(colour, to_u8(alpha_sum * 255.0 / count)));
+}
+
+// Outline: clear pixels next to the artwork take the outline colour.
+@fragment
+fn f_outline(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let xy = coords(pos);
+    let x = xy.x;
+    let y = xy.y;
+    let p = texel(x, y);
+    if (p.a != 0u) {
+        return shown(p);
+    }
+    let touches = texel_or_clear(x + 1, y).a != 0u || texel_or_clear(x - 1, y).a != 0u
+        || texel_or_clear(x, y + 1).a != 0u || texel_or_clear(x, y - 1).a != 0u;
+    if (touches) {
+        return shown(params.colour0);
+    }
+    return shown(p);
+}
+
+// Drop shadow: a clear pixel where the artwork would fall when moved by (ints.x, ints.y).
+@fragment
+fn f_drop_shadow(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let xy = coords(pos);
+    let p = texel(xy.x, xy.y);
+    if (p.a == 0u && texel_or_clear(xy.x - params.ints.x, xy.y - params.ints.y).a != 0u) {
+        return shown(vec4<u32>(0u, 0u, 0u, 128u));
+    }
+    return shown(p);
+}
+
+// Glow: clear pixels within `radius` of the artwork take a fading share of the glow colour.
+@fragment
+fn f_glow(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let xy = coords(pos);
+    let x = xy.x;
+    let y = xy.y;
+    let p = texel(x, y);
+    if (p.a != 0u) {
+        return shown(p);
+    }
+    let radius = params.ints.x;
+    var found = 0;
+    for (var d = 1; d <= radius; d = d + 1) {
+        if (found != 0) {
+            break;
+        }
+        for (var dy = -d; dy <= d; dy = dy + 1) {
+            for (var dx = -d; dx <= d; dx = dx + 1) {
+                if (texel_or_clear(x + dx, y + dy).a != 0u) {
+                    found = d;
+                }
+            }
+        }
+    }
+    if (found != 0) {
+        let alpha = (params.colour0.w * u32(radius + 1 - found)) / u32(radius + 1);
+        return shown(vec4<u32>(params.colour0.rgb, alpha));
+    }
+    return shown(p);
+}
+
+// Gradient map: brightness mapped onto a ramp from colour0 to colour1. Alpha is kept.
+@fragment
+fn f_gradient_map(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let xy = coords(pos);
+    let p = texel(xy.x, xy.y);
+    let t = (0.299 * f32(p.r) + 0.587 * f32(p.g) + 0.114 * f32(p.b)) / 255.0;
+    let dark = vec3<f32>(f32(params.colour0.r), f32(params.colour0.g), f32(params.colour0.b));
+    let light = vec3<f32>(f32(params.colour1.r), f32(params.colour1.g), f32(params.colour1.b));
+    return shown(vec4<u32>(to_u8_rgb(dark + (light - dark) * t), p.a));
+}
+
+// Noise: opaque pixels move by up to ints.x either way, by a hash of their position. ints.y is the hash range.
+@fragment
+fn f_noise(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let xy = coords(pos);
+    let p = texel(xy.x, xy.y);
+    if (p.a == 0u) {
+        return shown(p);
+    }
+    let h = hash(u32(xy.x), u32(xy.y));
+    let delta = i32(h % u32(params.ints.y)) - params.ints.x;
+    let channels = vec3<i32>(i32(p.r), i32(p.g), i32(p.b)) + vec3<i32>(delta);
+    let shifted = vec3<u32>(clamp(channels, vec3<i32>(0), vec3<i32>(255)));
+    return shown(vec4<u32>(shifted, p.a));
+}
+
+// Dither: an ordered (Bayer) pattern chooses the step of each channel. extra.y is the step size.
+@fragment
+fn f_dither(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let xy = coords(pos);
+    let x = xy.x;
+    let y = xy.y;
+    let p = texel(x, y);
+    if (p.a == 0u) {
+        return shown(p);
+    }
+    let t = (BAYER[(y % 4) * 4 + (x % 4)] + 0.5) / 16.0;
+    let step = params.extra.y;
+    let v = vec3<f32>(f32(p.r), f32(p.g), f32(p.b));
+    let q = to_u8_rgb(floor(v / step + vec3<f32>(t)) * step);
+    return shown(vec4<u32>(q, p.a));
+}
+";
+
+/// The settings of one filter pass, as the shader's `Params` uniform: 112 bytes.
+struct FilterParams {
+    size: [i32; 2],
+    ints: [i32; 2],
+    colour0: [u32; 4],
+    colour1: [u32; 4],
+    kernel: [[f32; 4]; 3],
+    extra: [f32; 4],
+}
+
+impl FilterParams {
+    fn bytes(&self) -> [u8; 112] {
+        let mut b = [0u8; 112];
+        let mut put = |at: usize, v: [u8; 4]| b[at..at + 4].copy_from_slice(&v);
+        put(0, self.size[0].to_le_bytes());
+        put(4, self.size[1].to_le_bytes());
+        put(8, self.ints[0].to_le_bytes());
+        put(12, self.ints[1].to_le_bytes());
+        for i in 0..4 {
+            put(16 + 4 * i, self.colour0[i].to_le_bytes());
+            put(32 + 4 * i, self.colour1[i].to_le_bytes());
+        }
+        for (r, row) in self.kernel.iter().enumerate() {
+            for (c, v) in row.iter().enumerate() {
+                put(48 + 16 * r + 4 * c, v.to_le_bytes());
+            }
+        }
+        for (i, v) in self.extra.iter().enumerate() {
+            put(96 + 4 * i, v.to_le_bytes());
+        }
+        b
+    }
+}
+
+/// The shader entry point and settings that run `step` on a `w` by `h` image.
+fn filter_plan(step: Filter, w: u32, h: u32) -> (&'static str, FilterParams) {
+    let base = FilterParams {
+        size: [w as i32, h as i32],
+        ints: [0, 0],
+        colour0: [0; 4],
+        colour1: [0; 4],
+        kernel: [[0.0; 4]; 3],
+        extra: [1.0, 0.0, 0.0, 0.0],
+    };
+    let rgba = |c: Rgba| c.map(u32::from);
+    let with_kernel = |(rows, divisor): &Kernel| {
+        let mut p = FilterParams { kernel: [[0.0; 4]; 3], ..base };
+        for r in 0..3 {
+            for c in 0..3 {
+                p.kernel[r][c] = rows[r][c];
+            }
+        }
+        p.extra[0] = *divisor;
+        p
+    };
+    match step {
+        Filter::Sharpen => ("f_convolve", with_kernel(&SHARPEN)),
+        Filter::Blur => ("f_convolve", with_kernel(&BLUR)),
+        Filter::Outline(c) => FilterParams { colour0: rgba(c), ..base }.with("f_outline"),
+        Filter::DropShadow => FilterParams { ints: [1, 1], ..base }.with("f_drop_shadow"),
+        Filter::Glow(c) => FilterParams { ints: [2, 0], colour0: rgba(c), ..base }.with("f_glow"),
+        Filter::GradientMap(dark, light) => {
+            FilterParams { colour0: rgba(dark), colour1: rgba(light), ..base }.with("f_gradient_map")
+        }
+        Filter::Noise(amount) => {
+            let span = 2 * amount.clamp(0, 100) as u32 + 1;
+            FilterParams { ints: [amount, span as i32], ..base }.with("f_noise")
+        }
+        Filter::Dither(levels) => {
+            let levels = levels.clamp(2, 16) as f32;
+            FilterParams { extra: [1.0, 255.0 / (levels - 1.0), 0.0, 0.0], ..base }.with("f_dither")
+        }
+        Filter::Pixelate(block) => FilterParams { ints: [block.max(1) as i32, 0], ..base }.with("f_pixelate"),
+    }
+}
+
+impl FilterParams {
+    fn with(self, entry: &'static str) -> (&'static str, FilterParams) {
+        (entry, self)
+    }
+}
+
+const FILTER_ENTRIES: [&str; 8] =
+    ["f_convolve", "f_pixelate", "f_outline", "f_drop_shadow", "f_glow", "f_gradient_map", "f_noise", "f_dither"];
+
+// Used by the tests until the sprite canvas runs its effects on the GPU.
+#[allow(dead_code)]
+/// Runs effect filters on the GPU, one pass per filter, in the same order and with the same rounding as
+/// `effects::run_pipeline`.
+pub(super) struct Filters {
+    pipelines: Vec<(&'static str, RenderPipeline)>,
+    layout: BindGroupLayout,
+}
+
+#[allow(dead_code)]
+impl Filters {
+    pub(super) fn new(device: &Device) -> Self {
+        let shader = device.create_shader_module(ShaderModuleDescriptor {
+            label: Some("Sprixel filters"),
+            source: ShaderSource::Wgsl(FILTER_SHADER.into()),
+        });
+        let layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("Sprixel filters"),
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: false },
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: Some("Sprixel filters"),
+            bind_group_layouts: &[&layout],
+            push_constant_ranges: &[],
+        });
+        let pipelines = FILTER_ENTRIES
+            .iter()
+            .map(|&entry| {
+                let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
+                    label: Some("Sprixel filters"),
+                    layout: Some(&pipeline_layout),
+                    vertex: VertexState {
+                        module: &shader,
+                        entry_point: Some("full_screen"),
+                        compilation_options: Default::default(),
+                        buffers: &[],
+                    },
+                    primitive: PrimitiveState::default(),
+                    depth_stencil: None,
+                    multisample: MultisampleState::default(),
+                    fragment: Some(FragmentState {
+                        module: &shader,
+                        entry_point: Some(entry),
+                        compilation_options: Default::default(),
+                        targets: &[Some(ColorTargetState {
+                            format: TextureFormat::Rgba8Unorm,
+                            blend: None,
+                            write_mask: ColorWrites::ALL,
+                        })],
+                    }),
+                    multiview: None,
+                    cache: None,
+                });
+                (entry, pipeline)
+            })
+            .collect();
+        Self { pipelines, layout }
+    }
+
+    /// Runs `steps` in order on the `w` by `h` image `pixels`, returning the result as a texture.
+    pub(super) fn apply(
+        &self,
+        device: &Device,
+        queue: &Queue,
+        w: u32,
+        h: u32,
+        pixels: &[Rgba],
+        steps: &[Filter],
+    ) -> Texture {
+        let size = Extent3d { width: w, height: h, depth_or_array_layers: 1 };
+        let make = || {
+            device.create_texture(&TextureDescriptor {
+                label: Some("Sprixel filtered image"),
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: TextureFormat::Rgba8Unorm,
+                usage: TextureUsages::RENDER_ATTACHMENT
+                    | TextureUsages::TEXTURE_BINDING
+                    | TextureUsages::COPY_SRC
+                    | TextureUsages::COPY_DST,
+                view_formats: &[],
+            })
+        };
+        let mut current = make();
+        queue.write_texture(
+            current.as_image_copy(),
+            pixels.as_flattened(),
+            TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) },
+            size,
+        );
+        let mut next = make();
+        for &step in steps {
+            let (entry, params) = filter_plan(step, w, h);
+            let Some((_, pipeline)) = self.pipelines.iter().find(|(name, _)| *name == entry) else { continue };
+            let settings = device.create_buffer_init(&util::BufferInitDescriptor {
+                label: Some("Sprixel filter settings"),
+                contents: &params.bytes(),
+                usage: BufferUsages::UNIFORM,
+            });
+            let source = current.create_view(&TextureViewDescriptor::default());
+            let group = device.create_bind_group(&BindGroupDescriptor {
+                label: Some("Sprixel filters"),
+                layout: &self.layout,
+                entries: &[
+                    BindGroupEntry { binding: 0, resource: BindingResource::TextureView(&source) },
+                    BindGroupEntry { binding: 1, resource: settings.as_entire_binding() },
+                ],
+            });
+            let target = next.create_view(&TextureViewDescriptor::default());
+            let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor::default());
+            let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                label: Some("Sprixel filter"),
+                color_attachments: &[Some(RenderPassColorAttachment {
+                    view: &target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: Operations { load: LoadOp::Load, store: StoreOp::Store },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, &group, &[]);
+            pass.draw(0..3, 0..1);
+            drop(pass);
+            queue.submit([encoder.finish()]);
+            std::mem::swap(&mut current, &mut next);
+        }
+        current
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1144,5 +1606,113 @@ mod compositor_tests {
         eprintln!("largest difference after {} layers: {worst} levels", layers.len());
         // Each layer is rounded to 8 bits on both sides, and float rounding can land one level away.
         assert!(worst <= 2, "the GPU differs from the CPU by {worst} levels");
+    }
+}
+
+#[cfg(test)]
+mod filter_tests {
+    use super::*;
+    use crate::doc::Image;
+
+    fn offscreen_device() -> Option<(Device, Queue)> {
+        let instance = Instance::new(&InstanceDescriptor { backends: Backends::PRIMARY, ..Default::default() });
+        let adapter = pollster::block_on(instance.request_adapter(&RequestAdapterOptions::default())).ok()?;
+        pollster::block_on(adapter.request_device(&DeviceDescriptor::default())).ok()
+    }
+
+    /// Reads a texture back as RGBA pixels.
+    fn read_rgba(device: &Device, queue: &Queue, texture: &Texture, w: u32, h: u32) -> Vec<Rgba> {
+        let row = (w * 4).next_multiple_of(256);
+        let readback = device.create_buffer(&BufferDescriptor {
+            label: Some("Sprixel test readback"),
+            size: (row * h) as u64,
+            usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor::default());
+        encoder.copy_texture_to_buffer(
+            TexelCopyTextureInfo { texture, mip_level: 0, origin: Origin3d::ZERO, aspect: TextureAspect::All },
+            TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(h) },
+            },
+            Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        );
+        queue.submit([encoder.finish()]);
+        let slice = readback.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(MapMode::Read, move |result| {
+            let _ = tx.send(result);
+        });
+        device.poll(PollType::wait_indefinitely()).expect("GPU poll");
+        rx.recv().expect("map callback").expect("map readback");
+        let data = slice.get_mapped_range();
+        let mut pixels = Vec::with_capacity((w * h) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                let i = (y * row + x * 4) as usize;
+                pixels.push([data[i], data[i + 1], data[i + 2], data[i + 3]]);
+            }
+        }
+        drop(data);
+        readback.unmap();
+        pixels
+    }
+
+    /// A fixed pattern with some clear pixels, so the test is the same every run.
+    fn pattern(w: usize, h: usize) -> Vec<Rgba> {
+        let mut seed = 0x2545_f491u32;
+        let mut next = move || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 24) as u8
+        };
+        (0..w * h)
+            .map(|_| {
+                let (r, g, b, a) = (next(), next(), next(), next());
+                if a < 80 {
+                    [0, 0, 0, 0]
+                } else {
+                    [r, g, b, 255]
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_gpu_runs_every_filter_like_the_cpu() {
+        let Some((device, queue)) = offscreen_device() else {
+            eprintln!("no GPU adapter on this machine: the GPU filter comparison was not run");
+            return;
+        };
+        let (w, h) = (19usize, 13usize);
+        let pixels = pattern(w, h);
+        let img = Image::from_pixels(w, h, pixels.clone());
+        let filters = Filters::new(&device);
+        let cases: Vec<(&str, Vec<Filter>)> = vec![
+            ("sharpen", vec![Filter::Sharpen]),
+            ("blur", vec![Filter::Blur]),
+            ("outline", vec![Filter::Outline([255, 0, 128, 255])]),
+            ("drop shadow", vec![Filter::DropShadow]),
+            ("glow", vec![Filter::Glow([40, 200, 255, 200])]),
+            ("gradient map", vec![Filter::GradientMap([10, 20, 60, 255], [250, 240, 180, 255])]),
+            ("noise", vec![Filter::Noise(30)]),
+            ("dither", vec![Filter::Dither(4)]),
+            ("pixelate", vec![Filter::Pixelate(3)]),
+            ("chain", vec![Filter::Blur, Filter::Noise(20), Filter::Pixelate(2)]),
+        ];
+        for (name, steps) in cases {
+            let expected = crate::effects::run_pipeline(&steps, &img).to_pixels();
+            let texture = filters.apply(&device, &queue, w as u32, h as u32, &pixels, &steps);
+            let got = read_rgba(&device, &queue, &texture, w as u32, h as u32);
+            let mut worst = 0u8;
+            for (g, e) in got.iter().zip(&expected) {
+                for c in 0..4 {
+                    worst = worst.max(g[c].abs_diff(e[c]));
+                }
+            }
+            eprintln!("{name}: largest difference {worst} levels");
+            // Float rounding at the halfway points can differ by one level between the two sides.
+            assert!(worst <= 2, "{name}: the GPU differs from the CPU by {worst} levels");
+        }
     }
 }
