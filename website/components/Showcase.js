@@ -8,7 +8,7 @@ export default function Showcase({ items }) {
       {items.map((item, i) => (
         <section className={`showcase-row${i % 2 ? ' reverse' : ''}`} key={item.title}>
           <figure>
-            <img src={withBase(item.image)} alt={item.alt} />
+            <img src={withBase(item.image)} width={1280} height={880} alt={item.alt} />
           </figure>
           <div>
             <h3>{item.title}</h3>
