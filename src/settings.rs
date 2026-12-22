@@ -1297,6 +1297,58 @@ mod tests {
         assert!(orphaned_recovery_files().is_empty(), "restoring removes the old files");
         next.clear_recovery();
         assert!(recovery_files_of(&next.recovery_tag).is_empty());
+
+        // Autosave writes unsaved work once its interval has passed, and not before.
+        let mut timed = App::new();
+        timed.autosave = true;
+        timed.autosave_secs = 2.0;
+        timed.recovery_tag = format!("{}-2", std::process::id());
+        timed.doc.cel_mut(0, 0).set(5, 5, [7, 7, 7, 255]);
+        timed.dirty = true;
+        timed.tick(1000.0);
+        assert!(recovery_files_of(&timed.recovery_tag).is_empty(), "the interval has not passed yet");
+        timed.tick(1500.0);
+        assert_eq!(recovery_files_of(&timed.recovery_tag).len(), 1, "after the interval the work is written");
+        // Recovery Manager: a copy whose window is still open is refused; once that window has gone,
+        // its copy can be opened (and archived) or deleted.
+        let live_tag = timed.recovery_tag.clone();
+        let (live_copy, _) = recovery_files_of(&live_tag).into_iter().next().unwrap();
+        // The manager never lists a running window's copy, so build the entry as a stale list would hold it.
+        let live = RecoveryEntry {
+            modified: modified(&live_copy),
+            path: live_copy.clone(),
+            name: "Wizard".into(),
+            original: String::new(),
+            history: false,
+        };
+        assert!(timed.manage_recovery(&live, false).is_err(), "an open window's copy is not opened");
+        assert!(timed.manage_recovery(&live, true).is_err(), "an open window's copy is not deleted");
+        assert!(live_copy.exists(), "refused actions leave the copy alone");
+
+        let gone = "4000000000-2";
+        for (p, m) in recovery_files_of(&live_tag) {
+            let renamed =
+                |f: &Path| f.with_file_name(f.file_name().unwrap().to_string_lossy().replace(&live_tag, gone));
+            std::fs::rename(&p, renamed(&p)).ok();
+            std::fs::rename(&m, renamed(&m)).ok();
+        }
+        let orphan = recovery_entries().into_iter().find(|e| e.path.to_string_lossy().contains(gone)).unwrap();
+        timed.manage_recovery(&orphan, false).unwrap();
+        assert!(timed.name.ends_with("(recovered)"), "opening names the tab as a recovered copy");
+        assert!(recovery_files_of(gone).is_empty(), "opening archives the copy out of the state folder");
+
+        let mut doomed = App::new();
+        doomed.autosave = true;
+        doomed.recovery_tag = "4000000000-3".into();
+        doomed.doc.cel_mut(0, 0).set(1, 1, [4, 4, 4, 255]);
+        doomed.dirty = true;
+        doomed.write_recovery().unwrap();
+        let unwanted =
+            recovery_entries().into_iter().find(|e| e.path.to_string_lossy().contains("4000000000-3")).unwrap();
+        timed.manage_recovery(&unwanted, true).unwrap();
+        assert!(recovery_files_of("4000000000-3").is_empty(), "deleting removes the copy");
+
+        timed.clear_recovery();
         std::fs::remove_dir_all(dir).ok();
     }
 
@@ -1613,5 +1665,25 @@ mod update_setting_tests {
             !Settings::parse("check_updates = maybe\n").check_updates,
             "any value other than true is off, as for the other flags"
         );
+    }
+}
+
+#[cfg(test)]
+mod recovery_history_tests {
+    use super::*;
+
+    #[test]
+    fn the_recovery_history_keeps_only_the_newest_archived_autosaves() {
+        let root = std::env::temp_dir().join(format!("sprixel-archive-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        for i in 0..(HISTORY_LIMIT + 5) {
+            let p = root.join(format!("recovery-{}-{i}.sprixel", std::process::id()));
+            std::fs::write(&p, b"not a real project, but archive only moves it").unwrap();
+            archive(&p).unwrap();
+        }
+        let kept = recovery_pairs(&root.join("recovery-history")).len();
+        assert_eq!(kept, HISTORY_LIMIT, "older archived autosaves are removed");
+        std::fs::remove_dir_all(&root).ok();
     }
 }

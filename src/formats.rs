@@ -3481,3 +3481,70 @@ mod still_image_tests {
         assert_eq!(load_image(&dir.join("walk-0001.bmp")).unwrap().px, picture().px);
     }
 }
+
+#[cfg(test)]
+mod project_safety_tests {
+    use super::*;
+    use crate::core::CLEAR;
+    use crate::doc::Sprite;
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("sprixel-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_truncated_or_damaged_project_fails_with_a_message_and_never_panics() {
+        let dir = scratch("damaged");
+        let path = dir.join("art.sprixel");
+        let sprite = Sprite::new(4, 4);
+        let palette = vec![[0, 0, 0, 255], [9, 9, 9, 255]];
+        let bytes = encode_project(&sprite, &palette).unwrap();
+        for n in 0..bytes.len() {
+            std::fs::write(&path, &bytes[..n]).unwrap();
+            assert!(load_project(&path).is_err(), "a file cut to {n} of {} bytes must not load", bytes.len());
+        }
+        // Flipping any single byte may give a different valid file, but must never crash.
+        for i in 0..bytes.len() {
+            let mut damaged = bytes.clone();
+            damaged[i] ^= 0xFF;
+            std::fs::write(&path, &damaged).unwrap();
+            let _ = load_project(&path);
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_save_keeps_the_previous_version_only_when_the_contents_changed() {
+        let dir = scratch("backup");
+        let path = dir.join("art.sprixel");
+        let bak = dir.join("art.sprixel.bak");
+        let mut sprite = Sprite::new(4, 4);
+        let palette = vec![[0, 0, 0, 255]];
+        save_project_with_backup(&path, &sprite, &palette).unwrap();
+        assert!(!bak.exists(), "the first save has nothing to back up");
+        save_project_with_backup(&path, &sprite, &palette).unwrap();
+        assert!(!bak.exists(), "a save with no changes makes no backup");
+        sprite.cel_mut(0, 0).set(1, 1, [9, 9, 9, 255]);
+        save_project_with_backup(&path, &sprite, &palette).unwrap();
+        let (before, _) = load_project(&bak).unwrap();
+        assert_eq!(before.cel(0, 0).get(1, 1), CLEAR, "the backup is the version before the change");
+        let (now, _) = load_project(&path).unwrap();
+        assert_eq!(now.cel(0, 0).get(1, 1), [9, 9, 9, 255], "the project has the change");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_save_does_not_overwrite_a_file_that_is_not_a_project() {
+        let dir = scratch("not-project");
+        let path = dir.join("notes.sprixel");
+        std::fs::write(&path, b"just some notes").unwrap();
+        let sprite = Sprite::new(4, 4);
+        let err = save_project_with_backup(&path, &sprite, &[[0, 0, 0, 255]]).unwrap_err();
+        assert!(err.contains("not a Sprixel project"), "{err}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"just some notes", "the file is left as it was");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}
