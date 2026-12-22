@@ -5743,6 +5743,7 @@ struct Prefs {
     pressure_size: bool,
     pen_nib_angle: bool,
     pen_barrel: Option<crate::tools::ButtonAction>,
+    pen_barrel2: Option<crate::tools::ButtonAction>,
     middle_button: crate::tools::ButtonAction,
     right_button: crate::tools::ButtonAction,
     back_button: crate::tools::ButtonAction,
@@ -5923,6 +5924,10 @@ fn prefs_section(c: &mut Ctx, p: &Prefs, r: Rect, y0: i32, draw: bool) -> i32 {
     let barrel_pick = p.pen_barrel.and_then(|b| crate::tools::ButtonAction::SIDE.iter().position(|a| *a == b));
     if let Some(i) = grid_row(c, &mut y, "Pen barrel button", &barrel_names, barrel_pick) {
         c.cmds.push(Cmd::SetPenBarrel(crate::tools::ButtonAction::SIDE[i]));
+    }
+    let barrel2_pick = p.pen_barrel2.and_then(|b| crate::tools::ButtonAction::SIDE.iter().position(|a| *a == b));
+    if let Some(i) = grid_row(c, &mut y, "Second pen barrel button", &barrel_names, barrel2_pick) {
+        c.cmds.push(Cmd::SetPenBarrel2(crate::tools::ButtonAction::SIDE[i]));
     }
 
     if draw {
@@ -6192,6 +6197,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         pressure_size: app.pressure_size,
         pen_nib_angle: app.pen_nib_angle,
         pen_barrel: app.pen_barrel,
+        pen_barrel2: app.pen_barrel2,
         middle_button: app.middle_button,
         right_button: app.right_button,
         back_button: app.back_button,

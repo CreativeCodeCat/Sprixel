@@ -69,6 +69,7 @@ fn category(key: &str) -> &'static str {
         "brush" | "contiguous_fill" | "pixel_perfect" | "undo_steps" => "editing",
         "autosave_seconds" | "restore_session" | "check_updates" => "files",
         "middle_button" | "right_button" | "back_button" | "forward_button" | "side_buttons" | "pen_barrel_button"
+        | "pen_barrel_button_2"
         | "wheel" => "mouse",
         "custom_title_bar" | "theme" | "ui_scale" | "window" => "interface",
         "layout" | "saved_layout" => "layout",
@@ -379,6 +380,7 @@ pub struct Settings {
     pub side_buttons: Option<bool>,
     /// What holding the pen's barrel button with the tip does on the canvas. None leaves it as it was.
     pub pen_barrel_button: Option<crate::tools::ButtonAction>,
+    pub pen_barrel_button_2: Option<crate::tools::ButtonAction>,
     pub right_button: crate::tools::ButtonAction,
     /// The active document's file.
     pub last_file: Option<PathBuf>,
@@ -430,6 +432,7 @@ impl Default for Settings {
             forward_button: crate::tools::ButtonAction::Nothing,
             side_buttons: None,
             pen_barrel_button: None,
+            pen_barrel_button_2: None,
             right_button: crate::tools::ButtonAction::Secondary,
             last_file: None,
             open_files: Vec::new(),
@@ -540,6 +543,12 @@ impl Settings {
                         s.pen_barrel_button = Some(a);
                     }
                 }
+                "pen_barrel_button_2" => {
+                    let choice = crate::tools::ButtonAction::from_key(v);
+                    if let Some(a) = choice.filter(|a| crate::tools::ButtonAction::SIDE.contains(a)) {
+                        s.pen_barrel_button_2 = Some(a);
+                    }
+                }
                 "middle_button" => {
                     let choice = crate::tools::ButtonAction::from_key(v);
                     if let Some(a) = choice.filter(|a| crate::tools::ButtonAction::MIDDLE.contains(a)) {
@@ -624,6 +633,9 @@ impl Settings {
         }
         if let Some(a) = self.pen_barrel_button {
             kv("pen_barrel_button", a.key().to_string());
+        }
+        if let Some(a) = self.pen_barrel_button_2 {
+            kv("pen_barrel_button_2", a.key().to_string());
         }
         kv("custom_title_bar", self.custom_title_bar.to_string());
         if !self.default_palette.is_empty() {
@@ -760,6 +772,7 @@ impl App {
         self.forward_button = s.forward_button;
         self.side_buttons = s.side_buttons;
         self.pen_barrel = s.pen_barrel_button;
+        self.pen_barrel2 = s.pen_barrel_button_2;
         self.custom_title_bar = s.custom_title_bar;
         self.default_palette = s.default_palette.clone();
         self.use_default_palette();
@@ -805,6 +818,7 @@ impl App {
             forward_button: self.forward_button,
             side_buttons: self.side_buttons,
             pen_barrel_button: self.pen_barrel,
+            pen_barrel_button_2: self.pen_barrel2,
             last_file: self.file.clone(),
             open_files: self.tab_titles().into_iter().filter_map(|(_, _, f)| f).collect(),
             custom_title_bar: self.custom_title_bar,

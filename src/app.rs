@@ -445,6 +445,8 @@ pub enum Cmd {
     SetRightButton(crate::tools::ButtonAction),
     /// What the pen's barrel button does with the tip on the canvas (see Preferences).
     SetPenBarrel(crate::tools::ButtonAction),
+    /// What the pen's second barrel button does with the tip on the canvas.
+    SetPenBarrel2(crate::tools::ButtonAction),
     /// Makes a new script in the scripts folder and opens it in the system's text editor.
     NewScript,
     /// Opens the last script run in the system's text editor.
@@ -1332,6 +1334,8 @@ pub struct App {
     pub updates: crate::update::Checker,
     /// What holding the pen's barrel button with the tip does on the canvas; None leaves it as it was.
     pub pen_barrel: Option<crate::tools::ButtonAction>,
+    /// What the second Wayland pen barrel button does with the tip on the canvas.
+    pub pen_barrel2: Option<crate::tools::ButtonAction>,
     /// Shortcuts changed from their built-in ones, by the names in `REBINDABLE`.
     pub shortcut_overrides: Vec<(String, Option<Chord>)>,
     /// A dialog that stays open under a question asked over it, and comes back when the question is answered.
@@ -1641,6 +1645,7 @@ impl App {
             check_updates: true,
             updates: Default::default(),
             pen_barrel: None,
+            pen_barrel2: None,
             right_button: crate::tools::ButtonAction::Secondary,
             plugins: Vec::new(),
             plugin_state: Default::default(),
@@ -4880,6 +4885,10 @@ impl App {
             }
             SetPenBarrel(a) => {
                 self.pen_barrel = Some(a);
+                self.settings_dirty = true;
+            }
+            SetPenBarrel2(a) => {
+                self.pen_barrel2 = Some(a);
                 self.settings_dirty = true;
             }
             EditLastScript => self.edit_last_script(),

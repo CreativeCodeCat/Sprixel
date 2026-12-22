@@ -223,6 +223,8 @@ pub struct PenInput {
     pub pressure: Option<f32>,
     /// Whether the barrel button is held.
     pub barrel: bool,
+    /// Whether the second barrel button is held.
+    pub barrel2: bool,
 }
 
 /// What two fingers did since the last frame: where they are, how far the pair moved and how far apart they spread.
@@ -1215,7 +1217,8 @@ mod pen_tablet {
                             tilt: n.tilt,
                             rotation: n.rotation,
                             pressure: (n.touching && n.pressure > 0.0).then_some(n.pressure.min(1.0)),
-                            barrel: n.barrel != 0,
+                            barrel: n.barrel & 1 != 0,
+                            barrel2: n.barrel & 2 != 0,
                         },
                     }));
                 }

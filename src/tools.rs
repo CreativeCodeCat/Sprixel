@@ -1037,7 +1037,13 @@ impl App {
         self.step_label = self.tool.label();
         // The pen's barrel button, held with the tip, does what Preferences sets instead of painting. The middle
         // and side buttons, and the right button on a painting tool, do what Preferences sets.
-        let barrel = if button == 0 && inp.pen.is_some_and(|p| p.barrel) { self.pen_barrel } else { None };
+        let barrel = if button == 0 {
+            inp.pen.and_then(|p| {
+                if p.barrel2 { self.pen_barrel2 } else if p.barrel { self.pen_barrel } else { None }
+            })
+        } else {
+            None
+        };
         let action = match (barrel, button) {
             (Some(a), _) => a,
             (None, 2) => self.middle_button,
