@@ -8006,4 +8006,26 @@ mod tests {
         app.shortcut_overrides.retain(|(id, _)| id != "about");
         assert_eq!(app.shortcut_of("about"), None);
     }
+
+    #[test]
+    fn saving_confirms_the_file_in_the_status_bar_and_a_failed_save_says_so() {
+        let dir = std::env::temp_dir().join(format!("sprixel-save-status-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = App::new();
+        app.doc.cel_mut(0, 0).set(0, 0, [1, 2, 3, 255]);
+        app.dirty = true;
+
+        let target = dir.join("confirm.sprixel");
+        assert!(app.save_to(target.clone()));
+        assert_eq!(app.status, format!("Saved {}", target.display()));
+        assert!(!app.dirty, "a successful save clears the unsaved marker");
+        assert_eq!(app.path.as_deref(), Some(target.as_path()));
+
+        // A save into a folder that does not exist fails with a message and keeps the unsaved marker.
+        app.dirty = true;
+        assert!(!app.save_to(dir.join("missing").join("nope.sprixel")));
+        assert!(app.status.starts_with("Save failed: "), "got {:?}", app.status);
+        assert!(app.dirty, "a failed save keeps the unsaved marker");
+        std::fs::remove_dir_all(dir).ok();
+    }
 }
