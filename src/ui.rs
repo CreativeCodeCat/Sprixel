@@ -34,6 +34,8 @@ pub struct Theme {
     /// Strongest emphasis, such as the ring round the selected swatch.
     pub strong: u32,
     pub danger: u32,
+    /// Good news, such as a release that is up to date.
+    pub success: u32,
     /// Area around the sprite.
     pub canvas: u32,
     pub field: u32,
@@ -62,6 +64,7 @@ impl Theme {
         faint: 0x5d6575,
         strong: 0xffffff,
         danger: 0xff7a7a,
+        success: 0x6ddb8a,
         canvas: 0x14171c,
         field: 0x1a1e26,
         selection: 0x2f5594,
@@ -85,6 +88,7 @@ impl Theme {
         faint: 0xa1a8b4,
         strong: 0x10131a,
         danger: 0xc93434,
+        success: 0x1e8a3c,
         canvas: 0xcfd4dc,
         field: 0xffffff,
         selection: 0xb8cff5,
@@ -110,6 +114,7 @@ impl Theme {
             "faint" => &mut self.faint,
             "strong" => &mut self.strong,
             "danger" => &mut self.danger,
+            "success" => &mut self.success,
             "canvas" => &mut self.canvas,
             "field" => &mut self.field,
             "selection" => &mut self.selection,
@@ -5732,6 +5737,7 @@ struct Prefs {
     theme: String,
     ui_scale: f32,
     restore_session: bool,
+    check_updates: bool,
     custom_title_bar: bool,
     wheel_scrolls: bool,
     pressure_size: bool,
@@ -5827,6 +5833,13 @@ fn prefs_section(c: &mut Ctx, p: &Prefs, r: Rect, y0: i32, draw: bool) -> i32 {
         let (hit, _) = checkbox(c, left, row, "Reopen the last file when Sprixel starts", p.restore_session);
         if hit {
             c.cmds.push(Cmd::ToggleRestoreSession);
+        }
+    }
+    y += 38;
+    if draw {
+        let row = Rect::new(left, y, right - left, 30);
+        if checkbox(c, left, row, "Check for updates when Sprixel starts", p.check_updates).0 {
+            c.cmds.push(Cmd::SetCheckUpdates(!p.check_updates));
         }
     }
     y += 38;
@@ -6091,6 +6104,37 @@ fn command_search(app: &mut App, c: &mut Ctx) {
     c.inp.used = true;
 }
 
+/// Room for the About window's update buttons, below its text.
+const ABOUT_BUTTONS_H: i32 = 44;
+/// Room for the line of update news under the buttons.
+const ABOUT_NOTE_H: i32 = 22;
+
+/// How the About window colours the update news.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum UpdateTone {
+    /// A check in progress, or a check that failed.
+    Neutral,
+    /// The running version is the latest.
+    Current,
+    /// A newer release is listed.
+    Newer,
+}
+
+/// The line About shows under its buttons for the update check: a check in progress, or the result
+/// of the last one, with the colour that says whether Sprixel is up to date.
+fn about_update_line(app: &App) -> Option<(String, UpdateTone)> {
+    if app.updates.is_checking() {
+        return Some(("Checking for updates…".to_string(), UpdateTone::Neutral));
+    }
+    let outcome = app.updates.last.as_ref()?;
+    let tone = match outcome {
+        crate::update::Outcome::UpToDate => UpdateTone::Current,
+        crate::update::Outcome::Newer(_) => UpdateTone::Newer,
+        crate::update::Outcome::Failed(_) => UpdateTone::Neutral,
+    };
+    Some((crate::update::describe(outcome), tone))
+}
+
 fn modal_dialog(app: &mut App, c: &mut Ctx) {
     if matches!(app.modal, Some(ref m) if m.kind == ModalKind::CommandSearch) {
         c.active = true;
@@ -6128,6 +6172,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         theme: app.theme.clone(),
         ui_scale: app.ui_scale,
         restore_session: app.restore_session,
+        check_updates: app.check_updates,
         custom_title_bar: app.custom_title_bar,
         wheel_scrolls: app.wheel_scrolls,
         pressure_size: app.pressure_size,
@@ -6181,6 +6226,9 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         } else {
             Vec::new()
         };
+    // Read before the modal borrows the app: the About window's update line and download button.
+    let update_line = about_update_line(app);
+    let download_ready = matches!(app.updates.last, Some(crate::update::Outcome::Newer(_)));
     let Some(m) = app.modal.as_mut() else { return };
 
     let (title, labels, buttons): (&str, Vec<&str>, Vec<&str>) = match &m.kind {
@@ -6424,11 +6472,14 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::SpriteProperties => props.clone(),
         ModalKind::LayerProperties(_) => props.clone(),
         ModalKind::Background => vec!["Shown behind the artwork in the editor and in exports.".into()],
-        ModalKind::About => vec![
-            format!("Sprixel {}", env!("CARGO_PKG_VERSION")),
-            "A pixel-art and animation editor written in Rust.".into(),
-            "Saves .sprixel projects; exports PNG, sprite sheets and GIF.".into(),
-        ],
+        ModalKind::About => {
+            let lines = vec![
+                format!("Sprixel {}", env!("CARGO_PKG_VERSION")),
+                "A pixel-art and animation editor written in Rust.".into(),
+                "Saves .sprixel projects; exports PNG, sprite sheets and GIF.".into(),
+            ];
+            lines
+        }
         _ => vec![],
     };
 
@@ -6466,6 +6517,9 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
     if m.kind == ModalKind::Preferences {
         height += prefs_section(c, &prefs, Rect::new(0, 0, width, 0), 0, false);
     }
+    if m.kind == ModalKind::About {
+        height += ABOUT_BUTTONS_H + if update_line.is_some() { ABOUT_NOTE_H } else { 0 };
+    }
     let r = Rect::new((full.w - width) / 2, ((full.h - height) / 2).max(8), width, height);
     c.cv.blend_fill(Rect::new(r.x + 4, r.y + 6, r.w, r.h), 0, 100);
     c.cv.panel(r, 8, th.panel, th.border);
@@ -6489,6 +6543,29 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
 
     if m.kind == ModalKind::Preferences {
         y += prefs_section(c, &prefs, r, y, true);
+    }
+
+    if m.kind == ModalKind::About {
+        let check = Rect::new(r.x + 20, y, 168, 30);
+        if text_button(c, check, "Check for Updates", false) {
+            c.cmds.push(Cmd::CheckForUpdates);
+        }
+        if download_ready {
+            let open = Rect::new(check.right() + 8, y, 200, 30);
+            if text_button(c, open, "Open Download Page", false) {
+                c.cmds.push(Cmd::OpenRelease);
+            }
+        }
+        y += ABOUT_BUTTONS_H;
+        if let Some((line, tone)) = &update_line {
+            let colour = match tone {
+                UpdateTone::Neutral => th.dim,
+                UpdateTone::Current => th.success,
+                UpdateTone::Newer => th.danger,
+            };
+            c.cv.text(r.x + 20, y + 14, line, FS, colour);
+            y += ABOUT_NOTE_H;
+        }
     }
 
     if let Some(pk) = m.picker.as_mut() {
@@ -7389,5 +7466,42 @@ mod help_menu_tests {
         let list = command_list(&app);
         assert!(list.iter().any(|e| e.label == "Help › Documentation"));
         assert!(list.iter().any(|e| e.label == "Help › Sprixel Website"));
+    }
+}
+
+#[cfg(test)]
+mod update_window_tests {
+    use super::*;
+    use crate::update::{Outcome, Release};
+
+    #[test]
+    fn about_says_what_the_last_update_check_found() {
+        let mut app = crate::app::App::new();
+        assert_eq!(about_update_line(&app), None, "nothing is said before a check has run");
+        let newer = Release {
+            version: "0.5.0".into(),
+            date: "2027-03-01".into(),
+            url: "https://sprixel.org/".into(),
+            latest: false,
+        };
+        app.updates.last = Some(Outcome::Newer(newer));
+        assert_eq!(
+            about_update_line(&app),
+            Some(("Sprixel 0.5.0 is available, released 2027-03-01.".to_string(), UpdateTone::Newer))
+        );
+        app.updates.last = Some(Outcome::UpToDate);
+        assert_eq!(
+            about_update_line(&app),
+            Some(("You have the latest version of Sprixel.".to_string(), UpdateTone::Current))
+        );
+    }
+
+    #[test]
+    fn the_preferences_checkbox_turns_the_launch_check_off_and_marks_settings_dirty() {
+        let mut app = crate::app::App::new();
+        assert!(app.check_updates, "on by default");
+        app.run(crate::app::Cmd::SetCheckUpdates(false));
+        assert!(!app.check_updates);
+        assert!(app.settings_dirty, "the choice is saved with the other settings");
     }
 }

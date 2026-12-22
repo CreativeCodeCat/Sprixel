@@ -30,6 +30,7 @@ src/
 ├── settings.rs    preferences, recent files, recovery files, theme files
 ├── scripting.rs   Lua script engine, its sandbox and the `sprixel` API
 ├── plugins.rs     plugin folders, their permissions, settings and commands, effects and tools
+├── update.rs      checks sprixel.org for a newer release; the only module that uses the network
 ├── renderer.rs    framebuffer drawing: shapes, text, images, UI scale
 ├── canvas.rs      sprite viewport: zoom, pan, screen↔sprite mapping, overlays
 ├── icons.rs       vector UI icons
@@ -67,6 +68,7 @@ src/
 | `settings.rs` | exists | `settings.lua`, the history file, recovery files, themes |
 | `scripting.rs` | exists | the sandbox, the `sprixel` API and its permissions, the scripts folder |
 | `plugins.rs` | exists | `plugin.lua` tables, permissions, `plugins.json`, running plugin commands, effects and tools |
+| `update.rs` | exists | fetching `versions.json` from sprixel.org, comparing versions, the background check |
 | `renderer.rs` | exists | |
 | `canvas.rs` | exists | |
 | `icons.rs` | exists | |
@@ -80,6 +82,7 @@ Editor behaviour that belongs to a module but needs the whole editor state is wr
 - `core.rs` depends on nothing else in the crate. `doc.rs` depends only on `core.rs`.
 - The document modules (`doc`, `layers`, `animation`, `timeline`, `selection`, `history`, `palette`, `adjust`, `effects`, `tilemap`, `formats`, `sheet`) never draw or read input, so they can be unit-tested without a window.
 - `ui.rs` and `canvas.rs` draw state and turn input into commands. Editing goes through `app.rs`.
+- `update.rs` is the only module that opens network connections.
 - `platform.rs` is the only module that talks to the windowing libraries (`winit` and `softbuffer` today), so it can be swapped for another backend later.
 - When a module grows past about 1,500 lines it may become a folder with the same name (for example `ui.rs` plus `ui/panels.rs`), and its job stays the same. `app.rs`, `ui.rs`, `tools.rs`, `formats.rs`, `selection.rs`, `history.rs` and `doc.rs` are already past that. Splitting them is a separate change, not part of the feature that grew them.
 

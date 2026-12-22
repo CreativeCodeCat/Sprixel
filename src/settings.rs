@@ -67,7 +67,7 @@ fn category(key: &str) -> &'static str {
         "frames_advanced" | "loop" => "animation",
         "grid_size" | "rulers" | "show_grid" | "show_tile_grid" | "show_transparent" | "snap_to_grid" => "canvas",
         "brush" | "contiguous_fill" | "pixel_perfect" | "undo_steps" => "editing",
-        "autosave_seconds" | "restore_session" => "files",
+        "autosave_seconds" | "restore_session" | "check_updates" => "files",
         "middle_button" | "right_button" | "back_button" | "forward_button" | "side_buttons" | "pen_barrel_button"
         | "wheel" => "mouse",
         "custom_title_bar" | "theme" | "ui_scale" | "window" => "interface",
@@ -363,6 +363,8 @@ pub struct Settings {
     pub undo_limit: usize,
     /// Reopen `last_file` at startup.
     pub restore_session: bool,
+    /// Check the website for a newer release when Sprixel starts (see update.rs).
+    pub check_updates: bool,
     /// The mouse wheel scrolls the canvas instead of zooming it.
     pub wheel_scrolls: bool,
     /// A pen or touch that reports pressure sets the Brush's size from it.
@@ -419,6 +421,7 @@ impl Default for Settings {
             autosave_secs: 30,
             undo_limit: 200,
             restore_session: true,
+            check_updates: true,
             wheel_scrolls: false,
             pressure_size: false,
             pen_nib_angle: false,
@@ -526,6 +529,7 @@ impl Settings {
                     }
                 }
                 "restore_session" => s.restore_session = flag,
+                "check_updates" => s.check_updates = flag,
                 "wheel" => s.wheel_scrolls = v == "scroll",
                 "pressure_size" => s.pressure_size = flag,
                 "pen_nib_angle" => s.pen_nib_angle = flag,
@@ -607,6 +611,7 @@ impl Settings {
         kv("autosave_seconds", self.autosave_secs.to_string());
         kv("undo_steps", self.undo_limit.to_string());
         kv("restore_session", self.restore_session.to_string());
+        kv("check_updates", self.check_updates.to_string());
         kv("wheel", if self.wheel_scrolls { "scroll" } else { "zoom" }.to_string());
         kv("pressure_size", self.pressure_size.to_string());
         kv("pen_nib_angle", self.pen_nib_angle.to_string());
@@ -745,6 +750,7 @@ impl App {
         self.autosave_secs = s.autosave_secs as f64;
         self.undo_limit = s.undo_limit;
         self.restore_session = s.restore_session;
+        self.check_updates = s.check_updates;
         self.wheel_scrolls = s.wheel_scrolls;
         self.pressure_size = s.pressure_size;
         self.pen_nib_angle = s.pen_nib_angle;
@@ -789,6 +795,7 @@ impl App {
             autosave_secs: self.autosave_secs as u32,
             undo_limit: self.undo_limit,
             restore_session: self.restore_session,
+            check_updates: self.check_updates,
             wheel_scrolls: self.wheel_scrolls,
             pressure_size: self.pressure_size,
             pen_nib_angle: self.pen_nib_angle,
@@ -1417,5 +1424,23 @@ mod tests {
         // Palettes are no longer remembered between sessions; the line from older versions is skipped.
         let s = Settings::parse("palette = #010203,#040506\nbrush = 3");
         assert_eq!(s.brush, 3);
+    }
+}
+
+#[cfg(test)]
+mod update_setting_tests {
+    use super::*;
+
+    #[test]
+    fn the_update_check_is_on_by_default_and_its_choice_is_saved() {
+        assert!(Settings::default().check_updates, "the launch check is on until someone turns it off");
+        let off = Settings { check_updates: false, ..Settings::default() };
+        assert!(!Settings::parse(&off.to_text()).check_updates);
+        let on = Settings::parse(&Settings { check_updates: true, ..Settings::default() }.to_text());
+        assert!(on.check_updates);
+        assert!(
+            !Settings::parse("check_updates = maybe\n").check_updates,
+            "any value other than true is off, as for the other flags"
+        );
     }
 }

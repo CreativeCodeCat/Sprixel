@@ -38,6 +38,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Recent files
 - [x] Reopen closed documents — last 10, with their undo history
 - [x] Application preferences
+- [x] Update check — on launch (Preferences can turn it off) and from About; reads `versions.json` on sprixel.org and shows the download page when a newer release is listed
 - [x] Autosave
 - [x] Crash recovery
 - [x] Session restoration — reopens the tabs that were open

@@ -32,6 +32,7 @@ mod tilemap;
 mod timeline;
 mod tools;
 mod ui;
+mod update;
 #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
 mod wayland_dnd;
 
@@ -414,6 +415,10 @@ impl platform::Program for Editors {
                 app.open_path(f);
             }
             app.check_recovery();
+            // One check per launch, from the first window, and only if Preferences allows it.
+            if app.check_updates {
+                app.start_update_check(false);
+            }
         }
         let (w, h) = self.settings.window;
         let ctx = ui::Ctx::new(renderer::Canvas::new(w, h));

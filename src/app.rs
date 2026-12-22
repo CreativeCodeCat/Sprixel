@@ -371,6 +371,10 @@ pub enum Cmd {
     OpenDocs,
     OpenWebsite,
     OpenIssues,
+    CheckForUpdates,
+    /// Opens the download page of the newer release the last check found.
+    OpenRelease,
+    SetCheckUpdates(bool),
     SetTool(Tool),
     SwapColors,
     BrushSmaller,
@@ -1319,6 +1323,10 @@ pub struct App {
     pub forward_button: crate::tools::ButtonAction,
     /// Whether Preferences shows the back and forward rows (see settings). None until decided.
     pub side_buttons: Option<bool>,
+    /// Whether Sprixel checks for a newer release when it starts (see update.rs).
+    pub check_updates: bool,
+    /// The background update check and its most recent result.
+    pub updates: crate::update::Checker,
     /// What holding the pen's barrel button with the tip does on the canvas; None leaves it as it was.
     pub pen_barrel: Option<crate::tools::ButtonAction>,
     /// Shortcuts changed from their built-in ones, by the names in `REBINDABLE`.
@@ -1627,6 +1635,8 @@ impl App {
             back_button: crate::tools::ButtonAction::Nothing,
             forward_button: crate::tools::ButtonAction::Nothing,
             side_buttons: None,
+            check_updates: true,
+            updates: Default::default(),
             pen_barrel: None,
             right_button: crate::tools::ButtonAction::Secondary,
             plugins: Vec::new(),
@@ -2228,6 +2238,13 @@ impl App {
 
     pub fn tick(&mut self, dt_ms: f64) {
         self.poll_file_dialog();
+        if let Some((outcome, manual)) = self.updates.poll() {
+            // A newer release is worth a line on launch; "up to date" only matters when asked for.
+            let newer = matches!(outcome, crate::update::Outcome::Newer(_));
+            if manual || newer {
+                self.set_status(crate::update::describe(&outcome));
+            }
+        }
         self.status_age += dt_ms / 1000.0;
         self.autosave_age += dt_ms / 1000.0;
         let due = self.autosave_secs > 0.0 && self.autosave_age >= self.autosave_secs;
@@ -2935,6 +2952,11 @@ impl App {
                 self.set_status(format!("Could not open {}: {e}", path.display()));
             }
         }
+    }
+
+    /// Starts a check for a newer release in the background. `manual` is true for the About button.
+    pub fn start_update_check(&mut self, manual: bool) {
+        self.updates.start(env!("CARGO_PKG_VERSION"), manual);
     }
 
     /// Opens a web address in the default browser, reporting a failure in the status line.
@@ -4721,6 +4743,16 @@ impl App {
             OpenDocs => self.open_link(DOCS_URL),
             OpenWebsite => self.open_link(WEBSITE_URL),
             OpenIssues => self.open_link(ISSUES_URL),
+            CheckForUpdates => self.start_update_check(true),
+            OpenRelease => {
+                if let Some(crate::update::Outcome::Newer(release)) = self.updates.last.clone() {
+                    self.open_link(&release.url);
+                }
+            }
+            SetCheckUpdates(on) => {
+                self.check_updates = on;
+                self.settings_dirty = true;
+            }
 
             SetTool(t) => {
                 self.tool = t;
@@ -6466,6 +6498,7 @@ pub const REBINDABLE: &[(&str, &str, Cmd, Option<Chord>)] = &[
     ("open_docs", "Documentation", Cmd::OpenDocs, None),
     ("open_website", "Sprixel Website", Cmd::OpenWebsite, None),
     ("open_issues", "Report an Issue", Cmd::OpenIssues, None),
+    ("check_updates", "Check for Updates", Cmd::CheckForUpdates, None),
     ("align_selection_to_grid", "Align Selection to Grid", Cmd::AlignSelectionToGrid, None),
     ("animation_join", "Join with Previous Section", Cmd::AnimationJoin, None),
     ("animation_split", "Start Section at This Frame", Cmd::AnimationSplit, None),
