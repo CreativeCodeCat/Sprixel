@@ -2398,6 +2398,22 @@ mod tests {
     }
 
     #[test]
+    fn mirror_and_repeat_cells_mirror_inside_every_cell() {
+        let mut app = sketch_app();
+        app.doc = crate::doc::Sprite::new(64, 64);
+        app.tool = Tool::Pencil;
+        app.repeat_cell = Some((16, 16));
+        app.mirror_x = true;
+        app.canvas_press(0, (5, 5), (0, 0), &input());
+        app.canvas_release();
+        // Each cell has the stroke at local x 5 and its mirror image at local x 10 (15 - 5), in every cell.
+        for k in 0..4 {
+            assert_ne!(app.doc.cel(0, 0).get(16 * k + 5, 5)[3], 0, "cell {k}: the stroke");
+            assert_ne!(app.doc.cel(0, 0).get(16 * k + 10, 5)[3], 0, "cell {k}: its mirror image");
+        }
+    }
+
+    #[test]
     fn repeat_cells_copy_lines_and_shapes_too() {
         let mut app = sketch_app();
         app.doc = crate::doc::Sprite::new(64, 64);
