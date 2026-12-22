@@ -24,6 +24,12 @@ impl Document {
     }
 }
 
+/// An image export running on a thread of its own. `success` is the status line shown once it has written.
+pub(crate) struct ExportJob {
+    pub(crate) success: String,
+    pub(crate) done: Receiver<Result<(), String>>,
+}
+
 /// A project save running on a thread of its own. `done` yields the outcome once the file is written.
 pub(crate) struct SaveJob {
     pub(crate) path: PathBuf,
@@ -1596,6 +1602,10 @@ pub struct App {
     pub settings_dirty: bool,
     /// A project save of the active document running on a thread of its own.
     pub(crate) save_job: Option<SaveJob>,
+    /// Image exports running on threads of their own.
+    pub(crate) export_jobs: Vec<ExportJob>,
+    /// The recovery write of the autosave, while it runs on a thread of its own.
+    pub(crate) recovery_write: Option<Receiver<Result<(), String>>>,
     /// Write recovery copies of unsaved work (off in tests).
     pub autosave: bool,
     pub(crate) autosave_age: f64,
@@ -1811,6 +1821,8 @@ impl App {
             recent: Vec::new(),
             settings_dirty: false,
             save_job: None,
+            export_jobs: Vec::new(),
+            recovery_write: None,
             autosave: false,
             autosave_age: 0.0,
             themes: vec![("Dark".into(), Theme::DARK), ("Light".into(), Theme::LIGHT)],
@@ -2282,6 +2294,7 @@ impl App {
 
     pub fn tick(&mut self, dt_ms: f64) {
         self.poll_save(false);
+        self.poll_exports();
         self.poll_file_dialog();
         if let Some((outcome, manual)) = self.updates.poll() {
             // A newer release is worth a line on launch; "up to date" only matters when asked for.
@@ -2293,12 +2306,12 @@ impl App {
         self.status_age += dt_ms / 1000.0;
         self.autosave_age += dt_ms / 1000.0;
         let due = self.autosave_secs > 0.0 && self.autosave_age >= self.autosave_secs;
-        if self.autosave && self.any_dirty() && self.drag.is_none() && due {
+        // A write still running is left alone; the next one starts once it has finished.
+        if self.autosave && self.any_dirty() && self.drag.is_none() && due && self.recovery_write.is_none() {
             self.autosave_age = 0.0;
-            if let Err(e) = self.write_recovery() {
-                self.set_status(format!("Autosave failed: {e}"));
-            }
+            self.start_recovery_write();
         }
+        self.poll_recovery(false);
         self.advance_playback(dt_ms);
         self.advance_preview(dt_ms);
         self.advance_quick_preview(dt_ms);
@@ -2614,8 +2627,9 @@ impl App {
             }
             DialogFor::ExportPng => {
                 let p = Self::with_image_ext(path);
-                let r = formats::save_image(&p, &self.doc.artwork(self.frame));
-                self.report("Exported", &p, r);
+                let img = self.doc.artwork(self.frame);
+                let success = format!("Exported {}", p.display());
+                self.export_in_background(success, move || formats::save_image(&p, &img));
             }
             DialogFor::ExportLayers => self.export_layers_to(&Self::with_image_ext(path)),
             DialogFor::ExportSequence(selected) => {
@@ -2623,13 +2637,9 @@ impl App {
                 let frames = if selected { self.selected_frames() } else { (0..self.doc.frames.len()).collect() };
                 let images: Vec<Image> = frames.iter().map(|&f| self.doc.artwork(f)).collect();
                 let n = images.len();
-                match formats::save_sequence(&p, &images) {
-                    Ok(_) => {
-                        let s = if n == 1 { "" } else { "s" };
-                        self.set_status(format!("Exported {n} frame{s} as images beside {}", p.display()));
-                    }
-                    Err(e) => self.set_status(format!("Export failed: {e}")),
-                }
+                let s = if n == 1 { "" } else { "s" };
+                let success = format!("Exported {n} frame{s} as images beside {}", p.display());
+                self.export_in_background(success, move || formats::save_sequence(&p, &images).map(|_| ()));
             }
             DialogFor::ExportSheet => {
                 self.export_sheet_to(&Self::with_ext(path, "png"));
@@ -2807,6 +2817,95 @@ impl App {
         }
     }
 
+    /// Runs an image export on a thread of its own. `success` is the status line shown once the file is written,
+    /// or the error instead.
+    fn export_in_background(&mut self, success: String, write: impl FnOnce() -> Result<(), String> + Send + 'static) {
+        let (tx, done) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new().name("sprixel-export".into()).spawn(move || {
+            // If the app has gone, nothing is left to report to.
+            tx.send(write()).ok();
+        });
+        match spawned {
+            Ok(_) => {
+                self.set_status("Exporting…");
+                self.export_jobs.push(ExportJob { success, done });
+            }
+            Err(e) => self.set_status(format!("Export failed: could not start the export: {e}")),
+        }
+    }
+
+    /// Writes the autosave recovery copies on a thread of its own.
+    pub(crate) fn start_recovery_write(&mut self) {
+        let job = match self.recovery_job() {
+            Ok(job) => job,
+            Err(e) => return self.set_status(format!("Autosave failed: {e}")),
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new().name("sprixel-recovery".into()).spawn(move || {
+            // If the app has gone, nothing is left to report to.
+            tx.send(job.run()).ok();
+        });
+        match spawned {
+            Ok(_) => self.recovery_write = Some(rx),
+            Err(e) => self.set_status(format!("Autosave failed: could not start the write: {e}")),
+        }
+    }
+
+    /// Reports the autosave write if it has finished. With `wait`, blocks until it has.
+    pub(crate) fn poll_recovery(&mut self, wait: bool) {
+        let Some(rx) = self.recovery_write.take() else { return };
+        let outcome = if wait {
+            rx.recv().ok()
+        } else {
+            match rx.try_recv() {
+                Ok(result) => Some(result),
+                Err(TryRecvError::Empty) => {
+                    self.recovery_write = Some(rx);
+                    return;
+                }
+                Err(TryRecvError::Disconnected) => None,
+            }
+        };
+        match outcome {
+            Some(Ok(())) => {}
+            Some(Err(e)) => self.set_status(format!("Autosave failed: {e}")),
+            None => self.set_status("Autosave failed: the write stopped unexpectedly"),
+        }
+    }
+
+    /// Reports the exports that have finished, and keeps the rest for later.
+    pub(crate) fn poll_exports(&mut self) {
+        let mut jobs = std::mem::take(&mut self.export_jobs);
+        jobs.retain(|job| {
+            let outcome = match job.done.try_recv() {
+                Ok(result) => result,
+                Err(TryRecvError::Empty) => return true,
+                Err(TryRecvError::Disconnected) => Err("the export stopped unexpectedly".to_string()),
+            };
+            self.finish_export(job.success.clone(), outcome);
+            false
+        });
+        self.export_jobs = jobs;
+    }
+
+    fn finish_export(&mut self, success: String, result: Result<(), String>) {
+        match result {
+            Ok(()) => self.set_status(success),
+            Err(e) => self.set_status(format!("Export failed: {e}")),
+        }
+    }
+
+    /// Waits for every save and export still running, and records each one. Called before the window closes, so
+    /// no file is left half written.
+    pub(crate) fn finish_background(&mut self) {
+        self.poll_save(true);
+        self.poll_recovery(true);
+        for job in std::mem::take(&mut self.export_jobs) {
+            let result = job.done.recv().unwrap_or_else(|_| Err("the export stopped unexpectedly".to_string()));
+            self.finish_export(job.success, result);
+        }
+    }
+
     /// Records a background save that has finished. With `wait`, blocks until it has. Does nothing while the save
     /// still runs, unless waiting.
     pub(crate) fn poll_save(&mut self, wait: bool) {
@@ -2837,6 +2936,8 @@ impl App {
                 self.add_recent(&path);
                 self.file = Some(path.clone());
                 self.path = Some(path);
+                // The write below must not overlap an autosave write still running.
+                self.poll_recovery(true);
                 if self.autosave && !crate::settings::recovery_files_of(&self.recovery_tag).is_empty() {
                     if let Err(e) = self.write_recovery() {
                         self.set_status(format!("Project saved, but could not update recovery files: {e}"));
@@ -8136,6 +8237,29 @@ mod tests {
         assert_eq!(app.closed.len(), 2, "the oldest closed tab is dropped first");
         app.trim_closed(0);
         assert!(app.closed.is_empty());
+    }
+
+    #[test]
+    fn a_background_export_writes_the_image_and_reports_when_it_finishes() {
+        let dir = std::env::temp_dir().join(format!("sprixel-bg-export-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = App::new();
+        let target = dir.join("out.png");
+        let (p, img) = (target.clone(), Image::new(2, 2));
+        app.export_in_background(format!("Exported {}", target.display()), move || formats::save_image(&p, &img));
+        assert_eq!(app.status, "Exporting…");
+        app.finish_background();
+        assert!(app.export_jobs.is_empty());
+        assert_eq!(app.status, format!("Exported {}", target.display()));
+        assert!(target.exists());
+
+        // A failed export reports the error, and does not stop the app.
+        let missing = dir.join("missing").join("out.png");
+        let (p, img) = (missing.clone(), Image::new(2, 2));
+        app.export_in_background("Exported".into(), move || formats::save_image(&p, &img));
+        app.finish_background();
+        assert!(app.status.starts_with("Export failed: "), "got {:?}", app.status);
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

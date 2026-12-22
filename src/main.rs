@@ -532,8 +532,8 @@ impl platform::Program for Editors {
             return;
         }
         let Some(mut editor) = self.slots[slot].take() else { return };
-        // A save still running must land on disk before the marker is read below.
-        editor.app.poll_save(true);
+        // A save or export still running must land on disk before the marker is read below.
+        editor.app.finish_background();
         let app = &editor.app;
         // Anything still unsaved (for example after a crash of the desktop
         // session) is kept for recovery next time.

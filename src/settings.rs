@@ -10,6 +10,7 @@
 use crate::app::{App, Modal, ModalKind};
 use crate::core::rgba_to_u32;
 use crate::core::Rgba;
+use crate::doc::Sprite;
 use crate::formats;
 use crate::palette::{hex, parse_hex};
 use crate::ui::{Theme, WorkspaceLayout};
@@ -305,6 +306,51 @@ fn remove_pair(path: &Path) -> std::io::Result<()> {
     match std::fs::remove_file(path.with_extension("txt")) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
+    }
+}
+
+/// The recovery copies of one window's unsaved tabs, taken from the window so they can be written on a thread
+/// of its own. See `App::recovery_job`.
+pub struct RecoveryJob {
+    dir: PathBuf,
+    tag: String,
+    /// The copies this window wrote last time, in tab order.
+    previous: Vec<(PathBuf, PathBuf)>,
+    stamp: u128,
+    /// For each unsaved tab, in order: its description and a copy of its sprite and palette.
+    docs: Vec<(String, Sprite, Vec<Rgba>)>,
+}
+
+impl RecoveryJob {
+    /// Writes the copies. Give changed snapshots fresh names so a failed autosave cannot mix up two tabs' files.
+    /// Unchanged copies are kept, and the ones no longer needed are archived.
+    pub fn run(self) -> Result<(), String> {
+        std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+        let mut keep = Vec::new();
+        for (i, (description, sprite, palette)) in self.docs.iter().enumerate() {
+            let bytes = formats::encode_project(sprite, palette)?;
+            if let Some((p, m)) = self.previous.get(i) {
+                if std::fs::read_to_string(m).is_ok_and(|t| t == *description)
+                    && std::fs::read(p).is_ok_and(|old| old == bytes)
+                {
+                    keep.push(p.clone());
+                    continue;
+                }
+            }
+            let path = self.dir.join(format!("recovery-{}-{i:08}_{}.sprixel", self.tag, self.stamp));
+            let meta = path.with_extension("txt");
+            formats::write_atomically(&meta, description.as_bytes()).map_err(|e| e.to_string())?;
+            if let Err(e) = formats::write_atomically(&path, &bytes) {
+                std::fs::remove_file(meta).ok();
+                return Err(e.to_string());
+            }
+        }
+        for (p, _) in &self.previous {
+            if !keep.contains(p) {
+                archive(p).map_err(|e| e.to_string())?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -963,39 +1009,32 @@ impl App {
         self.settings_dirty = true;
     }
 
-    /// Give changed snapshots fresh names so a failed autosave cannot mix up two tabs' files.
+    /// Writes recovery copies of the unsaved tabs and waits for the write. See `recovery_job` for the parts that
+    /// can run on a thread of their own.
     pub fn write_recovery(&self) -> Result<(), String> {
+        self.recovery_job()?.run()
+    }
+
+    /// Copies what a recovery write needs off the window, so the write (encoding and files) can run on a thread
+    /// of its own. The copies are of the unsaved tabs only, and are taken now.
+    pub fn recovery_job(&self) -> Result<RecoveryJob, String> {
         let dir = state_dir().ok_or("No state directory")?;
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let previous = recovery_files_of(&self.recovery_tag);
-        let mut keep = Vec::new();
-        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
-        for (i, d) in self.documents().into_iter().filter(|d| d.dirty).enumerate() {
-            let original = d.path.map(|p| p.display().to_string()).unwrap_or_default();
-            let description = format!("{original}\n{}\n", d.name);
-            let bytes = formats::encode_project(d.doc, d.palette)?;
-            if let Some((p, m)) = previous.get(i) {
-                if std::fs::read_to_string(m).is_ok_and(|t| t == description)
-                    && std::fs::read(p).is_ok_and(|old| old == bytes)
-                {
-                    keep.push(p.clone());
-                    continue;
-                }
-            }
-            let path = dir.join(format!("recovery-{}-{i:08}_{stamp}.sprixel", self.recovery_tag));
-            let meta = path.with_extension("txt");
-            formats::write_atomically(&meta, description.as_bytes()).map_err(|e| e.to_string())?;
-            if let Err(e) = formats::write_atomically(&path, &bytes) {
-                std::fs::remove_file(meta).ok();
-                return Err(e.to_string());
-            }
-        }
-        for (p, _) in previous {
-            if !keep.contains(&p) {
-                archive(&p).map_err(|e| e.to_string())?;
-            }
-        }
-        Ok(())
+        let docs = self
+            .documents()
+            .into_iter()
+            .filter(|d| d.dirty)
+            .map(|d| {
+                let original = d.path.map(|p| p.display().to_string()).unwrap_or_default();
+                (format!("{original}\n{}\n", d.name), d.doc.clone(), d.palette.to_vec())
+            })
+            .collect();
+        Ok(RecoveryJob {
+            dir,
+            tag: self.recovery_tag.clone(),
+            previous: recovery_files_of(&self.recovery_tag),
+            stamp: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos(),
+            docs,
+        })
     }
 
     /// Removes this window's recovery files (its work is saved or discarded).
@@ -1276,8 +1315,36 @@ mod tests {
         assert!(!odd.pen_nib_angle, "the pen's angle is off unless it is switched on");
     }
 
+    /// The tests that recovery files set the state folder, which is process-wide, so they take turns.
+    fn state_lock() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[test]
+    fn an_autosave_write_runs_in_the_background_and_leaves_its_copies() {
+        let _state = state_lock();
+        let dir = std::env::temp_dir().join(format!("sprixel-recovery-bg-{}", std::process::id()));
+        std::env::set_var("XDG_STATE_HOME", &dir);
+        let mut app = App::new();
+        app.autosave = true;
+        app.name = "background".into();
+        app.doc.cel_mut(0, 0).set(1, 1, [5, 5, 5, 255]);
+        app.dirty = true;
+        app.recovery_tag = format!("{}-3", std::process::id());
+
+        app.start_recovery_write();
+        assert!(app.recovery_write.is_some(), "the write runs on its own thread");
+        app.poll_recovery(true);
+        assert!(app.recovery_write.is_none());
+        assert!(!app.status.starts_with("Autosave failed"), "got {:?}", app.status);
+        assert_eq!(recovery_files_of(&app.recovery_tag).len(), 1);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
     #[test]
     fn recovery_round_trip() {
+        let _state = state_lock();
         // Point the state directory at a throwaway folder for this test.
         let dir = std::env::temp_dir().join(format!("sprixel-recovery-{}", std::process::id()));
         std::env::set_var("XDG_STATE_HOME", &dir);
@@ -1335,6 +1402,8 @@ mod tests {
         timed.tick(1000.0);
         assert!(recovery_files_of(&timed.recovery_tag).is_empty(), "the interval has not passed yet");
         timed.tick(1500.0);
+        // The write runs on its own thread; wait for it before checking the files.
+        timed.poll_recovery(true);
         assert_eq!(recovery_files_of(&timed.recovery_tag).len(), 1, "after the interval the work is written");
         // Recovery Manager: a copy whose window is still open is refused; once that window has gone,
         // its copy can be opened (and archived) or deleted.

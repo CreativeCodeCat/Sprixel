@@ -661,7 +661,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] VSync configuration
 - [x] Frame rate control
 - [~] Memory management — undo history is capped at 512 MiB per document, and closed tabs share a 512 MiB budget with their pixels and history; the oldest go first
-- [~] Background processing — saving a project writes on a thread of its own; exports, conversions and recovery files still run on the main thread
+- [~] Background processing — saving a project, exporting a PNG or image sequence, and autosave recovery copies write on threads of their own; conversions and the other exports still run on the main thread
 - [~] Multithreaded operations — batch conversion (`--convert`) runs files on several threads; editing and export still run on the main thread
 
 ## 25. Advanced editing
