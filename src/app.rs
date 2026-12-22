@@ -412,6 +412,8 @@ pub enum Cmd {
     ToggleCanvasOnly,
     /// Puts every shortcut back to its built-in one.
     ResetShortcuts,
+    /// Opens the dialog that lists the commands whose shortcuts can be changed.
+    ChangeShortcuts,
     /// Starts changing the shortcut of rebindable command number `i` in `REBINDABLE`: the next key press is it.
     ShortcutChange(usize),
     /// Asks for a name and saves the current shortcuts as a profile.
@@ -748,6 +750,8 @@ pub enum ModalKind {
     /// Find and run any menu command by name (the UI runs the choice).
     CommandSearch,
     Shortcuts,
+    /// Lists the rebindable commands; a click on one starts changing its shortcut.
+    ChangeShortcuts,
     About,
 }
 
@@ -794,6 +798,8 @@ pub struct Modal {
     pub anchor: usize,
     /// The mouse is selecting text in the focused field.
     pub dragging: bool,
+    /// First row shown of a list too long for the dialog.
+    pub scroll: usize,
 }
 
 impl Modal {
@@ -809,6 +815,7 @@ impl Modal {
             caret: 0,
             anchor: 0,
             dragging: false,
+            scroll: 0,
         }
     }
 
@@ -996,8 +1003,6 @@ pub enum PopupKind {
     PluginEffects,
     /// Keyboard shortcuts, under Edit: changing them and the saved profiles.
     EditShortcuts,
-    /// The commands whose shortcuts can be changed, one row each.
-    ShortcutRows,
     /// The saved shortcut profiles, and saving the current ones.
     ShortcutProfiles,
     /// The saved profiles, to delete one.
@@ -1074,6 +1079,13 @@ pub struct Popup {
     pub kind: PopupKind,
     pub x: i32,
     pub y: i32,
+}
+
+/// A submenu open beside a menu, and how far its list is scrolled.
+#[derive(Clone, Copy, Debug)]
+pub struct OpenSubmenu {
+    pub at: Popup,
+    pub scroll: usize,
 }
 
 /// Tiled drawing: how strokes wrap around the sprite's edges.
@@ -1469,8 +1481,9 @@ pub struct App {
     pub cel_picks: BTreeSet<(usize, usize)>,
     /// The tag playback plays, if one was chosen. Selecting frames by hand clears it.
     pub play_tag: Option<usize>,
-    /// A submenu open beside the popup menu.
-    pub submenu: Option<Popup>,
+    /// The submenus open from the popup menu, each beside the one before it: the first is beside the
+    /// popup, and a submenu of a submenu is the next one in the list.
+    pub submenus: Vec<OpenSubmenu>,
     /// When the pointer first moved from the submenu's row onto another row of
     /// the menu. The submenu closes only after a short pause there.
     pub submenu_leave: Option<std::time::Instant>,
@@ -1678,7 +1691,7 @@ impl App {
             popup: None,
             start_page: true,
             popup_scroll: 0,
-            submenu: None,
+            submenus: Vec::new(),
             submenu_leave: None,
             polygon: None,
             transform: None,
@@ -3150,7 +3163,7 @@ impl App {
     pub fn shortcut_of(&self, id: &str) -> Option<Chord> {
         match self.shortcut_overrides.iter().find(|(i, _)| i == id) {
             Some((_, c)) => Some(*c),
-            None => REBINDABLE.iter().find(|(i, _, _, _)| *i == id).map(|(_, _, _, c)| *c),
+            None => REBINDABLE.iter().find(|(i, _, _, _)| *i == id).and_then(|(_, _, _, c)| *c),
         }
     }
 
@@ -3164,7 +3177,7 @@ impl App {
         }
         let moved = REBINDABLE
             .iter()
-            .any(|(id, _, _, default)| *default == chord && self.shortcut_overrides.iter().any(|(i, _)| i == id));
+            .any(|(id, _, _, default)| *default == Some(chord) && self.shortcut_overrides.iter().any(|(i, _)| i == id));
         moved.then_some(None)
     }
 
@@ -3183,7 +3196,7 @@ impl App {
             return Err(format!("{} is already used by another command ({other})", chord.text()));
         }
         self.shortcut_overrides.retain(|(i, _)| i != id);
-        if chord != *default {
+        if Some(chord) != *default {
             self.shortcut_overrides.push((id.to_string(), chord));
         }
         self.settings_dirty = true;
@@ -3277,21 +3290,27 @@ impl App {
                 return;
             }
         };
-        let effective: Vec<(String, Chord)> = REBINDABLE
+        // Each command's shortcut under the profile: the one it saves, or else its built-in one (none for a
+        // command that has no built-in shortcut).
+        let effective: Vec<(String, Option<Chord>)> = REBINDABLE
             .iter()
             .map(|(id, _, _, default)| {
-                let chord = saved.iter().find(|(x, _)| x == id).map(|(_, c)| *c).unwrap_or(*default);
+                let chord = saved.iter().find(|(x, _)| x == id).map(|(_, c)| *c).or(*default);
                 (id.to_string(), chord)
             })
             .collect();
-        if let Some(j) = (0..effective.len()).find(|&j| effective[..j].iter().any(|(_, c)| *c == effective[j].1)) {
-            let text = effective[j].1.text();
+        let taken = |c: &Option<Chord>| c.is_some_and(|c| effective.iter().filter(|(_, d)| *d == Some(c)).count() > 1);
+        if let Some(j) = (0..effective.len()).find(|&j| taken(&effective[j].1)) {
+            let text = effective[j].1.map(|c| c.text()).unwrap_or_default();
             self.set_status(format!("The profile {name} gives two commands {text}; it was not used"));
             return;
         }
         self.shortcut_overrides = effective
             .into_iter()
-            .filter(|(id, c)| REBINDABLE.iter().any(|(x, _, _, d)| *x == id.as_str() && d != c))
+            .filter_map(|(id, c)| {
+                let differs = REBINDABLE.iter().any(|(x, _, _, d)| *x == id.as_str() && *d != c);
+                c.filter(|_| differs).map(|c| (id, c))
+            })
             .collect();
         self.settings_dirty = true;
         self.set_status(format!("Using the shortcut profile {name}"));
@@ -4585,6 +4604,7 @@ impl App {
                 self.settings_dirty = true;
             }
             Shortcuts => self.modal = Some(Modal::new(ModalKind::Shortcuts, vec![String::new()])),
+            ChangeShortcuts => self.modal = Some(Modal::new(ModalKind::ChangeShortcuts, vec![String::new()])),
             About => self.modal = Some(Modal::new(ModalKind::About, vec![])),
 
             SetTool(t) => {
@@ -5944,7 +5964,11 @@ impl App {
                 self.modal = Some(m);
                 return;
             }
-            ModalKind::CommandSearch | ModalKind::Shortcuts | ModalKind::About | ModalKind::OnionSkin => Ok(()),
+            ModalKind::CommandSearch
+            | ModalKind::Shortcuts
+            | ModalKind::ChangeShortcuts
+            | ModalKind::About
+            | ModalKind::OnionSkin => Ok(()),
         };
         if let Err(e) = result {
             m.error = Some(e);
@@ -6253,45 +6277,259 @@ pub fn parse_corners(text: &str) -> Option<[(f64, f64); 4]> {
 
 /// The commands whose shortcut can be changed in the shortcut settings: a stable name (saved in settings), the
 /// command, and its built-in shortcut. Other keys keep their built-in meaning.
-pub const REBINDABLE: &[(&str, &str, Cmd, Chord)] = &[
-    ("new", "New sprite", Cmd::New, Chord::new(Key::N, true, false, false)),
-    ("open", "Open", Cmd::Open, Chord::new(Key::O, true, false, false)),
-    ("save", "Save", Cmd::Save, Chord::new(Key::S, true, false, false)),
-    ("save_as", "Save as", Cmd::SaveAs, Chord::new(Key::S, true, true, false)),
-    ("export_png", "Export image", Cmd::ExportPng, Chord::new(Key::E, true, true, false)),
-    ("quit", "Quit", Cmd::Quit, Chord::new(Key::Q, true, false, false)),
-    ("undo", "Undo", Cmd::Undo, Chord::new(Key::Z, true, false, false)),
-    ("redo", "Redo", Cmd::Redo, Chord::new(Key::Z, true, true, false)),
-    ("cut", "Cut", Cmd::Cut, Chord::new(Key::X, true, false, false)),
-    ("copy", "Copy", Cmd::Copy, Chord::new(Key::C, true, false, false)),
-    ("paste", "Paste", Cmd::Paste, Chord::new(Key::V, true, false, false)),
-    ("select_all", "Select all", Cmd::SelectAll, Chord::new(Key::A, true, false, false)),
-    ("deselect", "Deselect", Cmd::Deselect, Chord::new(Key::D, true, false, false)),
-    ("toggle_grid", "Show grid", Cmd::ToggleGrid, Chord::new(Key::G, true, false, false)),
-    ("toggle_snap_grid", "Snap to grid", Cmd::ToggleSnapGrid, Chord::new(Key::G, true, true, false)),
-    ("zoom_fit", "Zoom to fit", Cmd::ZoomFit, Chord::new(Key::Key0, true, false, false)),
-    ("zoom_actual", "Zoom to 100%", Cmd::ZoomActual, Chord::new(Key::Key1, true, false, false)),
-    ("zoom_in", "Zoom in", Cmd::ZoomIn, Chord::new(Key::Equal, false, false, false)),
-    ("zoom_out", "Zoom out", Cmd::ZoomOut, Chord::new(Key::Minus, false, false, false)),
-    ("command_search", "Command search", Cmd::CommandSearch, Chord::new(Key::K, true, false, false)),
-    ("preferences", "Preferences", Cmd::Preferences, Chord::new(Key::Comma, true, false, false)),
-    ("shortcuts", "Keyboard shortcuts", Cmd::Shortcuts, Chord::new(Key::F1, false, false, false)),
-    ("fullscreen", "Fullscreen", Cmd::ToggleFullscreen, Chord::new(Key::F11, false, false, false)),
-    ("toggle_onion", "Onion skin", Cmd::ToggleOnion, Chord::new(Key::F3, false, false, false)),
-    ("layer_rename", "Rename layer", Cmd::LayerRename, Chord::new(Key::F2, false, false, false)),
-    ("layer_new", "New layer", Cmd::LayerNew, Chord::new(Key::N, true, true, false)),
-    ("layer_duplicate", "Duplicate layer", Cmd::LayerDuplicate, Chord::new(Key::J, true, false, false)),
-    ("layer_merge_down", "Merge down", Cmd::LayerMergeDown, Chord::new(Key::E, true, false, false)),
-    ("layer_up", "Move layer up", Cmd::LayerUp, Chord::new(Key::RightBracket, true, false, false)),
-    ("layer_down", "Move layer down", Cmd::LayerDown, Chord::new(Key::LeftBracket, true, false, false)),
-    ("frame_new", "New frame", Cmd::FrameNew, Chord::new(Key::N, false, false, true)),
-    ("frame_duplicate", "Duplicate frame", Cmd::FrameDuplicate, Chord::new(Key::D, false, false, true)),
-    ("frame_delete", "Delete frame", Cmd::FrameDelete, Chord::new(Key::Delete, false, false, true)),
-    ("close_tab", "Close tab", Cmd::CloseTab, Chord::new(Key::W, true, false, false)),
-    ("reopen_closed", "Reopen closed tab", Cmd::ReopenClosed, Chord::new(Key::T, true, true, false)),
-    ("next_tab", "Next tab", Cmd::NextTab, Chord::new(Key::Tab, true, false, false)),
-    ("prev_tab", "Previous tab", Cmd::PrevTab, Chord::new(Key::Tab, true, true, false)),
-    ("swap_colours", "Swap colours", Cmd::SwapColors, Chord::new(Key::X, false, false, false)),
+pub const REBINDABLE: &[(&str, &str, Cmd, Option<Chord>)] = &[
+    ("new", "New sprite", Cmd::New, Some(Chord::new(Key::N, true, false, false))),
+    ("open", "Open", Cmd::Open, Some(Chord::new(Key::O, true, false, false))),
+    ("save", "Save", Cmd::Save, Some(Chord::new(Key::S, true, false, false))),
+    ("save_as", "Save as", Cmd::SaveAs, Some(Chord::new(Key::S, true, true, false))),
+    ("export_png", "Export image", Cmd::ExportPng, Some(Chord::new(Key::E, true, true, false))),
+    ("quit", "Quit", Cmd::Quit, Some(Chord::new(Key::Q, true, false, false))),
+    ("undo", "Undo", Cmd::Undo, Some(Chord::new(Key::Z, true, false, false))),
+    ("redo", "Redo", Cmd::Redo, Some(Chord::new(Key::Z, true, true, false))),
+    ("cut", "Cut", Cmd::Cut, Some(Chord::new(Key::X, true, false, false))),
+    ("copy", "Copy", Cmd::Copy, Some(Chord::new(Key::C, true, false, false))),
+    ("paste", "Paste", Cmd::Paste, Some(Chord::new(Key::V, true, false, false))),
+    ("select_all", "Select all", Cmd::SelectAll, Some(Chord::new(Key::A, true, false, false))),
+    ("deselect", "Deselect", Cmd::Deselect, Some(Chord::new(Key::D, true, false, false))),
+    ("toggle_grid", "Show grid", Cmd::ToggleGrid, Some(Chord::new(Key::G, true, false, false))),
+    ("toggle_snap_grid", "Snap to grid", Cmd::ToggleSnapGrid, Some(Chord::new(Key::G, true, true, false))),
+    ("zoom_fit", "Zoom to fit", Cmd::ZoomFit, Some(Chord::new(Key::Key0, true, false, false))),
+    ("zoom_actual", "Zoom to 100%", Cmd::ZoomActual, Some(Chord::new(Key::Key1, true, false, false))),
+    ("zoom_in", "Zoom in", Cmd::ZoomIn, Some(Chord::new(Key::Equal, false, false, false))),
+    ("zoom_out", "Zoom out", Cmd::ZoomOut, Some(Chord::new(Key::Minus, false, false, false))),
+    ("command_search", "Command search", Cmd::CommandSearch, Some(Chord::new(Key::K, true, false, false))),
+    ("preferences", "Preferences", Cmd::Preferences, Some(Chord::new(Key::Comma, true, false, false))),
+    ("shortcuts", "Keyboard shortcuts", Cmd::Shortcuts, Some(Chord::new(Key::F1, false, false, false))),
+    ("fullscreen", "Fullscreen", Cmd::ToggleFullscreen, Some(Chord::new(Key::F11, false, false, false))),
+    ("toggle_onion", "Onion skin", Cmd::ToggleOnion, Some(Chord::new(Key::F3, false, false, false))),
+    ("layer_rename", "Rename layer", Cmd::LayerRename, Some(Chord::new(Key::F2, false, false, false))),
+    ("layer_new", "New layer", Cmd::LayerNew, Some(Chord::new(Key::N, true, true, false))),
+    ("layer_duplicate", "Duplicate layer", Cmd::LayerDuplicate, Some(Chord::new(Key::J, true, false, false))),
+    ("layer_merge_down", "Merge down", Cmd::LayerMergeDown, Some(Chord::new(Key::E, true, false, false))),
+    ("layer_up", "Move layer up", Cmd::LayerUp, Some(Chord::new(Key::RightBracket, true, false, false))),
+    ("layer_down", "Move layer down", Cmd::LayerDown, Some(Chord::new(Key::LeftBracket, true, false, false))),
+    ("frame_new", "New frame", Cmd::FrameNew, Some(Chord::new(Key::N, false, false, true))),
+    ("frame_duplicate", "Duplicate frame", Cmd::FrameDuplicate, Some(Chord::new(Key::D, false, false, true))),
+    ("frame_delete", "Delete frame", Cmd::FrameDelete, Some(Chord::new(Key::Delete, false, false, true))),
+    ("close_tab", "Close tab", Cmd::CloseTab, Some(Chord::new(Key::W, true, false, false))),
+    ("reopen_closed", "Reopen closed tab", Cmd::ReopenClosed, Some(Chord::new(Key::T, true, true, false))),
+    ("next_tab", "Next tab", Cmd::NextTab, Some(Chord::new(Key::Tab, true, false, false))),
+    ("prev_tab", "Previous tab", Cmd::PrevTab, Some(Chord::new(Key::Tab, true, true, false))),
+    ("swap_colours", "Swap colours", Cmd::SwapColors, Some(Chord::new(Key::X, false, false, false))),
+    ("about", "About Sprixel", Cmd::About, None),
+    ("align_selection_to_grid", "Align Selection to Grid", Cmd::AlignSelectionToGrid, None),
+    ("animation_join", "Join with Previous Section", Cmd::AnimationJoin, None),
+    ("animation_split", "Start Section at This Frame", Cmd::AnimationSplit, None),
+    ("background_colour", "Background Colour", Cmd::BackgroundColour, None),
+    ("blur", "Blur", Cmd::Blur, None),
+    ("canvas_size", "Canvas Size", Cmd::CanvasSize, None),
+    ("cel_copy", "Copy Cels", Cmd::CelCopy, None),
+    ("cel_delete", "Delete Cels", Cmd::CelDelete, None),
+    ("cel_duplicate", "Duplicate Cels", Cmd::CelDuplicate, None),
+    ("cel_link", "Link Cels", Cmd::CelLink, None),
+    ("cel_move_earlier", "Move Cels Earlier", Cmd::CelMoveEarlier, None),
+    ("cel_move_later", "Move Cels Later", Cmd::CelMoveLater, None),
+    ("cel_paste", "Paste Cels", Cmd::CelPaste, None),
+    ("cel_properties", "Cel Properties", Cmd::CelProperties, None),
+    ("cel_unlink", "Unlink Cels", Cmd::CelUnlink, None),
+    ("clear_brush_tip", "Use Round Nib", Cmd::ClearBrushTip, None),
+    ("clear_canvas", "Clear Canvas", Cmd::ClearCanvas, None),
+    ("clear_guides", "Clear Guides", Cmd::ClearGuides, None),
+    ("clear_recent", "Clear Recent Files", Cmd::ClearRecent, None),
+    ("colour_balance", "Colour Balance", Cmd::ColourBalance, None),
+    ("continue_frames", "Continue Frames", Cmd::ContinueFrames, None),
+    ("contract_selection", "Contract Selection", Cmd::ContractSelection, None),
+    ("convolve", "Custom Kernel", Cmd::Convolve, None),
+    ("crop_sprite", "Crop to Selection", Cmd::CropSprite, None),
+    ("delete", "Delete", Cmd::Delete, Some(Chord::new(Key::Delete, false, false, false))),
+    ("delete_brush_preset", "Delete Last Preset", Cmd::DeleteBrushPreset, None),
+    ("delete_layout", "Delete Layout", Cmd::DeleteLayout, None),
+    ("desaturate", "Desaturate", Cmd::Desaturate, None),
+    ("dither", "Dither", Cmd::Dither, None),
+    ("drop_shadow", "Drop Shadow", Cmd::DropShadow, None),
+    ("duplicate_sprite", "Duplicate Sprite", Cmd::DuplicateSprite, None),
+    ("edit_last_script", "Edit Last Script", Cmd::EditLastScript, None),
+    ("expand_selection", "Expand Selection", Cmd::ExpandSelection, None),
+    ("export_atlas", "Export Texture Atlas", Cmd::ExportAtlas, None),
+    ("export_brush_presets", "Export Presets", Cmd::ExportBrushPresets, None),
+    ("export_gif", "Export Animated GIF", Cmd::ExportGif, None),
+    ("export_sheet", "Export Sprite Sheet", Cmd::ExportSheet, None),
+    ("export_slices", "Export Slices", Cmd::ExportSlices, None),
+    ("feather_selection", "Feather Selection", Cmd::FeatherSelection, None),
+    ("fill_selection", "Fill Selection", Cmd::FillSelection, None),
+    ("flip_h", "Flip Horizontal", Cmd::FlipH, None),
+    ("flip_selection_h", "Flip Selection Horizontally", Cmd::FlipSelectionH, None),
+    ("flip_selection_v", "Flip Selection Vertically", Cmd::FlipSelectionV, None),
+    ("flip_v", "Flip Vertical", Cmd::FlipV, None),
+    ("frame_copy", "Copy Frame", Cmd::FrameCopy, None),
+    ("frame_duration", "Frame Duration", Cmd::FrameDuration, None),
+    ("frame_first", "First Frame", Cmd::FrameFirst, Some(Chord::new(Key::Home, false, false, false))),
+    ("frame_last", "Last Frame", Cmd::FrameLast, Some(Chord::new(Key::End, false, false, false))),
+    ("frame_next", "Next Frame", Cmd::FrameNext, Some(Chord::new(Key::Period, false, false, false))),
+    ("frame_paste", "Paste Frame", Cmd::FramePaste, None),
+    ("frame_prev", "Previous Frame", Cmd::FramePrev, Some(Chord::new(Key::Comma, false, false, false))),
+    ("frame_rate", "Frame Rate", Cmd::FrameRate, None),
+    ("frame_recolour", "Recolour Swatch on This Frame", Cmd::FrameRecolour, None),
+    ("frame_recolour_clear", "Clear This Frame's Recolours", Cmd::FrameRecolourClear, None),
+    ("frame_reverse", "Reverse Frames", Cmd::FrameReverse, None),
+    ("free_transform", "Free Transform", Cmd::FreeTransform, None),
+    ("free_transform_values", "Free Transform by Values", Cmd::FreeTransformValues, None),
+    ("glow", "Glow", Cmd::Glow, None),
+    ("gradient_map", "Gradient Map", Cmd::GradientMap, None),
+    ("grayscale_sprite", "Convert to Grayscale", Cmd::GrayscaleSprite, None),
+    ("grid_size", "Grid Size", Cmd::GridSize, None),
+    ("import_brush_presets", "Import Presets", Cmd::ImportBrushPresets, None),
+    ("import_brush_tip", "Use a PNG as the Tip", Cmd::ImportBrushTip, None),
+    ("import_font", "Import Font", Cmd::ImportFont, None),
+    ("invert_colours", "Invert Colours", Cmd::InvertColours, None),
+    ("invert_selection", "Invert Selection", Cmd::InvertSelection, None),
+    ("layer_background_toggle", "Background Layer", Cmd::LayerBackgroundToggle, None),
+    ("layer_copy", "Copy Layer", Cmd::LayerCopy, None),
+    ("layer_delete", "Delete Layer", Cmd::LayerDelete, None),
+    ("layer_effect_apply", "Apply Layer Effects to Pixels", Cmd::LayerEffectApply, None),
+    ("layer_effect_clear", "Clear Layer Effects", Cmd::LayerEffectClear, None),
+    ("layer_effect_remove_last", "Remove Last Effect", Cmd::LayerEffectRemoveLast, None),
+    ("layer_export", "Export Layer as PNG", Cmd::LayerExport, None),
+    ("layer_export_selected", "Export Selected Layers as Images", Cmd::LayerExportSelected, None),
+    ("layer_export_tilemap", "Export Tilemap", Cmd::LayerExportTilemap, None),
+    ("layer_flatten", "Flatten Image", Cmd::LayerFlatten, None),
+    ("layer_import", "Import Layers", Cmd::LayerImport, None),
+    ("layer_import_reference", "Import as Reference", Cmd::LayerImportReference, None),
+    ("layer_import_tileset", "Import Tileset", Cmd::LayerImportTileset, None),
+    ("layer_new_folder", "New Folder", Cmd::LayerNewFolder, None),
+    ("layer_new_outside", "New Layer Outside Folder", Cmd::LayerNewOutside, None),
+    ("layer_paste", "Paste Layer", Cmd::LayerPaste, None),
+    ("layer_properties", "Layer Properties", Cmd::LayerProperties, None),
+    ("layer_reference_toggle", "Reference Layer", Cmd::LayerReferenceToggle, None),
+    ("layer_to_pixels", "Convert to Pixels", Cmd::LayerToPixels, None),
+    ("layer_to_tilemap", "Convert to Tilemap", Cmd::LayerToTilemap, None),
+    ("loop_toggle", "Loop", Cmd::LoopToggle, None),
+    ("new_script", "New Script", Cmd::NewScript, None),
+    ("new_window", "New Window", Cmd::NewWindow, None),
+    ("noise", "Noise", Cmd::Noise, None),
+    ("open_plugins_folder", "Open Plugins Folder", Cmd::OpenPluginsFolder, None),
+    ("open_scripts_folder", "Open Scripts Folder", Cmd::OpenScriptsFolder, None),
+    ("outline", "Outline", Cmd::Outline, None),
+    ("palette_add", "Add Primary Colour", Cmd::PaletteAdd, None),
+    ("palette_copy", "Copy Colour", Cmd::PaletteCopy, None),
+    ("palette_cycle_add", "Add Cycle", Cmd::PaletteCycleAdd, None),
+    ("palette_edit", "Edit Colour", Cmd::PaletteEdit, None),
+    ("palette_export", "Export Palette", Cmd::PaletteExport, None),
+    ("palette_from_sprite", "Palette from Sprite", Cmd::PaletteFromSprite, None),
+    ("palette_import", "Import Palette", Cmd::PaletteImport, None),
+    ("palette_paste", "Paste Colour", Cmd::PalettePaste, None),
+    ("palette_ramp", "Colour Ramp", Cmd::PaletteRamp, None),
+    ("palette_remove", "Remove Colour", Cmd::PaletteRemove, None),
+    ("palette_replace", "Replace Swatch with Primary", Cmd::PaletteReplace, None),
+    ("palette_reset", "Reset Palette", Cmd::PaletteReset, None),
+    ("palette_resize", "Resize Palette", Cmd::PaletteResize, None),
+    ("palette_save_as_preset", "Save as Preset", Cmd::PaletteSaveAsPreset, None),
+    ("palette_section_clear", "Clear Sections", Cmd::PaletteSectionClear, None),
+    ("palette_section_new", "New Section Here", Cmd::PaletteSectionNew, None),
+    ("palette_section_remove", "Remove Section", Cmd::PaletteSectionRemove, None),
+    ("palette_section_rename", "Rename Section", Cmd::PaletteSectionRename, None),
+    ("perspective_selection", "Perspective", Cmd::PerspectiveSelection, None),
+    ("perspective_values", "Perspective by Corners", Cmd::PerspectiveValues, None),
+    ("pipeline_clear", "Clear Pipeline", Cmd::PipelineClear, None),
+    ("pipeline_remove_last", "Remove Last Step", Cmd::PipelineRemoveLast, None),
+    ("pipeline_run", "Run Pipeline", Cmd::PipelineRun, None),
+    ("pipeline_show", "Show Pipeline", Cmd::PipelineShow, None),
+    ("pixelate", "Pixelate", Cmd::Pixelate, None),
+    ("play_speed", "Playback Speed", Cmd::PlaySpeed, None),
+    ("play_stop", "Stop", Cmd::PlayStop, None),
+    ("play_toggle", "Play or Pause", Cmd::PlayToggle, None),
+    ("plugin_reload", "Reload Plugins", Cmd::PluginReload, None),
+    ("preview_window", "Preview in New Window", Cmd::PreviewWindow, None),
+    ("previous_tool", "Previous Tool", Cmd::PreviousTool, Some(Chord::new(Key::Tab, false, true, false))),
+    ("reduce_colours", "Reduce Colours", Cmd::ReduceColours, None),
+    ("remove_unused_tiles", "Remove Unused Tiles", Cmd::RemoveUnusedTiles, None),
+    ("replace_colour", "Replace Colour", Cmd::ReplaceColour, None),
+    ("reset_default_palette", "Use Built-in Default", Cmd::ResetDefaultPalette, None),
+    ("reset_layout", "Reset Layout", Cmd::ResetLayout, None),
+    ("reset_shortcuts", "Reset All Shortcuts", Cmd::ResetShortcuts, None),
+    ("resize_sprite", "Resize Sprite", Cmd::ResizeSprite, None),
+    ("rotate_angle", "Rotate by Angle", Cmd::RotateAngle, None),
+    ("rotate_ccw", "Rotate 90° Anticlockwise", Cmd::RotateCcw, None),
+    ("rotate_cw", "Rotate 90° Clockwise", Cmd::RotateCw, None),
+    ("rotate_selection_by_angle", "Rotate Selection by Angle", Cmd::RotateSelectionByAngle, None),
+    ("rotate_selection_ccw", "Rotate Selection 90° Anticlockwise", Cmd::RotateSelectionCcw, None),
+    ("rotate_selection_cw", "Rotate Selection 90° Clockwise", Cmd::RotateSelectionCw, None),
+    ("rotate_selection_half", "Rotate Selection 180°", Cmd::RotateSelectionHalf, None),
+    ("run_last_script", "Run Last Script", Cmd::RunLastScript, None),
+    ("run_script_file", "Run Script", Cmd::RunScriptFile, None),
+    ("save_brush_preset", "Save Current as Preset", Cmd::SaveBrushPreset, None),
+    ("save_layout", "Save Layout As", Cmd::SaveLayout, None),
+    ("save_shortcut_profile", "Save Current as Profile", Cmd::SaveShortcutProfile, None),
+    ("scale_selection", "Scale Selection", Cmd::ScaleSelection, None),
+    ("select_contour", "Select Contour", Cmd::SelectContour, None),
+    ("selection_to_new_layer", "Selection to New Layer", Cmd::SelectionToNewLayer, None),
+    ("set_default_palette", "Set as Default Palette", Cmd::SetDefaultPalette, None),
+    ("sharpen", "Sharpen", Cmd::Sharpen, None),
+    ("smooth_scale_selection", "Smooth Scale Selection", Cmd::SmoothScaleSelection, None),
+    ("sprite_properties", "Sprite Properties", Cmd::SpriteProperties, None),
+    ("stroke_selection", "Stroke Selection", Cmd::StrokeSelection, None),
+    ("tag_add", "Add Tag from Selection", Cmd::TagAdd, None),
+    ("tilemap_flip_x", "Flip Tilemap Cells Horizontally", Cmd::TilemapFlipX, None),
+    ("tilemap_flip_y", "Flip Tilemap Cells Vertically", Cmd::TilemapFlipY, None),
+    ("tilemap_turn", "Turn Tilemap Cells", Cmd::TilemapTurn, None),
+    ("tile_size", "Tile Size", Cmd::TileSize, None),
+    (
+        "toggle_canvas_only",
+        "Hide Panels and Bars",
+        Cmd::ToggleCanvasOnly,
+        Some(Chord::new(Key::Tab, false, false, false)),
+    ),
+    ("toggle_cycles_playing", "Play Cycles in Preview", Cmd::ToggleCyclesPlaying, None),
+    ("toggle_grayscale_mode", "Grayscale Mode", Cmd::ToggleGrayscaleMode, None),
+    ("toggle_indexed", "Indexed Mode", Cmd::ToggleIndexed, None),
+    ("toggle_onion_current_only", "Onion Skin, Current Layer Only", Cmd::ToggleOnionCurrentOnly, None),
+    ("toggle_palette_lock", "Lock Palette", Cmd::TogglePaletteLock, None),
+    ("toggle_rulers", "Rulers", Cmd::ToggleRulers, None),
+    ("toggle_split_view", "Split View", Cmd::ToggleSplitView, None),
+    ("toggle_tile_grid", "Tile Grid", Cmd::ToggleTileGrid, None),
+    ("toggle_tile_preview", "Tile Preview (3 × 3)", Cmd::ToggleTilePreview, None),
+    ("toggle_transparent", "Show Transparent", Cmd::ToggleTransparent, None),
+    ("trim_sprite", "Trim Transparent Pixels", Cmd::TrimSprite, None),
+    ("tool_select", "Tool: select", Cmd::SetTool(Tool::Select), Some(Chord::new(Key::M, false, false, false))),
+    ("tool_pencil", "Tool: pencil", Cmd::SetTool(Tool::Pencil), Some(Chord::new(Key::B, false, false, false))),
+    ("tool_eraser", "Tool: eraser", Cmd::SetTool(Tool::Eraser), Some(Chord::new(Key::E, false, false, false))),
+    ("tool_fill", "Tool: fill", Cmd::SetTool(Tool::Fill), Some(Chord::new(Key::G, false, false, false))),
+    ("tool_picker", "Tool: picker", Cmd::SetTool(Tool::Picker), Some(Chord::new(Key::I, false, false, false))),
+    ("tool_line", "Tool: line", Cmd::SetTool(Tool::Line), Some(Chord::new(Key::L, false, false, false))),
+    ("tool_rectangle", "Tool: rectangle", Cmd::SetTool(Tool::Rectangle), Some(Chord::new(Key::U, false, false, false))),
+    ("tool_ellipse", "Tool: ellipse", Cmd::SetTool(Tool::Ellipse), Some(Chord::new(Key::O, false, false, false))),
+    ("tool_move", "Tool: move", Cmd::SetTool(Tool::Move), Some(Chord::new(Key::V, false, false, false))),
+    ("tool_hand", "Tool: hand", Cmd::SetTool(Tool::Hand), Some(Chord::new(Key::H, false, false, false))),
+    ("tool_freehand", "Tool: freehand", Cmd::SetTool(Tool::Freehand), Some(Chord::new(Key::F, false, false, false))),
+    ("tool_polygon", "Tool: polygon", Cmd::SetTool(Tool::Polygon), Some(Chord::new(Key::P, false, false, false))),
+    ("tool_spray", "Tool: spray", Cmd::SetTool(Tool::Spray), Some(Chord::new(Key::S, false, false, false))),
+    ("tool_airbrush", "Tool: airbrush", Cmd::SetTool(Tool::Airbrush), Some(Chord::new(Key::A, false, false, false))),
+    ("tool_gradient", "Tool: gradient", Cmd::SetTool(Tool::Gradient), Some(Chord::new(Key::D, false, false, false))),
+    ("tool_outline", "Tool: outline", Cmd::SetTool(Tool::Outline), Some(Chord::new(Key::T, false, false, false))),
+    ("tool_zoom", "Tool: zoom", Cmd::SetTool(Tool::Zoom), Some(Chord::new(Key::Z, false, false, false))),
+    ("tool_blur", "Tool: blur", Cmd::SetTool(Tool::Blur), Some(Chord::new(Key::R, false, false, false))),
+    ("tool_jumble", "Tool: jumble", Cmd::SetTool(Tool::Jumble), Some(Chord::new(Key::J, false, false, false))),
+    ("tool_curve", "Tool: curve", Cmd::SetTool(Tool::Curve), Some(Chord::new(Key::C, false, false, false))),
+    ("tool_bezier", "Tool: bezier", Cmd::SetTool(Tool::Bezier), Some(Chord::new(Key::W, false, false, false))),
+    ("tool_smudge", "Tool: smudge", Cmd::SetTool(Tool::Smudge), Some(Chord::new(Key::K, false, false, false))),
+    ("tool_shading", "Tool: shading", Cmd::SetTool(Tool::Shading), Some(Chord::new(Key::Q, false, false, false))),
+    (
+        "tool_colour_replace",
+        "Tool: colour replace",
+        Cmd::SetTool(Tool::ColourReplace),
+        Some(Chord::new(Key::N, false, false, false)),
+    ),
+    ("tool_text", "Tool: text", Cmd::SetTool(Tool::Text), Some(Chord::new(Key::Y, false, false, false))),
+    ("tool_ellipse_select", "Tool: ellipse select", Cmd::SetTool(Tool::EllipseSelect), None),
+    ("tool_lasso", "Tool: lasso", Cmd::SetTool(Tool::Lasso), None),
+    ("tool_polygon_lasso", "Tool: polygon lasso", Cmd::SetTool(Tool::PolygonLasso), None),
+    ("tool_magic_wand", "Tool: magic wand", Cmd::SetTool(Tool::MagicWand), None),
+    ("tool_brush", "Tool: brush", Cmd::SetTool(Tool::Brush), None),
+    ("tool_filled_rectangle", "Tool: filled rectangle", Cmd::SetTool(Tool::FilledRectangle), None),
+    ("tool_filled_ellipse", "Tool: filled ellipse", Cmd::SetTool(Tool::FilledEllipse), None),
+    ("tool_dither", "Tool: dither", Cmd::SetTool(Tool::Dither), None),
+    ("tool_tile", "Tool: tile", Cmd::SetTool(Tool::Tile), None),
+    ("tool_slice", "Tool: slice", Cmd::SetTool(Tool::Slice), None),
 ];
 
 /// Puts `name` at the front of a list of recent names, keeping at most `keep`.
@@ -7516,5 +7754,19 @@ mod tests {
             .count();
         assert_eq!(prompts, 2);
         assert!(app.quit);
+    }
+
+    #[test]
+    fn a_command_with_no_built_in_shortcut_can_be_given_one() {
+        use crate::platform::{Chord, Key};
+        let mut app = App::new();
+        assert_eq!(app.shortcut_of("about"), None, "About has no shortcut by default");
+        assert_eq!(app.rebound_command(Chord::new(Key::Y, true, true, true)), None);
+        app.set_shortcut("about", Chord::new(Key::Y, true, true, true)).unwrap();
+        assert_eq!(app.rebound_command(Chord::new(Key::Y, true, true, true)), Some(Some(Cmd::About)));
+        assert_eq!(app.shortcut_for_cmd(Cmd::About), Some(Chord::new(Key::Y, true, true, true)));
+        // Clearing the change puts the command back with no shortcut.
+        app.shortcut_overrides.retain(|(id, _)| id != "about");
+        assert_eq!(app.shortcut_of("about"), None);
     }
 }

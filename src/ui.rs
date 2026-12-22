@@ -2369,16 +2369,11 @@ fn menu_items(app: &App, kind: PopupKind) -> Vec<Item> {
             v
         }
         PopupKind::EditShortcuts => vec![
-            Item::Submenu { label: "Change a Shortcut", kind: PopupKind::ShortcutRows },
+            act("Change a Shortcut…", "", Cmd::ChangeShortcuts, true),
             Item::Submenu { label: "Profiles", kind: PopupKind::ShortcutProfiles },
             Sep,
             act("Reset All Shortcuts", "", Cmd::ResetShortcuts, !app.shortcut_overrides.is_empty()),
         ],
-        PopupKind::ShortcutRows => crate::app::REBINDABLE
-            .iter()
-            .enumerate()
-            .map(|(i, (_, label, _, _))| act(label, "", Cmd::ShortcutChange(i), true))
-            .collect(),
         PopupKind::ShortcutProfiles => {
             let mut v =
                 vec![act("Save Current as Profile…", "", Cmd::SaveShortcutProfile, app.shortcut_profile_dir.is_some())];
@@ -3018,6 +3013,10 @@ fn menu_window(heights: &[i32], start: usize, room: i32) -> (usize, i32) {
 }
 
 /// How long the pointer may rest on another row before an open submenu closes.
+/// The Change a Shortcut dialog's list: its height, and the height of each command's row.
+const CHANGE_BODY_H: i32 = 420;
+const CHANGE_ROW_H: i32 = 30;
+
 const SUBMENU_PAUSE: std::time::Duration = std::time::Duration::from_millis(300);
 
 /// Whether `sub` is one of the submenus of the menu `menu`. A submenu left over from another menu, such
@@ -3026,54 +3025,88 @@ fn submenu_belongs(app: &App, menu: PopupKind, sub: PopupKind) -> bool {
     menu_items(app, menu).iter().any(|it| matches!(it, Item::Submenu { kind, .. } if *kind == sub))
 }
 
+/// The scroll position of menu `level`: 0 is the popup menu, and each submenu is one more.
+fn menu_scroll(app: &App, level: usize) -> usize {
+    if level == 0 {
+        app.popup_scroll
+    } else {
+        app.submenus.get(level - 1).map_or(0, |s| s.scroll)
+    }
+}
+
 fn popup(app: &mut App, c: &mut Ctx) {
     let Some(p) = app.popup else {
-        app.submenu = None;
+        app.submenus.clear();
         app.submenu_leave = None;
         app.popup_scroll = 0;
         return;
     };
-    if app.submenu.is_some_and(|s| !submenu_belongs(app, p.kind, s.kind)) {
-        app.submenu = None;
-        app.submenu_leave = None;
+    // Each submenu must belong to the menu before it. Any that don't (a menu left over from another
+    // menu bar item, for one) and everything after them are dropped.
+    let mut parent = p.kind;
+    let mut keep = 0;
+    for s in &app.submenus {
+        if !submenu_belongs(app, parent, s.at.kind) {
+            break;
+        }
+        parent = s.at.kind;
+        keep += 1;
     }
+    app.submenus.truncate(keep);
     if p.kind == PopupKind::PalettePresets {
         let r = draw_preset_list(app, c, p);
         if c.inp.any_press() && !c.inp.used && !r.contains(c.inp.mx, c.inp.my) {
             app.popup = None;
-            app.submenu = None;
+            app.submenus.clear();
             c.inp.used = true;
         }
         return;
     }
-    let (r, sub_row_hovered) = draw_menu(app, c, p, None);
+    // Each menu is drawn beside the one before it. A menu may open a submenu while it is drawn, and
+    // that one is drawn in the same pass.
+    let (r0, hovered0) = draw_menu(app, c, p, None, 0);
+    let mut rects = vec![r0];
+    let mut hovered = vec![hovered0];
+    let mut level = 0;
+    while level < app.submenus.len() {
+        let at = app.submenus[level].at;
+        let (r, hov) = draw_menu(app, c, at, Some(rects[level]), level + 1);
+        rects.push(r);
+        hovered.push(hov);
+        level += 1;
+    }
     // The wheel scrolls a menu that is taller than the space below its anchor.
-    let wheel = c.take_wheel(r);
-    if wheel != 0.0 {
-        app.popup_scroll = (app.popup_scroll as i32 - wheel.signum() as i32).max(0) as usize;
-    }
-    // Moving to another row of the menu closes its submenu, but only after a
-    // short pause: the pointer often crosses other rows on its way to the submenu.
-    if sub_row_hovered {
-        app.submenu_leave = None;
-    } else if app.submenu.is_some() && c.hover(r) {
-        let since = *app.submenu_leave.get_or_insert_with(std::time::Instant::now);
-        if since.elapsed() >= SUBMENU_PAUSE {
-            app.submenu = None;
-            app.submenu_leave = None;
+    for (level, &r) in rects.iter().enumerate() {
+        let wheel = c.take_wheel(r);
+        if wheel != 0.0 {
+            let now = menu_scroll(app, level) as i32 - wheel.signum() as i32;
+            let now = now.max(0) as usize;
+            if level == 0 {
+                app.popup_scroll = now;
+            } else if let Some(s) = app.submenus.get_mut(level - 1) {
+                s.scroll = now;
+            }
         }
-    } else {
-        app.submenu_leave = None;
     }
-    let mut sub_rect = None;
-    if let Some(sp) = app.submenu {
-        sub_rect = Some(draw_menu(app, c, sp, Some(r)).0);
+    // Moving from a menu onto a row that doesn't open a submenu closes the submenus beside it, but only
+    // after a short pause: the pointer often crosses other rows on its way to a submenu.
+    let pointer = rects.iter().rposition(|r| r.contains(c.inp.mx, c.inp.my));
+    let close_from = pointer.filter(|&k| k < app.submenus.len() && !hovered[k]);
+    match close_from {
+        Some(k) => {
+            let since = *app.submenu_leave.get_or_insert_with(std::time::Instant::now);
+            if since.elapsed() >= SUBMENU_PAUSE {
+                app.submenus.truncate(k);
+                app.submenu_leave = None;
+            }
+        }
+        None => app.submenu_leave = None,
     }
     // A press anywhere outside the menus closes them and is swallowed.
-    let inside = r.contains(c.inp.mx, c.inp.my) || sub_rect.is_some_and(|s| s.contains(c.inp.mx, c.inp.my));
+    let inside = pointer.is_some();
     if c.inp.any_press() && !c.inp.used && !inside {
         app.popup = None;
-        app.submenu = None;
+        app.submenus.clear();
         c.inp.used = true;
     }
 }
@@ -3134,7 +3167,7 @@ fn draw_preset_list(app: &mut App, c: &mut Ctx, p: Popup) -> Rect {
         }
         if c.click(row) {
             app.popup = None;
-            app.submenu = None;
+            app.submenus.clear();
             c.cmds.push(Cmd::PalettePreset(i));
         } else if c.rclick(row) {
             app.popup = Some(Popup { kind: PopupKind::PresetCtx(i), x: c.inp.mx, y: c.inp.my });
@@ -3147,7 +3180,7 @@ fn draw_preset_list(app: &mut App, c: &mut Ctx, p: Popup) -> Rect {
 /// row is under the pointer. Hovering a submenu row opens that submenu beside it.
 /// A submenu (given its parent's box) opens to the left of the parent when the
 /// right side of the window has no room, so it never covers its parent.
-fn draw_menu(app: &mut App, c: &mut Ctx, p: Popup, parent: Option<Rect>) -> (Rect, bool) {
+fn draw_menu(app: &mut App, c: &mut Ctx, p: Popup, parent: Option<Rect>, level: usize) -> (Rect, bool) {
     let th = c.th;
     let items = menu_items(app, p.kind);
     let mut w = 180;
@@ -3174,9 +3207,9 @@ fn draw_menu(app: &mut App, c: &mut Ctx, p: Popup, parent: Option<Rect>) -> (Rec
         PopupKind::TextFont | PopupKind::BrushPresets => (win.h - p.y - 16).clamp(60, 8 + 10 * 28),
         _ => (win.h - p.y - 16).max(60),
     };
-    let (items, h) = if parent.is_none() && h > room {
+    let (items, h) = if h > room {
         let heights: Vec<i32> = items.iter().map(|it| if matches!(it, Item::Sep) { 9 } else { 28 }).collect();
-        let start = app.popup_scroll.min(items.len().saturating_sub(1));
+        let start = menu_scroll(app, level).min(items.len().saturating_sub(1));
         let (count, used) = menu_window(&heights, start, room);
         (items.into_iter().skip(start).take(count).collect(), used)
     } else {
@@ -3206,7 +3239,7 @@ fn draw_menu(app: &mut App, c: &mut Ctx, p: Popup, parent: Option<Rect>) -> (Rec
             Item::Submenu { label, kind } => {
                 let row = Rect::new(r.x + 4, yy, r.w - 8, 28);
                 let hov = c.hover(row);
-                let open = app.submenu.is_some_and(|s| s.kind == kind);
+                let open = app.submenus.get(level).is_some_and(|s| s.at.kind == kind);
                 if hov || open {
                     c.cv.fill_round(row, 4, th.accent);
                 }
@@ -3215,7 +3248,11 @@ fn draw_menu(app: &mut App, c: &mut Ctx, p: Popup, parent: Option<Rect>) -> (Rec
                 c.cv.icon(Icon::ArrowRight, row.right() - 22, row.y + 7, 14, fg);
                 if hov {
                     sub_row_hovered = true;
-                    app.submenu = Some(Popup { kind, x: r.right() + 2, y: row.y - 4 });
+                    if !open {
+                        app.submenus.truncate(level);
+                        let at = Popup { kind, x: r.right() + 2, y: row.y - 4 };
+                        app.submenus.push(crate::app::OpenSubmenu { at, scroll: 0 });
+                    }
                 }
                 yy += 28;
             }
@@ -3250,7 +3287,7 @@ fn draw_menu(app: &mut App, c: &mut Ctx, p: Popup, parent: Option<Rect>) -> (Rec
                 }
                 if enabled && c.click(row) {
                     app.popup = None;
-                    app.submenu = None;
+                    app.submenus.clear();
                     c.cmds.push(cmd);
                 }
                 yy += 28;
@@ -5209,35 +5246,35 @@ const SHORTCUTS: &[(&str, &str, &str)] = &[
     ("Edit", "Paste", "{paste}"),
     ("Edit", "Select all", "{select_all}"),
     ("Edit", "Deselect", "{deselect}"),
-    ("Edit", "Delete selection", "Delete"),
+    ("Edit", "Delete selection", "{delete}"),
     ("Edit", "Swap colours", "{swap_colours}"),
     ("Edit", "Search commands", "{command_search}"),
-    ("Tools", "Select", "M"),
-    ("Tools", "Pencil", "B"),
-    ("Tools", "Eraser", "E"),
-    ("Tools", "Fill", "G"),
-    ("Tools", "Eyedropper", "I"),
-    ("Tools", "Line", "L"),
-    ("Tools", "Rectangle", "U"),
-    ("Tools", "Ellipse", "O"),
-    ("Tools", "Move", "V"),
-    ("Tools", "Hand", "H"),
-    ("Tools", "Freehand", "F"),
-    ("Tools", "Polygon", "P"),
-    ("Tools", "Spray", "S"),
-    ("Tools", "Airbrush", "A"),
-    ("Tools", "Gradient", "D"),
-    ("Tools", "Outline", "T"),
-    ("Tools", "Zoom tool", "Z"),
-    ("Tools", "Blur", "R"),
-    ("Tools", "Jumble", "J"),
-    ("Tools", "Curve", "C"),
-    ("Tools", "Bezier", "W"),
-    ("Tools", "Smudge", "K"),
-    ("Tools", "Shading", "Q"),
-    ("Tools", "Colour replace", "N"),
-    ("Tools", "Text", "Y"),
-    ("Tools", "Previous tool", "Shift+Tab"),
+    ("Tools", "Select", "{tool_select}"),
+    ("Tools", "Pencil", "{tool_pencil}"),
+    ("Tools", "Eraser", "{tool_eraser}"),
+    ("Tools", "Fill", "{tool_fill}"),
+    ("Tools", "Eyedropper", "{tool_picker}"),
+    ("Tools", "Line", "{tool_line}"),
+    ("Tools", "Rectangle", "{tool_rectangle}"),
+    ("Tools", "Ellipse", "{tool_ellipse}"),
+    ("Tools", "Move", "{tool_move}"),
+    ("Tools", "Hand", "{tool_hand}"),
+    ("Tools", "Freehand", "{tool_freehand}"),
+    ("Tools", "Polygon", "{tool_polygon}"),
+    ("Tools", "Spray", "{tool_spray}"),
+    ("Tools", "Airbrush", "{tool_airbrush}"),
+    ("Tools", "Gradient", "{tool_gradient}"),
+    ("Tools", "Outline", "{tool_outline}"),
+    ("Tools", "Zoom tool", "{tool_zoom}"),
+    ("Tools", "Blur", "{tool_blur}"),
+    ("Tools", "Jumble", "{tool_jumble}"),
+    ("Tools", "Curve", "{tool_curve}"),
+    ("Tools", "Bezier", "{tool_bezier}"),
+    ("Tools", "Smudge", "{tool_smudge}"),
+    ("Tools", "Shading", "{tool_shading}"),
+    ("Tools", "Colour replace", "{tool_colour_replace}"),
+    ("Tools", "Text", "{tool_text}"),
+    ("Tools", "Previous tool", "{previous_tool}"),
     ("Drawing", "Smaller brush", "["),
     ("Drawing", "Bigger brush", "]"),
     ("Drawing", "Pick colour while drawing", "Alt+click"),
@@ -5254,7 +5291,7 @@ const SHORTCUTS: &[(&str, &str, &str)] = &[
     ("View", "Snap to grid", "{toggle_snap_grid}"),
     ("View", "Onion skin", "{toggle_onion}"),
     ("View", "Fullscreen", "{fullscreen}"),
-    ("View", "Hide or show panels and bars", "Tab"),
+    ("View", "Hide or show panels and bars", "{toggle_canvas_only}"),
     ("View", "Quick preview, while held", "`"),
     ("Selection", "Nudge selection", "Arrow keys"),
     ("Selection", "Drop floating pixels", "Enter"),
@@ -5273,10 +5310,10 @@ const SHORTCUTS: &[(&str, &str, &str)] = &[
     ("Frames", "New frame", "{frame_new}"),
     ("Frames", "Duplicate frame", "{frame_duplicate}"),
     ("Frames", "Delete frame", "{frame_delete}"),
-    ("Frames", "Previous frame", ","),
-    ("Frames", "Next frame", "."),
-    ("Frames", "First frame", "Home"),
-    ("Frames", "Last frame", "End"),
+    ("Frames", "Previous frame", "{frame_prev}"),
+    ("Frames", "Next frame", "{frame_next}"),
+    ("Frames", "First frame", "{frame_first}"),
+    ("Frames", "Last frame", "{frame_last}"),
     ("Frames", "Play or pause", "Enter"),
     ("Frames", "Pick several frames", "Ctrl+click"),
     ("Frames", "Pick several cels", "Ctrl+click"),
@@ -5937,6 +5974,30 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         _ => String::new(),
     };
     let shortcut_list = shortcut_sections(app, &shortcut_query);
+    // The rebindable commands for the Change a Shortcut dialog, as the filter narrows them: the
+    // index, the name, the key in use and whether its shortcut is being changed now.
+    let change_query = match app.modal.as_ref() {
+        Some(m) if m.kind == ModalKind::ChangeShortcuts => m.fields.first().cloned().unwrap_or_default(),
+        _ => String::new(),
+    };
+    let change_rows: Vec<(usize, String, String, bool)> =
+        if app.modal.as_ref().is_some_and(|m| m.kind == ModalKind::ChangeShortcuts) {
+            let words: Vec<String> = change_query.to_lowercase().split_whitespace().map(String::from).collect();
+            crate::app::REBINDABLE
+                .iter()
+                .enumerate()
+                .filter_map(|(i, (id, label, _, _))| {
+                    let keys = app.shortcut_of(id).map(|chord| chord.text()).unwrap_or_default();
+                    let text = format!("{label} {keys}").to_lowercase();
+                    words
+                        .iter()
+                        .all(|w| text.contains(w))
+                        .then(|| (i, label.to_string(), keys, app.shortcut_change == Some(i)))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
     let Some(m) = app.modal.as_mut() else { return };
 
     let (title, labels, buttons): (&str, Vec<&str>, Vec<&str>) = match &m.kind {
@@ -6072,6 +6133,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         // Drawn by `command_search` instead.
         ModalKind::CommandSearch => ("Search Commands", vec![], vec!["Close"]),
         ModalKind::Shortcuts => ("Keyboard Shortcuts", vec![], vec!["Close"]),
+        ModalKind::ChangeShortcuts => ("Change a Shortcut", vec![], vec!["Done"]),
         ModalKind::About => ("About Sprixel", vec![], vec!["Close"]),
         ModalKind::OnionSkin => ("Onion Skin", vec![], vec!["Done"]),
         ModalKind::SheetExport => ("Export Sprite Sheet", vec![], vec![]),
@@ -6174,6 +6236,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
 
     let width = match m.kind {
         ModalKind::Shortcuts => 1180,
+        ModalKind::ChangeShortcuts => 560,
         ModalKind::EditColor(_) => 460,
         ModalKind::Preferences => 520,
         _ => 420,
@@ -6197,6 +6260,9 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
     }
     if m.kind == ModalKind::Shortcuts {
         height += SHORTCUT_BODY_H + 8;
+    }
+    if m.kind == ModalKind::ChangeShortcuts {
+        height += CHANGE_BODY_H + 8;
     }
     if m.kind == ModalKind::Preferences {
         height += prefs_section(c, &prefs, Rect::new(0, 0, width, 0), 0, false);
@@ -6229,6 +6295,50 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
     if let Some(pk) = m.picker.as_mut() {
         picker_widget(c, pk, &mut m.fields[0], &mut m.fresh, Rect::new(r.x + 20, y, r.w - 40, PICK));
         y += PICK + SLIDERS_H + 16;
+    }
+
+    if m.kind == ModalKind::ChangeShortcuts {
+        // The filter box sits in the title row, as in the Keyboard Shortcuts dialog.
+        let focused = m.focus == 0;
+        let fr = Rect::new(r.right() - 300, r.y + 16, 280, 32);
+        c.cv.panel(fr, 5, th.field, if focused { th.accent } else { th.border });
+        let shown = if change_query.is_empty() { "type to filter".to_string() } else { format!("{change_query}|") };
+        let colour = if change_query.is_empty() { th.faint } else { th.text };
+        c.cv.text_mid(fr.x + 12, fr, &shown, FS, colour);
+
+        let body = Rect::new(r.x + 20, y, r.w - 40, CHANGE_BODY_H);
+        let visible = (CHANGE_BODY_H / CHANGE_ROW_H) as usize;
+        let wheel = c.take_wheel(body);
+        if wheel != 0.0 {
+            m.scroll = (m.scroll as i32 - wheel.signum() as i32).max(0) as usize;
+        }
+        let top = m.scroll.min(change_rows.len().saturating_sub(visible));
+        m.scroll = top;
+        if change_rows.is_empty() {
+            c.cv.text(body.x + 12, body.y + 20, "No command matches", FS, th.faint);
+        }
+        for (k, (i, label, keys, capturing)) in change_rows.iter().skip(top).take(visible).enumerate() {
+            let row = Rect::new(body.x, body.y + k as i32 * CHANGE_ROW_H, body.w, CHANGE_ROW_H - 2);
+            let hov = c.hover(row);
+            let lit = hov || *capturing;
+            if lit {
+                c.cv.fill_round(row, 4, th.accent);
+            }
+            let fg = if lit { th.on_accent } else { th.text };
+            c.cv.text_mid(row.x + 12, row, label, FS, fg);
+            let right = match (*capturing, keys.is_empty()) {
+                (true, _) => "Press a key…",
+                (false, true) => "None",
+                (false, false) => keys.as_str(),
+            };
+            let kw = c.cv.measure(right, FS_SMALL);
+            let dim = if lit { th.on_accent } else { th.dim };
+            c.cv.text_mid(row.right() - 12 - kw, row, right, FS_SMALL, dim);
+            if c.click(row) {
+                c.cmds.push(Cmd::ShortcutChange(*i));
+            }
+        }
+        y += CHANGE_BODY_H + 8;
     }
 
     if m.kind == ModalKind::Shortcuts {
@@ -6366,7 +6476,8 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         x -= 8;
     }
     let cancel_index = buttons.len() - 1;
-    let closes_only = matches!(m.kind, ModalKind::Shortcuts | ModalKind::About | ModalKind::OnionSkin);
+    let closes_only =
+        matches!(m.kind, ModalKind::Shortcuts | ModalKind::ChangeShortcuts | ModalKind::About | ModalKind::OnionSkin);
     if let Some(i) = choice {
         let cancels = i == cancel_index && buttons.len() > 1 && m.kind != ModalKind::Recover;
         if closes_only || cancels {
@@ -6651,8 +6762,11 @@ mod tests {
                 rest = &rest[close + 1..];
             }
         }
-        for (id, _, _, _) in crate::app::REBINDABLE {
-            assert!(seen.contains(*id), "{id} is missing from the shortcut list");
+        // Only commands with a built-in shortcut are in the F1 list; the rest have no key to show.
+        for (id, _, _, default) in crate::app::REBINDABLE {
+            if default.is_some() {
+                assert!(seen.contains(*id), "{id} is missing from the shortcut list");
+            }
         }
         // With a shortcut changed, the list shows the new one, not the built-in one.
         let mut app = editing_app();
@@ -6919,5 +7033,23 @@ mod home_layout_tests {
         let editing = Layout::new(&app, 1280, 820);
         assert!(!editing.panels.is_empty(), "panels come back with a sprite open");
         assert!(editing.view.y > home.view.y, "the tab bar and toolbars sit above the canvas");
+    }
+}
+
+#[cfg(test)]
+mod submenu_tests {
+    use super::*;
+
+    #[test]
+    fn a_submenu_can_open_its_own_submenus() {
+        let app = crate::app::App::new();
+        let edit = PopupKind::Menu(1);
+        assert!(submenu_belongs(&app, edit, PopupKind::EditShortcuts));
+        assert!(submenu_belongs(&app, PopupKind::EditShortcuts, PopupKind::ShortcutProfiles));
+        let change = menu_items(&app, PopupKind::EditShortcuts)
+            .iter()
+            .any(|it| matches!(it, Item::Act { cmd: Cmd::ChangeShortcuts, .. }));
+        assert!(change, "Change a Shortcut opens its dialog rather than a long submenu");
+        assert!(!submenu_belongs(&app, edit, PopupKind::ShortcutProfiles), "a menu's own submenus only");
     }
 }
