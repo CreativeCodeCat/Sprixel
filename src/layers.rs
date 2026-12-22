@@ -69,15 +69,15 @@ impl Sprite {
             // Both cels are merged as they are shown, so effects on either layer are baked into the result.
             let mut merged = self.shown_cel(f, at - 1).into_owned();
             let mut top = self.shown_cel(f, at).into_owned();
-            for p in &mut top.px {
-                *p = with_opacity(*p, opacity);
-            }
+            top.map_pixels(|p| with_opacity(p, opacity));
             if mode == crate::core::BlendMode::Normal {
                 merged.stamp(&top, 0, 0);
             } else {
-                for (d, s) in merged.px.iter_mut().zip(&top.px) {
+                for i in 0..merged.pixel_count() {
+                    let s = top.pixel(i);
                     if s[3] > 0 {
-                        *d = crate::core::blend(*d, *s, mode);
+                        let d = merged.pixel(i);
+                        merged.set_pixel(i, crate::core::blend(d, s, mode));
                     }
                 }
             }
@@ -143,9 +143,7 @@ impl Sprite {
         l.blend = crate::core::BlendMode::Normal;
         l.reference = false;
         for f in &mut self.frames {
-            for p in &mut Arc::make_mut(&mut f.cels[0]).px {
-                *p = crate::core::over(fill, *p);
-            }
+            Arc::make_mut(&mut f.cels[0]).map_pixels(|p| crate::core::over(fill, p));
         }
     }
 
@@ -521,7 +519,11 @@ mod tests {
         let shown = s.shown_cel(0, 0).into_owned();
         s.merge_down(1);
         assert_eq!(s.layers.len(), 1);
-        assert_eq!(s.frames[0].cels[0].px, shown.px, "the merged pixels are what the lower layer showed");
+        assert_eq!(
+            s.frames[0].cels[0].to_pixels(),
+            shown.to_pixels(),
+            "the merged pixels are what the lower layer showed"
+        );
         assert!(s.layers[0].effects.is_empty(), "the effects are now in the pixels");
     }
 
@@ -534,7 +536,7 @@ mod tests {
         s.flatten();
         assert_eq!(names(&s), ["Flattened"]);
         assert_eq!(s.frames[0].cels.len(), 1);
-        assert_eq!(s.frames[0].cels[0].px, shown.px);
+        assert_eq!(s.frames[0].cels[0].to_pixels(), shown.to_pixels());
         assert_eq!(s.frames[0].cels[0].get(0, 0), [0, 0, 255, 255], "the top layer's colour wins");
     }
 

@@ -144,7 +144,9 @@ pub fn run_pipeline(steps: &[Filter], img: &Image) -> Image {
 
 /// Applies `f` to every pixel of `img`, keeping its size.
 pub fn map_pixels(img: &Image, f: impl Fn(Rgba) -> Rgba) -> Image {
-    Image { w: img.w, h: img.h, px: img.px.iter().map(|&p| f(p)).collect() }
+    let mut out = img.clone();
+    out.map_pixels(f);
+    out
 }
 
 /// Adds grain to each opaque pixel: every channel moves by up to `amount` either way (1 to 100).
@@ -220,11 +222,11 @@ pub fn glow(img: &Image, radius: i32, colour: Rgba) -> Image {
 /// Maps each pixel's brightness onto a ramp from `dark` (black) to `light` (white). Alpha is kept.
 pub fn gradient_map(img: &Image, dark: Rgba, light: Rgba) -> Image {
     let mut out = img.clone();
-    for (p, q) in img.px.iter().zip(out.px.iter_mut()) {
+    out.map_pixels(|p| {
         let t = (0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32) / 255.0;
         let mix = |a: u8, b: u8| to_u8(a as f32 + (b as f32 - a as f32) * t);
-        *q = [mix(dark[0], light[0]), mix(dark[1], light[1]), mix(dark[2], light[2]), p[3]];
-    }
+        [mix(dark[0], light[0]), mix(dark[1], light[1]), mix(dark[2], light[2]), p[3]]
+    });
     out
 }
 
@@ -269,14 +271,14 @@ mod tests {
 
     fn filled(w: usize, h: usize, c: Rgba) -> Image {
         let mut img = Image::new(w, h);
-        img.px.iter_mut().for_each(|p| *p = c);
+        img.map_pixels(|_| c);
         img
     }
 
     #[test]
     fn sharpen_keeps_a_uniform_opaque_image_unchanged() {
         let img = filled(4, 3, [40, 80, 120, 255]);
-        assert_eq!(convolve(&img, &SHARPEN).px, img.px);
+        assert_eq!(convolve(&img, &SHARPEN).to_pixels(), img.to_pixels());
     }
 
     #[test]
@@ -319,11 +321,11 @@ mod tests {
     fn noise_is_deterministic_and_keeps_alpha_and_clear_pixels() {
         let img = filled(4, 4, [100, 100, 100, 255]);
         let a = noise(&img, 20);
-        assert_eq!(a.px, noise(&img, 20).px, "the same picture gets the same grain");
-        assert!(a.px.iter().all(|p| p[3] == 255 && p[0] == p[1] && p[1] == p[2] && p[0].abs_diff(100) <= 20));
-        assert_ne!(a.px, img.px, "some pixels change");
+        assert_eq!(a.to_pixels(), noise(&img, 20).to_pixels(), "the same picture gets the same grain");
+        assert!(a.pixels().all(|p| p[3] == 255 && p[0] == p[1] && p[1] == p[2] && p[0].abs_diff(100) <= 20));
+        assert_ne!(a.to_pixels(), img.to_pixels(), "some pixels change");
         let clear = filled(2, 2, CLEAR);
-        assert_eq!(noise(&clear, 50).px, clear.px, "clear pixels are left alone");
+        assert_eq!(noise(&clear, 50).to_pixels(), clear.to_pixels(), "clear pixels are left alone");
     }
 
     #[test]
@@ -374,13 +376,13 @@ mod tests {
     fn dither_to_two_levels_mixes_flat_grey_half_and_half() {
         let flat = filled(4, 4, [128, 128, 128, 255]);
         let out = dither(&flat, 2);
-        let whites = out.px.iter().filter(|p| p[0] == 255).count();
+        let whites = out.pixels().filter(|p| p[0] == 255).count();
         assert_eq!(whites, 8, "a half-grey block becomes half white");
-        assert!(out.px.iter().all(|p| p[0] == 0 || p[0] == 255));
+        assert!(out.pixels().all(|p| p[0] == 0 || p[0] == 255));
         let black = filled(2, 2, [0, 0, 0, 255]);
         let white = filled(2, 2, [255, 255, 255, 255]);
-        assert_eq!(dither(&black, 2).px, black.px);
-        assert_eq!(dither(&white, 2).px, white.px);
+        assert_eq!(dither(&black, 2).to_pixels(), black.to_pixels());
+        assert_eq!(dither(&white, 2).to_pixels(), white.to_pixels());
     }
 
     #[test]
@@ -388,7 +390,7 @@ mod tests {
         let mut img = filled(3, 3, [10, 20, 30, 255]);
         img.set(1, 1, [200, 100, 50, 255]);
         let identity: Kernel = ([[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 0.0]], 1.0);
-        assert_eq!(convolve(&img, &identity).px, img.px);
+        assert_eq!(convolve(&img, &identity).to_pixels(), img.to_pixels());
         // The 3 by 3 box average of the centre: (8 * 10 + 200) / 9 = 31.1, so 31.
         let box_kernel: Kernel = ([[1.0; 3]; 3], 9.0);
         assert_eq!(convolve(&img, &box_kernel).get(1, 1)[0], 31);
@@ -400,15 +402,15 @@ mod tests {
         img.set(2, 2, [9, 9, 9, 255]);
         let red = [255, 0, 0, 255];
         let outline_then_shadow = run_pipeline(&[Filter::Outline(red), Filter::DropShadow], &img);
-        assert_eq!(outline_then_shadow.px, drop_shadow(&outline(&img, red), 1, 1).px);
+        assert_eq!(outline_then_shadow.to_pixels(), drop_shadow(&outline(&img, red), 1, 1).to_pixels());
         let shadow_then_outline = run_pipeline(&[Filter::DropShadow, Filter::Outline(red)], &img);
-        assert_ne!(outline_then_shadow.px, shadow_then_outline.px, "the order changes the result");
+        assert_ne!(outline_then_shadow.to_pixels(), shadow_then_outline.to_pixels(), "the order changes the result");
     }
 
     #[test]
     fn an_empty_pipeline_changes_nothing_and_steps_have_names() {
         let img = filled(2, 2, [1, 2, 3, 255]);
-        assert_eq!(run_pipeline(&[], &img).px, img.px);
+        assert_eq!(run_pipeline(&[], &img).to_pixels(), img.to_pixels());
         assert_eq!(Filter::Noise(20).name(), "Noise, amount 20");
         assert_eq!(Filter::Dither(4).name(), "Dither, 4 levels");
         assert_eq!(Filter::Pixelate(8).name(), "Pixelate, 8 pixel blocks");

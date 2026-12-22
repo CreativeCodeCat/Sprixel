@@ -488,9 +488,7 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
                     _ => app.onion_tint,
                 };
                 if let Some(t) = tint {
-                    for p in ghost.px.iter_mut().filter(|p| p[3] > 0) {
-                        *p = [t[0], t[1], t[2], p[3]];
-                    }
+                    ghost.map_pixels(|p| if p[3] > 0 { [t[0], t[1], t[2], p[3]] } else { p });
                 }
                 (ghost, strength)
             })
@@ -506,7 +504,7 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
     let in_front = app.onion_in_front;
     let ghosts_over = |mut col: u32, i: usize| {
         for (o, strength) in &onions {
-            let p = o.px[i];
+            let p = o.pixel(i);
             if p[3] > 0 {
                 col = mix(col, rgba_to_u32(p), p[3] as u32 * strength / 100);
             }
@@ -530,7 +528,7 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
         if !in_front {
             col = ghosts_over(col, i);
         }
-        let p = comp.px[i];
+        let p = comp.pixel(i);
         if p[3] > 0 {
             col = mix(col, rgba_to_u32(p), p[3] as u32);
         }
@@ -837,9 +835,11 @@ fn merged_ghost(ghosts: &[(crate::doc::Image, u32)]) -> Option<(crate::doc::Imag
     let (first, _) = ghosts.first()?;
     let mut merged = crate::doc::Image::new(first.w, first.h);
     for (ghost, strength) in ghosts {
-        for (m, p) in merged.px.iter_mut().zip(&ghost.px) {
+        for i in 0..merged.pixel_count() {
+            let p = ghost.pixel(i);
             let a = p[3] as u32 * strength / 100;
-            *m = over(*m, [p[0], p[1], p[2], a as u8]);
+            let m = merged.pixel(i);
+            merged.set_pixel(i, over(m, [p[0], p[1], p[2], a as u8]));
         }
     }
     Some((merged, 100))
@@ -903,15 +903,15 @@ mod tests {
     fn the_merged_onion_skin_lays_the_ghosts_over_each_other() {
         use crate::doc::Image;
         let mut near = Image::new(2, 1);
-        near.px[0] = [0, 0, 255, 255];
+        near.set_pixel(0, [0, 0, 255, 255]);
         let mut far = Image::new(2, 1);
-        far.px[0] = [255, 0, 0, 255];
-        far.px[1] = [255, 0, 0, 255];
+        far.set_pixel(0, [255, 0, 0, 255]);
+        far.set_pixel(1, [255, 0, 0, 255]);
         // The far frame at 50% is laid under the near frame, which covers the first pixel.
         let (merged, strength) = merged_ghost(&[(far, 50), (near, 100)]).unwrap();
         assert_eq!(strength, 100, "the strength is in the alpha already");
-        assert_eq!(merged.px[0], [0, 0, 255, 255], "the nearest frame is on top");
-        assert_eq!(merged.px[1][3], 127, "the far frame shows at half strength where nothing covers it");
+        assert_eq!(merged.pixel(0), [0, 0, 255, 255], "the nearest frame is on top");
+        assert_eq!(merged.pixel(1)[3], 127, "the far frame shows at half strength where nothing covers it");
         assert!(merged_ghost(&[]).is_none(), "no frames, no ghost");
     }
 

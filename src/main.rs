@@ -53,7 +53,7 @@ fn screenshot(out: &std::path::Path, file: Option<&std::path::Path>) {
         ui::draw(&mut app, &mut ctx);
     }
     let px = ctx.cv.buf.iter().map(|&c| [(c >> 16) as u8, (c >> 8) as u8, c as u8, 255]).collect();
-    let img = doc::Image { w: ctx.cv.w as usize, h: ctx.cv.h as usize, px };
+    let img = doc::Image::from_pixels(ctx.cv.w as usize, ctx.cv.h as usize, px);
     if let Err(e) = formats::save_png(out, &img) {
         eprintln!("sprixel: {e}");
         std::process::exit(1);

@@ -27,6 +27,8 @@ impl Document {
 /// An image export running on a thread of its own. `success` is the status line shown once it has written.
 pub(crate) struct ExportJob {
     pub(crate) success: String,
+    /// A file to open in the default app once the export has written it.
+    pub(crate) open: Option<PathBuf>,
     pub(crate) done: Receiver<Result<(), String>>,
 }
 
@@ -1890,7 +1892,11 @@ impl App {
         }
         for f in &mut self.doc.frames {
             for img in &mut f.cels {
-                crate::palette::snap_to_palette(&mut Arc::make_mut(img).px, &self.palette);
+                let cel = Arc::make_mut(img);
+                let (w, h) = (cel.w, cel.h);
+                let mut px = cel.to_pixels();
+                crate::palette::snap_to_palette(&mut px, &self.palette);
+                *cel = Image::from_pixels(w, h, px);
             }
         }
     }
@@ -1918,7 +1924,7 @@ impl App {
     fn sprite_colours(&self) -> Vec<(Rgba, usize)> {
         let mut counts: std::collections::HashMap<Rgba, usize> = std::collections::HashMap::new();
         for img in self.doc.frames.iter().flat_map(|f| f.cels.iter()) {
-            for p in img.px.iter().filter(|p| p[3] >= 128) {
+            for p in img.pixels().filter(|p| p[3] >= 128) {
                 *counts.entry([p[0], p[1], p[2], 255]).or_insert(0) += 1;
             }
         }
@@ -2117,10 +2123,13 @@ impl App {
             list.iter().map(|&(c, _)| (c, reps[crate::palette::nearest_index(c, &reps)])).collect();
         self.push_undo_with_palette();
         for img in self.doc.frames.iter_mut().flat_map(|f| f.cels.iter_mut()) {
-            for p in Arc::make_mut(img).px.iter_mut().filter(|p| p[3] >= 128) {
+            Arc::make_mut(img).map_pixels(|p| {
+                if p[3] < 128 {
+                    return p;
+                }
                 let r = to_rep[&[p[0], p[1], p[2], 255]];
-                *p = [r[0], r[1], r[2], p[3]];
-            }
+                [r[0], r[1], r[2], p[3]]
+            });
         }
         self.remember_palette();
         self.palette = reps;
@@ -2139,7 +2148,7 @@ impl App {
             .frames
             .iter()
             .flat_map(|f| f.cels.iter())
-            .map(|img| img.px.iter().filter(|&&p| crate::adjust::desaturate(p) != p).count())
+            .map(|img| img.pixels().filter(|&p| crate::adjust::desaturate(p) != p).count())
             .sum();
         if changed == 0 {
             return 0;
@@ -2147,9 +2156,7 @@ impl App {
         self.push_undo();
         for f in &mut self.doc.frames {
             for img in &mut f.cels {
-                for p in &mut Arc::make_mut(img).px {
-                    *p = crate::adjust::desaturate(*p);
-                }
+                Arc::make_mut(img).map_pixels(crate::adjust::desaturate);
             }
         }
         changed
@@ -2650,14 +2657,16 @@ impl App {
             DialogFor::ExportLayer => {
                 if !self.doc.layers[self.layer].folder {
                     let p = Self::with_ext(path, "png");
-                    let r = formats::save_png(&p, self.doc.cel(self.frame, self.layer));
-                    self.report("Exported the layer to", &p, r);
+                    let cel = self.doc.cel(self.frame, self.layer).clone();
+                    let success = format!("Exported the layer to {}", p.display());
+                    self.export_in_background(success, move || formats::save_png(&p, &cel));
                 }
             }
             DialogFor::ExportGif(scale) => {
                 let p = Self::with_ext(path, "gif");
-                let r = formats::save_gif(&p, &self.doc, &self.palette, scale);
-                self.report("Exported GIF", &p, r);
+                let (doc, palette) = (self.doc.clone(), self.palette.clone());
+                let success = format!("Exported GIF {}", p.display());
+                self.export_in_background(success, move || formats::save_gif(&p, &doc, &palette, scale));
             }
             DialogFor::ImportPalette => self.import_palette_from(&path),
             DialogFor::ImportFont => self.import_font_from(&path),
@@ -2667,21 +2676,25 @@ impl App {
                 if p.extension().is_none_or(|e| e != "gpl" && e != "hex") {
                     p.set_extension("gpl");
                 }
-                let r = crate::palette::save_palette(&p, &self.palette);
-                self.report("Exported palette", &p, r);
+                let colours = self.palette.clone();
+                let success = format!("Exported palette {}", p.display());
+                self.export_in_background(success, move || crate::palette::save_palette(&p, &colours));
             }
             DialogFor::ImportLayers => self.import_layers(&path),
             DialogFor::ImportTileset => self.import_tileset_sheet(&path),
             DialogFor::ExportTilemap => {
                 let p = Self::with_ext(path, "png");
-                let r = formats::export_tilemaps(&p, &self.doc).map(|_| ());
-                self.report("Exported the tilemap to", &p, r);
+                let doc = self.doc.clone();
+                let success = format!("Exported the tilemap to {}", p.display());
+                self.export_in_background(success, move || formats::export_tilemaps(&p, &doc).map(|_| ()));
             }
             DialogFor::ExportSlices => {
                 let p = Self::with_ext(path, "json");
-                let r = formats::write_atomically(&p, formats::slices_json(&self.doc.slices).as_bytes())
-                    .map_err(|e| e.to_string());
-                self.report("Exported the slices to", &p, r);
+                let json = formats::slices_json(&self.doc.slices);
+                let success = format!("Exported the slices to {}", p.display());
+                self.export_in_background(success, move || {
+                    formats::write_atomically(&p, json.as_bytes()).map_err(|e| e.to_string())
+                });
             }
             DialogFor::ImportSlices => self.import_slices(&path),
             DialogFor::ImportSequence => self.import_sequence(std::slice::from_ref(&path)),
@@ -2820,6 +2833,16 @@ impl App {
     /// Runs an image export on a thread of its own. `success` is the status line shown once the file is written,
     /// or the error instead.
     fn export_in_background(&mut self, success: String, write: impl FnOnce() -> Result<(), String> + Send + 'static) {
+        self.start_export(success, None, write);
+    }
+
+    /// `export_in_background`, opening `open` in the default app once it has been written.
+    fn start_export(
+        &mut self,
+        success: String,
+        open: Option<PathBuf>,
+        write: impl FnOnce() -> Result<(), String> + Send + 'static,
+    ) {
         let (tx, done) = std::sync::mpsc::channel();
         let spawned = std::thread::Builder::new().name("sprixel-export".into()).spawn(move || {
             // If the app has gone, nothing is left to report to.
@@ -2828,7 +2851,7 @@ impl App {
         match spawned {
             Ok(_) => {
                 self.set_status("Exporting…");
-                self.export_jobs.push(ExportJob { success, done });
+                self.export_jobs.push(ExportJob { success, open, done });
             }
             Err(e) => self.set_status(format!("Export failed: could not start the export: {e}")),
         }
@@ -2882,15 +2905,22 @@ impl App {
                 Err(TryRecvError::Empty) => return true,
                 Err(TryRecvError::Disconnected) => Err("the export stopped unexpectedly".to_string()),
             };
-            self.finish_export(job.success.clone(), outcome);
+            self.finish_export(job.success.clone(), job.open.clone(), outcome);
             false
         });
         self.export_jobs = jobs;
     }
 
-    fn finish_export(&mut self, success: String, result: Result<(), String>) {
+    fn finish_export(&mut self, success: String, open: Option<PathBuf>, result: Result<(), String>) {
         match result {
-            Ok(()) => self.set_status(success),
+            Ok(()) => {
+                self.set_status(success);
+                if let Some(path) = open {
+                    if let Err(e) = platform::open_with_default_app(&path) {
+                        self.set_status(format!("Could not open {}: {e}", path.display()));
+                    }
+                }
+            }
             Err(e) => self.set_status(format!("Export failed: {e}")),
         }
     }
@@ -2902,7 +2932,7 @@ impl App {
         self.poll_recovery(true);
         for job in std::mem::take(&mut self.export_jobs) {
             let result = job.done.recv().unwrap_or_else(|_| Err("the export stopped unexpectedly".to_string()));
-            self.finish_export(job.success, result);
+            self.finish_export(job.success, job.open, result);
         }
     }
 
@@ -3057,7 +3087,8 @@ impl App {
             self.set_status("Pick a layer with pixels to export");
             return;
         }
-        let mut written = 0;
+        // The layers are copied now; the files are written in one background job, in order.
+        let mut files = Vec::with_capacity(layers.len());
         for li in layers {
             let tidy: String = self.doc.layers[li]
                 .name
@@ -3065,14 +3096,17 @@ impl App {
                 .map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' || c == '_' { c } else { '_' })
                 .collect();
             let file = dir.join(format!("{stem}-{:02}-{}.{ext}", li + 1, tidy.trim()));
-            if let Err(e) = formats::save_image(&file, &self.doc.shown_cel(self.frame, li)) {
-                self.set_status(format!("Export failed: {e}"));
-                return;
-            }
-            written += 1;
+            files.push((file, self.doc.shown_cel(self.frame, li).into_owned()));
         }
+        let written = files.len();
         let s = if written == 1 { "" } else { "s" };
-        self.set_status(format!("Exported {written} layer{s} as images beside {}", path.display()));
+        let success = format!("Exported {written} layer{s} as images beside {}", path.display());
+        self.export_in_background(success, move || {
+            for (file, img) in &files {
+                formats::save_image(file, img)?;
+            }
+            Ok(())
+        });
     }
 
     /// Adds one frame after the current frame for each image in `paths`, in file name order. Each picture goes on
@@ -3154,15 +3188,13 @@ impl App {
             return;
         };
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let mut r = formats::save_png(path, &sheet.image);
-        if r.is_ok() {
-            r = formats::write_atomically(
-                &path.with_extension("json"),
-                sheet::atlas_metadata(&sheet, &name).as_bytes(),
-            )
-            .map_err(|e| e.to_string());
-        }
-        self.report("Exported the texture atlas to", path, r);
+        let json = sheet::atlas_metadata(&sheet, &name);
+        let path = path.to_path_buf();
+        let success = format!("Exported the texture atlas to {}", path.display());
+        self.export_in_background(success, move || {
+            formats::save_png(&path, &sheet.image)?;
+            formats::write_atomically(&path.with_extension("json"), json.as_bytes()).map_err(|e| e.to_string())
+        });
     }
 
     pub(crate) fn export_sheet_to(&mut self, path: &Path) {
@@ -3170,17 +3202,19 @@ impl App {
         let Some(sheet) = self.sheet_preview().cloned() else { return };
         let path = path.to_path_buf();
         let image_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let mut r = formats::save_png(&path, &sheet.image);
-        if r.is_ok() && opts.json {
-            let json = sheet::metadata(&sheet, &self.doc, &opts, &image_name);
-            r = formats::write_atomically(&path.with_extension("json"), json.as_bytes()).map_err(|e| e.to_string());
-        }
-        self.report("Exported sprite sheet", &path, r.clone());
-        if r.is_ok() && opts.open {
-            if let Err(e) = platform::open_with_default_app(&path) {
-                self.set_status(format!("Could not open {}: {e}", path.display()));
+        let json = opts.json.then(|| sheet::metadata(&sheet, &self.doc, &opts, &image_name));
+        let success = format!("Exported sprite sheet {}", path.display());
+        // The sheet opens in the default app once it is written, if the options ask for that.
+        let open = opts.open.then(|| path.clone());
+        self.start_export(success, open, move || {
+            formats::save_png(&path, &sheet.image)?;
+            match json {
+                Some(json) => {
+                    formats::write_atomically(&path.with_extension("json"), json.as_bytes()).map_err(|e| e.to_string())
+                }
+                None => Ok(()),
             }
-        }
+        });
     }
 
     /// Starts a check for a newer release in the background. `manual` is true for the About button.
@@ -3200,13 +3234,6 @@ impl App {
         let upper = ext.to_uppercase();
         let name = format!("{}{suffix}.{ext}", self.name);
         self.ask_file(purpose, || platform::save_file_dialog(title, &[(&upper, &[ext])], &name))
-    }
-
-    pub(crate) fn report(&mut self, what: &str, path: &Path, r: Result<(), String>) {
-        match r {
-            Ok(()) => self.set_status(format!("{what} {}", path.display())),
-            Err(e) => self.set_status(format!("Export failed: {e}")),
-        }
     }
 
     /// Adds the layers of a file above the current layer: a PNG as one layer holding the image, centred
@@ -5243,16 +5270,12 @@ impl App {
                     .frames
                     .iter()
                     .flat_map(|f| f.cels.iter())
-                    .map(|img| img.px.iter().filter(|&&p| p == old).count())
+                    .map(|img| img.pixels().filter(|&p| p == old).count())
                     .sum();
                 self.push_undo_with_palette();
                 for f in &mut self.doc.frames {
                     for img in &mut f.cels {
-                        for p in &mut Arc::make_mut(img).px {
-                            if *p == old {
-                                *p = new;
-                            }
-                        }
+                        Arc::make_mut(img).map_pixels(|p| if p == old { new } else { p });
                     }
                 }
                 self.palette[self.palette_sel] = new;
@@ -7260,7 +7283,7 @@ mod tests {
     fn rotate_by_angle_dialog_turns_every_frame_and_can_be_undone() {
         let mut app = App::new();
         app.doc = Sprite::new(8, 8);
-        app.doc.cel_mut(0, 0).px.iter_mut().for_each(|p| *p = [9, 9, 9, 255]);
+        app.doc.cel_mut(0, 0).map_pixels(|_| [9, 9, 9, 255]);
         app.run(Cmd::RotateAngle);
         app.modal.as_mut().unwrap().fields = vec!["400".into()];
         app.modal_accept(0);
@@ -7278,7 +7301,7 @@ mod tests {
     fn skew_and_shear_grow_the_canvas_and_can_be_undone() {
         let mut app = App::new();
         app.doc = Sprite::new(4, 4);
-        app.doc.cel_mut(0, 0).px.iter_mut().for_each(|p| *p = [9, 9, 9, 255]);
+        app.doc.cel_mut(0, 0).map_pixels(|_| [9, 9, 9, 255]);
         app.run(Cmd::SlantDialog { vertical: false, centred: false });
         assert!(app.modal.is_some());
         app.modal.as_mut().unwrap().fields = vec!["1".into(), "2".into()];
@@ -7438,6 +7461,7 @@ mod tests {
         assert_eq!(app.doc.slices, list);
         assert_eq!(app.slice_selected(), Some(0));
         app.export_atlas_to(&dir.join("atlas.png"));
+        app.finish_background();
         assert!(dir.join("atlas.png").exists() && dir.join("atlas.json").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -7968,8 +7992,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("sprixel-import-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("pic.png");
-        let mut img = Image::new(3, 1);
-        img.px = vec![[200, 10, 10, 255], [0, 0, 0, 0], [200, 10, 10, 255]];
+        let img = Image::from_pixels(3, 1, vec![[200, 10, 10, 255], [0, 0, 0, 0], [200, 10, 10, 255]]);
         crate::formats::save_png(&path, &img).unwrap();
         let mut app = App::new();
         app.open_path(&path);
@@ -8087,9 +8110,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("sprixel-sequence-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut blue = Image::new(4, 4);
-        blue.px.iter_mut().for_each(|p| *p = [0, 0, 255, 255]);
+        blue.map_pixels(|_| [0, 0, 255, 255]);
         let mut red = Image::new(4, 4);
-        red.px.iter_mut().for_each(|p| *p = [255, 0, 0, 255]);
+        red.map_pixels(|_| [255, 0, 0, 255]);
         // Given out of order: the file names decide the order.
         let (b, a) = (dir.join("b.bmp"), dir.join("a.bmp"));
         formats::save_image(&b, &red).unwrap();
@@ -8101,8 +8124,8 @@ mod tests {
         app.import_sequence(&[b, a]);
         assert_eq!(app.doc.frames.len(), 3);
         assert_eq!(app.frame, 1, "the first imported frame is selected");
-        assert_eq!(app.doc.cel(1, 0).px[0], [0, 0, 255, 255]);
-        assert_eq!(app.doc.cel(2, 0).px[0], [255, 0, 0, 255]);
+        assert_eq!(app.doc.cel(1, 0).pixel(0), [0, 0, 255, 255]);
+        assert_eq!(app.doc.cel(2, 0).pixel(0), [255, 0, 0, 255]);
         assert!(app.can_undo(), "one undo step covers the whole import");
     }
 
@@ -8114,13 +8137,14 @@ mod tests {
         app.doc = Sprite::from_image(Image::new(2, 2));
         app.doc.layers.push(Layer::new("Ink & Shade"));
         app.doc.frames[0].cels.push(Arc::new(Image::new(2, 2)));
-        app.doc.cel_mut(0, 1).px[0] = [0, 255, 0, 255];
+        app.doc.cel_mut(0, 1).set_pixel(0, [0, 255, 0, 255]);
         app.layer = 0;
         app.layer_picks = [1].into_iter().collect();
         app.export_layers_to(&dir.join("sheet.bmp"));
+        app.finish_background();
         assert!(dir.join("sheet-01-Layer 1.bmp").exists(), "{}", app.status);
         let back = formats::load_image(&dir.join("sheet-02-Ink _ Shade.bmp")).unwrap();
-        assert_eq!(back.px[0], [0, 255, 0, 255]);
+        assert_eq!(back.pixel(0), [0, 255, 0, 255]);
     }
 
     #[test]
@@ -8129,10 +8153,10 @@ mod tests {
         let cel = fit_to_sprite(&big, 4, 4);
         assert_eq!((cel.w, cel.h), (4, 4));
         let mut small = Image::new(2, 2);
-        small.px.iter_mut().for_each(|p| *p = [9, 9, 9, 255]);
+        small.map_pixels(|_| [9, 9, 9, 255]);
         let cel = fit_to_sprite(&small, 6, 6);
-        assert_eq!(cel.px[2 * 6 + 2], [9, 9, 9, 255], "centred");
-        assert_eq!(cel.px[0], CLEAR, "the rest is clear");
+        assert_eq!(cel.pixel(2 * 6 + 2), [9, 9, 9, 255], "centred");
+        assert_eq!(cel.pixel(0), CLEAR, "the rest is clear");
     }
 
     #[test]
@@ -8160,6 +8184,7 @@ mod tests {
         assert!(app.modal.is_some(), "cancelling keeps the options open");
         app.file_dialog = Some((DialogFor::ExportSheet, platform::FileDialog::closed(Some(dir.join("sheet")))));
         app.poll_file_dialog();
+        app.finish_background();
         assert!(dir.join("sheet.png").exists());
         assert!(app.modal.is_none(), "the options close once the sheet is written");
         let _ = std::fs::remove_dir_all(&dir);
@@ -8237,6 +8262,45 @@ mod tests {
         assert_eq!(app.closed.len(), 2, "the oldest closed tab is dropped first");
         app.trim_closed(0);
         assert!(app.closed.is_empty());
+    }
+
+    #[test]
+    fn palette_slice_and_layer_exports_run_in_the_background() {
+        let dir = std::env::temp_dir().join(format!("sprixel-bg-misc-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = App::new();
+
+        let palette = dir.join("colours.gpl");
+        app.dialog_done(DialogFor::ExportPalette, palette.clone());
+        assert_eq!(app.status, "Exporting…");
+        app.finish_background();
+        assert_eq!(app.status, format!("Exported palette {}", palette.display()));
+        assert!(palette.exists());
+
+        let slices = dir.join("slices.json");
+        app.dialog_done(DialogFor::ExportSlices, slices.clone());
+        app.finish_background();
+        assert_eq!(app.status, format!("Exported the slices to {}", slices.display()));
+        assert!(slices.exists());
+
+        app.export_layers_to(&dir.join("layers.png"));
+        app.finish_background();
+        assert!(app.status.starts_with("Exported 1 layer as images beside "), "got {:?}", app.status);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_gif_export_runs_in_the_background_and_reports_its_file() {
+        let dir = std::env::temp_dir().join(format!("sprixel-bg-gif-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = App::new();
+        let target = dir.join("anim.gif");
+        app.dialog_done(DialogFor::ExportGif(1), target.clone());
+        assert_eq!(app.status, "Exporting…");
+        app.finish_background();
+        assert_eq!(app.status, format!("Exported GIF {}", target.display()));
+        assert!(target.exists());
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

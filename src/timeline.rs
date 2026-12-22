@@ -498,7 +498,7 @@ mod tests {
         assert_eq!(s.cel(0, 0).get(0, 0)[3], 0, "the old pixel is gone");
         assert_eq!(s.cel(0, 0).get(1, 1), [1, 0, 0, 255]);
         s.shift_cel(0, 0, -5, 0);
-        assert!(s.cel(0, 0).px.iter().all(|p| p[3] == 0), "a pixel pushed off the sprite is lost");
+        assert!(s.cel(0, 0).pixels().all(|p| p[3] == 0), "a pixel pushed off the sprite is lost");
     }
 
     #[test]

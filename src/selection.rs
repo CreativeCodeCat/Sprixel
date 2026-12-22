@@ -83,15 +83,15 @@ impl SelectionMask {
     /// a mask along with the pixels it selects.
     fn to_image(&self) -> Image {
         let mut img = Image::new(self.rect.w as usize, self.rect.h as usize);
-        for (px, &w) in img.px.iter_mut().zip(&self.weights) {
-            *px = [255, 255, 255, w];
+        for (i, &w) in self.weights.iter().enumerate() {
+            img.set_pixel(i, [255, 255, 255, w]);
         }
         img
     }
 
     /// The mask an image of weights describes, placed at `rect`. None when that is a plain rectangle.
     fn from_image(rect: IRect, img: &Image) -> Option<SelectionMask> {
-        let weights: Vec<u8> = img.px.iter().map(|p| p[3]).collect();
+        let weights: Vec<u8> = img.pixels().map(|p| p[3]).collect();
         if weights.iter().all(|&w| w == 255) {
             return None;
         }
@@ -1122,7 +1122,7 @@ mod shape_tests {
         app.selection = Some(IRect::new(0, 0, 2, 1));
         app.transform_selection(SelOp::Clockwise).unwrap();
         assert_eq!(app.selection, Some(IRect::new(0, 0, 1, 2)));
-        let opaque = app.cel().px.iter().filter(|p| p[3] > 0).count();
+        let opaque = app.cel().pixels().filter(|p| p[3] > 0).count();
         assert_eq!(opaque, 2);
 
         let mut tight = app_with(4, 1);
@@ -1258,7 +1258,7 @@ mod feather_tests {
         assert_eq!(app.cel().get(1, 1), [255, 0, 0, 255]);
         assert_eq!(app.cel().get(2, 0), BLUE);
         assert_eq!(app.cel().get(3, 1), BLUE);
-        let colours: std::collections::HashSet<[u8; 4]> = app.cel().px.iter().copied().collect();
+        let colours: std::collections::HashSet<[u8; 4]> = app.cel().pixels().collect();
         assert!(colours.iter().all(|c| *c == CLEAR || *c == [255, 0, 0, 255] || *c == BLUE), "no blended colours");
     }
 
@@ -1307,7 +1307,7 @@ mod turn_tests {
     }
 
     fn opaque(app: &App) -> usize {
-        app.cel().px.iter().filter(|p| p[3] > 0).count()
+        app.cel().pixels().filter(|p| p[3] > 0).count()
     }
 
     #[test]
@@ -1389,8 +1389,8 @@ mod turn_tests {
         soft.doc.cel_mut(0, 0).set(1, 0, BLUE);
         soft.selection = Some(IRect::new(0, 0, 2, 1));
         soft.scale_selection(4, 1, true).unwrap();
-        assert!(hard.cel().px.iter().all(|c| *c == CLEAR || *c == RED || *c == BLUE));
-        assert!(soft.cel().px.iter().any(|c| *c != CLEAR && *c != RED && *c != BLUE), "the middle is a blend");
+        assert!(hard.cel().pixels().all(|c| c == CLEAR || c == RED || c == BLUE));
+        assert!(soft.cel().pixels().any(|c| c != CLEAR && c != RED && c != BLUE), "the middle is a blend");
     }
 
     #[test]

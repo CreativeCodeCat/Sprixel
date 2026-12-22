@@ -880,11 +880,11 @@ pub fn flood_fill(img: &mut Image, x: i32, y: i32, color: Rgba, limit: Option<IR
             continue;
         }
         let i = py as usize * img.w + px as usize;
-        if seen[i] || !same(img.px[i], target) {
+        if seen[i] || !same(img.pixel(i), target) {
             continue;
         }
         seen[i] = true;
-        img.px[i] = color;
+        img.set_pixel(i, color);
         let around: &[(i32, i32)] = if diagonal { &NEIGHBOURS_8 } else { &NEIGHBOURS_4 };
         stack.extend(around.iter().map(|&(dx, dy)| (px + dx, py + dy)));
     }
@@ -899,10 +899,10 @@ pub fn replace_color(img: &mut Image, x: i32, y: i32, color: Rgba, limit: Option
     let target = img.get(x, y);
     let same = |a: Rgba| a == target || (a[3] == 0 && target[3] == 0);
     let w = img.w;
-    for (i, p) in img.px.iter_mut().enumerate() {
+    for i in 0..img.pixel_count() {
         let (px, py) = ((i % w) as i32, (i / w) as i32);
-        if same(*p) && limit.is_none_or(|r| r.contains(px, py)) {
-            *p = color;
+        if same(img.pixel(i)) && limit.is_none_or(|r| r.contains(px, py)) {
+            img.set_pixel(i, color);
         }
     }
 }
@@ -1971,12 +1971,11 @@ impl App {
         }
         let cel = self.cel();
         let pixels: Vec<(i32, i32, Rgba, Rgba)> = cel
-            .px
-            .iter()
-            .zip(&draft.base.px)
+            .pixels()
+            .zip(draft.base.pixels())
             .enumerate()
             .filter(|(_, (drawn, before))| drawn != before)
-            .map(|(i, (drawn, before))| ((i % cel.w) as i32, (i / cel.w) as i32, *before, *drawn))
+            .map(|(i, (drawn, before))| ((i % cel.w) as i32, (i / cel.w) as i32, before, drawn))
             .collect();
         let (frame, layer) = (self.frame, self.layer);
         let placed = PlacedText {
@@ -2573,12 +2572,12 @@ mod tests {
         app.tool = Tool::Jumble;
         app.doc.cel_mut(0, 0).set(5, 5, [255, 0, 0, 255]);
         app.doc.cel_mut(0, 0).set(6, 5, [0, 0, 255, 255]);
-        let opaque = |app: &App| app.doc.cel(0, 0).px.iter().filter(|c| c[3] != 0).count();
+        let opaque = |app: &App| app.doc.cel(0, 0).pixels().filter(|c| c[3] != 0).count();
         assert_eq!(opaque(&app), 2);
         app.canvas_press(0, (5, 5), (0, 0), &input());
         assert_eq!(opaque(&app), 2, "no pixels are added or lost");
         let cel = app.doc.cel(0, 0);
-        assert!(cel.px.contains(&[255, 0, 0, 255]) && cel.px.contains(&[0, 0, 255, 255]));
+        assert!(cel.to_pixels().contains(&[255, 0, 0, 255]) && cel.to_pixels().contains(&[0, 0, 255, 255]));
     }
 
     #[test]
@@ -2861,7 +2860,7 @@ mod tests {
         let two = app.text_preview("H", ink);
         assert_eq!((two.w, two.h), (12, 14), "twice the size");
         assert_eq!(two.get(1, 1), ink, "each font pixel is a 2 by 2 block");
-        assert_eq!(app.doc.cel(0, 0).px.iter().filter(|p| p[3] > 0).count(), 0, "the canvas is not drawn on");
+        assert_eq!(app.doc.cel(0, 0).pixels().filter(|p| p[3] > 0).count(), 0, "the canvas is not drawn on");
     }
 
     #[test]
@@ -3160,7 +3159,7 @@ mod tests {
         app.text_type('H');
         let layout = &app.text_draft.as_ref().expect("still typing").layout;
         assert!(layout.width() > 0 && layout.height > 0, "laid out in the outline font");
-        assert!(app.doc.cel(0, 0).px.iter().any(|p| p[3] > 0), "some pixels are drawn");
+        assert!(app.doc.cel(0, 0).pixels().any(|p| p[3] > 0), "some pixels are drawn");
     }
 
     #[test]
@@ -3193,7 +3192,7 @@ mod tests {
     fn escape_cancels_typed_text_and_its_undo_step() {
         let mut app = sketch_app();
         app.tool = Tool::Text;
-        let before = app.doc.cel(0, 0).px.clone();
+        let before = app.doc.cel(0, 0).to_pixels();
         let undo_steps = app.undo_steps();
         app.canvas_press(0, (1, 1), (0, 0), &input());
         let mut typed = input();
@@ -3203,7 +3202,7 @@ mod tests {
         esc.keys = vec![crate::platform::Key::Escape];
         app.handle_keys(&esc);
         assert!(app.text_draft.is_none());
-        assert_eq!(app.doc.cel(0, 0).px, before);
+        assert_eq!(app.doc.cel(0, 0).to_pixels(), before);
         assert_eq!(app.undo_steps(), undo_steps);
     }
 
@@ -3265,14 +3264,14 @@ mod tests {
     fn cancelling_a_polygon_restores_the_picture_and_its_undo_step() {
         let mut app = sketch_app();
         app.tool = Tool::Polygon;
-        let before = app.doc.cel(0, 0).px.clone();
+        let before = app.doc.cel(0, 0).to_pixels();
         let undo_steps = app.undo_steps();
         let inp = input();
         app.canvas_press(0, (2, 2), (0, 0), &inp);
         app.canvas_press(0, (8, 2), (0, 0), &inp);
         app.cancel_polygon();
         assert!(app.polygon.is_none());
-        assert_eq!(app.doc.cel(0, 0).px, before);
+        assert_eq!(app.doc.cel(0, 0).to_pixels(), before);
         assert_eq!(app.undo_steps(), undo_steps);
     }
 
@@ -3519,7 +3518,7 @@ mod tests {
     fn fill_respects_limit() {
         let mut img = Image::new(4, 4);
         flood_fill(&mut img, 0, 0, [9, 9, 9, 255], Some(IRect::new(0, 0, 2, 2)), false);
-        assert_eq!(img.px.iter().filter(|p| p[3] == 255).count(), 4);
+        assert_eq!(img.pixels().filter(|p| p[3] == 255).count(), 4);
     }
 
     #[test]

@@ -18,16 +18,56 @@ pub fn blank_cels(w: usize, h: usize, n: usize) -> Vec<Arc<Image>> {
     vec![blank; n]
 }
 
+/// A picture of `w` × `h` pixels. Its pixels are read and changed through the methods below, so how they are
+/// stored can change without touching the callers.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Image {
     pub w: usize,
     pub h: usize,
-    pub px: Vec<Rgba>,
+    px: Vec<Rgba>,
 }
 
 impl Image {
     pub fn new(w: usize, h: usize) -> Self {
         Self { w, h, px: vec![CLEAR; w * h] }
+    }
+
+    /// An image of `w` × `h` pixels taken from `px`, row by row. `px` must hold exactly `w * h` pixels.
+    pub fn from_pixels(w: usize, h: usize, px: Vec<Rgba>) -> Self {
+        assert_eq!(px.len(), w * h, "an image holds w × h pixels");
+        Self { w, h, px }
+    }
+
+    /// How many pixels the image holds.
+    pub fn pixel_count(&self) -> usize {
+        self.w * self.h
+    }
+
+    /// The pixel at row-major index `i`.
+    pub fn pixel(&self, i: usize) -> Rgba {
+        self.px[i]
+    }
+
+    /// Sets the pixel at row-major index `i`.
+    pub fn set_pixel(&mut self, i: usize, c: Rgba) {
+        self.px[i] = c;
+    }
+
+    /// Every pixel, row by row.
+    pub fn pixels(&self) -> impl Iterator<Item = Rgba> + '_ {
+        self.px.iter().copied()
+    }
+
+    /// Replaces every pixel with `f` of it.
+    pub fn map_pixels(&mut self, mut f: impl FnMut(Rgba) -> Rgba) {
+        for p in &mut self.px {
+            *p = f(*p);
+        }
+    }
+
+    /// A copy of every pixel, row by row.
+    pub fn to_pixels(&self) -> Vec<Rgba> {
+        self.px.clone()
     }
 
     pub fn in_bounds(&self, x: i32, y: i32) -> bool {
@@ -36,7 +76,7 @@ impl Image {
 
     pub fn get(&self, x: i32, y: i32) -> Rgba {
         if self.in_bounds(x, y) {
-            self.px[y as usize * self.w + x as usize]
+            self.pixel(y as usize * self.w + x as usize)
         } else {
             CLEAR
         }
@@ -44,7 +84,7 @@ impl Image {
 
     pub fn set(&mut self, x: i32, y: i32, c: Rgba) {
         if self.in_bounds(x, y) {
-            self.px[y as usize * self.w + x as usize] = c;
+            self.set_pixel(y as usize * self.w + x as usize, c);
         }
     }
 
@@ -145,7 +185,7 @@ impl Image {
                 let sx = cx + dx * cos + dy * sin;
                 let sy = cy - dx * sin + dy * cos;
                 if sx >= 0.0 && sy >= 0.0 && sx < bw && sy < bh {
-                    turned.px[y * big.w + x] = big.px[sy as usize * big.w + sx as usize];
+                    turned.set_pixel(y * big.w + x, big.pixel(sy as usize * big.w + sx as usize));
                 }
             }
         }
@@ -155,7 +195,7 @@ impl Image {
                 let mut counts: Vec<(Rgba, u32)> = Vec::new();
                 for y in 0..8 {
                     for x in 0..8 {
-                        let c = turned.px[(by * 8 + y) * big.w + bx * 8 + x];
+                        let c = turned.pixel((by * 8 + y) * big.w + bx * 8 + x);
                         match counts.iter_mut().find(|(k, _)| *k == c) {
                             Some(entry) => entry.1 += 1,
                             None => counts.push((c, 1)),
@@ -169,7 +209,7 @@ impl Image {
                         best = (c, n);
                     }
                 }
-                out.px[by * self.w + bx] = best.0;
+                out.set_pixel(by * self.w + bx, best.0);
             }
         }
         Some(out)
@@ -182,7 +222,7 @@ impl Image {
         let at = |x: i32, y: i32| {
             let cx = x.clamp(0, self.w as i32 - 1);
             let cy = y.clamp(0, self.h as i32 - 1);
-            self.px[cy as usize * self.w + cx as usize]
+            self.pixel(cy as usize * self.w + cx as usize)
         };
         for y in 0..self.h as i32 {
             for x in 0..self.w as i32 {
@@ -197,10 +237,10 @@ impl Image {
                 let e3 = if h == f && d != h && b != f { f } else { e };
                 let (ox, oy) = (x as usize * 2, y as usize * 2);
                 let w = o.w;
-                o.px[oy * w + ox] = e0;
-                o.px[oy * w + ox + 1] = e1;
-                o.px[(oy + 1) * w + ox] = e2;
-                o.px[(oy + 1) * w + ox + 1] = e3;
+                o.set_pixel(oy * w + ox, e0);
+                o.set_pixel(oy * w + ox + 1, e1);
+                o.set_pixel((oy + 1) * w + ox, e2);
+                o.set_pixel((oy + 1) * w + ox + 1, e3);
             }
         }
         o
@@ -224,7 +264,7 @@ impl Image {
                 let (mut sum, mut n) = ([0u64; 4], 0u64);
                 for sy in y0..y1 {
                     for sx in x0..x1 {
-                        let p = self.px[sy * self.w + sx];
+                        let p = self.pixel(sy * self.w + sx);
                         let a = p[3] as u64;
                         for k in 0..3 {
                             sum[k] += p[k] as u64 * a;
@@ -236,7 +276,7 @@ impl Image {
                 let a = sum[3];
                 if a > 0 {
                     let ch = |k: usize| ((sum[k] + a / 2) / a) as u8;
-                    o.px[y * w + x] = [ch(0), ch(1), ch(2), ((a + n / 2) / n) as u8];
+                    o.set_pixel(y * w + x, [ch(0), ch(1), ch(2), ((a + n / 2) / n) as u8]);
                 }
             }
         }
@@ -252,7 +292,7 @@ impl Image {
         for y in 0..h {
             let sy = y * self.h / h;
             for x in 0..w {
-                o.px[y * w + x] = self.px[sy * self.w + x * self.w / w];
+                o.set_pixel(y * w + x, self.pixel(sy * self.w + x * self.w / w));
             }
         }
         o
@@ -709,7 +749,7 @@ impl Sprite {
         let mut colours = Vec::new();
         for frame in &self.frames {
             for cel in &frame.cels {
-                for &c in cel.px.iter().filter(|c| c[3] != 0) {
+                for c in cel.pixels().filter(|c| c[3] != 0) {
                     if seen.insert(c) {
                         colours.push(c);
                     }
@@ -926,9 +966,11 @@ impl Sprite {
             let cel_alpha = self.frames[frame].cel_alpha(li);
             let opacity = (self.layer_opacity(li) as u32 * cel_alpha as u32 / 255) as u8;
             let mode = self.layers[li].blend;
-            for (d, s) in out.px.iter_mut().zip(&cel.px) {
+            for i in 0..out.pixel_count() {
+                let s = cel.pixel(i);
                 if s[3] > 0 {
-                    *d = blend(*d, with_opacity(*s, opacity), mode);
+                    let d = out.pixel(i);
+                    out.set_pixel(i, blend(d, with_opacity(s, opacity), mode));
                 }
             }
         }
@@ -970,16 +1012,10 @@ impl Sprite {
         };
         let map = self.palette_map(frame, palette);
         if !map.is_empty() {
-            for p in &mut img.px {
-                if let Some(&q) = map.get(p) {
-                    *p = q;
-                }
-            }
+            img.map_pixels(|p| map.get(&p).copied().unwrap_or(p));
         }
         if let Some(bg) = self.background {
-            for p in &mut img.px {
-                *p = over(bg, *p);
-            }
+            img.map_pixels(|p| over(bg, p));
         }
         img
     }
@@ -1150,7 +1186,7 @@ impl Image {
                 let (px, py) = (x0 + x as f64 + 0.5, y0 + y as f64 + 0.5);
                 if let Some((sx, sy)) = project(&inverse, px, py) {
                     if sx >= 0.0 && sy >= 0.0 && sx < w && sy < h {
-                        out.px[y * ow + x] = self.get(sx as i32, sy as i32);
+                        out.set_pixel(y * ow + x, self.get(sx as i32, sy as i32));
                     }
                 }
             }
@@ -1182,7 +1218,7 @@ impl Image {
                 ];
                 let (mut weight, mut r, mut g, mut b, mut a) = (0.0, 0.0, 0.0, 0.0, 0.0);
                 for (sx, sy, t) in taps {
-                    let p = self.px[sy * self.w + sx];
+                    let p = self.pixel(sy * self.w + sx);
                     let k = t * p[3] as f64 / 255.0;
                     weight += k;
                     r += k * p[0] as f64;
@@ -1190,7 +1226,7 @@ impl Image {
                     b += k * p[2] as f64;
                     a += t * p[3] as f64;
                 }
-                o.px[y * w + x] = if weight > 0.0 {
+                let c = if weight > 0.0 {
                     [
                         (r / weight).round() as u8,
                         (g / weight).round() as u8,
@@ -1200,6 +1236,7 @@ impl Image {
                 } else {
                     CLEAR
                 };
+                o.set_pixel(y * w + x, c);
             }
         }
         o
@@ -1550,19 +1587,20 @@ mod tests {
     fn rotation_only_uses_colours_already_in_the_image() {
         let (red, blue) = ([255, 0, 0, 255], [0, 0, 255, 255]);
         let mut img = Image::new(6, 5);
-        for i in 0..img.px.len() {
-            img.px[i] = if (i * 7) % 3 == 0 {
+        for i in 0..img.pixel_count() {
+            let c = if (i * 7) % 3 == 0 {
                 red
             } else if i % 4 == 0 {
                 blue
             } else {
                 CLEAR
             };
+            img.set_pixel(i, c);
         }
         for degrees in [17.0, 45.0, 90.0, 200.0] {
             let out = img.rotated_by(degrees).unwrap();
             assert_eq!((out.w, out.h), (img.w, img.h), "size is kept");
-            assert!(out.px.iter().all(|c| img.px.contains(c)), "no new colours at {degrees}°");
+            assert!(out.pixels().all(|c| img.pixels().any(|p| p == c)), "no new colours at {degrees}°");
         }
     }
 
@@ -1570,7 +1608,7 @@ mod tests {
     fn a_square_turned_by_45_degrees_keeps_its_centre_and_loses_its_corners() {
         let red = [255, 0, 0, 255];
         let mut img = Image::new(8, 8);
-        img.px.iter_mut().for_each(|p| *p = red);
+        img.map_pixels(|_| red);
         let out = img.rotated_by(45.0).unwrap();
         assert_eq!(out.get(4, 4), red);
         assert_eq!(out.get(0, 0), CLEAR);
@@ -1629,7 +1667,7 @@ mod tests {
         img.set(2, 1, [7, 7, 7, 255]);
         let out = img.slant(-1, 1, true, false);
         assert_eq!((out.w, out.h), (3, 4));
-        let colours: Vec<_> = out.px.iter().copied().filter(|p| p[3] != 0).collect();
+        let colours: Vec<_> = out.pixels().filter(|p| p[3] != 0).collect();
         assert_eq!(colours.len(), 2, "no pixel is added or blended");
         assert!(colours.iter().all(|p| *p == [5, 5, 5, 255] || *p == [7, 7, 7, 255]));
     }
@@ -1707,7 +1745,7 @@ mod tests {
             }
         }
         let small = img.shrunk(2, 1);
-        assert_eq!(small.px, vec![[200, 10, 10, 255], [10, 10, 200, 255]]);
+        assert_eq!(small.to_pixels(), vec![[200, 10, 10, 255], [10, 10, 200, 255]]);
         let mut dot = Image::new(2, 2);
         dot.set(0, 0, [80, 80, 80, 255]);
         assert_eq!(dot.shrunk(1, 1).get(0, 0), [80, 80, 80, 64], "a clear pixel thins the alpha, not the colour");

@@ -181,7 +181,7 @@ pub fn load_palette(path: &Path) -> Result<Vec<Rgba>, String> {
     let colors = if ext == "png" {
         let img = crate::formats::load_image(path)?;
         let mut v: Vec<Rgba> = Vec::new();
-        for &p in &img.px {
+        for p in img.pixels() {
             if p[3] > 0 && !v.contains(&p) {
                 v.push(p);
                 if v.len() > MAX_COLORS {

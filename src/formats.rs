@@ -184,13 +184,13 @@ pub(crate) fn encode_project(sprite: &Sprite, palette: &[Rgba]) -> Result<Vec<u8
         for cel in &f.cels {
             if indexed {
                 // Each pixel is 0 for clear, or one more than the index of its palette colour.
-                for p in &cel.px {
-                    let i = if p[3] < 128 { 0 } else { crate::palette::nearest_index(*p, palette) as u16 + 1 };
+                for p in cel.pixels() {
+                    let i = if p[3] < 128 { 0 } else { crate::palette::nearest_index(p, palette) as u16 + 1 };
                     body.extend_from_slice(&i.to_le_bytes());
                 }
             } else {
-                for p in &cel.px {
-                    body.extend_from_slice(p);
+                for p in cel.pixels() {
+                    body.extend_from_slice(&p);
                 }
             }
         }
@@ -318,8 +318,8 @@ pub(crate) fn encode_project(sprite: &Sprite, palette: &[Rgba]) -> Result<Vec<u8
             put(&mut body, t.h as u32);
             put(&mut body, t.tiles.len() as u32);
             for tile in &t.tiles {
-                for p in &tile.px {
-                    body.extend_from_slice(p);
+                for p in tile.pixels() {
+                    body.extend_from_slice(&p);
                 }
             }
         }
@@ -500,11 +500,12 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
                 // Resolved to colours once the palette has been read, below.
                 let data = r.bytes(w * h * 2)?;
                 raw_cels.push(data.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect());
-                cels.push(Arc::new(Image { w, h, px: Vec::new() }));
+                // Indexed cels are filled in once the palette has been read.
+                cels.push(Arc::new(Image::new(w, h)));
             } else {
                 let data = r.bytes(w * h * 4)?;
                 let px = data.as_chunks::<4>().0.to_vec();
-                cels.push(Arc::new(Image { w, h, px }));
+                cels.push(Arc::new(Image::from_pixels(w, h, px)));
             }
         }
         // Empty means every layer is shown, as it is in files before version 6.
@@ -586,13 +587,18 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
             for cel in f.cels.iter_mut() {
                 let cel = Arc::make_mut(cel);
                 let idx = raw.next().ok_or("Missing cel data")?;
-                cel.px = idx
+                let (w, h) = (cel.w, cel.h);
+                if idx.len() != w * h {
+                    return Err("Cel data does not match its size".into());
+                }
+                let px: Vec<Rgba> = idx
                     .into_iter()
                     .map(|i| match i {
                         0 => Ok(CLEAR),
                         i => pal.get(i as usize - 1).copied().ok_or("Invalid palette index in a cel"),
                     })
                     .collect::<Result<_, _>>()?;
+                *cel = Image::from_pixels(w, h, px);
             }
         }
     }
@@ -722,11 +728,7 @@ pub fn load_project(path: &Path) -> Result<(Sprite, Option<Vec<Rgba>>), String> 
             let mut tiles = Vec::with_capacity(n);
             for _ in 0..n {
                 let bytes = r.bytes(w * h * 4)?;
-                let mut tile = Image::new(w, h);
-                for (p, c) in tile.px.iter_mut().zip(bytes.as_chunks::<4>().0) {
-                    *p = *c;
-                }
-                tiles.push(tile);
+                tiles.push(Image::from_pixels(w, h, bytes.as_chunks::<4>().0.to_vec()));
             }
             tileset = Some(crate::doc::Tileset { w, h, tiles, props: Default::default() });
         }
@@ -965,7 +967,7 @@ pub fn load_image_profiled(path: &Path) -> Result<ImageImport, String> {
             name = Some(described);
         }
     }
-    let image = Image { w: w as usize, h: h as usize, px };
+    let image = Image::from_pixels(w as usize, h as usize, px);
     Ok(ImageImport { image, profile: name, converted_from })
 }
 
@@ -1004,7 +1006,7 @@ pub fn icc_description(p: &[u8]) -> Option<String> {
 }
 
 fn to_rgba_image(img: &Image) -> image::RgbaImage {
-    let raw: Vec<u8> = img.px.iter().flatten().copied().collect();
+    let raw: Vec<u8> = img.pixels().flatten().collect();
     image::RgbaImage::from_raw(img.w as u32, img.h as u32, raw).expect("buffer size matches")
 }
 
@@ -1102,7 +1104,7 @@ pub fn load_gif(path: &Path) -> Result<Sprite, String> {
             }
         }
         let delay = if frame.delay == 0 { 10 } else { frame.delay as u32 };
-        frames.push((Image { w, h, px: canvas.clone() }, delay * 10));
+        frames.push((Image::from_pixels(w, h, canvas.clone()), delay * 10));
         match frame.dispose {
             gif::DisposalMethod::Background => {
                 for y in top..(top + fh).min(h) {
@@ -1224,8 +1226,7 @@ pub fn write_converted(
 
 /// The pixels as opaque RGB, with clear pixels taken as white.
 fn flatten_on_white(img: &Image) -> Vec<[u8; 3]> {
-    img.px
-        .iter()
+    img.pixels()
         .map(|p| {
             let a = p[3] as u32;
             let mix = |c: u8| ((c as u32 * a + 255 * (255 - a) + 127) / 255) as u8;
@@ -1299,7 +1300,7 @@ fn decode_pcx(d: &[u8]) -> Result<Image, String> {
             });
         }
     }
-    Ok(Image { w, h, px })
+    Ok(Image::from_pixels(w, h, px))
 }
 
 /// Encodes `img` as a 24-bit PCX file (version 5, run-length encoded). Clear pixels are written white.
@@ -1496,7 +1497,8 @@ pub fn save_gif(path: &Path, sprite: &Sprite, palette: &[Rgba], scale: usize) ->
             if scale > 1 {
                 img = upscale(&img, scale);
             }
-            let mut frame = gif::Frame::from_rgba_speed(w, h, img.px.as_flattened_mut(), 10);
+            let mut pixels = img.to_pixels();
+            let mut frame = gif::Frame::from_rgba_speed(w, h, pixels.as_flattened_mut(), 10);
             frame.delay = (source.duration / 10).min(u16::MAX as u32) as u16;
             frame.dispose = gif::DisposalMethod::Background;
             enc.write_frame(&frame).map_err(io::Error::other)?;
@@ -1511,7 +1513,7 @@ fn upscale(img: &Image, s: usize) -> Image {
     let mut o = Image::new(img.w * s, img.h * s);
     for y in 0..o.h {
         for x in 0..o.w {
-            o.px[y * o.w + x] = img.px[(y / s) * img.w + x / s];
+            o.set_pixel(y * o.w + x, img.pixel((y / s) * img.w + x / s));
         }
     }
     o
@@ -2991,27 +2993,28 @@ mod tests {
         let mut s = Sprite::new(3, 2);
         s.indexed = true;
         let px = vec![[10, 20, 30, 255], CLEAR, [200, 100, 50, 255], [10, 20, 30, 255], [200, 100, 50, 255], CLEAR];
-        std::sync::Arc::make_mut(&mut s.frames[0].cels[0]).px = px.clone();
+        *std::sync::Arc::make_mut(&mut s.frames[0].cels[0]) = Image::from_pixels(3, 2, px.clone());
         let path = std::env::temp_dir().join(format!("sprixel-indexed-{}.sprixel", std::process::id()));
         save_project(&path, &s, &palette).unwrap();
         let (back, pal) = load_project(&path).unwrap();
         let _ = std::fs::remove_file(&path);
         assert!(back.indexed);
         assert_eq!(pal, Some(palette));
-        assert_eq!(back.frames[0].cels[0].px, px);
+        assert_eq!(back.frames[0].cels[0].to_pixels(), px);
     }
 
     #[test]
     fn an_indexed_sprite_with_no_palette_is_saved_as_rgba() {
         let mut s = Sprite::new(2, 1);
         s.indexed = true;
-        std::sync::Arc::make_mut(&mut s.frames[0].cels[0]).px = vec![[1, 2, 3, 255], [4, 5, 6, 128]];
+        *std::sync::Arc::make_mut(&mut s.frames[0].cels[0]) =
+            Image::from_pixels(2, 1, vec![[1, 2, 3, 255], [4, 5, 6, 128]]);
         let path = std::env::temp_dir().join(format!("sprixel-indexed-empty-{}.sprixel", std::process::id()));
         save_project(&path, &s, &[]).unwrap();
         let (back, _) = load_project(&path).unwrap();
         let _ = std::fs::remove_file(&path);
         assert!(!back.indexed, "nothing to index with");
-        assert_eq!(back.frames[0].cels[0].px, vec![[1, 2, 3, 255], [4, 5, 6, 128]]);
+        assert_eq!(back.frames[0].cels[0].to_pixels(), vec![[1, 2, 3, 255], [4, 5, 6, 128]]);
     }
 
     #[test]
@@ -3325,15 +3328,14 @@ mod still_image_tests {
 
     /// A 5 × 3 picture with a run of equal pixels, bytes that look like PCX run markers, and opaque colours.
     fn picture() -> Image {
-        let mut img = Image::new(5, 3);
-        for (i, p) in img.px.iter_mut().enumerate() {
-            *p = match i % 7 {
+        let px = (0..15)
+            .map(|i| match i % 7 {
                 0..=2 => [200, 30, 10, 255],
                 3 => [0xC3, 0xC0, 0xFF, 255],
                 _ => [(i * 13) as u8, (i * 29) as u8, (i * 7) as u8, 255],
-            };
-        }
-        img
+            })
+            .collect();
+        Image::from_pixels(5, 3, px)
     }
 
     #[test]
@@ -3345,7 +3347,7 @@ mod still_image_tests {
             save_image(&path, &img).unwrap();
             let back = load_image(&path).unwrap();
             assert_eq!((back.w, back.h), (img.w, img.h), "{ext} keeps the size");
-            assert_eq!(back.px, img.px, "{ext} keeps every pixel");
+            assert_eq!(back.to_pixels(), img.to_pixels(), "{ext} keeps every pixel");
         }
     }
 
@@ -3356,17 +3358,17 @@ mod still_image_tests {
         let path = dir.join("picture.jpg");
         save_image(&path, &img).unwrap();
         let back = load_image(&path).unwrap();
-        for (a, b) in img.px.iter().zip(&back.px) {
+        for (a, b) in img.pixels().zip(&back.to_pixels()) {
             for c in 0..3 {
                 assert!((a[c] as i32 - b[c] as i32).abs() <= 24, "{a:?} came back as {b:?}");
             }
         }
         let mut clear = Image::new(2, 2);
-        clear.px[0] = [0, 0, 0, 255];
+        clear.set_pixel(0, [0, 0, 0, 255]);
         let path = dir.join("clear.jpeg");
         save_image(&path, &clear).unwrap();
         let back = load_image(&path).unwrap();
-        assert!(back.px[1][0] > 240, "a clear pixel is written white, not black");
+        assert!(back.pixel(1)[0] > 240, "a clear pixel is written white, not black");
     }
 
     #[test]
@@ -3398,7 +3400,7 @@ mod still_image_tests {
         d.extend_from_slice(&palette);
         let img = decode_pcx(&d).unwrap();
         assert_eq!((img.w, img.h), (3, 1));
-        assert_eq!(img.px, vec![[10, 20, 30, 255], [40, 50, 60, 255], [70, 80, 90, 255]]);
+        assert_eq!(img.to_pixels(), vec![[10, 20, 30, 255], [40, 50, 60, 255], [70, 80, 90, 255]]);
     }
 
     #[test]
@@ -3447,9 +3449,9 @@ mod still_image_tests {
         assert_eq!(sprite.frames.len(), 2);
         assert_eq!(sprite.frames[0].duration, 50);
         assert_eq!(sprite.frames[1].duration, 100, "a zero delay is shown as 100 ms");
-        let first = &sprite.frames[0].cels[0].px;
+        let first = &sprite.frames[0].cels[0].to_pixels();
         assert!(first[0][0] > 240 && first[0][2] < 16, "the first frame is red: {:?}", first[0]);
-        let second = &sprite.frames[1].cels[0].px;
+        let second = &sprite.frames[1].cels[0].to_pixels();
         assert!(second[0][2] > 240 && second[0][3] == 255, "the second frame's pixel is blue");
         assert_eq!(second[1], CLEAR, "the first frame was cleared, so the rest of the screen is empty");
     }
@@ -3478,7 +3480,7 @@ mod still_image_tests {
         assert_eq!(n, 2);
         assert!(dir.join("walk-0001.bmp").exists());
         assert!(dir.join("walk-0002.bmp").exists());
-        assert_eq!(load_image(&dir.join("walk-0001.bmp")).unwrap().px, picture().px);
+        assert_eq!(load_image(&dir.join("walk-0001.bmp")).unwrap().to_pixels(), picture().to_pixels());
     }
 }
 

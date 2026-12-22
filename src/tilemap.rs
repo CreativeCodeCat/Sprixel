@@ -523,7 +523,7 @@ impl Sprite {
                 let cell = cut(&self.frames[frame].cels[li], x0, y0, tw, th);
                 let t = self.grid(frame, li).expect("a grid")[k];
                 let idx = tile_index(t);
-                let blank = cell.px.iter().all(|p| p[3] == 0);
+                let blank = cell.pixels().all(|p| p[3] == 0);
                 let tiles = &self.tileset.as_ref().expect("a tileset").tiles;
                 if tiles.get(idx as usize).map(|tile| orient(tile, t)).as_ref() == Some(&cell) {
                     continue;

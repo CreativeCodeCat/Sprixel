@@ -4962,7 +4962,7 @@ fn frames_timeline(app: &mut App, c: &mut Ctx, area: Rect) {
             let shown = app.doc.layer_shown(fi, li);
             let eye_clicked = !folder && !eye_hit.is_empty() && {
                 // An open eye says what the layer holds in this frame: red for an empty cel, green for pixels.
-                let col = match (shown, app.doc.cel(fi, li).px.iter().all(|p| p[3] == 0)) {
+                let col = match (shown, app.doc.cel(fi, li).pixels().all(|p| p[3] == 0)) {
                     (true, true) => EYE_EMPTY,
                     (true, false) => EYE_FILLED,
                     (false, _) => th.faint,
