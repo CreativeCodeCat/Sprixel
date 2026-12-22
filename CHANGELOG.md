@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* history steps share the cels they don't change ([0c21210](https://github.com/Sprixel-Org/Sprixel/commit/0c21210))
 * pen pressure sets the brush opacity, and a Preferences row sets the pen barrel button ([0de7693](https://github.com/Sprixel-Org/Sprixel/commit/0de7693))
 * check for updates on launch and from the About window ([355a302](https://github.com/Sprixel-Org/Sprixel/commit/355a302))
 * regroup the menus in Aseprite order and add Help links ([ad655fa](https://github.com/Sprixel-Org/Sprixel/commit/ad655fa))
