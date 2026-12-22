@@ -585,6 +585,20 @@ fn contact_pressure(force: Option<Force>) -> Option<f32> {
 }
 
 impl Gathered {
+    fn touch_started(&mut self, id: u64, at: (f64, f64), force: Option<Force>) {
+        self.touches.push((id, at));
+        if self.touches.len() == 1 {
+            self.mouse = (at.0 as i32, at.1 as i32);
+            self.contact = contact_pressure(force);
+            self.down[0] = true;
+            self.pressed[0] = true;
+        } else {
+            // A second finger cancels a pending first-finger press as well as ending an active stroke.
+            self.down[0] = false;
+            self.pressed[0] = false;
+        }
+    }
+
     fn event(&mut self, event: WindowEvent, start: Instant) {
         match event {
             WindowEvent::CursorMoved { position, .. } => self.mouse = (position.x as i32, position.y as i32),
@@ -596,16 +610,7 @@ impl Gathered {
                 let primary = self.touches.first().is_none_or(|t| t.0 == touch.id);
                 match touch.phase {
                     TouchPhase::Started => {
-                        self.touches.push((touch.id, at));
-                        if self.touches.len() == 1 {
-                            self.mouse = (at.0 as i32, at.1 as i32);
-                            self.contact = contact_pressure(touch.force);
-                            self.down[0] = true;
-                            self.pressed[0] = true;
-                        } else {
-                            // A second finger ends the first one's stroke: the pair pans and zooms the view instead.
-                            self.down[0] = false;
-                        }
+                        self.touch_started(touch.id, at, touch.force);
                     }
                     TouchPhase::Moved => {
                         if let Some(t) = self.touches.iter_mut().find(|t| t.0 == touch.id) {
@@ -1437,6 +1442,18 @@ mod pressure_tests {
 #[cfg(test)]
 mod touch_gesture_tests {
     use super::*;
+
+    #[test]
+    fn a_second_finger_cancels_a_first_touch_press_before_the_next_frame() {
+        let mut input = Gathered::default();
+        input.touch_started(1, (12.0, 14.0), None);
+        assert!(input.pressed[0]);
+        input.touch_started(2, (30.0, 14.0), None);
+        let frame = input.take_frame();
+        assert!(!frame.pressed[0], "a quick two-finger gesture must not start a stray dot");
+        assert!(!frame.down[0]);
+        assert!(frame.touch.is_none(), "the new pair has no movement until a later frame");
+    }
 
     #[test]
     fn two_fingers_pan_and_pinch_from_frame_to_frame() {
