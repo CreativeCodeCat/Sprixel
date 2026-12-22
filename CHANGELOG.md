@@ -18,6 +18,12 @@ All notable changes to this project will be documented in this file. See [conven
 * back and forward button rows appear on use, with a checkbox to show or hide them ([2fd4a17](https://github.com/Sprixel-Org/Sprixel/commit/2fd4a17))
 * back and forward mouse buttons can be given an action ([b17722d](https://github.com/Sprixel-Org/Sprixel/commit/b17722d))
 
+### :bug: Bug Fixes:
+
+* clear stale input after focus loss ([f4dabcd](https://github.com/Sprixel-Org/Sprixel/commit/f4dabcd))
+* cancel pending touch press on second finger ([d8186dc](https://github.com/Sprixel-Org/Sprixel/commit/d8186dc))
+* respect zero degree pen rotation ([2246caa](https://github.com/Sprixel-Org/Sprixel/commit/2246caa))
+
 ### :books: Documentation:
 
 * update tablet support status ([0fb3ad2](https://github.com/Sprixel-Org/Sprixel/commit/0fb3ad2))
