@@ -6,6 +6,9 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* save projects on a background thread and cap closed tabs' memory ([fe5e952](https://github.com/Sprixel-Org/Sprixel/commit/fe5e952))
+* convert batch files on several threads ([5e2d510](https://github.com/Sprixel-Org/Sprixel/commit/5e2d510))
+* frame rate and VSync settings in Preferences ([3c3a634](https://github.com/Sprixel-Org/Sprixel/commit/3c3a634))
 * update only changed framebuffer regions ([18f4e58](https://github.com/Sprixel-Org/Sprixel/commit/18f4e58))
 * add wgpu presentation with software fallback ([6da387c](https://github.com/Sprixel-Org/Sprixel/commit/6da387c))
 * refresh homepage screenshots ([13ef71b](https://github.com/Sprixel-Org/Sprixel/commit/13ef71b))
@@ -44,6 +47,8 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :test_tube: Tests:
 
+* confirm saves in the status bar and keep the unsaved marker when a save fails ([bba5935](https://github.com/Sprixel-Org/Sprixel/commit/bba5935))
+* cover project damage, save backups, recovery history and the Recovery Manager ([99b325d](https://github.com/Sprixel-Org/Sprixel/commit/99b325d))
 * verify independent pen barrel settings ([85a7ef5](https://github.com/Sprixel-Org/Sprixel/commit/85a7ef5))
 * cover second pen barrel mapping ([978b65b](https://github.com/Sprixel-Org/Sprixel/commit/978b65b))
 * mirror and repeat cells mirror inside every cell ([5b673fb](https://github.com/Sprixel-Org/Sprixel/commit/5b673fb))
