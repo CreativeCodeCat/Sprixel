@@ -1867,17 +1867,42 @@ mod colour_tests {
     }
 
     #[test]
-    fn a_key_another_command_uses_is_not_taken_and_the_change_stays_open() {
-        use crate::platform::{Input, Key};
+    fn a_key_another_command_uses_asks_before_taking_it() {
+        use crate::app::{ModalKind, Pending};
+        use crate::platform::{Chord, Input, Key};
         let mut app = App::new();
         app.start_page = false;
+        let ctrl_z = Chord::new(Key::Z, true, false, false);
+        // Declining: Ctrl+Z is undo's, so redo asks, and declining changes nothing.
+        app.modal = Some(crate::app::Modal::new(ModalKind::ChangeShortcuts, vec![String::new()]));
         app.run(Cmd::ShortcutChange(rebindable_index("redo")));
-        // Ctrl+Z is undo's shortcut.
         app.handle_keys(&Input { keys: vec![Key::Z], ctrl: true, ..Input::default() });
-        assert!(app.shortcut_change.is_some(), "still waiting for a key");
-        assert!(app.status.contains("already used"), "{}", app.status);
-        assert_eq!(app.shortcut_of("redo").unwrap().key, Key::Z, "redo is unchanged");
-        app.handle_keys(&Input { keys: vec![Key::Escape], ..Input::default() });
+        assert!(
+            matches!(app.modal.as_ref().map(|m| &m.kind), Some(ModalKind::Confirm(Pending::ReassignShortcut { .. }))),
+            "the clash is put to the user"
+        );
+        assert!(app.shortcut_change.is_none());
+        assert!(
+            matches!(app.modal_behind.as_ref().map(|m| &m.kind), Some(ModalKind::ChangeShortcuts)),
+            "the shortcut dialog waits under the question"
+        );
+        app.modal_accept(1);
+        assert!(app.modal.is_none());
+        assert_eq!(app.shortcut_of("redo"), Some(Chord::new(Key::Z, true, true, false)), "declined: redo unchanged");
+        assert_eq!(app.shortcut_of("undo"), Some(ctrl_z), "declined: undo keeps Ctrl+Z");
+        // Accepting: redo takes Ctrl+Z, and undo is left with no shortcut.
+        app.modal = Some(crate::app::Modal::new(ModalKind::ChangeShortcuts, vec![String::new()]));
+        app.run(Cmd::ShortcutChange(rebindable_index("redo")));
+        app.handle_keys(&Input { keys: vec![Key::Z], ctrl: true, ..Input::default() });
+        app.modal_accept(0);
+        assert_eq!(app.shortcut_of("redo"), Some(ctrl_z));
+        assert_eq!(app.shortcut_of("undo"), None, "undo has no shortcut now");
+        assert_eq!(
+            app.rebound_command(ctrl_z),
+            Some(Some(Cmd::Redo)),
+            "Ctrl+Z runs redo, and does not fall back to undo's built-in key"
+        );
+        assert!(app.status.contains("has no shortcut"), "{}", app.status);
     }
 
     #[test]

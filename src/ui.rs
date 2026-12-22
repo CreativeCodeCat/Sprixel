@@ -1,7 +1,7 @@
 //! Immediate-mode UI: lays out and draws every frame, and turns mouse input
 //! into commands (queued in `Ctx::cmds`) or direct state changes.
 
-use crate::app::{App, Cmd, ModalKind, PaletteDrag, Popup, PopupKind, Reorder, TransformScope};
+use crate::app::{App, Cmd, ModalKind, PaletteDrag, Pending, Popup, PopupKind, Reorder, TransformScope};
 use crate::canvas::{canvas_view, zoom_label, ZOOM_LEVELS};
 use crate::core::{rgba_to_u32, Rect, Rgba};
 use crate::doc::{FrameMode, Image, Sprite, Tag, TagDirection};
@@ -1768,6 +1768,10 @@ pub fn draw(app: &mut App, c: &mut Ctx) {
     c.cv.scale = app.ui_scale;
     let win = c.cv.bounds();
     let lay = Layout::new(app, win.w, win.h);
+    // A dialog that asked a question over it (the shortcut dialog, for one) comes back once the question is answered.
+    if app.modal.is_none() {
+        app.modal = app.modal_behind.take();
+    }
     let modal = app.modal.is_some();
 
     // Floating panels sit on top, so nothing underneath reacts to the pointer there.
@@ -5326,7 +5330,17 @@ const SHORTCUTS: &[(&str, &str, &str)] = &[
 ];
 
 /// The height of the shortcut list's area; longer lists say how many rows they leave out.
+/// A fixed list height for the planner tests; the dialog itself sizes to its rows.
+#[cfg(test)]
 const SHORTCUT_BODY_H: i32 = 640;
+/// One column of the F1 list, and the narrowest the F1 dialog gets.
+const SHORTCUT_COL_W: i32 = 285;
+const SHORTCUT_MIN_W: i32 = 640;
+/// The shortest the F1 list's body gets, even when nothing matches.
+const SHORTCUT_MIN_BODY_H: i32 = 120;
+/// Room kept round the F1 dialog, and the title, footer and gaps above and below its list.
+const SHORTCUT_MARGIN: i32 = 24;
+const SHORTCUT_CHROME_H: i32 = 128;
 /// Columns the shortcut list is set out in, and the height of its rows and section headings.
 const SHORTCUT_COLS: usize = 4;
 const SHORTCUT_ROW_H: i32 = 22;
@@ -5342,11 +5356,11 @@ type ShortcutSection = (&'static str, Vec<ShortcutEntry>);
 /// by section in the order the table gives them. Each row is (what it does, the keys as separate chips).
 fn shortcut_sections(app: &App, query: &str) -> Vec<ShortcutSection> {
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    let matches = |text: &str| words.iter().all(|w| text.to_lowercase().contains(w.as_str()));
     let mut out: Vec<ShortcutSection> = Vec::new();
     for (section, what, keys) in SHORTCUTS.iter() {
         let shown = expand_shortcuts(app, keys);
-        let haystack = format!("{section} {what} {shown}").to_lowercase();
-        if !words.iter().all(|w| haystack.contains(w.as_str())) {
+        if !matches(&format!("{section} {what} {shown}")) {
             continue;
         }
         let chips: Vec<String> = shown.split('+').map(str::to_string).collect();
@@ -5355,28 +5369,121 @@ fn shortcut_sections(app: &App, query: &str) -> Vec<ShortcutSection> {
             None => out.push((section, vec![(what, chips)])),
         }
     }
+    // Every other command with a shortcut, such as one the user set: the table above names only some of them.
+    let named: std::collections::HashSet<&str> = SHORTCUTS
+        .iter()
+        .flat_map(|(_, _, keys)| keys.split('{').skip(1).filter_map(|rest| rest.split('}').next()))
+        .collect();
+    for (id, label, _, _) in crate::app::REBINDABLE {
+        let shown = app.shortcut_label(id);
+        if named.contains(id) || shown.is_empty() {
+            continue;
+        }
+        let section = command_section(id);
+        if !matches(&format!("{section} {label} {shown}")) {
+            continue;
+        }
+        let chips: Vec<String> = shown.split('+').map(str::to_string).collect();
+        match out.iter_mut().find(|(name, _)| *name == section) {
+            Some((_, rows)) => rows.push((label, chips)),
+            None => out.push((section, vec![(label, chips)])),
+        }
+    }
+    // Alphabetical: sections by name, and the rows in each by what they do.
+    out.sort_by(|a, b| a.0.cmp(b.0));
+    for (_, rows) in out.iter_mut() {
+        rows.sort_by_key(|(what, _)| what.to_lowercase());
+    }
     out
 }
 
-/// Where each section goes: which column, and how many of its rows fit in the body. Sections go to the shortest
-/// column in turn. Returns the columns (section index, rows shown) and how many rows did not fit.
-fn plan_shortcut_columns(rows_per_section: &[usize], body_h: i32) -> (Vec<Vec<(usize, usize)>>, usize) {
-    let mut heights = [0i32; SHORTCUT_COLS];
-    let mut cols: Vec<Vec<(usize, usize)>> = vec![Vec::new(); SHORTCUT_COLS];
-    let mut hidden = 0;
-    for (si, &rows) in rows_per_section.iter().enumerate() {
-        let col = (0..SHORTCUT_COLS).min_by_key(|&c| heights[c]).unwrap_or(0);
-        let room = body_h - heights[col] - SHORTCUT_HEAD_H;
-        let fit = (room / SHORTCUT_ROW_H).max(0) as usize;
-        let shown = rows.min(fit);
-        hidden += rows - shown;
-        if shown == 0 {
-            continue;
+/// The F1 section a rebindable command without a row of its own is listed under, from its name.
+fn command_section(id: &str) -> &'static str {
+    const GROUPS: &[(&str, &str)] = &[
+        ("tool_", "Tools"),
+        ("layer_", "Layers"),
+        ("tilemap_", "Layers"),
+        ("frame_", "Frames"),
+        ("cel_", "Frames"),
+        ("animation_", "Frames"),
+        ("play_", "Frames"),
+        ("palette_", "Palette"),
+        ("pipeline_", "Filters"),
+        ("export_", "Files"),
+        ("import_", "Files"),
+        ("select", "Selection"),
+        ("deselect", "Selection"),
+        ("rotate_selection", "Selection"),
+        ("flip_selection", "Selection"),
+        ("toggle_", "View"),
+        ("zoom_", "View"),
+    ];
+    GROUPS.iter().find(|(prefix, _)| id.starts_with(prefix)).map_or("Commands", |(_, section)| section)
+}
+
+/// The size of the F1 list's body and the dialog's width, for the rows it has to show: the shortest body that
+/// shows every row, and as many columns as the rows use. A list too long for the window is cut to the window.
+fn shortcut_fit(sections: &[ShortcutSection], full: Rect) -> (i32, i32) {
+    let rows: Vec<usize> = sections.iter().map(|(_, rows)| rows.len()).collect();
+    let max_h = (full.h - SHORTCUT_CHROME_H - SHORTCUT_MARGIN * 2).max(SHORTCUT_MIN_BODY_H);
+    let fits = |h: i32| plan_shortcut_columns(&rows, h).1 == 0;
+    let body_h = if fits(max_h) {
+        let (mut lo, mut hi) = (SHORTCUT_MIN_BODY_H, max_h);
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            if fits(mid) {
+                hi = mid;
+            } else {
+                lo = mid + 1;
+            }
         }
-        heights[col] += SHORTCUT_HEAD_H + shown as i32 * SHORTCUT_ROW_H + SHORTCUT_GAP_H;
-        cols[col].push((si, shown));
+        lo
+    } else {
+        max_h
+    };
+    let (cols, _) = plan_shortcut_columns(&rows, body_h);
+    let used = cols.iter().rposition(|c| !c.is_empty()).map_or(1, |i| i + 1) as i32;
+    let width = (used * SHORTCUT_COL_W + 40).clamp(SHORTCUT_MIN_W, (full.w - SHORTCUT_MARGIN * 2).max(SHORTCUT_MIN_W));
+    (body_h, width)
+}
+
+/// Where each section goes, column by column in order. A section starts in the current column if a few of its rows
+/// fit there; otherwise it starts in the next column straight away. A section too long for the rest of a column
+/// goes on at the top of the next one. Returns the columns and how many rows did not fit.
+fn plan_shortcut_columns(rows_per_section: &[usize], body_h: i32) -> (Vec<Vec<ShortcutPiece>>, usize) {
+    const MIN_ROWS_TO_START: usize = 3;
+    let mut heights = [0i32; SHORTCUT_COLS];
+    let mut cols: Vec<Vec<ShortcutPiece>> = vec![Vec::new(); SHORTCUT_COLS];
+    let mut hidden = 0;
+    let mut cur = 0;
+    for (si, &rows) in rows_per_section.iter().enumerate() {
+        let mut start = 0;
+        while start < rows {
+            let room = body_h - heights[cur] - SHORTCUT_HEAD_H;
+            let fit = (room / SHORTCUT_ROW_H).max(0) as usize;
+            if fit < MIN_ROWS_TO_START.min(rows - start) {
+                if cur + 1 < SHORTCUT_COLS {
+                    cur += 1;
+                    continue;
+                }
+                hidden += rows - start;
+                break;
+            }
+            let count = fit.min(rows - start);
+            heights[cur] += SHORTCUT_HEAD_H + count as i32 * SHORTCUT_ROW_H + SHORTCUT_GAP_H;
+            cols[cur].push(ShortcutPiece { section: si, start, count });
+            start += count;
+        }
     }
     (cols, hidden)
+}
+
+/// The rows of one section shown in one column.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ShortcutPiece {
+    section: usize,
+    start: usize,
+    count: usize,
 }
 
 /// `text` cut short with an ellipsis so it fits in `max_w` pixels.
@@ -6124,6 +6231,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
             vec!["Name", "X", "Y", "Width", "Height", "Pivot X", "Pivot Y", "Centre X", "Centre Y"],
             vec!["Set", "Cancel"],
         ),
+        ModalKind::Confirm(Pending::ReassignShortcut { .. }) => ("Shortcut in Use", vec![], vec!["Accept", "Decline"]),
         ModalKind::Confirm(_) => ("Unsaved Changes", vec![], vec!["Save", "Don't Save", "Cancel"]),
         ModalKind::Recover => ("Recover Unsaved Work", vec![], vec!["Recover", "Discard"]),
         ModalKind::Preferences => {
@@ -6146,6 +6254,16 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
             vec!["No steps yet. Add filters from Edit › Filters › Pipeline.".into()]
         }
         ModalKind::Pipeline => steps.clone(),
+        ModalKind::Confirm(Pending::ReassignShortcut { target, other, chord }) => {
+            let name = |i: &usize| crate::app::REBINDABLE.get(*i).map_or("another command", |r| r.1);
+            vec![format!(
+                "{} is already the shortcut for {}. Accept to give it to {} and clear {}’s shortcut.",
+                chord.text(),
+                name(other),
+                name(target),
+                name(other)
+            )]
+        }
         ModalKind::Confirm(_) => vec![format!("Save changes to “{name}” before continuing?")],
         ModalKind::Recover => vec![
             format!("Sprixel closed with unsaved changes to {recovery_name}."),
@@ -6234,8 +6352,9 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         _ => vec![],
     };
 
+    let shortcut_size = shortcut_fit(&shortcut_list, full);
     let width = match m.kind {
-        ModalKind::Shortcuts => 1180,
+        ModalKind::Shortcuts => shortcut_size.1,
         ModalKind::ChangeShortcuts => 560,
         ModalKind::EditColor(_) => 460,
         ModalKind::Preferences => 520,
@@ -6259,7 +6378,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         height += 22;
     }
     if m.kind == ModalKind::Shortcuts {
-        height += SHORTCUT_BODY_H + 8;
+        height += shortcut_size.0 + 8;
     }
     if m.kind == ModalKind::ChangeShortcuts {
         height += CHANGE_BODY_H + 8;
@@ -6351,20 +6470,21 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         let colour = if query.is_empty() { th.faint } else { th.text };
         c.cv.text_mid(fr.x + 12, fr, &shown, FS, colour);
 
-        let body = Rect::new(r.x + 20, y, r.w - 40, SHORTCUT_BODY_H);
-        let col_w = body.w / SHORTCUT_COLS as i32;
+        let body = Rect::new(r.x + 20, y, r.w - 40, shortcut_size.0);
+        let col_w = SHORTCUT_COL_W;
         let sections = shortcut_list.clone();
         let rows: Vec<usize> = sections.iter().map(|(_, rows)| rows.len()).collect();
         let (cols, hidden) = plan_shortcut_columns(&rows, body.h);
         for (col, planned) in cols.iter().enumerate() {
             let x = body.x + col as i32 * col_w;
             let mut yy = body.y;
-            for &(si, shown_rows) in planned {
-                let (section, list) = &sections[si];
-                c.cv.text(x, yy + 18, section, FS_SMALL, th.accent);
+            for piece in planned {
+                let (section, list) = &sections[piece.section];
+                let title = if piece.start == 0 { section.to_string() } else { format!("{section} (continued)") };
+                c.cv.text(x, yy + 18, &title, FS_SMALL, th.accent);
                 c.cv.fill(Rect::new(x, yy + SHORTCUT_HEAD_H - 4, col_w - 16, 1), th.border);
                 yy += SHORTCUT_HEAD_H;
-                for (what, chips) in list.iter().take(shown_rows) {
+                for (what, chips) in list.iter().skip(piece.start).take(piece.count) {
                     let mut cx = x + 4;
                     for chip in chips {
                         let w = c.cv.measure(chip, FS_SMALL) + 12;
@@ -6383,11 +6503,12 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         }
         if hidden > 0 {
             let note = format!("{hidden} more rows: type to narrow the list");
-            c.cv.text(body.x, body.bottom() - 4, &note, FS_SMALL, th.dim);
+            // In the footer, level with the buttons, so it never covers a row.
+            c.cv.text_mid(body.x, Rect::new(body.x, r.bottom() - 50, body.w, 32), &note, FS_SMALL, th.dim);
         } else if sections.is_empty() {
             c.cv.text(body.x, body.y + 18, "Nothing matches that", FS, th.dim);
         }
-        y += SHORTCUT_BODY_H + 8;
+        y += shortcut_size.0 + 8;
     }
 
     for (i, label) in labels.iter().enumerate() {
@@ -6803,12 +6924,13 @@ mod tests {
     fn a_long_list_says_how_many_rows_it_leaves_out() {
         let rows: Vec<usize> = shortcut_sections(&editing_app(), "").iter().map(|(_, r)| r.len()).collect();
         let (cols, hidden) = plan_shortcut_columns(&rows, SHORTCUT_BODY_H);
-        let shown: usize = cols.iter().flat_map(|c| c.iter()).map(|(_, n)| n).sum();
-        assert_eq!(shown + hidden, SHORTCUTS.len(), "every row is either shown or counted");
+        let total: usize = rows.iter().sum();
+        let shown: usize = cols.iter().flat_map(|c| c.iter()).map(|p| p.count).sum();
+        assert_eq!(shown + hidden, total, "every row is either shown or counted");
         let tiny = plan_shortcut_columns(&rows, 120);
         assert!(tiny.1 > 0, "a short body leaves rows out");
-        let on_screen: usize = tiny.0.iter().flat_map(|c| c.iter()).map(|(_, n)| n).sum();
-        assert_eq!(on_screen + tiny.1, SHORTCUTS.len());
+        let on_screen: usize = tiny.0.iter().flat_map(|c| c.iter()).map(|p| p.count).sum();
+        assert_eq!(on_screen + tiny.1, total);
     }
 
     #[test]
@@ -7051,5 +7173,89 @@ mod submenu_tests {
             .any(|it| matches!(it, Item::Act { cmd: Cmd::ChangeShortcuts, .. }));
         assert!(change, "Change a Shortcut opens its dialog rather than a long submenu");
         assert!(!submenu_belongs(&app, edit, PopupKind::ShortcutProfiles), "a menu's own submenus only");
+    }
+}
+
+#[cfg(test)]
+mod shortcut_dialog_tests {
+    use super::*;
+
+    #[test]
+    fn the_shortcut_dialog_comes_back_after_its_question_is_answered() {
+        let mut app = crate::app::App::new();
+        app.modal = None;
+        app.modal_behind = Some(crate::app::Modal::new(crate::app::ModalKind::ChangeShortcuts, vec![String::new()]));
+        let mut ctx = Ctx::new(crate::renderer::Canvas::new(1280, 820));
+        ctx.inp.mx = -1;
+        ctx.inp.my = -1;
+        ctx.inp.pmx = -1;
+        ctx.inp.pmy = -1;
+        draw(&mut app, &mut ctx);
+        assert!(
+            matches!(app.modal.as_ref().map(|m| &m.kind), Some(crate::app::ModalKind::ChangeShortcuts)),
+            "the dialog is back on the next frame"
+        );
+        assert!(app.modal_behind.is_none());
+    }
+}
+
+#[cfg(test)]
+mod f1_list_tests {
+    use super::*;
+
+    #[test]
+    fn the_shortcut_dialog_is_only_as_big_as_its_rows_need() {
+        let app = crate::app::App::new();
+        let screen = Rect::new(0, 0, 1920, 1080);
+        let all = shortcut_sections(&app, "");
+        let (h, w) = shortcut_fit(&all, screen);
+        assert_eq!(w, SHORTCUT_COL_W * 4 + 40, "the full list uses four columns");
+        assert_eq!(plan_shortcut_columns(&all.iter().map(|(_, r)| r.len()).collect::<Vec<_>>(), h).1, 0);
+        assert!(
+            plan_shortcut_columns(&all.iter().map(|(_, r)| r.len()).collect::<Vec<_>>(), h - 1).1 > 0,
+            "as short as it can be"
+        );
+        let some = shortcut_sections(&app, "tool");
+        let (h2, w2) = shortcut_fit(&some, screen);
+        assert!(h2 < h && w2 <= w, "a shorter list makes a smaller dialog");
+        let (h3, w3) = shortcut_fit(&shortcut_sections(&app, "no such shortcut"), screen);
+        assert_eq!((h3, w3), (SHORTCUT_MIN_BODY_H, SHORTCUT_MIN_W), "nothing matching keeps it small");
+        let (h4, _) = shortcut_fit(&all, Rect::new(0, 0, 800, 500));
+        assert!(h4 <= 500 - SHORTCUT_CHROME_H - SHORTCUT_MARGIN * 2, "a small window cuts the list to fit");
+    }
+
+    #[test]
+    fn a_long_section_continues_into_the_next_column_instead_of_hiding_rows() {
+        // One section of 40 rows: the first column takes what fits, the rest goes on in another column.
+        let (cols, hidden) = plan_shortcut_columns(&[40], SHORTCUT_BODY_H);
+        assert_eq!(hidden, 0, "the empty columns take the rest");
+        let pieces: Vec<_> = cols.iter().flat_map(|c| c.iter()).collect();
+        assert!(pieces.len() > 1, "the section is split");
+        assert_eq!(pieces.iter().map(|p| p.count).sum::<usize>(), 40);
+        assert_eq!(pieces[0].start, 0);
+        assert_eq!(pieces[1].start, pieces[0].count, "the second piece starts where the first ends");
+    }
+
+    #[test]
+    fn searching_for_tool_lists_every_matching_tool_on_screen() {
+        let app = crate::app::App::new();
+        let rows: Vec<usize> = shortcut_sections(&app, "tool").iter().map(|(_, r)| r.len()).collect();
+        let (_, hidden) = plan_shortcut_columns(&rows, SHORTCUT_BODY_H);
+        assert_eq!(hidden, 0, "{rows:?}");
+    }
+
+    #[test]
+    fn a_shortcut_the_user_sets_shows_in_the_list_even_for_a_command_it_does_not_name() {
+        use crate::platform::{Chord, Key};
+        let mut app = crate::app::App::new();
+        app.set_shortcut("about", Chord::new(Key::Y, true, true, true)).unwrap();
+        let rows: Vec<_> = shortcut_sections(&app, "about").into_iter().flat_map(|(_, rows)| rows).collect();
+        assert!(
+            rows.iter().any(|(what, chips)| *what == "About Sprixel" && chips == &["Ctrl", "Alt", "Shift", "Y"]),
+            "{rows:?}"
+        );
+        // A command already listed by a placeholder row is not listed twice.
+        let blur: Vec<_> = shortcut_sections(&app, "blur").into_iter().flat_map(|(_, rows)| rows).collect();
+        assert_eq!(blur.iter().filter(|(w, _)| *w == "Blur").count(), 1, "{blur:?}");
     }
 }

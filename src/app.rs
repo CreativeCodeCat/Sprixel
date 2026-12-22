@@ -613,6 +613,13 @@ pub enum Pending {
     OpenRecent(usize),
     CloseTab,
     Quit,
+    /// Rebindable command `target` asked for the shortcut `chord`, which command `other` has. Accepting gives it
+    /// to `target` and clears `other`'s shortcut.
+    ReassignShortcut {
+        target: usize,
+        other: usize,
+        chord: Chord,
+    },
 }
 
 /// Which cels the flips and turns change: the whole sprite by default, or part of it.
@@ -1288,7 +1295,9 @@ pub struct App {
     pub pen_nib: Option<f32>,
     pub middle_button: crate::tools::ButtonAction,
     /// Shortcuts changed from their built-in ones, by the names in `REBINDABLE`.
-    pub shortcut_overrides: Vec<(String, Chord)>,
+    pub shortcut_overrides: Vec<(String, Option<Chord>)>,
+    /// A dialog that stays open under a question asked over it, and comes back when the question is answered.
+    pub modal_behind: Option<Modal>,
     /// The command whose shortcut the next key press changes, as its index in `REBINDABLE`.
     pub(crate) shortcut_change: Option<usize>,
     /// The saved shortcut profiles (names), and the folder they are kept in (None in tests, so none is written).
@@ -1582,6 +1591,7 @@ impl App {
             pen_nib: None,
             shortcut_overrides: Vec::new(),
             shortcut_change: None,
+            modal_behind: None,
             shortcut_profiles: Vec::new(),
             shortcut_profile_dir: None,
             middle_button: crate::tools::ButtonAction::Pan,
@@ -3091,6 +3101,7 @@ impl App {
 
     fn proceed(&mut self, action: Pending) {
         match action {
+            Pending::ReassignShortcut { .. } => {}
             Pending::New => {
                 let f = vec![self.doc.w.to_string(), self.doc.h.to_string()];
                 self.modal = Some(Modal::new(ModalKind::NewSprite, f));
@@ -3162,7 +3173,7 @@ impl App {
     /// The chord a rebindable command answers to now: its changed shortcut, or else its built-in one.
     pub fn shortcut_of(&self, id: &str) -> Option<Chord> {
         match self.shortcut_overrides.iter().find(|(i, _)| i == id) {
-            Some((_, c)) => Some(*c),
+            Some((_, c)) => *c,
             None => REBINDABLE.iter().find(|(i, _, _, _)| *i == id).and_then(|(_, _, _, c)| *c),
         }
     }
@@ -3183,7 +3194,19 @@ impl App {
 
     /// Gives command `id` the shortcut `chord`. Refused when the key cannot be shown, or when another command
     /// already has it; the built-in shortcut of a command is restored by setting that again.
+    #[cfg(test)]
     pub fn set_shortcut(&mut self, id: &str, chord: Chord) -> Result<(), String> {
+        if let Some((other, _, _, _)) =
+            REBINDABLE.iter().find(|(i, _, _, _)| *i != id && self.shortcut_of(i) == Some(chord))
+        {
+            return Err(format!("{} is already used by another command ({other})", chord.text()));
+        }
+        self.assign_shortcut(id, chord, None)
+    }
+
+    /// Gives command `id` the shortcut `chord`, and clears `clear` (another command's shortcut, when the user
+    /// accepted taking it from that command). The checks for the key and the command are made here.
+    fn assign_shortcut(&mut self, id: &str, chord: Chord, clear: Option<&str>) -> Result<(), String> {
         let Some((_, _, _, default)) = REBINDABLE.iter().find(|(i, _, _, _)| *i == id) else {
             return Err(format!("there is no command called {id}"));
         };
@@ -3191,15 +3214,31 @@ impl App {
             return Err("that key cannot be used in a shortcut".into());
         }
         if let Some((other, _, _, _)) =
-            REBINDABLE.iter().find(|(i, _, _, _)| *i != id && self.shortcut_of(i) == Some(chord))
+            REBINDABLE.iter().find(|(i, _, _, _)| *i != id && Some(*i) != clear && self.shortcut_of(i) == Some(chord))
         {
             return Err(format!("{} is already used by another command ({other})", chord.text()));
         }
         self.shortcut_overrides.retain(|(i, _)| i != id);
+        if let Some(other) = clear {
+            // Recorded as having no shortcut, so the built-in one of that command does not come back.
+            self.shortcut_overrides.retain(|(i, _)| i != other);
+            self.shortcut_overrides.push((other.to_string(), None));
+        }
         if Some(chord) != *default {
-            self.shortcut_overrides.push((id.to_string(), chord));
+            self.shortcut_overrides.push((id.to_string(), Some(chord)));
         }
         self.settings_dirty = true;
+        Ok(())
+    }
+
+    /// Makes the shortcut `chord` the one of rebindable command `target`, taking it from `other` (which then has
+    /// no shortcut). Used once the user has accepted the reassignment.
+    fn reassign_shortcut(&mut self, target: usize, other: usize, chord: Chord) -> Result<(), String> {
+        let (Some(t), Some(o)) = (REBINDABLE.get(target), REBINDABLE.get(other)) else {
+            return Err("There is no such command".into());
+        };
+        self.assign_shortcut(t.0, chord, Some(o.0))?;
+        self.set_status(format!("{} is now {}; {} has no shortcut", t.1, chord.text(), o.1));
         Ok(())
     }
 
@@ -3242,7 +3281,27 @@ impl App {
                 continue;
             }
             let chord = Chord::new(k, inp.ctrl, inp.shift, inp.alt);
-            match self.set_shortcut(id, chord) {
+            // A shortcut another command has is offered to the user, who decides whether to take it.
+            if let Some(other) =
+                REBINDABLE.iter().position(|(i, _, _, _)| *i != id && self.shortcut_of(i) == Some(chord))
+            {
+                if let Some(target) = REBINDABLE.iter().position(|(i, _, _, _)| *i == id) {
+                    self.shortcut_change = None;
+                    let pending = Pending::ReassignShortcut { target, other, chord };
+                    // The shortcut dialog stays open under the question, rather than being replaced by it.
+                    let behind = match self.modal.take() {
+                        Some(m) if m.kind == ModalKind::ChangeShortcuts => Some(m),
+                        other_dialog => {
+                            self.modal = other_dialog;
+                            None
+                        }
+                    };
+                    self.modal_behind = behind;
+                    self.modal = Some(Modal::new(ModalKind::Confirm(pending), vec![]));
+                }
+                return;
+            }
+            match self.assign_shortcut(id, chord, None) {
                 Ok(()) => {
                     self.shortcut_change = None;
                     self.set_status(format!("{label} is now {}", chord.text()));
@@ -3270,8 +3329,14 @@ impl App {
             return Err("Use 1 to 40 letters, digits, spaces, dashes or underscores for the profile's name".into());
         }
         let path = self.shortcut_profile_path(&name).ok_or("there is no folder to keep shortcut profiles in")?;
-        let entries: Vec<(String, Chord)> =
-            REBINDABLE.iter().filter_map(|(id, _, _, _)| self.shortcut_of(id).map(|c| (id.to_string(), c))).collect();
+        // Only the shortcuts that differ from the built-in ones are saved; the rest come back by themselves.
+        let entries: Vec<(String, Option<Chord>)> = REBINDABLE
+            .iter()
+            .filter_map(|(id, _, _, default)| {
+                let now = self.shortcut_of(id);
+                (now != *default).then(|| (id.to_string(), now))
+            })
+            .collect();
         crate::settings::write_shortcut_profile(&path, &entries)?;
         self.refresh_shortcut_profiles();
         self.set_status(format!("Saved the shortcut profile {name}"));
@@ -3295,7 +3360,7 @@ impl App {
         let effective: Vec<(String, Option<Chord>)> = REBINDABLE
             .iter()
             .map(|(id, _, _, default)| {
-                let chord = saved.iter().find(|(x, _)| x == id).map(|(_, c)| *c).or(*default);
+                let chord = saved.iter().find(|(x, _)| x == id).map(|(_, c)| *c).unwrap_or(*default);
                 (id.to_string(), chord)
             })
             .collect();
@@ -3309,7 +3374,7 @@ impl App {
             .into_iter()
             .filter_map(|(id, c)| {
                 let differs = REBINDABLE.iter().any(|(x, _, _, d)| *x == id.as_str() && *d != c);
-                c.filter(|_| differs).map(|c| (id, c))
+                differs.then_some((id, c))
             })
             .collect();
         self.settings_dirty = true;
@@ -3330,6 +3395,7 @@ impl App {
     }
 
     /// The shortcut the command `cmd` answers to, if it is one of the rebindable commands.
+    #[cfg(test)]
     pub(crate) fn shortcut_for_cmd(&self, cmd: Cmd) -> Option<Chord> {
         let (id, _, _, _) = REBINDABLE.iter().find(|(_, _, c, _)| *c == cmd)?;
         self.shortcut_of(id)
@@ -3348,8 +3414,9 @@ impl App {
                 return self.shortcut_of(id).map(|c| c.text()).unwrap_or_default();
             }
         }
-        match self.shortcut_for_cmd(cmd) {
-            Some(chord) => chord.label(),
+        // A command in the table shows the shortcut it has now, which may be none.
+        match REBINDABLE.iter().find(|(_, _, c, _)| *c == cmd) {
+            Some((id, _, _, _)) => self.shortcut_of(id).map(|c| c.label()).unwrap_or_default(),
             None => built_in.to_string(),
         }
     }
@@ -5858,6 +5925,14 @@ impl App {
                 }
                 None => Err("Use #RRGGBB or #RRGGBBAA".into()),
             },
+            ModalKind::Confirm(Pending::ReassignShortcut { target, other, chord }) => {
+                // 0 = Accept, 1 = Decline
+                if choice == 0 {
+                    self.reassign_shortcut(target, other, chord)
+                } else {
+                    Ok(())
+                }
+            }
             ModalKind::Confirm(action) => {
                 // 0 = Save, 1 = Don't save
                 if choice == 1 && action == Pending::Quit {

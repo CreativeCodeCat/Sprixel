@@ -156,28 +156,43 @@ pub fn list_shortcut_profiles(dir: &std::path::Path) -> Vec<String> {
 
 /// Reads a shortcut profile: one `command|chord` line per command. Unknown commands and chords that cannot be read
 /// are skipped.
-pub fn read_shortcut_profile(path: &std::path::Path) -> Result<Vec<(String, crate::platform::Chord)>, String> {
+pub fn read_shortcut_profile(path: &std::path::Path) -> Result<Vec<(String, Option<crate::platform::Chord>)>, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("could not read the profile: {e}"))?;
     Ok(text
         .lines()
         .filter_map(|line| {
             let (id, chord) = line.split_once('|')?;
             let known = crate::app::REBINDABLE.iter().any(|(name, _, _, _)| *name == id.trim());
-            let chord = crate::platform::Chord::parse(chord)?;
+            let chord = parse_shortcut_value(chord)?;
             known.then(|| (id.trim().to_string(), chord))
         })
         .collect())
 }
 
+/// A shortcut as the files write it: a chord, or nothing for a command that has no shortcut. None when
+/// the text is neither.
+pub fn parse_shortcut_value(text: &str) -> Option<Option<crate::platform::Chord>> {
+    if text.trim().is_empty() {
+        Some(None)
+    } else {
+        crate::platform::Chord::parse(text).map(Some)
+    }
+}
+
+/// A shortcut as text: its chord, or nothing when the command has none.
+pub fn shortcut_text(chord: Option<crate::platform::Chord>) -> String {
+    chord.map(|c| c.text()).unwrap_or_default()
+}
+
 /// Writes a shortcut profile, creating its folder if need be.
 pub fn write_shortcut_profile(
     path: &std::path::Path,
-    entries: &[(String, crate::platform::Chord)],
+    entries: &[(String, Option<crate::platform::Chord>)],
 ) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("could not make the profiles folder: {e}"))?;
     }
-    let text: String = entries.iter().map(|(id, c)| format!("{id}|{}\n", c.text())).collect();
+    let text: String = entries.iter().map(|(id, c)| format!("{id}|{}\n", shortcut_text(*c))).collect();
     std::fs::write(path, text).map_err(|e| format!("could not save the profile: {e}"))
 }
 
@@ -334,7 +349,7 @@ pub struct Settings {
     /// Named layouts saved from the Window menu.
     pub saved_layouts: Vec<(String, WorkspaceLayout)>,
     /// Shortcuts changed from their built-in ones, as (command name, chord).
-    pub shortcuts: Vec<(String, crate::platform::Chord)>,
+    pub shortcuts: Vec<(String, Option<crate::platform::Chord>)>,
     pub brush: i32,
     pub pixel_perfect: bool,
     pub contiguous: bool,
@@ -449,7 +464,7 @@ impl Settings {
                 "shortcut" => {
                     let parsed = v.split_once('|').and_then(|(id, chord)| {
                         let known = crate::app::REBINDABLE.iter().any(|(name, _, _, _)| *name == id);
-                        let chord = crate::platform::Chord::parse(chord)?;
+                        let chord = parse_shortcut_value(chord)?;
                         known.then(|| (id.to_string(), chord))
                     });
                     if let Some(entry) = parsed {
@@ -550,7 +565,7 @@ impl Settings {
         kv("layout", self.layout.to_text());
         kv("frames_advanced", self.frames_advanced.to_string());
         for (id, chord) in &self.shortcuts {
-            kv("shortcut", format!("{id}|{}", chord.text()));
+            kv("shortcut", format!("{id}|{}", shortcut_text(*chord)));
         }
         for (name, l) in &self.saved_layouts {
             kv("saved_layout", format!("{name}|{}", l.to_text()));
@@ -941,12 +956,17 @@ mod tests {
     fn changed_shortcuts_are_saved_and_unknown_ones_are_ignored() {
         use crate::platform::{Chord, Key};
         let s = Settings {
-            shortcuts: vec![("undo".into(), Chord::new(Key::U, true, false, false))],
+            shortcuts: vec![("undo".into(), Some(Chord::new(Key::U, true, false, false)))],
             ..Settings::default()
         };
         let text = s.to_text();
         assert!(text.contains("shortcut = undo|Ctrl+U"), "{text}");
         assert_eq!(Settings::parse(&text).shortcuts, s.shortcuts);
+        // A command with no shortcut is saved as an empty chord, and comes back as none.
+        let cleared = Settings { shortcuts: vec![("undo".into(), None)], ..Settings::default() };
+        let text = cleared.to_text();
+        assert!(text.contains("shortcut = undo|\n"), "{text}");
+        assert_eq!(Settings::parse(&text).shortcuts, vec![("undo".to_string(), None)]);
         let odd = Settings::parse("shortcut = made_up|Ctrl+U\nshortcut = undo|Hyper+U\n");
         assert!(odd.shortcuts.is_empty(), "an unknown command or a bad chord is dropped");
     }
