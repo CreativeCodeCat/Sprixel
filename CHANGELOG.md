@@ -17,6 +17,10 @@ All notable changes to this project will be documented in this file. See [conven
 
 * bump to 0.4.4 ([caaff01](https://github.com/Sprixel-Org/Sprixel/commit/caaff01))
 
+### :test_tube: Tests:
+
+* mirror and repeat cells mirror inside every cell ([5b673fb](https://github.com/Sprixel-Org/Sprixel/commit/5b673fb))
+
 ## [Sprixel 0.4.3](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.3) - (22, December 2026)
 
 ### :sparkles: Enhancements:
