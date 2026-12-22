@@ -16,6 +16,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :gear: Meta:
 
+* list every release in versions.json and mark 0.4.3 latest ([a87063f](https://github.com/Sprixel-Org/Sprixel/commit/a87063f))
 * bump to 0.4.4 ([caaff01](https://github.com/Sprixel-Org/Sprixel/commit/caaff01))
 
 ### :test_tube: Tests:
