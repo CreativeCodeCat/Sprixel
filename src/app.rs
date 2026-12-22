@@ -13,7 +13,22 @@ use crate::tools::{Drag, Tool};
 use crate::ui::{Dock, PanelDrag, PanelKind, SplitDrag, Theme, WorkspaceLayout};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
+
+impl Document {
+    /// Bytes of pixels and undo history this closed tab keeps. Pixels shared between states are counted once per tab.
+    fn bytes(&self) -> usize {
+        let pixels: usize = self.doc.frames.iter().flat_map(|f| &f.cels).map(|c| c.w * c.h * 4).sum();
+        pixels + self.history.bytes()
+    }
+}
+
+/// A project save running on a thread of its own. `done` yields the outcome once the file is written.
+pub(crate) struct SaveJob {
+    pub(crate) path: PathBuf,
+    pub(crate) done: Receiver<Result<(), String>>,
+}
 
 pub const MAX_SIDE: usize = 2048;
 
@@ -1279,6 +1294,9 @@ pub(crate) struct DocRef<'a> {
 
 /// Closed tabs kept for Reopen Closed.
 const MAX_CLOSED: usize = 10;
+
+/// Memory the closed tabs may hold together, counting their pixels and undo history. The oldest go first.
+const MAX_CLOSED_BYTES: usize = 512 << 20;
 /// How close, in sprite pixels, a ruler press must be to grab an existing guide.
 const GUIDE_GRAB: i32 = 2;
 
@@ -1576,6 +1594,8 @@ pub struct App {
     pub recent: Vec<PathBuf>,
     /// Set when something stored in the settings file changed.
     pub settings_dirty: bool,
+    /// A project save of the active document running on a thread of its own.
+    pub(crate) save_job: Option<SaveJob>,
     /// Write recovery copies of unsaved work (off in tests).
     pub autosave: bool,
     pub(crate) autosave_age: f64,
@@ -1790,6 +1810,7 @@ impl App {
             hover_px: None,
             recent: Vec::new(),
             settings_dirty: false,
+            save_job: None,
             autosave: false,
             autosave_age: 0.0,
             themes: vec![("Dark".into(), Theme::DARK), ("Light".into(), Theme::LIGHT)],
@@ -2260,6 +2281,7 @@ impl App {
     // ------------------------------------------------------------ playback
 
     pub fn tick(&mut self, dt_ms: f64) {
+        self.poll_save(false);
         self.poll_file_dialog();
         if let Some((outcome, manual)) = self.updates.poll() {
             // A newer release is worth a line on launch; "up to date" only matters when asked for.
@@ -2292,6 +2314,7 @@ impl App {
     /// until another document is loaded. The palette is copied, so a new
     /// document starts with the current colours.
     fn stash(&mut self) -> Document {
+        self.poll_save(true);
         self.finish_polygon();
         self.finish_curve();
         self.finish_bezier();
@@ -2328,6 +2351,7 @@ impl App {
 
     /// Makes `d` the active document.
     fn load(&mut self, d: Document) {
+        self.poll_save(true);
         self.start_page = false;
         self.doc = d.doc;
         self.layer = d.layer;
@@ -2438,6 +2462,13 @@ impl App {
         self.tab_titles().iter().position(|(_, _, f)| f.as_deref().is_some_and(|f| canon(f) == target))
     }
 
+    /// Drops the oldest closed tabs until the ones kept fit in `budget` bytes.
+    fn trim_closed(&mut self, budget: usize) {
+        while !self.closed.is_empty() && self.closed.iter().map(Document::bytes).sum::<usize>() > budget {
+            self.closed.remove(0);
+        }
+    }
+
     /// Closes the active tab (unsaved changes already dealt with). The last
     /// few closed tabs can be brought back with Reopen Closed.
     pub(crate) fn close_tab(&mut self) {
@@ -2449,6 +2480,7 @@ impl App {
             if self.closed.len() > MAX_CLOSED {
                 self.closed.remove(0);
             }
+            self.trim_closed(MAX_CLOSED_BYTES);
         }
         self.tabs.remove(self.active_tab);
         if self.tabs.is_empty() {
@@ -2475,6 +2507,7 @@ impl App {
     // ------------------------------------------------------------ documents
 
     pub(crate) fn reset_document(&mut self, doc: Sprite, path: Option<PathBuf>, name: String) {
+        self.poll_save(true);
         self.doc = doc;
         self.start_page = false;
         self.layer = self.doc.layers.len() - 1;
@@ -2718,7 +2751,14 @@ impl App {
         match (&self.path, ask) {
             (Some(p), false) => {
                 let p = p.clone();
-                self.save_to(p)
+                // Nothing waits for the result here, so the write can run in the background. A save that
+                // must finish first (before quitting or closing) keeps `then` and runs in the foreground.
+                if then.is_none() {
+                    self.save_in_background(p);
+                    false
+                } else {
+                    self.save_to(p)
+                }
             }
             _ => {
                 let name = format!("{}.sprixel", self.name);
@@ -2730,17 +2770,73 @@ impl App {
         }
     }
 
-    /// Writes the sprite to `path` and makes it the sprite's file. Returns whether it was written.
+    /// Writes the sprite to `path` and makes it the sprite's file, waiting for the write. Returns whether it was
+    /// written.
     fn save_to(&mut self, path: PathBuf) -> bool {
         self.commit_floating();
-        match formats::save_project_with_backup(&path, &self.doc, &self.palette) {
+        self.poll_save(true);
+        let result = formats::save_project_with_backup(&path, &self.doc, &self.palette);
+        if result.is_ok() {
+            self.dirty = false;
+        }
+        self.record_save(path, result)
+    }
+
+    /// Writes the sprite to `path` on a thread of its own, so a large sprite does not stall the window while it is
+    /// compressed and written. The unsaved marker clears as the save starts, so an edit made while it runs keeps
+    /// the marker; a failed save brings it back when it is recorded (see `poll_save`).
+    fn save_in_background(&mut self, path: PathBuf) {
+        self.commit_floating();
+        self.poll_save(true);
+        let (sprite, palette) = (self.doc.clone(), self.palette.clone());
+        let job_path = path.clone();
+        let (tx, done) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new().name("sprixel-save".into()).spawn(move || {
+            // If the app has gone, nothing is left to report to.
+            tx.send(formats::save_project_with_backup(&job_path, &sprite, &palette)).ok();
+        });
+        match spawned {
+            Ok(_) => {
+                self.dirty = false;
+                self.set_status(format!("Saving {}…", path.display()));
+                self.save_job = Some(SaveJob { path, done });
+            }
+            Err(e) => {
+                self.record_save(path, Err(format!("could not start the save: {e}")));
+            }
+        }
+    }
+
+    /// Records a background save that has finished. With `wait`, blocks until it has. Does nothing while the save
+    /// still runs, unless waiting.
+    pub(crate) fn poll_save(&mut self, wait: bool) {
+        let Some(job) = self.save_job.take() else { return };
+        let outcome = if wait {
+            job.done.recv().ok()
+        } else {
+            match job.done.try_recv() {
+                Ok(result) => Some(result),
+                Err(TryRecvError::Empty) => {
+                    self.save_job = Some(job);
+                    return;
+                }
+                Err(TryRecvError::Disconnected) => None,
+            }
+        };
+        let result = outcome.unwrap_or_else(|| Err("the save stopped unexpectedly".to_string()));
+        self.record_save(job.path, result);
+    }
+
+    /// Makes a written save the sprite's file, or reports a failed one and brings back the unsaved marker.
+    /// Returns whether the file was written.
+    fn record_save(&mut self, path: PathBuf, result: Result<(), String>) -> bool {
+        match result {
             Ok(()) => {
                 self.name = Self::stem(&path);
                 self.set_status(format!("Saved {}", path.display()));
                 self.add_recent(&path);
                 self.file = Some(path.clone());
                 self.path = Some(path);
-                self.dirty = false;
                 if self.autosave && !crate::settings::recovery_files_of(&self.recovery_tag).is_empty() {
                     if let Err(e) = self.write_recovery() {
                         self.set_status(format!("Project saved, but could not update recovery files: {e}"));
@@ -2749,6 +2845,7 @@ impl App {
                 true
             }
             Err(e) => {
+                self.dirty = true;
                 self.set_status(format!("Save failed: {e}"));
                 false
             }
@@ -8023,6 +8120,68 @@ mod tests {
         // Clearing the change puts the command back with no shortcut.
         app.shortcut_overrides.retain(|(id, _)| id != "about");
         assert_eq!(app.shortcut_of("about"), None);
+    }
+
+    #[test]
+    fn closed_tabs_share_a_memory_budget_and_the_oldest_go_first() {
+        let mut app = App::new();
+        for _ in 0..3 {
+            app.doc = Sprite::new(16, 16);
+            let closed = app.stash();
+            app.closed.push(closed);
+        }
+        let one = app.closed[0].bytes();
+        assert!(one >= 16 * 16 * 4, "a closed tab counts its pixels");
+        app.trim_closed(one * 2);
+        assert_eq!(app.closed.len(), 2, "the oldest closed tab is dropped first");
+        app.trim_closed(0);
+        assert!(app.closed.is_empty());
+    }
+
+    #[test]
+    fn a_background_save_writes_the_file_and_is_recorded_when_it_finishes() {
+        let dir = std::env::temp_dir().join(format!("sprixel-bg-save-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = App::new();
+        app.doc.cel_mut(0, 0).set(0, 0, [9, 8, 7, 255]);
+        app.dirty = true;
+
+        let target = dir.join("bg.sprixel");
+        app.save_in_background(target.clone());
+        assert!(!app.dirty, "the marker clears as the save starts");
+        assert!(app.save_job.is_some(), "the write runs on its own thread");
+        app.poll_save(true);
+        assert!(app.save_job.is_none());
+        assert_eq!(app.status, format!("Saved {}", target.display()));
+        assert_eq!(app.path.as_deref(), Some(target.as_path()));
+        let (saved, _) = crate::formats::load_project(&target).unwrap();
+        assert_eq!(saved.layers.len(), app.doc.layers.len());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn an_edit_made_during_a_background_save_keeps_the_unsaved_marker() {
+        let dir = std::env::temp_dir().join(format!("sprixel-bg-edit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = App::new();
+        app.save_in_background(dir.join("edit.sprixel"));
+        app.dirty = true; // an edit while the write runs
+        app.poll_save(true);
+        assert!(app.dirty, "recording the save must not clear an edit made after it started");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_failed_background_save_brings_the_unsaved_marker_back() {
+        let dir = std::env::temp_dir().join(format!("sprixel-bg-fail-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = App::new();
+        app.dirty = true;
+        app.save_in_background(dir.join("missing").join("nope.sprixel"));
+        app.poll_save(true);
+        assert!(app.status.starts_with("Save failed: "), "got {:?}", app.status);
+        assert!(app.dirty, "a failed save keeps the unsaved marker");
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

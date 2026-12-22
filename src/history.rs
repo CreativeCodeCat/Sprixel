@@ -99,7 +99,7 @@ impl History {
     }
 
     /// The memory the history holds. A cel shared by several steps, which is most of them, is counted once.
-    fn bytes(&self) -> usize {
+    pub(crate) fn bytes(&self) -> usize {
         let mut seen = HashSet::new();
         let mut total = 0;
         for snap in self.nodes.iter().filter_map(|n| n.snap.as_ref()) {

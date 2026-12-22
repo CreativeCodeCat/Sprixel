@@ -531,7 +531,9 @@ impl platform::Program for Editors {
             self.slots[slot] = None;
             return;
         }
-        let Some(editor) = self.slots[slot].take() else { return };
+        let Some(mut editor) = self.slots[slot].take() else { return };
+        // A save still running must land on disk before the marker is read below.
+        editor.app.poll_save(true);
         let app = &editor.app;
         // Anything still unsaved (for example after a crash of the desktop
         // session) is kept for recovery next time.
