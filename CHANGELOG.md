@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* replay each frame's draw list on the GPU ([3d007e8](https://github.com/Sprixel-Org/Sprixel/commit/3d007e8))
+* store pictures in 16 by 16 tiles so empty areas and undo steps cost less ([723d00a](https://github.com/Sprixel-Org/Sprixel/commit/723d00a))
+* write every image export on a background thread, and hide image pixels behind methods ([b763a36](https://github.com/Sprixel-Org/Sprixel/commit/b763a36))
+* write exports and autosave copies on background threads ([e5e0795](https://github.com/Sprixel-Org/Sprixel/commit/e5e0795))
 * save projects on a background thread and cap closed tabs' memory ([fe5e952](https://github.com/Sprixel-Org/Sprixel/commit/fe5e952))
 * convert batch files on several threads ([5e2d510](https://github.com/Sprixel-Org/Sprixel/commit/5e2d510))
 * frame rate and VSync settings in Preferences ([3c3a634](https://github.com/Sprixel-Org/Sprixel/commit/3c3a634))
