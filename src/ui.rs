@@ -7537,6 +7537,10 @@ mod pen_barrel_row_tests {
         assert_eq!(app.pen_barrel, None, "the tip paints as usual until a choice is made");
         app.run(crate::app::Cmd::SetPenBarrel(ButtonAction::Pick));
         assert_eq!(app.pen_barrel, Some(ButtonAction::Pick));
+        assert_eq!(app.pen_barrel2, None, "the second button has its own mapping");
+        app.run(crate::app::Cmd::SetPenBarrel2(ButtonAction::Erase));
+        assert_eq!(app.pen_barrel2, Some(ButtonAction::Erase));
+        assert_eq!(app.pen_barrel, Some(ButtonAction::Pick), "setting the second button leaves the first alone");
         assert!(app.settings_dirty, "the choice is saved with the other settings");
     }
 }
