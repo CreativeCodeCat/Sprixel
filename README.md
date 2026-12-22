@@ -128,6 +128,8 @@ cargo run --release -- art.png   # open a .sprixel project or import a PNG
 
 Window presentation uses Vulkan on Linux, Metal on macOS or DX12/Vulkan on Windows when available. If GPU initialisation or presentation fails, Sprixel switches to software presentation. Set the environment variable `SPRIXEL_RENDERER=software` to force software presentation.
 
+The GPU keeps a copy of the framebuffer between frames and receives only the rectangle containing changed pixels. Unchanged frames need no texture upload. The software backend also updates only changed regions of valid buffers.
+
 To work on files without opening a window, use `--convert`. Each file is read, any scripts are run on it, it is resized if asked, and then it is written in the format named, beside the file or in the folder given with `--out`:
 
 | Format | Writes |

@@ -651,7 +651,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [ ] GPU canvas compositing
 - [ ] GPU layer compositing
 - [ ] GPU effects
-- [ ] Dirty rectangle updates
+- [x] Dirty rectangle updates — upload only changed framebuffer pixels within their bounding rectangle to wgpu; reuse valid software buffers and copy changed regions
 - [ ] Partial canvas redraw
 - [x] Viewport culling
 - [ ] Efficient pixel storage

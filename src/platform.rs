@@ -8,6 +8,7 @@
 
 pub use crate::cursor::CursorStyle;
 
+use crate::core::Rect;
 use std::collections::HashSet;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
@@ -511,7 +512,16 @@ impl Frame<'_> {
             return;
         }
         let Ok(mut buffer) = surface.buffer_mut() else { return };
-        buffer.copy_from_slice(buf);
+        if buffer.age() == 0 {
+            buffer.copy_from_slice(buf);
+        } else if let Some(rect) = changed_rect(buf, &buffer, w, h) {
+            for y in rect.y as usize..rect.bottom() as usize {
+                let start = y * w + rect.x as usize;
+                let end = start + rect.w as usize;
+                buffer[start..end].copy_from_slice(&buf[start..end]);
+            }
+        }
+        // Present the whole window so external expose events also repaint it.
         self.window.pre_present_notify();
         let _ = buffer.present();
     }
@@ -546,6 +556,60 @@ impl Frame<'_> {
     /// Closes this window after the frame.
     pub fn exit(&mut self) {
         *self.exit = true;
+    }
+}
+
+/// The smallest rectangle containing every changed pixel. The dimensions
+/// describe the current framebuffer; a missing previous frame needs a full upload.
+fn changed_rect(current: &[u32], previous: &[u32], w: usize, h: usize) -> Option<Rect> {
+    if current.len() != previous.len() {
+        return Some(Rect::new(0, 0, w as i32, h as i32));
+    }
+    let (mut left, mut top, mut right, mut bottom) = (w, h, 0, 0);
+    for (y, (row, old)) in current.chunks_exact(w).zip(previous.chunks_exact(w)).enumerate() {
+        if row == old {
+            continue;
+        }
+        let first = row.iter().zip(old).position(|(a, b)| a != b).unwrap_or(0);
+        let last = row.iter().zip(old).rposition(|(a, b)| a != b).unwrap_or(w - 1);
+        left = left.min(first);
+        top = top.min(y);
+        right = right.max(last + 1);
+        bottom = y + 1;
+    }
+    (right > left && bottom > top)
+        .then(|| Rect::new(left as i32, top as i32, (right - left) as i32, (bottom - top) as i32))
+}
+
+#[cfg(test)]
+mod damage_tests {
+    use super::*;
+
+    #[test]
+    fn first_and_unchanged_frames() {
+        let pixels = [0; 12];
+        assert_eq!(changed_rect(&pixels, &[], 4, 3), Some(Rect::new(0, 0, 4, 3)));
+        assert_eq!(changed_rect(&pixels, &pixels, 4, 3), None);
+    }
+
+    #[test]
+    fn damage_spans_changed_pixels_across_rows() {
+        let previous = [0; 20];
+        let mut current = previous;
+        current[7] = 1;
+        current[16] = 2;
+        assert_eq!(changed_rect(&current, &previous, 5, 4), Some(Rect::new(1, 1, 2, 3)));
+        current[19] = 3;
+        assert_eq!(changed_rect(&current, &previous, 5, 4), Some(Rect::new(1, 1, 4, 3)));
+        assert_eq!(changed_rect(&previous, &current, 5, 4), Some(Rect::new(1, 1, 4, 3)));
+    }
+
+    #[test]
+    fn single_pixel_at_bottom_right() {
+        let previous = [0; 6];
+        let mut current = previous;
+        current[5] = 1;
+        assert_eq!(changed_rect(&current, &previous, 3, 2), Some(Rect::new(2, 1, 1, 1)));
     }
 }
 

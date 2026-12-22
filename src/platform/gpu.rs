@@ -13,6 +13,7 @@ pub(super) struct Gpu {
     config: SurfaceConfiguration,
     blitter: util::TextureBlitter,
     texture: Option<Texture>,
+    previous: Vec<u32>,
     pixels: Vec<u8>,
     failed: Arc<AtomicBool>,
 }
@@ -46,7 +47,17 @@ impl Gpu {
             error.store(true, Ordering::Relaxed);
         }));
         let blitter = util::TextureBlitter::new(&device, config.format);
-        Ok(Self { surface, device, queue, config, blitter, texture: None, pixels: Vec::new(), failed })
+        Ok(Self {
+            surface,
+            device,
+            queue,
+            config,
+            blitter,
+            texture: None,
+            previous: Vec::new(),
+            pixels: Vec::new(),
+            failed,
+        })
     }
 
     /// Returns false if presentation failed permanently and should switch to software.
@@ -56,6 +67,7 @@ impl Gpu {
             return false;
         }
         if self.texture.is_none() || (self.config.width, self.config.height) != (w, h) {
+            self.previous.clear();
             self.config.width = w;
             self.config.height = h;
             self.surface.configure(&self.device, &self.config);
@@ -89,18 +101,42 @@ impl Gpu {
                 return false;
             }
         };
-        self.pixels.clear();
-        self.pixels.reserve(buf.len() * 4);
-        for &pixel in buf {
-            self.pixels.extend_from_slice(&[(pixel >> 16) as u8, (pixel >> 8) as u8, pixel as u8, 255]);
-        }
         let Some(texture) = &self.texture else { return false };
-        self.queue.write_texture(
-            texture.as_image_copy(),
-            &self.pixels,
-            TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) },
-            texture.size(),
-        );
+        if let Some(rect) = super::changed_rect(buf, &self.previous, w as usize, h as usize) {
+            self.pixels.clear();
+            self.pixels.reserve(rect.w as usize * rect.h as usize * 4);
+            for y in rect.y as usize..rect.bottom() as usize {
+                let start = y * w as usize + rect.x as usize;
+                let end = start + rect.w as usize;
+                for &pixel in &buf[start..end] {
+                    self.pixels.extend_from_slice(&[(pixel >> 16) as u8, (pixel >> 8) as u8, pixel as u8, 255]);
+                }
+            }
+            self.queue.write_texture(
+                TexelCopyTextureInfo {
+                    origin: Origin3d { x: rect.x as u32, y: rect.y as u32, z: 0 },
+                    ..texture.as_image_copy()
+                },
+                &self.pixels,
+                TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(rect.w as u32 * 4),
+                    rows_per_image: Some(rect.h as u32),
+                },
+                Extent3d { width: rect.w as u32, height: rect.h as u32, depth_or_array_layers: 1 },
+            );
+            // Remember exactly what is in the retained texture. Recreate the
+            // entire snapshot only on the first frame or after a resize.
+            if self.previous.len() != buf.len() {
+                self.previous.extend_from_slice(buf);
+            } else {
+                for y in rect.y as usize..rect.bottom() as usize {
+                    let start = y * w as usize + rect.x as usize;
+                    let end = start + rect.w as usize;
+                    self.previous[start..end].copy_from_slice(&buf[start..end]);
+                }
+            }
+        }
         let mut encoder = self.device.create_command_encoder(&CommandEncoderDescriptor::default());
         self.blitter.copy(
             &self.device,
