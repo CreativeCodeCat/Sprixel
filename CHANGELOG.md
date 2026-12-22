@@ -6,6 +6,11 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* redraw only the changed part of the sprite on the GPU ([df49925](https://github.com/Sprixel-Org/Sprixel/commit/df49925))
+* draw the sprite's layers, effects and onion skin on the GPU ([9a3d1c8](https://github.com/Sprixel-Org/Sprixel/commit/9a3d1c8))
+* run the nine effect filters on the GPU ([3e7679d](https://github.com/Sprixel-Org/Sprixel/commit/3e7679d))
+* blend layers on the GPU with all fifteen blend modes ([698d324](https://github.com/Sprixel-Org/Sprixel/commit/698d324))
+* draw the visible sprite as one picture instead of one fill per pixel ([a63631f](https://github.com/Sprixel-Org/Sprixel/commit/a63631f))
 * replay each frame's draw list on the GPU ([3d007e8](https://github.com/Sprixel-Org/Sprixel/commit/3d007e8))
 * store pictures in 16 by 16 tiles so empty areas and undo steps cost less ([723d00a](https://github.com/Sprixel-Org/Sprixel/commit/723d00a))
 * write every image export on a background thread, and hide image pixels behind methods ([b763a36](https://github.com/Sprixel-Org/Sprixel/commit/b763a36))
