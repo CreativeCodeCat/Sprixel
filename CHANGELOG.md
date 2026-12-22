@@ -2,7 +2,13 @@
 
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
-## [v0.4.3](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.3) - (22, December 2026)
+## [v0.4.3 → Unreleased](https://github.com/Sprixel-Org/Sprixel/tree/main) - In Development
+
+### :gear: Meta:
+
+* bump to 0.4.4 ([caaff01](https://github.com/Sprixel-Org/Sprixel/commit/caaff01))
+
+## [Sprixel 0.4.3](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.3) - (22, December 2026)
 
 ### :sparkles: Enhancements:
 
