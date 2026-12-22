@@ -29,6 +29,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :test_tube: Tests:
 
+* verify independent pen barrel settings ([85a7ef5](https://github.com/Sprixel-Org/Sprixel/commit/85a7ef5))
 * cover second pen barrel mapping ([978b65b](https://github.com/Sprixel-Org/Sprixel/commit/978b65b))
 * mirror and repeat cells mirror inside every cell ([5b673fb](https://github.com/Sprixel-Org/Sprixel/commit/5b673fb))
 
