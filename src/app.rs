@@ -432,6 +432,7 @@ pub enum Cmd {
     SetMiddleButton(crate::tools::ButtonAction),
     SetBackButton(crate::tools::ButtonAction),
     SetForwardButton(crate::tools::ButtonAction),
+    SetSideButtons(bool),
     SetRightButton(crate::tools::ButtonAction),
     /// Makes a new script in the scripts folder and opens it in the system's text editor.
     NewScript,
@@ -1299,6 +1300,8 @@ pub struct App {
     /// What the back and forward mouse buttons do on the canvas.
     pub back_button: crate::tools::ButtonAction,
     pub forward_button: crate::tools::ButtonAction,
+    /// Whether Preferences shows the back and forward rows (see settings). None until decided.
+    pub side_buttons: Option<bool>,
     /// Shortcuts changed from their built-in ones, by the names in `REBINDABLE`.
     pub shortcut_overrides: Vec<(String, Option<Chord>)>,
     /// A dialog that stays open under a question asked over it, and comes back when the question is answered.
@@ -1602,6 +1605,7 @@ impl App {
             middle_button: crate::tools::ButtonAction::Pan,
             back_button: crate::tools::ButtonAction::Nothing,
             forward_button: crate::tools::ButtonAction::Nothing,
+            side_buttons: None,
             right_button: crate::tools::ButtonAction::Secondary,
             plugins: Vec::new(),
             plugin_state: Default::default(),
@@ -4791,6 +4795,10 @@ impl App {
             }
             SetForwardButton(a) => {
                 self.forward_button = a;
+                self.settings_dirty = true;
+            }
+            SetSideButtons(on) => {
+                self.side_buttons = Some(on);
                 self.settings_dirty = true;
             }
             SetRightButton(a) => {

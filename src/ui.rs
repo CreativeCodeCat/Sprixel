@@ -1759,6 +1759,11 @@ fn floating_panels(app: &mut App, c: &mut Ctx, lay: &Layout) {
 // ------------------------------------------------------------------ frame
 
 pub fn draw(app: &mut App, c: &mut Ctx) {
+    // A press from the back or forward button shows those rows in Preferences from now on, and is remembered.
+    if (c.inp.pressed[3] || c.inp.pressed[4]) && app.side_buttons.is_none() {
+        app.side_buttons = Some(true);
+        app.settings_dirty = true;
+    }
     c.th = app.theme();
     let th = c.th;
     c.cv.clear(th.background);
@@ -5713,17 +5718,51 @@ struct Prefs {
     right_button: crate::tools::ButtonAction,
     back_button: crate::tools::ButtonAction,
     forward_button: crate::tools::ButtonAction,
+    side_buttons: bool,
 }
 
 /// Theme, interface size and startup choices at the top of Preferences.
 /// They apply at once (as commands). With `draw` false only measures.
 /// Returns the height used.
+/// Whether the back and forward rows show: a mouse with those buttons has been used, or one is already set.
+fn side_buttons_shown(app: &App) -> bool {
+    match app.side_buttons {
+        Some(on) => on,
+        None => {
+            app.back_button != crate::tools::ButtonAction::Nothing
+                || app.forward_button != crate::tools::ButtonAction::Nothing
+        }
+    }
+}
+
+/// The width of the name column in the mouse rows of Preferences.
+const PREF_LABEL_W: i32 = 150;
+
 fn prefs_section(c: &mut Ctx, p: &Prefs, r: Rect, y0: i32, draw: bool) -> i32 {
     let th = c.th;
     let mut y = y0;
     let (left, right) = (r.x + 20, r.right() - 20);
 
     // Buttons laid out in rows; returns the clicked index.
+    // One row: a name in the left column, then its choices. Returns the clicked choice.
+    let grid_row =
+        |c: &mut Ctx, y: &mut i32, name: &str, labels: &[String], selected: Option<usize>| -> Option<usize> {
+            if draw {
+                c.cv.text_mid(left, Rect::new(left, *y, PREF_LABEL_W, 30), name, FS_SMALL, th.dim);
+            }
+            let mut x = left + PREF_LABEL_W;
+            let mut clicked = None;
+            for (i, label) in labels.iter().enumerate() {
+                let w = (c.cv.measure(label, FS) + 32).max(84);
+                if draw && text_button(c, Rect::new(x, *y, w, 30), label, selected == Some(i)) {
+                    clicked = Some(i);
+                }
+                x += w + 8;
+            }
+            *y += 38;
+            clicked
+        };
+
     let button_rows = |c: &mut Ctx, y: &mut i32, labels: &[String], selected: Option<usize>| -> Option<usize> {
         let mut x = left;
         let mut clicked = None;
@@ -5782,49 +5821,43 @@ fn prefs_section(c: &mut Ctx, p: &Prefs, r: Rect, y0: i32, draw: bool) -> i32 {
     if draw && text_button(c, Rect::new(left, y, 200, 30), "Reset shortcuts", false) {
         c.cmds.push(Cmd::ResetShortcuts);
     }
+    if draw {
+        let x = left + 220;
+        let row = Rect::new(x, y, right - x, 30);
+        let (hit, _) = checkbox(c, x, row, "Back and forward mouse buttons", p.side_buttons);
+        if hit {
+            c.cmds.push(Cmd::SetSideButtons(!p.side_buttons));
+        }
+    }
     y += 38;
 
-    // The mouse on the canvas.
+    // The mouse on the canvas: each control is one row, its name on the left and its choices after it.
     use crate::tools::ButtonAction;
-    if draw {
-        c.cv.text(left, y + 12, "Mouse wheel", FS_SMALL, th.dim);
-    }
-    y += 20;
     let wheel = ["Zooms (Ctrl scrolls)".to_string(), "Scrolls (Ctrl zooms)".to_string()];
-    if let Some(i) = button_rows(c, &mut y, &wheel, Some(p.wheel_scrolls as usize)) {
+    if let Some(i) = grid_row(c, &mut y, "Mouse wheel", &wheel, Some(p.wheel_scrolls as usize)) {
         c.cmds.push(Cmd::SetWheelScrolls(i == 1));
     }
-    if draw {
-        c.cv.text(left, y + 12, "Middle button", FS_SMALL, th.dim);
-    }
-    y += 20;
     let names: Vec<String> = ButtonAction::MIDDLE.iter().map(|a| a.name().to_string()).collect();
-    if let Some(i) = button_rows(c, &mut y, &names, ButtonAction::MIDDLE.iter().position(|&a| a == p.middle_button)) {
+    let at = ButtonAction::MIDDLE.iter().position(|&a| a == p.middle_button);
+    if let Some(i) = grid_row(c, &mut y, "Middle button", &names, at) {
         c.cmds.push(Cmd::SetMiddleButton(ButtonAction::MIDDLE[i]));
     }
-    if draw {
-        c.cv.text(left, y + 12, "Right button, with a painting tool", FS_SMALL, th.dim);
-    }
-    y += 20;
     let names: Vec<String> = ButtonAction::RIGHT.iter().map(|a| a.name().to_string()).collect();
-    if let Some(i) = button_rows(c, &mut y, &names, ButtonAction::RIGHT.iter().position(|&a| a == p.right_button)) {
+    let at = ButtonAction::RIGHT.iter().position(|&a| a == p.right_button);
+    if let Some(i) = grid_row(c, &mut y, "Right, paint tools", &names, at) {
         c.cmds.push(Cmd::SetRightButton(ButtonAction::RIGHT[i]));
     }
-    if draw {
-        c.cv.text(left, y + 12, "Back button", FS_SMALL, th.dim);
-    }
-    y += 20;
-    let names: Vec<String> = ButtonAction::SIDE.iter().map(|a| a.name().to_string()).collect();
-    if let Some(i) = button_rows(c, &mut y, &names, ButtonAction::SIDE.iter().position(|&a| a == p.back_button)) {
-        c.cmds.push(Cmd::SetBackButton(ButtonAction::SIDE[i]));
-    }
-    if draw {
-        c.cv.text(left, y + 12, "Forward button", FS_SMALL, th.dim);
-    }
-    y += 20;
-    let names: Vec<String> = ButtonAction::SIDE.iter().map(|a| a.name().to_string()).collect();
-    if let Some(i) = button_rows(c, &mut y, &names, ButtonAction::SIDE.iter().position(|&a| a == p.forward_button)) {
-        c.cmds.push(Cmd::SetForwardButton(ButtonAction::SIDE[i]));
+    // The back and forward rows show only once a mouse with those buttons has been used.
+    if p.side_buttons {
+        let names: Vec<String> = ButtonAction::SIDE.iter().map(|a| a.name().to_string()).collect();
+        let at = ButtonAction::SIDE.iter().position(|&a| a == p.back_button);
+        if let Some(i) = grid_row(c, &mut y, "Back button", &names, at) {
+            c.cmds.push(Cmd::SetBackButton(ButtonAction::SIDE[i]));
+        }
+        let at = ButtonAction::SIDE.iter().position(|&a| a == p.forward_button);
+        if let Some(i) = grid_row(c, &mut y, "Forward button", &names, at) {
+            c.cmds.push(Cmd::SetForwardButton(ButtonAction::SIDE[i]));
+        }
     }
     if draw {
         let row = Rect::new(left, y, right - left, 30);
@@ -6081,6 +6114,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         right_button: app.right_button,
         back_button: app.back_button,
         forward_button: app.forward_button,
+        side_buttons: side_buttons_shown(app),
     };
     // A plugin's settings dialog is named after the plugin and lists its own settings.
     let (plugin_title, plugin_labels, plugin_notes) = match app.modal.as_ref().map(|m| &m.kind) {
@@ -6377,7 +6411,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::Shortcuts => shortcut_size.1,
         ModalKind::ChangeShortcuts => 560,
         ModalKind::EditColor(_) => 460,
-        ModalKind::Preferences => 520,
+        ModalKind::Preferences => 580,
         _ => 420,
     };
     // Body lines wrap to the width of the box, so a long message breaks onto more lines.
@@ -7277,5 +7311,36 @@ mod f1_list_tests {
         // A command already listed by a placeholder row is not listed twice.
         let blur: Vec<_> = shortcut_sections(&app, "blur").into_iter().flat_map(|(_, rows)| rows).collect();
         assert_eq!(blur.iter().filter(|(w, _)| *w == "Blur").count(), 1, "{blur:?}");
+    }
+}
+
+#[cfg(test)]
+mod side_button_rows_tests {
+    use super::*;
+
+    #[test]
+    fn the_side_button_rows_appear_once_a_side_button_is_used() {
+        use crate::tools::ButtonAction;
+        let mut app = crate::app::App::new();
+        assert!(!side_buttons_shown(&app), "undecided, and no side button set: the rows stay hidden");
+        let mut ctx = Ctx::new(crate::renderer::Canvas::new(1280, 820));
+        ctx.inp.mx = -1;
+        ctx.inp.my = -1;
+        ctx.inp.pmx = -1;
+        ctx.inp.pmy = -1;
+        ctx.inp.pressed[3] = true;
+        draw(&mut app, &mut ctx);
+        assert_eq!(app.side_buttons, Some(true), "the press is remembered for next time");
+        assert!(app.settings_dirty);
+        // Turning them off hides the rows again, and a later press does not turn them back on.
+        app.run(crate::app::Cmd::SetSideButtons(false));
+        assert!(!side_buttons_shown(&app));
+        ctx.inp.pressed[3] = true;
+        draw(&mut app, &mut ctx);
+        assert!(!side_buttons_shown(&app), "a press does not override a choice");
+        // A setting already made keeps its rows, even before any press.
+        let mut set = crate::app::App::new();
+        set.forward_button = ButtonAction::Pan;
+        assert!(side_buttons_shown(&set));
     }
 }

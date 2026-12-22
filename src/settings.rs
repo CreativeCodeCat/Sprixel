@@ -68,7 +68,7 @@ fn category(key: &str) -> &'static str {
         "grid_size" | "rulers" | "show_grid" | "show_tile_grid" | "show_transparent" | "snap_to_grid" => "canvas",
         "brush" | "contiguous_fill" | "pixel_perfect" | "undo_steps" => "editing",
         "autosave_seconds" | "restore_session" => "files",
-        "middle_button" | "right_button" | "back_button" | "forward_button" | "wheel" => "mouse",
+        "middle_button" | "right_button" | "back_button" | "forward_button" | "side_buttons" | "wheel" => "mouse",
         "custom_title_bar" | "theme" | "ui_scale" | "window" => "interface",
         "layout" | "saved_layout" => "layout",
         "shortcut" => "keys",
@@ -372,6 +372,8 @@ pub struct Settings {
     pub middle_button: crate::tools::ButtonAction,
     pub back_button: crate::tools::ButtonAction,
     pub forward_button: crate::tools::ButtonAction,
+    /// Whether Preferences shows the back and forward button rows. None until a press or the checkbox decides it.
+    pub side_buttons: Option<bool>,
     pub right_button: crate::tools::ButtonAction,
     /// The active document's file.
     pub last_file: Option<PathBuf>,
@@ -420,6 +422,7 @@ impl Default for Settings {
             middle_button: crate::tools::ButtonAction::Pan,
             back_button: crate::tools::ButtonAction::Nothing,
             forward_button: crate::tools::ButtonAction::Nothing,
+            side_buttons: None,
             right_button: crate::tools::ButtonAction::Secondary,
             last_file: None,
             open_files: Vec::new(),
@@ -522,6 +525,7 @@ impl Settings {
                 "wheel" => s.wheel_scrolls = v == "scroll",
                 "pressure_size" => s.pressure_size = flag,
                 "pen_nib_angle" => s.pen_nib_angle = flag,
+                "side_buttons" => s.side_buttons = Some(flag),
                 "middle_button" => {
                     let choice = crate::tools::ButtonAction::from_key(v);
                     if let Some(a) = choice.filter(|a| crate::tools::ButtonAction::MIDDLE.contains(a)) {
@@ -600,6 +604,9 @@ impl Settings {
         kv("right_button", self.right_button.key().to_string());
         kv("back_button", self.back_button.key().to_string());
         kv("forward_button", self.forward_button.key().to_string());
+        if let Some(on) = self.side_buttons {
+            kv("side_buttons", on.to_string());
+        }
         kv("custom_title_bar", self.custom_title_bar.to_string());
         if !self.default_palette.is_empty() {
             let colours: Vec<String> = self.default_palette.iter().map(|&c| hex(c)).collect();
@@ -732,6 +739,7 @@ impl App {
         self.right_button = s.right_button;
         self.back_button = s.back_button;
         self.forward_button = s.forward_button;
+        self.side_buttons = s.side_buttons;
         self.custom_title_bar = s.custom_title_bar;
         self.default_palette = s.default_palette.clone();
         self.use_default_palette();
@@ -774,6 +782,7 @@ impl App {
             right_button: self.right_button,
             back_button: self.back_button,
             forward_button: self.forward_button,
+            side_buttons: self.side_buttons,
             last_file: self.file.clone(),
             open_files: self.tab_titles().into_iter().filter_map(|(_, _, f)| f).collect(),
             custom_title_bar: self.custom_title_bar,
@@ -989,6 +998,17 @@ mod tests {
         assert_eq!(Settings::parse(&text).shortcuts, vec![("undo".to_string(), None)]);
         let odd = Settings::parse("shortcut = made_up|Ctrl+U\nshortcut = undo|Hyper+U\n");
         assert!(odd.shortcuts.is_empty(), "an unknown command or a bad chord is dropped");
+    }
+
+    #[test]
+    fn the_side_button_flag_is_saved() {
+        let s = Settings { side_buttons: Some(false), ..Settings::default() };
+        assert_eq!(Settings::parse(&s.to_text()).side_buttons, Some(false));
+        assert_eq!(
+            Settings::default().side_buttons,
+            None,
+            "undecided until a side button is used or the checkbox is set"
+        );
     }
 
     #[test]
