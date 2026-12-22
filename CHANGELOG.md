@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file. See [conven
 
 ## [v0.4.3 → Unreleased](https://github.com/Sprixel-Org/Sprixel/tree/main) - In Development
 
+### :sparkles: Enhancements:
+
+* back and forward mouse buttons can be given an action ([b17722d](https://github.com/Sprixel-Org/Sprixel/commit/b17722d))
+
 ### :gear: Meta:
 
 * bump to 0.4.4 ([caaff01](https://github.com/Sprixel-Org/Sprixel/commit/caaff01))
