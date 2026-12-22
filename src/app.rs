@@ -2717,7 +2717,7 @@ impl App {
     /// Writes the sprite to `path` and makes it the sprite's file. Returns whether it was written.
     fn save_to(&mut self, path: PathBuf) -> bool {
         self.commit_floating();
-        match formats::save_project(&path, &self.doc, &self.palette) {
+        match formats::save_project_with_backup(&path, &self.doc, &self.palette) {
             Ok(()) => {
                 self.name = Self::stem(&path);
                 self.set_status(format!("Saved {}", path.display()));

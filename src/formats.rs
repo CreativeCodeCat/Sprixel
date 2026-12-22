@@ -40,6 +40,11 @@ static TEMP_FILE_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Writes beside the destination and renames the complete file over it, so a failed write leaves an existing file intact.
 pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    replace_file(path, bytes, || Ok(()))
+}
+
+/// Run the backup only once the new file is complete and synced.
+fn replace_file(path: &Path, bytes: &[u8], before_replace: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
     let name = path.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "file name is missing"))?;
 
@@ -49,7 +54,18 @@ pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
         temp_name.push(name);
         temp_name.push(format!(".sprixel-{}-{id}.tmp", std::process::id()));
         let temp = parent.join(temp_name);
-        let mut file = match std::fs::OpenOptions::new().write(true).create_new(true).open(&temp) {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            if path.extension().is_some_and(|ext| ext == "bak") {
+                options.mode(0o600);
+            } else if path.try_exists()? {
+                options.mode(std::fs::metadata(path)?.permissions().mode() & 0o777);
+            }
+        }
+        let mut file = match options.open(&temp) {
             Ok(file) => file,
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
@@ -60,7 +76,7 @@ pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
             std::fs::remove_file(&temp).ok();
             return Err(e);
         }
-        if let Err(e) = std::fs::rename(&temp, path) {
+        if let Err(e) = before_replace().and_then(|()| std::fs::rename(&temp, path)) {
             std::fs::remove_file(&temp).ok();
             return Err(e);
         }
@@ -70,6 +86,51 @@ pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 pub fn save_project(path: &Path, sprite: &Sprite, palette: &[Rgba]) -> Result<(), String> {
+    write_atomically(path, &encode_project(sprite, palette)?).map_err(|e| e.to_string())
+}
+
+/// Editor saves retain one previous version. Recovery snapshots and conversions use save_project.
+pub fn save_project_with_backup(path: &Path, sprite: &Sprite, palette: &[Rgba]) -> Result<(), String> {
+    let bytes = encode_project(sprite, palette)?;
+    let mut name = path.as_os_str().to_owned();
+    name.push(".bak");
+    let backup = Path::new(&name);
+    replace_file(path, &bytes, || {
+        back_up_previous(path, backup, &bytes)
+            .map_err(|e| io::Error::new(e.kind(), format!("Could not back up to {}: {e}", backup.display())))
+    })
+    .map_err(|e| e.to_string())
+}
+
+fn back_up_previous(path: &Path, backup: &Path, bytes: &[u8]) -> io::Result<()> {
+    if !path.try_exists()? {
+        return Ok(());
+    }
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(io::Error::other("The project is not a regular file"));
+    }
+    let old = std::fs::read(path)?;
+    if old.is_empty() || old == bytes {
+        return Ok(());
+    }
+    if !old.starts_with(MAGIC) {
+        return Err(io::Error::other("The existing file is not a Sprixel project. Choose a different name"));
+    }
+    // Avoid replacing an unrelated file or link that happens to have the backup name.
+    match std::fs::symlink_metadata(backup) {
+        Ok(meta) => {
+            let mut magic = [0; 4];
+            if !meta.is_file() || std::fs::File::open(backup)?.read_exact(&mut magic).is_err() || &magic != MAGIC {
+                return Err(io::Error::other("The backup name is already in use"));
+            }
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    write_atomically(backup, &old)
+}
+
+fn encode_project(sprite: &Sprite, palette: &[Rgba]) -> Result<Vec<u8>, String> {
     let mut body = Vec::new();
     let put = |b: &mut Vec<u8>, v: u32| b.extend_from_slice(&v.to_le_bytes());
     // An indexed sprite needs a palette of up to 65535 colours; without one it is saved as RGBA.
@@ -319,8 +380,7 @@ pub fn save_project(path: &Path, sprite: &Sprite, palette: &[Rgba]) -> Result<()
     out.extend_from_slice(&VERSION.to_le_bytes());
     let mut z = flate2::write::ZlibEncoder::new(out, flate2::Compression::default());
     z.write_all(&body).map_err(|e| e.to_string())?;
-    let out = z.finish().map_err(|e| e.to_string())?;
-    write_atomically(path, &out).map_err(|e| e.to_string())
+    z.finish().map_err(|e| e.to_string())
 }
 
 struct Reader<'a> {
