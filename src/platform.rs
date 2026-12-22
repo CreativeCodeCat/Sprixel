@@ -690,7 +690,14 @@ impl Gathered {
                 // Releases that happen elsewhere never reach us.
                 self.held.clear();
                 self.down = [false; BUTTONS];
+                self.pressed = [false; BUTTONS];
+                self.double = false;
+                self.wheel = 0.0;
+                self.keys.clear();
+                self.chars.clear();
                 self.contact = None;
+                self.touches.clear();
+                self.pinch = None;
                 self.mods = ModifiersState::empty();
             }
             _ => {}
@@ -1453,6 +1460,30 @@ mod touch_gesture_tests {
         assert!(!frame.pressed[0], "a quick two-finger gesture must not start a stray dot");
         assert!(!frame.down[0]);
         assert!(frame.touch.is_none(), "the new pair has no movement until a later frame");
+    }
+
+    #[test]
+    fn losing_focus_clears_active_touches_and_pinch_history() {
+        let mut input = Gathered::default();
+        input.touch_started(1, (10.0, 10.0), None);
+        input.touch_started(2, (30.0, 10.0), None);
+        input.take_frame();
+        assert!(input.pinch.is_some());
+        input.pressed[0] = true;
+        input.double = true;
+        input.wheel = 2.0;
+        input.keys.push(Key::A);
+        input.chars.push('a');
+        input.event(WindowEvent::Focused(false), Instant::now());
+        assert!(input.touches.is_empty());
+        assert_eq!(input.pinch, None);
+        assert!(!input.down[0]);
+        assert_eq!(input.pressed, [false; BUTTONS]);
+        assert!(!input.double);
+        assert_eq!(input.wheel, 0.0);
+        assert!(input.keys.is_empty());
+        assert!(input.chars.is_empty());
+        assert_eq!(input.contact, None);
     }
 
     #[test]
