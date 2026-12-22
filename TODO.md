@@ -7,7 +7,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 | Version | 0.4.4 |
 | Language | Rust |
 | Interface | Custom desktop UI |
-| Renderer | Software renderer today; a GPU renderer (wgpu) is planned under [Performance and rendering](#24-performance-and-rendering) |
+| Renderer | Software drawing with wgpu presentation and software fallback; GPU drawing is planned under [Performance and rendering](#24-performance-and-rendering) |
 | Targets | Windows, Linux, macOS |
 
 **Status:** `[x]` implemented, `[~]` in development or partly done, `[ ]` not started. A note after a dash says what exists so far. Keep these up to date as features land (see `CLAUDE.md`).
@@ -643,10 +643,10 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 
 ## 24. Performance and rendering
 
-- [ ] Custom GPU renderer
-- [ ] wgpu backend
-- [ ] Hardware acceleration
-- [~] Software fallback — the software renderer is the only renderer today
+- [~] Custom GPU renderer — presents the software framebuffer through wgpu
+- [x] wgpu backend — window presentation through Vulkan, Metal or DX12
+- [~] Hardware acceleration — GPU presentation; canvas and UI drawing still run on the CPU
+- [x] Software fallback — uses softbuffer when no hardware adapter is available or the GPU fails; set SPRIXEL_RENDERER=software to force it
 - [ ] Texture atlas rendering
 - [ ] GPU canvas compositing
 - [ ] GPU layer compositing

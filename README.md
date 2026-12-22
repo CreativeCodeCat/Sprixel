@@ -1,6 +1,6 @@
 # Sprixel
 
-Sprixel is a pixel-art and animation editor written in Rust. It draws its own interface into a software framebuffer instead of using a widget toolkit.
+Sprixel is a pixel-art and animation editor written in Rust. It draws its own interface into a software framebuffer and presents it with wgpu when a hardware GPU is available, or with softbuffer otherwise.
 
 Website: [sprixel.org](https://sprixel.org/)
 
@@ -125,6 +125,8 @@ All text uses Sprixel's built-in pixel font, the same one as the menu bar, so no
 cargo run --release              # empty 64 × 64 sprite
 cargo run --release -- art.png   # open a .sprixel project or import a PNG
 ```
+
+Window presentation uses Vulkan on Linux, Metal on macOS or DX12/Vulkan on Windows when available. If GPU initialisation or presentation fails, Sprixel switches to software presentation. Set the environment variable `SPRIXEL_RENDERER=software` to force software presentation.
 
 To work on files without opening a window, use `--convert`. Each file is read, any scripts are run on it, it is resized if asked, and then it is written in the format named, beside the file or in the folder given with `--out`:
 
@@ -384,7 +386,7 @@ The code follows the module plan in [LAYOUT.md](LAYOUT.md), which also lists the
 | Module | Responsibility |
 |---|---|
 | [main.rs](src/main.rs) | Startup, main loop, settings and recovery on exit. |
-| [platform.rs](src/platform.rs) | Windows, input, the event loop and file dialogs; the only module that uses `winit`, `softbuffer` and `rfd`. |
+| [platform.rs](src/platform.rs) | Windows, input, the event loop and file dialogs; owns winit, wgpu presentation (in `platform/gpu.rs`), softbuffer and rfd. |
 | [cursor.rs](src/cursor.rs) | The cursor styles the UI asks for; `platform.rs` maps them to the system's cursors. |
 | [app.rs](src/app.rs) | Editor state, commands and their dispatch, dialogs, key bindings, opening and saving. |
 | [core.rs](src/core.rs) | Shared types: colours, rectangles, blending. |

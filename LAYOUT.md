@@ -43,7 +43,7 @@ src/
 | Module | Status | Notes |
 |---|---|---|
 | `main.rs` | exists | startup, the main loop, `--convert` (see `formats.rs`), `--screenshot` |
-| `platform.rs` | exists | `winit` windows and input, `softbuffer` presentation, `rfd` file dialogs; key names and `Chord`, the shortcut type |
+| `platform.rs` | exists | `winit` windows and input, `platform/gpu.rs` for wgpu presentation, `softbuffer` fallback, `rfd` file dialogs; key names and `Chord`, the shortcut type |
 | `cursor.rs` | exists | |
 | `app.rs` | exists | `App`, `Cmd`, the rebindable shortcut table, dialogs and popups, document open, save and export |
 | `core.rs` | exists | `Rgba`, `CLEAR`, `IRect`, `Rect`, `over`, `mix`, `rgba_to_u32` |

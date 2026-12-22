@@ -11,7 +11,9 @@ pub use crate::cursor::CursorStyle;
 use std::collections::HashSet;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
-use std::rc::Rc;
+use std::sync::Arc;
+
+mod gpu;
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
@@ -465,8 +467,8 @@ pub enum WindowRequest {
 
 /// What [`Program::frame`] can do with its window.
 pub struct Frame<'a> {
-    window: &'a Window,
-    surface: &'a mut softbuffer::Surface<Rc<Window>, Rc<Window>>,
+    window: &'a Arc<Window>,
+    presenter: &'a mut Option<Presenter>,
     title: &'a mut String,
     cursor: &'a mut CursorStyle,
     requests: &'a mut Vec<WindowRequest>,
@@ -486,11 +488,29 @@ impl Frame<'_> {
         if buf.len() != w * h {
             return;
         }
-        let (Some(nw), Some(nh)) = (NonZeroU32::new(w as u32), NonZeroU32::new(h as u32)) else { return };
-        if self.surface.resize(nw, nh).is_err() {
+        if self.window.inner_size().width == 0 || self.window.inner_size().height == 0 {
             return;
         }
-        let Ok(mut buffer) = self.surface.buffer_mut() else { return };
+        if let Some(Presenter::Gpu(gpu)) = self.presenter {
+            if gpu.present(self.window, buf, w as u32, h as u32) {
+                return;
+            }
+            eprintln!("sprixel: switching to software presentation");
+            // Release the GPU surface before attaching a software surface to the window.
+            *self.presenter = None;
+        }
+        if self.presenter.is_none() {
+            match Presenter::software(self.window.clone()) {
+                Ok(presenter) => *self.presenter = Some(presenter),
+                Err(_) => return,
+            }
+        }
+        let Some(Presenter::Software { surface, .. }) = self.presenter else { return };
+        let (Some(nw), Some(nh)) = (NonZeroU32::new(w as u32), NonZeroU32::new(h as u32)) else { return };
+        if surface.resize(nw, nh).is_err() {
+            return;
+        }
+        let Ok(mut buffer) = surface.buffer_mut() else { return };
         buffer.copy_from_slice(buf);
         self.window.pre_present_notify();
         let _ = buffer.present();
@@ -737,16 +757,39 @@ impl Gathered {
     }
 }
 
+/// One presentation backend per window. The software context lives as long as its surface.
+enum Presenter {
+    Gpu(Box<gpu::Gpu>),
+    Software { surface: softbuffer::Surface<Arc<Window>, Arc<Window>>, _context: softbuffer::Context<Arc<Window>> },
+}
+
+impl Presenter {
+    fn software(window: Arc<Window>) -> Result<Self, String> {
+        let context = softbuffer::Context::new(window.clone()).map_err(|e| e.to_string())?;
+        let surface = softbuffer::Surface::new(&context, window).map_err(|e| e.to_string())?;
+        Ok(Self::Software { surface, _context: context })
+    }
+
+    fn new(window: Arc<Window>) -> Result<Self, String> {
+        let mode = std::env::var("SPRIXEL_RENDERER").unwrap_or_default();
+        if mode != "software" {
+            match gpu::Gpu::new(window.clone(), mode == "gpu") {
+                Ok(gpu) => return Ok(Self::Gpu(Box::new(gpu))),
+                Err(e) => eprintln!("sprixel: GPU unavailable, using software: {e}"),
+            }
+        }
+        Self::software(window)
+    }
+}
+
 /// One open window and what it needs to draw.
 struct Win {
     slot: usize,
-    window: Rc<Window>,
+    window: Arc<Window>,
     /// The window's `wl_surface` under Wayland, to tell which window files were dropped on; 0 otherwise.
     #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
     wl_surface: usize,
-    surface: softbuffer::Surface<Rc<Window>, Rc<Window>>,
-    // The surface needs the context alive.
-    _context: softbuffer::Context<Rc<Window>>,
+    presenter: Option<Presenter>,
     title: String,
     cursor: CursorStyle,
     input: Gathered,
@@ -801,18 +844,16 @@ impl<P: Program> Runner<P> {
         if let Some((rgba, iw, ih)) = &self.opts.icon {
             attrs = attrs.with_window_icon(Icon::from_rgba(rgba.clone(), *iw, *ih).ok());
         }
-        let window = Rc::new(el.create_window(attrs).map_err(|e| e.to_string())?);
+        let window = Arc::new(el.create_window(attrs).map_err(|e| e.to_string())?);
         #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
         let wl_surface = wayland_surface(&window);
-        let context = softbuffer::Context::new(window.clone()).map_err(|e| e.to_string())?;
-        let surface = softbuffer::Surface::new(&context, window.clone()).map_err(|e| e.to_string())?;
+        let presenter = Presenter::new(window.clone())?;
         Ok(Win {
             slot,
             window,
             #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
             wl_surface,
-            surface,
-            _context: context,
+            presenter: Some(presenter),
             title: String::new(),
             cursor: CursorStyle::Arrow,
             input: Gathered { mouse: (-1, -1), ..Default::default() },
@@ -842,7 +883,7 @@ impl<P: Program> Runner<P> {
             let mut requests = Vec::new();
             let mut frame = Frame {
                 window: &win.window,
-                surface: &mut win.surface,
+                presenter: &mut win.presenter,
                 title: &mut win.title,
                 cursor: &mut win.cursor,
                 requests: &mut requests,

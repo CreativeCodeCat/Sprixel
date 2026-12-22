@@ -8,6 +8,9 @@ license = "GPL-3.0-only"
 [dependencies]
 winit = "0.30"
 softbuffer = "0.4"
+# GPU presentation on Vulkan, Metal and DX12; softbuffer remains the fallback.
+wgpu = { version = "27.0.1", default-features = false, features = ["std", "parking_lot", "vulkan", "metal", "dx12", "wgsl"] }
+pollster = "0.4"
 gif = "0.14"
 image = { version = "0.25", default-features = false, features = ["png", "gif", "bmp", "tga", "jpeg"] }
 flate2 = "1"
