@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* check for updates on launch and from the About window ([355a302](https://github.com/Sprixel-Org/Sprixel/commit/355a302))
 * regroup the menus in Aseprite order and add Help links ([ad655fa](https://github.com/Sprixel-Org/Sprixel/commit/ad655fa))
 * repeat cells copy each stroke into every cell of a grid ([6d6f754](https://github.com/Sprixel-Org/Sprixel/commit/6d6f754))
 * pen pressure sets the spray and airbrush size ([053dbe6](https://github.com/Sprixel-Org/Sprixel/commit/053dbe6))
@@ -13,6 +14,10 @@ All notable changes to this project will be documented in this file. See [conven
 * pen barrel button can be given an action ([fd0db3d](https://github.com/Sprixel-Org/Sprixel/commit/fd0db3d))
 * back and forward button rows appear on use, with a checkbox to show or hide them ([2fd4a17](https://github.com/Sprixel-Org/Sprixel/commit/2fd4a17))
 * back and forward mouse buttons can be given an action ([b17722d](https://github.com/Sprixel-Org/Sprixel/commit/b17722d))
+
+### :books: Documentation:
+
+* release steps include keeping the update list current ([14ff10d](https://github.com/Sprixel-Org/Sprixel/commit/14ff10d))
 
 ### :gear: Meta:
 
@@ -27,7 +32,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 * publish the release list for the update check ([dd1959b](https://github.com/Sprixel-Org/Sprixel/commit/dd1959b))
 
-## [Sprixel 0.4.3](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.3) - (22, December 2026)
+## [v0.4.3](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.3) - (22, December 2026)
 
 ### :sparkles: Enhancements:
 
@@ -111,7 +116,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 * bump to 0.4.3 ([07442de](https://github.com/Sprixel-Org/Sprixel/commit/07442de))
 
-## [Sprixel 0.4.2](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.2) - (21, December 2026)
+## [v0.4.2](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.2) - (21, December 2026)
 
 ### :sparkles: Enhancements:
 
@@ -180,7 +185,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 * point repository links at Sprixel-Org ([466c05c](https://github.com/Sprixel-Org/Sprixel/commit/466c05c))
 
-## [Sprixel 0.4.1](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.1) - (20, December 2026)
+## [v0.4.1](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.1) - (20, December 2026)
 
 ### :sparkles: Enhancements:
 
@@ -221,7 +226,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 * bump to 0.4.1 ([43ed5db](https://github.com/Sprixel-Org/Sprixel/commit/43ed5db))
 
-## [Sprixel 0.4.0](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.0) - (18, December 2026)
+## [v0.4.0](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.0) - (18, December 2026)
 
 ### :sparkles: Enhancements:
 
