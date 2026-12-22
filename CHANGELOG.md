@@ -6,6 +6,8 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* update only changed framebuffer regions ([18f4e58](https://github.com/Sprixel-Org/Sprixel/commit/18f4e58))
+* add wgpu presentation with software fallback ([6da387c](https://github.com/Sprixel-Org/Sprixel/commit/6da387c))
 * refresh homepage screenshots ([13ef71b](https://github.com/Sprixel-Org/Sprixel/commit/13ef71b))
 * add Recovery Manager and autosave history ([67dac88](https://github.com/Sprixel-Org/Sprixel/commit/67dac88))
 * keep the previous project version as an automatic backup ([9a552a8](https://github.com/Sprixel-Org/Sprixel/commit/9a552a8))
@@ -31,6 +33,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :books: Documentation:
 
+* mark input mappings and custom mouse bindings done; pen items in progress ([970b511](https://github.com/Sprixel-Org/Sprixel/commit/970b511))
 * update tablet support status ([0fb3ad2](https://github.com/Sprixel-Org/Sprixel/commit/0fb3ad2))
 * release steps include keeping the update list current ([14ff10d](https://github.com/Sprixel-Org/Sprixel/commit/14ff10d))
 
