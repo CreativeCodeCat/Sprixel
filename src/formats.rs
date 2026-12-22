@@ -22,8 +22,9 @@
 
 use crate::core::{Rgba, CLEAR};
 use crate::doc::{Animation, Frame, FrameMode, Guide, Image, Layer, Sprite, Tag};
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 const MAGIC: &[u8; 4] = b"SPRX";
@@ -35,6 +36,38 @@ const MAX_GUIDES: u32 = 4096;
 const MAX_PROFILE_NAME: usize = 4096;
 /// The most colours an indexed sprite can have.
 pub const MAX_INDEXED: usize = 256;
+static TEMP_FILE_ID: AtomicU64 = AtomicU64::new(0);
+
+/// Writes beside the destination and renames the complete file over it, so a failed write leaves an existing file intact.
+pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    let name = path.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "file name is missing"))?;
+
+    for _ in 0..128 {
+        let id = TEMP_FILE_ID.fetch_add(1, Ordering::Relaxed);
+        let mut temp_name = std::ffi::OsString::from(".");
+        temp_name.push(name);
+        temp_name.push(format!(".sprixel-{}-{id}.tmp", std::process::id()));
+        let temp = parent.join(temp_name);
+        let mut file = match std::fs::OpenOptions::new().write(true).create_new(true).open(&temp) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        };
+        let result = file.write_all(bytes).and_then(|()| file.sync_all());
+        drop(file);
+        if let Err(e) = result {
+            std::fs::remove_file(&temp).ok();
+            return Err(e);
+        }
+        if let Err(e) = std::fs::rename(&temp, path) {
+            std::fs::remove_file(&temp).ok();
+            return Err(e);
+        }
+        return Ok(());
+    }
+    Err(io::Error::new(io::ErrorKind::AlreadyExists, "could not choose a temporary file name"))
+}
 
 pub fn save_project(path: &Path, sprite: &Sprite, palette: &[Rgba]) -> Result<(), String> {
     let mut body = Vec::new();
@@ -287,7 +320,7 @@ pub fn save_project(path: &Path, sprite: &Sprite, palette: &[Rgba]) -> Result<()
     let mut z = flate2::write::ZlibEncoder::new(out, flate2::Compression::default());
     z.write_all(&body).map_err(|e| e.to_string())?;
     let out = z.finish().map_err(|e| e.to_string())?;
-    std::fs::write(path, out).map_err(|e| e.to_string())
+    write_atomically(path, &out).map_err(|e| e.to_string())
 }
 
 struct Reader<'a> {
@@ -2300,6 +2333,26 @@ mod ase_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn atomic_write_replaces_a_file_and_cleans_up_after_a_failed_replace() {
+        let dir = std::env::temp_dir().join(format!("sprixel-atomic-write-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("project.sprixel");
+        std::fs::write(&path, b"old project").unwrap();
+        write_atomically(&path, b"new project").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"new project");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "the temporary file was renamed away");
+
+        let blocked = dir.join("directory");
+        std::fs::create_dir(&blocked).unwrap();
+        let marker = blocked.join("keep");
+        std::fs::write(&marker, b"safe").unwrap();
+        assert!(write_atomically(&blocked, b"replacement").is_err());
+        assert_eq!(std::fs::read(&marker).unwrap(), b"safe", "a failed replacement leaves the existing target intact");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "a failed replacement removes its temporary file");
+        std::fs::remove_dir_all(dir).ok();
+    }
 
     /// Takes the folder depth, folder and collapsed bytes out of each layer of a version 13 body.
     fn without_folder_fields(body: &[u8]) -> Vec<u8> {

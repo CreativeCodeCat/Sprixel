@@ -845,17 +845,23 @@ impl App {
     pub fn write_recovery(&self) -> Result<(), String> {
         let dir = state_dir().ok_or("No state directory")?;
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        for (doc_path, meta_path) in recovery_files_of(&self.recovery_tag) {
-            std::fs::remove_file(doc_path).ok();
-            std::fs::remove_file(meta_path).ok();
-        }
+        let mut keep = Vec::new();
         let unsaved = self.documents().into_iter().filter(|d| d.dirty);
         for (i, d) in unsaved.enumerate() {
             let stem = format!("recovery-{}-{i}", self.recovery_tag);
-            formats::save_project(&dir.join(format!("{stem}.sprixel")), d.doc, d.palette)?;
+            let doc_path = dir.join(format!("{stem}.sprixel"));
+            let meta_path = dir.join(format!("{stem}.txt"));
+            formats::save_project(&doc_path, d.doc, d.palette)?;
             let original = d.path.map(|p| p.display().to_string()).unwrap_or_default();
-            std::fs::write(dir.join(format!("{stem}.txt")), format!("{original}\n{}\n", d.name))
+            formats::write_atomically(&meta_path, format!("{original}\n{}\n", d.name).as_bytes())
                 .map_err(|e| e.to_string())?;
+            keep.push((doc_path, meta_path));
+        }
+        for (doc_path, meta_path) in recovery_files_of(&self.recovery_tag) {
+            if !keep.iter().any(|(doc, meta)| doc == &doc_path && meta == &meta_path) {
+                std::fs::remove_file(doc_path).ok();
+                std::fs::remove_file(meta_path).ok();
+            }
         }
         Ok(())
     }
