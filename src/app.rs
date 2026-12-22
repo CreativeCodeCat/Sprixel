@@ -1302,6 +1302,8 @@ pub struct App {
     pub forward_button: crate::tools::ButtonAction,
     /// Whether Preferences shows the back and forward rows (see settings). None until decided.
     pub side_buttons: Option<bool>,
+    /// What holding the pen's barrel button with the tip does on the canvas; None leaves it as it was.
+    pub pen_barrel: Option<crate::tools::ButtonAction>,
     /// Shortcuts changed from their built-in ones, by the names in `REBINDABLE`.
     pub shortcut_overrides: Vec<(String, Option<Chord>)>,
     /// A dialog that stays open under a question asked over it, and comes back when the question is answered.
@@ -1606,6 +1608,7 @@ impl App {
             back_button: crate::tools::ButtonAction::Nothing,
             forward_button: crate::tools::ButtonAction::Nothing,
             side_buttons: None,
+            pen_barrel: None,
             right_button: crate::tools::ButtonAction::Secondary,
             plugins: Vec::new(),
             plugin_state: Default::default(),

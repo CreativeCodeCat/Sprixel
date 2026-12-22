@@ -68,7 +68,8 @@ fn category(key: &str) -> &'static str {
         "grid_size" | "rulers" | "show_grid" | "show_tile_grid" | "show_transparent" | "snap_to_grid" => "canvas",
         "brush" | "contiguous_fill" | "pixel_perfect" | "undo_steps" => "editing",
         "autosave_seconds" | "restore_session" => "files",
-        "middle_button" | "right_button" | "back_button" | "forward_button" | "side_buttons" | "wheel" => "mouse",
+        "middle_button" | "right_button" | "back_button" | "forward_button" | "side_buttons" | "pen_barrel_button"
+        | "wheel" => "mouse",
         "custom_title_bar" | "theme" | "ui_scale" | "window" => "interface",
         "layout" | "saved_layout" => "layout",
         "shortcut" => "keys",
@@ -374,6 +375,8 @@ pub struct Settings {
     pub forward_button: crate::tools::ButtonAction,
     /// Whether Preferences shows the back and forward button rows. None until a press or the checkbox decides it.
     pub side_buttons: Option<bool>,
+    /// What holding the pen's barrel button with the tip does on the canvas. None leaves it as it was.
+    pub pen_barrel_button: Option<crate::tools::ButtonAction>,
     pub right_button: crate::tools::ButtonAction,
     /// The active document's file.
     pub last_file: Option<PathBuf>,
@@ -423,6 +426,7 @@ impl Default for Settings {
             back_button: crate::tools::ButtonAction::Nothing,
             forward_button: crate::tools::ButtonAction::Nothing,
             side_buttons: None,
+            pen_barrel_button: None,
             right_button: crate::tools::ButtonAction::Secondary,
             last_file: None,
             open_files: Vec::new(),
@@ -526,6 +530,12 @@ impl Settings {
                 "pressure_size" => s.pressure_size = flag,
                 "pen_nib_angle" => s.pen_nib_angle = flag,
                 "side_buttons" => s.side_buttons = Some(flag),
+                "pen_barrel_button" => {
+                    let choice = crate::tools::ButtonAction::from_key(v);
+                    if let Some(a) = choice.filter(|a| crate::tools::ButtonAction::SIDE.contains(a)) {
+                        s.pen_barrel_button = Some(a);
+                    }
+                }
                 "middle_button" => {
                     let choice = crate::tools::ButtonAction::from_key(v);
                     if let Some(a) = choice.filter(|a| crate::tools::ButtonAction::MIDDLE.contains(a)) {
@@ -606,6 +616,9 @@ impl Settings {
         kv("forward_button", self.forward_button.key().to_string());
         if let Some(on) = self.side_buttons {
             kv("side_buttons", on.to_string());
+        }
+        if let Some(a) = self.pen_barrel_button {
+            kv("pen_barrel_button", a.key().to_string());
         }
         kv("custom_title_bar", self.custom_title_bar.to_string());
         if !self.default_palette.is_empty() {
@@ -740,6 +753,7 @@ impl App {
         self.back_button = s.back_button;
         self.forward_button = s.forward_button;
         self.side_buttons = s.side_buttons;
+        self.pen_barrel = s.pen_barrel_button;
         self.custom_title_bar = s.custom_title_bar;
         self.default_palette = s.default_palette.clone();
         self.use_default_palette();
@@ -783,6 +797,7 @@ impl App {
             back_button: self.back_button,
             forward_button: self.forward_button,
             side_buttons: self.side_buttons,
+            pen_barrel_button: self.pen_barrel,
             last_file: self.file.clone(),
             open_files: self.tab_titles().into_iter().filter_map(|(_, _, f)| f).collect(),
             custom_title_bar: self.custom_title_bar,
@@ -998,6 +1013,16 @@ mod tests {
         assert_eq!(Settings::parse(&text).shortcuts, vec![("undo".to_string(), None)]);
         let odd = Settings::parse("shortcut = made_up|Ctrl+U\nshortcut = undo|Hyper+U\n");
         assert!(odd.shortcuts.is_empty(), "an unknown command or a bad chord is dropped");
+    }
+
+    #[test]
+    fn the_pen_barrel_choice_is_saved_and_only_takes_a_side_button_action() {
+        use crate::tools::ButtonAction;
+        let s = Settings { pen_barrel_button: Some(ButtonAction::Erase), ..Settings::default() };
+        assert_eq!(Settings::parse(&s.to_text()).pen_barrel_button, Some(ButtonAction::Erase));
+        assert_eq!(Settings::default().pen_barrel_button, None, "off unless set");
+        let odd = Settings::parse("pen_barrel_button = secondary\n");
+        assert_eq!(odd.pen_barrel_button, None, "secondary colour is not offered for the barrel");
     }
 
     #[test]

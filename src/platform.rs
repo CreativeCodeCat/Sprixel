@@ -219,6 +219,8 @@ pub struct PenInput {
     pub rotation: f32,
     /// How hard the tip presses, from 0 to 1, while it touches the tablet; None otherwise.
     pub pressure: Option<f32>,
+    /// Whether the barrel button is held.
+    pub barrel: bool,
 }
 
 impl Input {
@@ -933,6 +935,8 @@ mod pen_tablet {
         pressure: f32,
         tilt: (f32, f32),
         rotation: f32,
+        /// The barrel buttons held: bit 0 for BTN_STYLUS, bit 1 for BTN_STYLUS2.
+        barrel: u8,
     }
 
     #[derive(Default)]
@@ -1084,7 +1088,7 @@ mod pen_tablet {
             _: &Connection,
             _: &QueueHandle<Self>,
         ) {
-            use zwp_tablet_tool_v2::{Event, Type};
+            use zwp_tablet_tool_v2::{ButtonState, Event, Type};
             let id = tool.id().protocol_id();
             match event {
                 Event::Type { tool_type } => {
@@ -1100,6 +1104,7 @@ mod pen_tablet {
                         pressure: 0.0,
                         tilt: (0.0, 0.0),
                         rotation: 0.0,
+                        barrel: 0,
                     });
                 }
                 Event::ProximityOut => {
@@ -1122,6 +1127,22 @@ mod pen_tablet {
                         n.tilt = (tilt_x as f32, tilt_y as f32);
                     }
                 }
+                Event::Button { button, state: button_state, .. } => {
+                    // Linux input codes: 0x14b is the barrel button, 0x14c the second one.
+                    let bit = match button {
+                        0x14b => 1,
+                        0x14c => 2,
+                        _ => 0,
+                    };
+                    let pressed = button_state == WEnum::Value(ButtonState::Pressed);
+                    if let Some(n) = state.near.as_mut().filter(|n| n.tool == id).filter(|_| bit != 0) {
+                        if pressed {
+                            n.barrel |= bit;
+                        } else {
+                            n.barrel &= !bit;
+                        }
+                    }
+                }
                 Event::Rotation { degrees } => {
                     if let Some(n) = state.near.as_mut().filter(|n| n.tool == id) {
                         n.rotation = degrees as f32;
@@ -1135,6 +1156,7 @@ mod pen_tablet {
                             tilt: n.tilt,
                             rotation: n.rotation,
                             pressure: (n.touching && n.pressure > 0.0).then_some(n.pressure.min(1.0)),
+                            barrel: n.barrel != 0,
                         },
                     }));
                 }

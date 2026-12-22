@@ -1035,12 +1035,15 @@ impl App {
     /// Mouse button pressed over the canvas. `button`: 0 left, 1 right, 2 middle, 3 back, 4 forward.
     pub fn canvas_press(&mut self, button: usize, p: (i32, i32), mouse: (i32, i32), inp: &Input) {
         self.step_label = self.tool.label();
-        // The middle and side buttons, and the right button on a painting tool, do what Preferences sets.
-        let action = match button {
-            2 => self.middle_button,
-            3 => self.back_button,
-            4 => self.forward_button,
-            1 if self.tool.paints() => self.right_button,
+        // The pen's barrel button, held with the tip, does what Preferences sets instead of painting. The middle
+        // and side buttons, and the right button on a painting tool, do what Preferences sets.
+        let barrel = if button == 0 && inp.pen.is_some_and(|p| p.barrel) { self.pen_barrel } else { None };
+        let action = match (barrel, button) {
+            (Some(a), _) => a,
+            (None, 2) => self.middle_button,
+            (None, 3) => self.back_button,
+            (None, 4) => self.forward_button,
+            (None, 1) if self.tool.paints() => self.right_button,
             _ => ButtonAction::Secondary,
         };
         if action == ButtonAction::Pan || self.tool == Tool::Hand || inp.space {
@@ -2785,6 +2788,30 @@ mod tests {
         assert_eq!(cel.get(7, 1), app.primary, "the second A starts one advance (5) further on");
         assert_eq!(app.text_draft.as_ref().unwrap().layout.width(), 10);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_held_pen_barrel_button_does_what_preferences_say() {
+        use crate::platform::PenInput;
+        use crate::tools::ButtonAction;
+        let mut app = sketch_app();
+        app.tool = Tool::Pencil;
+        app.cel_mut().set(4, 4, [9, 8, 7, 255]);
+        let barrel = Input { pen: Some(PenInput { barrel: true, ..Default::default() }), ..Default::default() };
+        // Unset, the barrel changes nothing: the tip paints.
+        app.canvas_press(0, (1, 1), (0, 0), &barrel);
+        app.canvas_release();
+        assert_ne!(app.doc.cel(0, 0).get(1, 1), CLEAR);
+        // Pick takes the colour under the tip, as the primary colour.
+        app.pen_barrel = Some(ButtonAction::Pick);
+        app.canvas_press(0, (4, 4), (0, 0), &barrel);
+        app.canvas_release();
+        assert_eq!(app.primary, [9, 8, 7, 255]);
+        // Nothing neither paints nor picks.
+        app.pen_barrel = Some(ButtonAction::Nothing);
+        app.canvas_press(0, (2, 2), (0, 0), &barrel);
+        assert!(app.drag.is_none());
+        assert_eq!(app.doc.cel(0, 0).get(2, 2), CLEAR);
     }
 
     #[test]
