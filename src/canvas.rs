@@ -900,10 +900,16 @@ fn onion_frames(
 /// laid over the background and checker, with the onion skin behind or in front of it. The GPU builds the same
 /// colours from the same parts.
 /// Filtered layer cels, kept while the cel and its filters stay the same. A cel that is edited is a new
-/// picture, so it is filtered again; the cache keeps a few of the newest entries.
-#[derive(Default)]
+/// picture, so it is filtered again. The cache keeps the newest entries within a byte budget.
 pub struct FilterCache {
     entries: Vec<FilterEntry>,
+    budget: usize,
+}
+
+impl Default for FilterCache {
+    fn default() -> Self {
+        Self::with_budget(FILTER_CACHE_BYTES)
+    }
 }
 
 struct FilterEntry {
@@ -913,20 +919,30 @@ struct FilterEntry {
     out: Arc<Image>,
 }
 
-/// How many filtered cels are kept. Each is a whole picture of the sprite's size.
-const FILTER_CACHE_SIZE: usize = 8;
+/// The most memory the filtered cels may take, in bytes. Each entry holds two pictures of the sprite's size (the
+/// filtered cel and the cel it came from, which the cache keeps alive), at four bytes a pixel.
+const FILTER_CACHE_BYTES: usize = 256 << 20;
 
 impl FilterCache {
+    /// A cache that keeps the newest entries within `budget` bytes. The newest entry is kept even if it is over.
+    pub fn with_budget(budget: usize) -> Self {
+        Self { entries: Vec::new(), budget }
+    }
+
+    fn bytes(entry: &FilterEntry) -> usize {
+        2 * entry.out.w * entry.out.h * 4
+    }
+
     /// The cel with `steps` applied, from the cache when it was filtered before.
     pub fn filtered(&mut self, cel: &Arc<Image>, steps: &[Filter]) -> Arc<Image> {
         if let Some(e) = self.entries.iter().find(|e| Arc::ptr_eq(&e.cel, cel) && e.steps == steps) {
             return Arc::clone(&e.out);
         }
         let out = Arc::new(run_pipeline(steps, cel));
-        if self.entries.len() >= FILTER_CACHE_SIZE {
+        self.entries.push(FilterEntry { cel: Arc::clone(cel), steps: steps.to_vec(), out: Arc::clone(&out) });
+        while self.entries.len() > 1 && self.entries.iter().map(Self::bytes).sum::<usize>() > self.budget {
             self.entries.remove(0);
         }
-        self.entries.push(FilterEntry { cel: Arc::clone(cel), steps: steps.to_vec(), out: Arc::clone(&out) });
         out
     }
 }
@@ -1070,7 +1086,32 @@ mod tests {
         for _ in 0..20 {
             cache.filtered(&Arc::new((*cel).clone()), &steps);
         }
-        assert!(cache.entries.len() <= FILTER_CACHE_SIZE, "the cache is bounded");
+        let total: usize = cache.entries.iter().map(FilterCache::bytes).sum();
+        assert!(total <= FILTER_CACHE_BYTES, "the cache stays within its budget");
+    }
+
+    #[test]
+    fn the_filter_cache_drops_its_oldest_entries_to_stay_within_budget() {
+        // A 6 × 6 picture costs 2 × 6 × 6 × 4 = 288 bytes an entry, so a budget of 700 keeps two.
+        let cel = Arc::new(Image::new(6, 6));
+        let mut cache = FilterCache::with_budget(700);
+        let steps = [Filter::Blur];
+        let first = cache.filtered(&cel, &steps);
+        cache.filtered(&cel, &[Filter::Sharpen]);
+        cache.filtered(&cel, &[Filter::Outline([0, 0, 0, 255])]);
+        assert_eq!(cache.entries.len(), 2, "the oldest entry is dropped");
+        assert!(!Arc::ptr_eq(&first, &cache.filtered(&cel, &steps)), "the dropped entry is filtered again");
+        let newest = cache.filtered(&cel, &[Filter::Outline([0, 0, 0, 255])]);
+        assert_eq!(cache.entries.len(), 2, "a hit does not change the entries");
+        assert!(Arc::ptr_eq(&newest, &cache.filtered(&cel, &[Filter::Outline([0, 0, 0, 255])])));
+    }
+
+    #[test]
+    fn the_newest_filtered_cel_is_kept_even_when_it_is_over_budget() {
+        let cel = Arc::new(Image::new(6, 6));
+        let mut cache = FilterCache::with_budget(10);
+        let out = cache.filtered(&cel, &[Filter::Blur]);
+        assert!(Arc::ptr_eq(&out, &cache.filtered(&cel, &[Filter::Blur])), "it is still cached");
     }
 
     #[test]
