@@ -593,13 +593,33 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
         // Zoomed out: each screen pixel shows the sprite pixel at its top-left
         // (nearest neighbour keeps pixel art crisp). No grid at this size.
         let step = (1.0 / z).round() as i32;
-        let all = shade(&scene, 0, 0, w, h);
-        let pixel = |dx: i32, dy: i32| all[(dy * w + dx) as usize];
+        let dx_of = |px: i32| (((px - ox) as f32 / app.pixel_scale_x()).floor() as i32).min(w - 1);
+        let dy_of = |py: i32| ((py - oy) * step).min(h - 1);
+        // Only the sprite pixels the screen shows are worked out, each once.
+        let mut used_x = vec![false; w as usize];
+        for px in vis.x..vis.right() {
+            used_x[dx_of(px) as usize] = true;
+        }
+        let mut used_y = vec![false; h as usize];
         for py in vis.y..vis.bottom() {
-            let dy = ((py - oy) * step).min(h - 1);
+            used_y[dy_of(py) as usize] = true;
+        }
+        let xs: Vec<i32> = (0..w).filter(|&x| used_x[x as usize]).collect();
+        let ys: Vec<i32> = (0..h).filter(|&y| used_y[y as usize]).collect();
+        let mut col_of = vec![0usize; w as usize];
+        for (i, &x) in xs.iter().enumerate() {
+            col_of[x as usize] = i;
+        }
+        let mut row_of = vec![0usize; h as usize];
+        for (i, &y) in ys.iter().enumerate() {
+            row_of[y as usize] = i;
+        }
+        let picked = shade_at(&scene, &xs, &ys, Some(&app.filter_cache));
+        for py in vis.y..vis.bottom() {
+            let row = row_of[dy_of(py) as usize];
             for px in vis.x..vis.right() {
-                let dx = (((px - ox) as f32 / app.pixel_scale_x()).floor() as i32).min(w - 1);
-                c.cv.fill_p(Rect::new(px, py, 1, 1), pixel(dx, dy));
+                let col = col_of[dx_of(px) as usize];
+                c.cv.fill_p(Rect::new(px, py, 1, 1), picked[row * xs.len() + col]);
             }
         }
     }
@@ -862,6 +882,7 @@ impl FilterCache {
 /// The colours of the sprite's rectangle from (`x0`, `y0`) to (`x1`, `y1`), row by row, as the canvas shows them.
 /// Only that rectangle is blended, so a view of part of a large sprite costs what it shows, not what the sprite
 /// holds. The rectangle is clamped to the sprite.
+#[cfg(test)]
 pub(crate) fn shade(s: &SpriteLayers, x0: i32, y0: i32, x1: i32, y1: i32) -> Vec<u32> {
     shade_with(s, x0, y0, x1, y1, None)
 }
@@ -878,9 +899,24 @@ pub(crate) fn shade_with(
     let (w, h) = (s.w as i32, s.h as i32);
     let (x0, y0) = (x0.clamp(0, w), y0.clamp(0, h));
     let (x1, y1) = (x1.clamp(x0, w), y1.clamp(y0, h));
-    let rw = (x1 - x0) as usize;
-    // The layers' blend over the rectangle, bottom layer first; `comp` is indexed from the rectangle's corner.
-    let mut comp = vec![CLEAR; rw * (y1 - y0) as usize];
+    let xs: Vec<i32> = (x0..x1).collect();
+    let ys: Vec<i32> = (y0..y1).collect();
+    shade_at(s, &xs, &ys, cache)
+}
+
+/// The colours of the sprite's pixels at every column in `xs` and every row in `ys`, row by row: entry
+/// `row * xs.len() + col` is the pixel at (`xs[col]`, `ys[row]`). Only those pixels are blended, so a canvas that
+/// samples a few pixels of a large sprite does not work out all of it. The coordinates must be inside the sprite.
+pub(crate) fn shade_at(
+    s: &SpriteLayers,
+    xs: &[i32],
+    ys: &[i32],
+    cache: Option<&std::cell::RefCell<FilterCache>>,
+) -> Vec<u32> {
+    let w = s.w as i32;
+    let nx = xs.len();
+    // The layers' blend at each wanted pixel, bottom layer first.
+    let mut comp = vec![CLEAR; nx * ys.len()];
     for layer in &s.layers {
         let filtered: Arc<Image>;
         let cel: &Image = if layer.filters.is_empty() {
@@ -892,21 +928,21 @@ pub(crate) fn shade_with(
             };
             &filtered
         };
-        for y in y0..y1 {
-            for x in x0..x1 {
+        for (row, &y) in ys.iter().enumerate() {
+            for (col, &x) in xs.iter().enumerate() {
                 let sp = cel.pixel((y * w + x) as usize);
                 if sp[3] > 0 {
-                    let d = &mut comp[(y - y0) as usize * rw + (x - x0) as usize];
+                    let d = &mut comp[row * nx + col];
                     *d = blend(*d, with_opacity(sp, layer.opacity), layer.mode);
                 }
             }
         }
     }
     let mut out = Vec::with_capacity(comp.len());
-    for y in y0..y1 {
-        for x in x0..x1 {
+    for (row, &y) in ys.iter().enumerate() {
+        for (col, &x) in xs.iter().enumerate() {
             let i = (y * w + x) as usize;
-            let mut col = match s.checker {
+            let mut col_value = match s.checker {
                 None => WHITE,
                 Some((cell, light, dark)) => {
                     if ((x / cell) + (y / cell)) % 2 == 0 {
@@ -917,7 +953,7 @@ pub(crate) fn shade_with(
                 }
             };
             if let Some(bg) = s.background {
-                col = mix(col, rgba_to_u32(bg), bg[3] as u32);
+                col_value = mix(col_value, rgba_to_u32(bg), bg[3] as u32);
             }
             let ghosts_over = |mut col: u32| {
                 for (ghost, strength) in &s.ghosts {
@@ -929,16 +965,16 @@ pub(crate) fn shade_with(
                 col
             };
             if !s.ghosts_in_front {
-                col = ghosts_over(col);
+                col_value = ghosts_over(col_value);
             }
-            let p = comp[(y - y0) as usize * rw + (x - x0) as usize];
+            let p = comp[row * nx + col];
             if p[3] > 0 {
-                col = mix(col, rgba_to_u32(p), p[3] as u32);
+                col_value = mix(col_value, rgba_to_u32(p), p[3] as u32);
             }
             if s.ghosts_in_front {
-                col = ghosts_over(col);
+                col_value = ghosts_over(col_value);
             }
-            out.push(col);
+            out.push(col_value);
         }
     }
     out
@@ -983,6 +1019,45 @@ mod tests {
             cache.filtered(&Arc::new((*cel).clone()), &steps);
         }
         assert!(cache.entries.len() <= FILTER_CACHE_SIZE, "the cache is bounded");
+    }
+
+    #[test]
+    fn sampled_pixels_are_shaded_the_same_as_the_whole_sprite() {
+        use crate::core::BlendMode;
+        use crate::doc::BlendedLayer;
+        let (w, h) = (11, 7);
+        let mut img = Image::new(w, h);
+        for y in 0..h as i32 {
+            for x in 0..w as i32 {
+                if (x * 3 + y) % 4 != 0 {
+                    img.set(x, y, [(x * 20) as u8, (y * 30) as u8, 120, 200]);
+                }
+            }
+        }
+        let scene = SpriteLayers {
+            w,
+            h,
+            layers: vec![BlendedLayer {
+                index: 0,
+                cel: Arc::new(img),
+                filters: vec![Filter::Blur],
+                opacity: 255,
+                mode: BlendMode::Normal,
+            }],
+            checker: Some((3, 0xcccccc, 0x999999)),
+            background: None,
+            ghosts: Vec::new(),
+            ghosts_in_front: false,
+        };
+        let whole = shade(&scene, 0, 0, w as i32, h as i32);
+        let xs = [0, 4, 5, 10];
+        let ys = [1, 2, 6];
+        let picked = shade_at(&scene, &xs, &ys, None);
+        for (row, &y) in ys.iter().enumerate() {
+            for (col, &x) in xs.iter().enumerate() {
+                assert_eq!(picked[row * xs.len() + col], whole[(y * w as i32 + x) as usize], "pixel ({x}, {y})");
+            }
+        }
     }
 
     #[test]
