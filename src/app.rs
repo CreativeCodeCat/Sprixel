@@ -3194,15 +3194,18 @@ impl App {
 
     /// Writes the texture atlas of the slices as a PNG, with its JSON beside it.
     pub(crate) fn export_atlas_to(&mut self, path: &Path) {
-        let Some(sheet) = sheet::atlas(&self.doc) else {
+        if self.doc.slices.is_empty() {
             self.set_status("Make some slices first: the Slice tool draws them");
             return;
-        };
+        }
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let json = sheet::atlas_metadata(&sheet, &name);
         let path = path.to_path_buf();
         let success = format!("Exported the texture atlas to {}", path.display());
+        // The slices are packed and the atlas written on the export's thread, from a copy of the sprite.
+        let doc = self.doc.clone();
         self.export_in_background(success, move || {
+            let sheet = sheet::atlas(&doc).ok_or("Make some slices first: the Slice tool draws them")?;
+            let json = sheet::atlas_metadata(&sheet, &name);
             formats::save_png(&path, &sheet.image)?;
             formats::write_atomically(&path.with_extension("json"), json.as_bytes()).map_err(|e| e.to_string())
         });
@@ -7474,6 +7477,10 @@ mod tests {
         app.export_atlas_to(&dir.join("atlas.png"));
         app.finish_background();
         assert!(dir.join("atlas.png").exists() && dir.join("atlas.json").exists());
+        let mut empty = App::new();
+        empty.export_atlas_to(&dir.join("none.png"));
+        assert!(empty.status.starts_with("Make some slices first"), "{}", empty.status);
+        assert!(empty.export_jobs.is_empty(), "nothing is written without slices");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
