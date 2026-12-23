@@ -2638,19 +2638,24 @@ impl App {
             }
             DialogFor::ExportPng => {
                 let p = Self::with_image_ext(path);
-                let img = self.doc.artwork(self.frame);
+                // The frame is composited on the export's thread, from a copy of the sprite.
+                let (doc, frame) = (self.doc.clone(), self.frame);
                 let success = format!("Exported {}", p.display());
-                self.export_in_background(success, move || formats::save_image(&p, &img));
+                self.export_in_background(success, move || formats::save_image(&p, &doc.artwork(frame)));
             }
             DialogFor::ExportLayers => self.export_layers_to(&Self::with_image_ext(path)),
             DialogFor::ExportSequence(selected) => {
                 let p = Self::with_image_ext(path);
                 let frames = if selected { self.selected_frames() } else { (0..self.doc.frames.len()).collect() };
-                let images: Vec<Image> = frames.iter().map(|&f| self.doc.artwork(f)).collect();
-                let n = images.len();
+                let n = frames.len();
                 let s = if n == 1 { "" } else { "s" };
                 let success = format!("Exported {n} frame{s} as images beside {}", p.display());
-                self.export_in_background(success, move || formats::save_sequence(&p, &images).map(|_| ()));
+                // The frames are composited on the export's thread, from a copy of the sprite.
+                let doc = self.doc.clone();
+                self.export_in_background(success, move || {
+                    let images: Vec<Image> = frames.iter().map(|&f| doc.artwork(f)).collect();
+                    formats::save_sequence(&p, &images).map(|_| ())
+                });
             }
             DialogFor::ExportSheet => {
                 self.export_sheet_to(&Self::with_ext(path, "png"));
@@ -3091,7 +3096,8 @@ impl App {
             self.set_status("Pick a layer with pixels to export");
             return;
         }
-        // The layers are copied now; the files are written in one background job, in order.
+        // The file names are worked out now; the cels are composited and the files written in one background job, in
+        // order, from a copy of the sprite.
         let mut files = Vec::with_capacity(layers.len());
         for li in layers {
             let tidy: String = self.doc.layers[li]
@@ -3100,14 +3106,15 @@ impl App {
                 .map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' || c == '_' { c } else { '_' })
                 .collect();
             let file = dir.join(format!("{stem}-{:02}-{}.{ext}", li + 1, tidy.trim()));
-            files.push((file, self.doc.shown_cel(self.frame, li).into_owned()));
+            files.push((file, li));
         }
         let written = files.len();
         let s = if written == 1 { "" } else { "s" };
         let success = format!("Exported {written} layer{s} as images beside {}", path.display());
+        let (doc, frame) = (self.doc.clone(), self.frame);
         self.export_in_background(success, move || {
-            for (file, img) in &files {
-                formats::save_image(file, img)?;
+            for (file, li) in &files {
+                formats::save_image(file, &doc.shown_cel(frame, *li))?;
             }
             Ok(())
         });
@@ -8329,6 +8336,37 @@ mod tests {
         app.export_in_background("Exported".into(), move || formats::save_image(&p, &img));
         app.finish_background();
         assert!(app.status.starts_with("Export failed: "), "got {:?}", app.status);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn exports_composite_the_sprite_on_their_thread() {
+        let dir = std::env::temp_dir().join(format!("sprixel-export-thread-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = App::new();
+        app.reset_document(Sprite::new(4, 3), None, "Art".into());
+        app.doc.layers[0].name = "Ink".into();
+        app.doc.cel_mut(0, 0).set(1, 1, [200, 10, 20, 255]);
+        let second = app.doc.new_frame_after(0);
+        app.doc.cel_mut(second, 0).set(2, 2, [5, 6, 7, 255]);
+
+        // The current frame, as one image.
+        app.dialog_done(DialogFor::ExportPng, dir.join("frame.png"));
+        app.finish_background();
+        let frame = formats::load_image(&dir.join("frame.png")).expect("the frame is written");
+        assert_eq!(frame.get(1, 1), [200, 10, 20, 255]);
+
+        // Every frame, as numbered images.
+        app.dialog_done(DialogFor::ExportSequence(false), dir.join("seq.png"));
+        app.finish_background();
+        let last = formats::load_image(&dir.join("seq-0002.png")).expect("the second frame is written");
+        assert_eq!(last.get(2, 2), [5, 6, 7, 255]);
+
+        // The layer's cel, named by its place and name.
+        app.export_layers_to(&dir.join("art.png"));
+        app.finish_background();
+        let layer = formats::load_image(&dir.join("art-01-Ink.png")).expect("the layer is written");
+        assert_eq!(layer.get(1, 1), [200, 10, 20, 255]);
         std::fs::remove_dir_all(dir).ok();
     }
 
