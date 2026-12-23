@@ -823,26 +823,36 @@ fn onion_frames(
 /// The sprite's colours for the pixels `x0..x1` by `y0..y1`, row by row, worked out on the CPU: the composite,
 /// laid over the background and checker, with the onion skin behind or in front of it. The GPU builds the same
 /// colours from the same parts.
+/// The colours of the sprite's rectangle from (`x0`, `y0`) to (`x1`, `y1`), row by row, as the canvas shows them.
+/// Only that rectangle is blended, so a view of part of a large sprite costs what it shows, not what the sprite
+/// holds. The rectangle is clamped to the sprite.
 pub(crate) fn shade(s: &SpriteLayers, x0: i32, y0: i32, x1: i32, y1: i32) -> Vec<u32> {
-    let (w, h) = (s.w, s.h);
-    let mut comp = vec![CLEAR; w * h];
+    let (w, h) = (s.w as i32, s.h as i32);
+    let (x0, y0) = (x0.clamp(0, w), y0.clamp(0, h));
+    let (x1, y1) = (x1.clamp(x0, w), y1.clamp(y0, h));
+    let rw = (x1 - x0) as usize;
+    // The layers' blend over the rectangle, bottom layer first; `comp` is indexed from the rectangle's corner.
+    let mut comp = vec![CLEAR; rw * (y1 - y0) as usize];
     for layer in &s.layers {
         let cel = if layer.filters.is_empty() {
             std::borrow::Cow::Borrowed(&*layer.cel)
         } else {
             std::borrow::Cow::Owned(run_pipeline(&layer.filters, &layer.cel))
         };
-        for (i, d) in comp.iter_mut().enumerate() {
-            let sp = cel.pixel(i);
-            if sp[3] > 0 {
-                *d = blend(*d, with_opacity(sp, layer.opacity), layer.mode);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let sp = cel.pixel((y * w + x) as usize);
+                if sp[3] > 0 {
+                    let d = &mut comp[(y - y0) as usize * rw + (x - x0) as usize];
+                    *d = blend(*d, with_opacity(sp, layer.opacity), layer.mode);
+                }
             }
         }
     }
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(comp.len());
     for y in y0..y1 {
         for x in x0..x1 {
-            let i = (y * w as i32 + x) as usize;
+            let i = (y * w + x) as usize;
             let mut col = match s.checker {
                 None => WHITE,
                 Some((cell, light, dark)) => {
@@ -868,7 +878,7 @@ pub(crate) fn shade(s: &SpriteLayers, x0: i32, y0: i32, x1: i32, y1: i32) -> Vec
             if !s.ghosts_in_front {
                 col = ghosts_over(col);
             }
-            let p = comp[i];
+            let p = comp[(y - y0) as usize * rw + (x - x0) as usize];
             if p[3] > 0 {
                 col = mix(col, rgba_to_u32(p), p[3] as u32);
             }
@@ -902,6 +912,65 @@ fn merged_ghost(ghosts: &[(crate::doc::Image, u32)]) -> Option<(crate::doc::Imag
 mod tests {
     use super::*;
     use crate::app::Cmd;
+
+    #[test]
+    fn a_part_of_the_sprite_is_shaded_the_same_as_the_whole() {
+        use crate::core::BlendMode;
+        use crate::doc::{BlendedLayer, Image};
+        use std::sync::Arc;
+        let (w, h) = (13, 9);
+        let mut bottom = Image::new(w, h);
+        let mut top = Image::new(w, h);
+        for y in 0..h as i32 {
+            for x in 0..w as i32 {
+                if (x + y) % 3 != 0 {
+                    bottom.set(x, y, [(x * 19) as u8, (y * 27) as u8, 90, 255]);
+                }
+                if x % 4 == 1 {
+                    top.set(x, y, [200, 40, (y * 25) as u8, 150]);
+                }
+            }
+        }
+        let mut ghost = Image::new(w, h);
+        ghost.set(5, 5, [10, 240, 10, 255]);
+        let scene = SpriteLayers {
+            w,
+            h,
+            layers: vec![
+                BlendedLayer {
+                    index: 0,
+                    cel: Arc::new(bottom),
+                    filters: Vec::new(),
+                    opacity: 255,
+                    mode: BlendMode::Normal,
+                },
+                BlendedLayer {
+                    index: 1,
+                    cel: Arc::new(top),
+                    filters: Vec::new(),
+                    opacity: 180,
+                    mode: BlendMode::Multiply,
+                },
+            ],
+            checker: Some((2, 0xcccccc, 0x999999)),
+            background: Some([20, 30, 40, 128]),
+            ghosts: vec![(Arc::new(ghost), 60)],
+            ghosts_in_front: false,
+        };
+        let whole = shade(&scene, 0, 0, w as i32, h as i32);
+        for (x0, y0, x1, y1) in [(0, 0, 13, 9), (3, 2, 9, 7), (12, 8, 13, 9), (-4, -2, 5, 4), (7, 5, 40, 30)] {
+            let part = shade(&scene, x0, y0, x1, y1);
+            let (cx0, cy0, cx1, cy1) =
+                (x0.clamp(0, w as i32), y0.clamp(0, h as i32), x1.clamp(0, w as i32), y1.clamp(0, h as i32));
+            let mut expected = Vec::new();
+            for y in cy0..cy1 {
+                for x in cx0..cx1 {
+                    expected.push(whole[(y * w as i32 + x) as usize]);
+                }
+            }
+            assert_eq!(part, expected, "the rectangle ({x0}, {y0}) to ({x1}, {y1}) matches the whole sprite");
+        }
+    }
 
     #[test]
     fn the_onion_skin_reaches_frames_on_both_sides() {
