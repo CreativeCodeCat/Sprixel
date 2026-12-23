@@ -2282,6 +2282,7 @@ impl App {
     }
 
     /// The composite the canvas draws: the sprite, with the open dialog's preview in place of its cel.
+    #[cfg(test)]
     pub(crate) fn display_composite(&self) -> Image {
         if self.modal.is_some() {
             if let Some(p) = self.preview.as_ref().filter(|p| p.frame == self.frame && p.layer == self.layer) {

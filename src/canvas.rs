@@ -4,9 +4,8 @@
 use crate::animation::OnionMode;
 use crate::app::App;
 use crate::core::{blend, mix, over, rgba_to_u32, Rect, Rgba, CLEAR};
-use crate::doc::with_opacity;
 use crate::doc::Guide;
-use crate::doc::Image;
+use crate::doc::{with_opacity, BlendedLayer, Image};
 use crate::effects::{run_pipeline, Filter};
 use crate::platform::CursorStyle;
 use crate::renderer::{Picture, SpriteLayers};
@@ -414,8 +413,9 @@ fn draw_tiling(app: &App, c: &mut Ctx, view: Rect) {
         return;
     }
     // Each copy is the composite drawn at its offset, one sprite pixel at a time, and only the pixels in view.
-    let comp = app.display_composite();
     let (bw, bh) = (x1 - x0, y1 - y0);
+    // Each copy's visible part of the sprite, found first so the sprite is composited only where the copies show it.
+    let mut copies = Vec::new();
     for dy in -1..=1 {
         for dx in -1..=1 {
             if (dx, dy) == (0, 0) {
@@ -430,20 +430,80 @@ fn draw_tiling(app: &App, c: &mut Ctx, view: Rect) {
             let px1 = ((((area.right() - bx) as f32) / app.pixel_scale_x()).ceil() as i32).min(w);
             let py0 = (((area.y - by) as f32) / app.zoom).floor().max(0.0) as i32;
             let py1 = ((((area.bottom() - by) as f32) / app.zoom).ceil() as i32).min(h);
-            for y in py0..py1 {
-                for x in px0..px1 {
-                    let p = comp.get(x, y);
-                    if p[3] == 0 {
-                        continue;
-                    }
-                    let (l, r) = (bx + sx(x) - x0, bx + sx(x + 1) - x0);
-                    let (t, b) = (by + sy(y) - y0, by + sy(y + 1) - y0);
-                    let cell = Rect::new(x0 + l, y0 + t, (r - l).max(1), (b - t).max(1)).intersect(&view);
-                    c.cv.blend_fill_p(cell, rgba_to_u32(p), (p[3] as u32 * 110 / 255).max(1));
+            if px0 < px1 && py0 < py1 {
+                copies.push((bx, by, Rect::new(px0, py0, px1 - px0, py1 - py0)));
+            }
+        }
+    }
+    let Some(shown) = copies.iter().map(|c| c.2).reduce(union_rect) else {
+        return;
+    };
+    let layers = sprite_layers(app);
+    let region = composite_region(&layers, app.doc.w, shown, &app.filter_cache);
+    for (bx, by, sprite_part) in copies {
+        for y in sprite_part.y..sprite_part.bottom() {
+            for x in sprite_part.x..sprite_part.right() {
+                let p = region[((y - shown.y) * shown.w + (x - shown.x)) as usize];
+                if p[3] == 0 {
+                    continue;
+                }
+                let (l, r) = (bx + sx(x) - x0, bx + sx(x + 1) - x0);
+                let (t, b) = (by + sy(y) - y0, by + sy(y + 1) - y0);
+                let cell = Rect::new(x0 + l, y0 + t, (r - l).max(1), (b - t).max(1)).intersect(&view);
+                c.cv.blend_fill_p(cell, rgba_to_u32(p), (p[3] as u32 * 110 / 255).max(1));
+            }
+        }
+    }
+}
+
+/// The smallest rectangle holding both `a` and `b`.
+fn union_rect(a: Rect, b: Rect) -> Rect {
+    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+    Rect::new(x, y, a.right().max(b.right()) - x, a.bottom().max(b.bottom()) - y)
+}
+
+/// The visible layers of the sprite as the canvas blends them, bottom first. While a dialog previews an edit, the
+/// preview's cel stands in for the layer's cel, as `display_composite` does.
+fn sprite_layers(app: &App) -> Vec<BlendedLayer> {
+    let mut layers = app.doc.blended_layers(app.frame, |li| app.doc.layer_shown(app.frame, li));
+    if app.modal.is_some() {
+        if let Some(p) = app.preview.as_ref().filter(|p| p.frame == app.frame && p.layer == app.layer) {
+            for layer in layers.iter_mut().filter(|l| l.index == p.layer) {
+                layer.cel = Arc::new(p.cel.clone());
+            }
+        }
+    }
+    layers
+}
+
+/// The composite of `layers` (raw colours with alpha, not shown on white) over the sprite's `rect`, row by row.
+/// Each layer's effects come from `cache`, so they are not run again while the cel is unchanged.
+fn composite_region(
+    layers: &[BlendedLayer],
+    sprite_w: usize,
+    rect: Rect,
+    cache: &std::cell::RefCell<FilterCache>,
+) -> Vec<Rgba> {
+    let mut out = vec![CLEAR; (rect.w * rect.h).max(0) as usize];
+    for layer in layers {
+        let filtered: Arc<Image>;
+        let cel: &Image = if layer.filters.is_empty() {
+            &layer.cel
+        } else {
+            filtered = cache.borrow_mut().filtered(&layer.cel, &layer.filters);
+            &filtered
+        };
+        for y in rect.y..rect.bottom() {
+            for x in rect.x..rect.right() {
+                let sp = cel.pixel(y as usize * sprite_w + x as usize);
+                if sp[3] > 0 {
+                    let d = &mut out[((y - rect.y) * rect.w + (x - rect.x)) as usize];
+                    *d = blend(*d, with_opacity(sp, layer.opacity), layer.mode);
                 }
             }
         }
     }
+    out
 }
 
 fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
@@ -465,15 +525,7 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
 
     // The sprite as its parts. The GPU builds the picture from them; the CPU builds the same colours in `shade`
     // only when a software draw needs them.
-    let mut blended = app.doc.blended_layers(app.frame, |li| app.doc.layer_shown(app.frame, li));
-    // While a dialog previews an edit, the preview's cel stands in for the layer's cel, as `display_composite` does.
-    if app.modal.is_some() {
-        if let Some(p) = app.preview.as_ref().filter(|p| p.frame == app.frame && p.layer == app.layer) {
-            for layer in blended.iter_mut().filter(|l| l.index == p.layer) {
-                layer.cel = std::sync::Arc::new(p.cel.clone());
-            }
-        }
-    }
+    let blended = sprite_layers(app);
     // The onion skin shows the nearby frames of the same animation, fainter the further away they are.
     // With a frame tag chosen, the frames before and after wrap round within the tag when looping.
     let range = app.doc.frames_of(app.frame);
@@ -1019,6 +1071,42 @@ mod tests {
             cache.filtered(&Arc::new((*cel).clone()), &steps);
         }
         assert!(cache.entries.len() <= FILTER_CACHE_SIZE, "the cache is bounded");
+    }
+
+    #[test]
+    fn a_part_of_the_composite_matches_the_whole_composite() {
+        use crate::core::BlendMode;
+        let (w, h) = (9, 6);
+        let mut s = crate::doc::Sprite::new(w, h);
+        s.insert_layer(1, crate::doc::Layer::new("top"), None);
+        for y in 0..h as i32 {
+            for x in 0..w as i32 {
+                if (x + y) % 3 != 0 {
+                    s.cel_mut(0, 0).set(x, y, [(x * 25) as u8, 80, (y * 40) as u8, 255]);
+                }
+                if x % 2 == 0 {
+                    s.cel_mut(0, 1).set(x, y, [220, (y * 30) as u8, 30, 170]);
+                }
+            }
+        }
+        s.layers[1].opacity = 180;
+        s.layers[1].blend = BlendMode::Multiply;
+        s.layers[1].effects = vec![Filter::Outline([0, 0, 0, 255])];
+        let cache = std::cell::RefCell::new(FilterCache::default());
+        let whole = s.composite(0);
+        let layers = s.blended_layers(0, |li| s.layer_shown(0, li));
+        let full = composite_region(&layers, w, Rect::new(0, 0, w as i32, h as i32), &cache);
+        assert_eq!(full, (0..w * h).map(|i| whole.pixel(i)).collect::<Vec<_>>(), "the whole sprite matches");
+        for rect in [Rect::new(2, 1, 4, 3), Rect::new(8, 5, 1, 1), Rect::new(0, 0, 3, 6)] {
+            let part = composite_region(&layers, w, rect, &cache);
+            let mut expected = Vec::new();
+            for y in rect.y..rect.bottom() {
+                for x in rect.x..rect.right() {
+                    expected.push(whole.get(x, y));
+                }
+            }
+            assert_eq!(part, expected, "the rectangle {rect:?} matches");
+        }
     }
 
     #[test]

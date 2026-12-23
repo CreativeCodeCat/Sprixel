@@ -1044,6 +1044,7 @@ impl Sprite {
     }
 
     /// Visible layers of `frame` flattened into one image.
+    #[cfg(test)]
     pub fn composite(&self, frame: usize) -> Image {
         self.composite_where(frame, |_| true)
     }
