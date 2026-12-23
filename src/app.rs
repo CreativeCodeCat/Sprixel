@@ -1509,6 +1509,8 @@ pub struct App {
     pub sheet: sheet::SheetOptions,
     /// The sheet built for `sheet` options, rebuilt when they change.
     pub sheet_cache: Option<(sheet::SheetOptions, Sheet)>,
+    /// Filtered layer cels for the software canvas, so a frame does not filter them again.
+    pub filter_cache: std::rc::Rc<std::cell::RefCell<crate::canvas::FilterCache>>,
     /// Offset of the Preview panel's frame, in screen pixels, while zoomed in.
     pub preview_pan: (i32, i32),
     /// The pointer's last position while dragging the Preview's frame.
@@ -1766,6 +1768,7 @@ impl App {
             preview_source: None,
             sheet: sheet::SheetOptions::default(),
             sheet_cache: None,
+            filter_cache: Default::default(),
             preview_pan: (0, 0),
             preview_drag: None,
             play_back: false,

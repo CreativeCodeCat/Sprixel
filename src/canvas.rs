@@ -6,12 +6,14 @@ use crate::app::App;
 use crate::core::{blend, mix, over, rgba_to_u32, Rect, Rgba, CLEAR};
 use crate::doc::with_opacity;
 use crate::doc::Guide;
-use crate::effects::run_pipeline;
+use crate::doc::Image;
+use crate::effects::{run_pipeline, Filter};
 use crate::platform::CursorStyle;
 use crate::renderer::{Picture, SpriteLayers};
 use crate::tools::Tool;
 use crate::ui::{Ctx, WHITE};
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// Zoom factors (screen pixels per sprite pixel). Levels below 1 halve, so
 /// every sprite pixel still starts on an exact screen pixel.
@@ -539,8 +541,10 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
         // The visible part goes to the renderer as one picture, so the GPU draws it in one step.
         let (pw, ph) = ((x1 - x0).max(0) as usize, (y1 - y0).max(0) as usize);
         let cpu_scene = std::rc::Rc::clone(&scene);
-        let picture =
-            Picture::lazy(pw, ph, (x0 as usize, y0 as usize), scene.clone(), move || shade(&cpu_scene, x0, y0, x1, y1));
+        let cache = std::rc::Rc::clone(&app.filter_cache);
+        let picture = Picture::lazy(pw, ph, (x0 as usize, y0 as usize), scene.clone(), move || {
+            shade_with(&cpu_scene, x0, y0, x1, y1, Some(&cache))
+        });
         c.cv.picture(Rc::new(picture), ox + x0 * zx, oy + y0 * zi, zx, zi);
 
         // Grid: faint pixel grid when zoomed in, stronger line every grid_size pixels.
@@ -823,10 +827,54 @@ fn onion_frames(
 /// The sprite's colours for the pixels `x0..x1` by `y0..y1`, row by row, worked out on the CPU: the composite,
 /// laid over the background and checker, with the onion skin behind or in front of it. The GPU builds the same
 /// colours from the same parts.
+/// Filtered layer cels, kept while the cel and its filters stay the same. A cel that is edited is a new
+/// picture, so it is filtered again; the cache keeps a few of the newest entries.
+#[derive(Default)]
+pub struct FilterCache {
+    entries: Vec<FilterEntry>,
+}
+
+struct FilterEntry {
+    /// The cel that was filtered. Held here so its address is not reused while the entry lives.
+    cel: Arc<Image>,
+    steps: Vec<Filter>,
+    out: Arc<Image>,
+}
+
+/// How many filtered cels are kept. Each is a whole picture of the sprite's size.
+const FILTER_CACHE_SIZE: usize = 8;
+
+impl FilterCache {
+    /// The cel with `steps` applied, from the cache when it was filtered before.
+    pub fn filtered(&mut self, cel: &Arc<Image>, steps: &[Filter]) -> Arc<Image> {
+        if let Some(e) = self.entries.iter().find(|e| Arc::ptr_eq(&e.cel, cel) && e.steps == steps) {
+            return Arc::clone(&e.out);
+        }
+        let out = Arc::new(run_pipeline(steps, cel));
+        if self.entries.len() >= FILTER_CACHE_SIZE {
+            self.entries.remove(0);
+        }
+        self.entries.push(FilterEntry { cel: Arc::clone(cel), steps: steps.to_vec(), out: Arc::clone(&out) });
+        out
+    }
+}
+
 /// The colours of the sprite's rectangle from (`x0`, `y0`) to (`x1`, `y1`), row by row, as the canvas shows them.
 /// Only that rectangle is blended, so a view of part of a large sprite costs what it shows, not what the sprite
 /// holds. The rectangle is clamped to the sprite.
 pub(crate) fn shade(s: &SpriteLayers, x0: i32, y0: i32, x1: i32, y1: i32) -> Vec<u32> {
+    shade_with(s, x0, y0, x1, y1, None)
+}
+
+/// `shade`, with the layers' filtered cels taken from `cache` when one is given.
+pub(crate) fn shade_with(
+    s: &SpriteLayers,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    cache: Option<&std::cell::RefCell<FilterCache>>,
+) -> Vec<u32> {
     let (w, h) = (s.w as i32, s.h as i32);
     let (x0, y0) = (x0.clamp(0, w), y0.clamp(0, h));
     let (x1, y1) = (x1.clamp(x0, w), y1.clamp(y0, h));
@@ -834,10 +882,15 @@ pub(crate) fn shade(s: &SpriteLayers, x0: i32, y0: i32, x1: i32, y1: i32) -> Vec
     // The layers' blend over the rectangle, bottom layer first; `comp` is indexed from the rectangle's corner.
     let mut comp = vec![CLEAR; rw * (y1 - y0) as usize];
     for layer in &s.layers {
-        let cel = if layer.filters.is_empty() {
-            std::borrow::Cow::Borrowed(&*layer.cel)
+        let filtered: Arc<Image>;
+        let cel: &Image = if layer.filters.is_empty() {
+            &layer.cel
         } else {
-            std::borrow::Cow::Owned(run_pipeline(&layer.filters, &layer.cel))
+            filtered = match cache {
+                Some(cache) => cache.borrow_mut().filtered(&layer.cel, &layer.filters),
+                None => Arc::new(run_pipeline(&layer.filters, &layer.cel)),
+            };
+            &filtered
         };
         for y in y0..y1 {
             for x in x0..x1 {
@@ -912,6 +965,55 @@ fn merged_ghost(ghosts: &[(crate::doc::Image, u32)]) -> Option<(crate::doc::Imag
 mod tests {
     use super::*;
     use crate::app::Cmd;
+
+    #[test]
+    fn filtered_cels_come_from_the_cache_until_the_cel_changes() {
+        let mut img = Image::new(6, 6);
+        img.set(2, 2, [200, 100, 50, 255]);
+        let cel = Arc::new(img);
+        let steps = [Filter::Blur];
+        let mut cache = FilterCache::default();
+        let first = cache.filtered(&cel, &steps);
+        assert!(Arc::ptr_eq(&first, &cache.filtered(&cel, &steps)), "the same cel is not filtered again");
+        assert!(!Arc::ptr_eq(&first, &cache.filtered(&cel, &[Filter::Sharpen])), "other filters are another entry");
+        let edited = Arc::new((*cel).clone());
+        assert!(!Arc::ptr_eq(&first, &cache.filtered(&edited, &steps)), "an edited cel is filtered again");
+        assert_eq!(*first, run_pipeline(&steps, &cel), "the cached result is the filtered cel");
+        for _ in 0..20 {
+            cache.filtered(&Arc::new((*cel).clone()), &steps);
+        }
+        assert!(cache.entries.len() <= FILTER_CACHE_SIZE, "the cache is bounded");
+    }
+
+    #[test]
+    fn shading_with_the_cache_matches_shading_without_it() {
+        use crate::core::BlendMode;
+        use crate::doc::BlendedLayer;
+        let mut img = Image::new(8, 5);
+        for x in 0..8 {
+            img.set(x, x % 5, [(x * 30) as u8, 90, 160, 255]);
+        }
+        let scene = SpriteLayers {
+            w: 8,
+            h: 5,
+            layers: vec![BlendedLayer {
+                index: 0,
+                cel: Arc::new(img),
+                filters: vec![Filter::Outline([0, 0, 0, 255])],
+                opacity: 255,
+                mode: BlendMode::Normal,
+            }],
+            checker: None,
+            background: None,
+            ghosts: Vec::new(),
+            ghosts_in_front: false,
+        };
+        let cache = std::cell::RefCell::new(FilterCache::default());
+        let plain = shade(&scene, 1, 0, 7, 4);
+        assert_eq!(shade_with(&scene, 1, 0, 7, 4, Some(&cache)), plain);
+        assert_eq!(shade_with(&scene, 1, 0, 7, 4, Some(&cache)), plain, "the second view uses the cache");
+        assert_eq!(cache.borrow().entries.len(), 1);
+    }
 
     #[test]
     fn a_part_of_the_sprite_is_shaded_the_same_as_the_whole() {
