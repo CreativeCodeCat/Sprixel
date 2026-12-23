@@ -6,6 +6,15 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* pack the texture atlas on its export thread ([9835581](https://github.com/Sprixel-Org/Sprixel/commit/9835581))
+* composite image, sequence and layer exports on the export thread ([0caa618](https://github.com/Sprixel-Org/Sprixel/commit/0caa618))
+* shade large canvas views on several threads ([63c6bf5](https://github.com/Sprixel-Org/Sprixel/commit/63c6bf5))
+* bound the filtered layer cache by bytes instead of by entries ([c3f95fe](https://github.com/Sprixel-Org/Sprixel/commit/c3f95fe))
+* draw a sprite from its CPU pixels when its GPU textures would be too large ([d24570e](https://github.com/Sprixel-Org/Sprixel/commit/d24570e))
+* composite only the shown part of the sprite for the tiling preview ([1553608](https://github.com/Sprixel-Org/Sprixel/commit/1553608))
+* work out only the shown pixels of a zoomed-out sprite ([89a7454](https://github.com/Sprixel-Org/Sprixel/commit/89a7454))
+* keep filtered layer cels between frames on the software path ([8ef2f19](https://github.com/Sprixel-Org/Sprixel/commit/8ef2f19))
+* blend only the visible part of the sprite on the software path ([cd5ac34](https://github.com/Sprixel-Org/Sprixel/commit/cd5ac34))
 * draw interface text from the icon atlas ([3609d3c](https://github.com/Sprixel-Org/Sprixel/commit/3609d3c))
 * redraw only the changed part of the sprite on the GPU ([df49925](https://github.com/Sprixel-Org/Sprixel/commit/df49925))
 * draw the sprite's layers, effects and onion skin on the GPU ([9a3d1c8](https://github.com/Sprixel-Org/Sprixel/commit/9a3d1c8))
