@@ -3213,21 +3213,26 @@ impl App {
 
     pub(crate) fn export_sheet_to(&mut self, path: &Path) {
         let opts = self.sheet.clone();
-        let Some(sheet) = self.sheet_preview().cloned() else { return };
         let path = path.to_path_buf();
         let image_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let json = opts.json.then(|| sheet::metadata(&sheet, &self.doc, &opts, &image_name));
         let success = format!("Exported sprite sheet {}", path.display());
         // The sheet opens in the default app once it is written, if the options ask for that.
         let open = opts.open.then(|| path.clone());
+        // The sheet is the preview's, when that is up to date; otherwise it is built on the export's thread from
+        // copies of the sprite, palette and name.
+        let cached = match &self.sheet_cache {
+            Some((cached_opts, sheet)) if *cached_opts == opts => Some(sheet.clone()),
+            _ => None,
+        };
+        let (doc, palette, name) = (self.doc.clone(), self.palette.clone(), self.name.clone());
         self.start_export(success, open, move || {
+            let sheet = cached.unwrap_or_else(|| sheet::build_with_palette(&doc, &palette, &name, &opts));
             formats::save_png(&path, &sheet.image)?;
-            match json {
-                Some(json) => {
-                    formats::write_atomically(&path.with_extension("json"), json.as_bytes()).map_err(|e| e.to_string())
-                }
-                None => Ok(()),
+            if !opts.json {
+                return Ok(());
             }
+            let json = sheet::metadata(&sheet, &doc, &opts, &image_name);
+            formats::write_atomically(&path.with_extension("json"), json.as_bytes()).map_err(|e| e.to_string())
         });
     }
 
@@ -8343,6 +8348,28 @@ mod tests {
         app.export_in_background("Exported".into(), move || formats::save_image(&p, &img));
         app.finish_background();
         assert!(app.status.starts_with("Export failed: "), "got {:?}", app.status);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_sprite_sheet_export_writes_the_sheet_and_its_metadata_from_a_copy() {
+        let dir = std::env::temp_dir().join(format!("sprixel-sheet-export-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = App::new();
+        app.reset_document(Sprite::new(4, 3), None, "Art".into());
+        app.doc.cel_mut(0, 0).set(1, 1, [9, 8, 7, 255]);
+        app.sheet.json = true;
+        // No preview has been built, so the sheet is built on the export's thread.
+        app.export_sheet_to(&dir.join("sheet.png"));
+        app.finish_background();
+        let image = formats::load_image(&dir.join("sheet.png")).expect("the sheet is written");
+        assert!(image.w > 0 && image.h > 0);
+        assert!(dir.join("sheet.json").exists(), "the metadata is written when the options ask for it");
+        // With the preview built, the export uses its sheet, and writes the same picture.
+        app.sheet_preview();
+        app.export_sheet_to(&dir.join("cached.png"));
+        app.finish_background();
+        assert_eq!(std::fs::read(dir.join("sheet.png")).unwrap(), std::fs::read(dir.join("cached.png")).unwrap());
         std::fs::remove_dir_all(dir).ok();
     }
 

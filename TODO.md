@@ -662,7 +662,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Frame rate control
 - [~] Memory management — undo history is capped at 512 MiB per document, and closed tabs share a 512 MiB budget with their pixels and history; the oldest go first. The software canvas keeps filtered layer cels within 256 MiB, and a sprite whose GPU textures would take more than 1 GiB is drawn from its CPU pixels
 - [x] Background processing — saving a project, every image export, slice and palette files, and autosave recovery copies write on threads of their own; batch conversion runs on several threads. Only the small brush preset file is still written on the main thread
-- [~] Multithreaded operations — batch conversion (`--convert`) runs files on several threads; the software canvas shades large views in bands of rows on several threads (about 5× faster for a 1500 × 1100 view on a 16-thread machine); image, sequence and layer exports composite their pictures on their own thread; the texture atlas is packed on its export thread; sprite sheets use the preview's cached sheet, which is built on the main thread, and so is editing
+- [~] Multithreaded operations — batch conversion (`--convert`) runs files on several threads; the software canvas shades large views in bands of rows on several threads (about 5× faster for a 1500 × 1100 view on a 16-thread machine); image, sequence and layer exports composite their pictures on their own thread; the texture atlas is packed on its export thread; sprite sheets are packed on their export thread, or reuse the preview's sheet when it is current, and editing still runs on the main thread
 
 ## 25. Advanced editing
 
