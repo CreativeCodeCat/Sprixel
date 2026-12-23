@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* draw interface text from the icon atlas ([3609d3c](https://github.com/Sprixel-Org/Sprixel/commit/3609d3c))
 * redraw only the changed part of the sprite on the GPU ([df49925](https://github.com/Sprixel-Org/Sprixel/commit/df49925))
 * draw the sprite's layers, effects and onion skin on the GPU ([9a3d1c8](https://github.com/Sprixel-Org/Sprixel/commit/9a3d1c8))
 * run the nine effect filters on the GPU ([3e7679d](https://github.com/Sprixel-Org/Sprixel/commit/3e7679d))
