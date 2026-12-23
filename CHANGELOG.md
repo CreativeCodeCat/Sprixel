@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* build the sprite sheet export on its export thread ([45be022](https://github.com/Sprixel-Org/Sprixel/commit/45be022))
 * pack the texture atlas on its export thread ([9835581](https://github.com/Sprixel-Org/Sprixel/commit/9835581))
 * composite image, sequence and layer exports on the export thread ([0caa618](https://github.com/Sprixel-Org/Sprixel/commit/0caa618))
 * shade large canvas views on several threads ([63c6bf5](https://github.com/Sprixel-Org/Sprixel/commit/63c6bf5))
