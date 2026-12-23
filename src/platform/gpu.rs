@@ -17,6 +17,10 @@ use winit::window::Window;
 /// Floats per vertex: position (2), texture coordinate (2), colour with alpha (4), and whether the vertex is solid (1).
 const FLOATS: usize = 9;
 
+/// The most GPU memory one sprite's textures may take, in bytes. A sprite over it is drawn from its CPU pixels
+/// instead, so a large import cannot fill the graphics memory.
+const SCENE_TEXTURE_BUDGET: u64 = 1 << 30;
+
 const VERTEX_ATTRIBUTES: [VertexAttribute; 4] = [
     VertexAttribute { format: VertexFormat::Float32x2, offset: 0, shader_location: 0 },
     VertexAttribute { format: VertexFormat::Float32x2, offset: 8, shader_location: 1 },
@@ -226,11 +230,11 @@ impl Replay {
         let mut pooled = 0;
         for picture in &pictures {
             let group = match &picture.scene {
-                Some(scene) => {
+                Some(scene) if scene_fits(scene) => {
                     let Some(texture) = sprites.render(device, queue, scene) else { return };
                     self.group(device, texture)
                 }
-                None => {
+                _ => {
                     self.upload_picture(device, queue, pooled, picture);
                     pooled += 1;
                     self.pictures[pooled - 1].group.clone()
@@ -427,6 +431,16 @@ fn vertices(
         steps.push(Step::Quads { first: run, count: count - run });
     }
     out
+}
+
+/// Whether the GPU textures of a sprite drawn from `scene` stay within `SCENE_TEXTURE_BUDGET`. They are one blank
+/// picture, one composite and one cel for each layer, the filtered cels (at most one per layer), and the stages
+/// (the ghosts and two more). Each is a full picture of the sprite's size at four bytes a pixel.
+fn scene_fits(scene: &SpriteLayers) -> bool {
+    let layers = scene.layers.len() as u64;
+    let textures = 3 * layers + scene.ghosts.len() as u64 + 3;
+    let bytes = scene.w as u64 * scene.h as u64 * 4 * textures;
+    bytes <= SCENE_TEXTURE_BUDGET
 }
 
 /// The number of vertices in `out`.
@@ -1723,6 +1737,44 @@ impl Sprites {
         }
         queue.submit([encoder.finish()]);
         Some(())
+    }
+}
+
+#[cfg(test)]
+mod scene_budget_tests {
+    use super::*;
+
+    fn scene(w: usize, h: usize, layers: usize) -> SpriteLayers {
+        let cel = Arc::new(crate::doc::Image::new(w, h));
+        SpriteLayers {
+            w,
+            h,
+            layers: (0..layers)
+                .map(|index| crate::doc::BlendedLayer {
+                    index,
+                    cel: Arc::clone(&cel),
+                    filters: Vec::new(),
+                    opacity: 255,
+                    mode: crate::core::BlendMode::Normal,
+                })
+                .collect(),
+            checker: None,
+            background: None,
+            ghosts: Vec::new(),
+            ghosts_in_front: false,
+        }
+    }
+
+    #[test]
+    fn ordinary_sprites_stay_on_the_gpu() {
+        assert!(scene_fits(&scene(2048, 2048, 8)), "a 2048 sprite with 8 layers is well within the budget");
+        assert!(scene_fits(&scene(4096, 4096, 4)), "a 4096 sprite with 4 layers fits");
+    }
+
+    #[test]
+    fn a_very_large_sprite_is_drawn_from_its_cpu_pixels() {
+        assert!(!scene_fits(&scene(8192, 8192, 1)), "one 8192 layer needs more than the budget");
+        assert!(!scene_fits(&scene(8192, 8192, 4)));
     }
 }
 
