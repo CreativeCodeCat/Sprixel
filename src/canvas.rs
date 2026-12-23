@@ -972,30 +972,56 @@ pub(crate) fn shade_with(
     shade_at(s, &xs, &ys, cache)
 }
 
-/// The colours of the sprite's pixels at every column in `xs` and every row in `ys`, row by row: entry
-/// `row * xs.len() + col` is the pixel at (`xs[col]`, `ys[row]`). Only those pixels are blended, so a canvas that
-/// samples a few pixels of a large sprite does not work out all of it. The coordinates must be inside the sprite.
 pub(crate) fn shade_at(
     s: &SpriteLayers,
     xs: &[i32],
     ys: &[i32],
     cache: Option<&std::cell::RefCell<FilterCache>>,
 ) -> Vec<u32> {
+    // The filtered cels are made here, on this thread, because the cache is not shared between threads.
+    let cels: Vec<Arc<Image>> = s
+        .layers
+        .iter()
+        .map(|layer| match (layer.filters.is_empty(), cache) {
+            (true, _) => Arc::clone(&layer.cel),
+            (false, Some(cache)) => cache.borrow_mut().filtered(&layer.cel, &layer.filters),
+            (false, None) => Arc::new(run_pipeline(&layer.filters, &layer.cel)),
+        })
+        .collect();
+    let nx = xs.len();
+    let mut out = vec![0; nx * ys.len()];
+    let threads = match nx * ys.len() {
+        n if n < PARALLEL_SHADE_PIXELS => 1,
+        _ => std::thread::available_parallelism().map_or(1, |n| n.get()).min(MAX_SHADE_THREADS),
+    };
+    if threads <= 1 {
+        shade_rows(s, &cels, xs, ys, &mut out);
+    } else {
+        // Each thread takes a band of rows; every pixel is worked out on its own, so the result is the same.
+        let rows_per = ys.len().div_ceil(threads);
+        std::thread::scope(|scope| {
+            for (band_ys, band_out) in ys.chunks(rows_per).zip(out.chunks_mut(rows_per * nx)) {
+                let cels = &cels;
+                scope.spawn(move || shade_rows(s, cels, xs, band_ys, band_out));
+            }
+        });
+    }
+    out
+}
+
+/// Below this many pixels shading stays on one thread, since starting threads would cost more than it saves.
+const PARALLEL_SHADE_PIXELS: usize = 65_536;
+
+/// The most threads one shading uses.
+const MAX_SHADE_THREADS: usize = 8;
+
+/// The colours of the pixels at `xs` by `ys` into `out` (`ys.len() * xs.len()` entries, row by row), with the
+/// layers' cels already filtered (`cels` holds one per layer of `s`, bottom first).
+fn shade_rows(s: &SpriteLayers, cels: &[Arc<Image>], xs: &[i32], ys: &[i32], out: &mut [u32]) {
     let w = s.w as i32;
     let nx = xs.len();
-    // The layers' blend at each wanted pixel, bottom layer first.
     let mut comp = vec![CLEAR; nx * ys.len()];
-    for layer in &s.layers {
-        let filtered: Arc<Image>;
-        let cel: &Image = if layer.filters.is_empty() {
-            &layer.cel
-        } else {
-            filtered = match cache {
-                Some(cache) => cache.borrow_mut().filtered(&layer.cel, &layer.filters),
-                None => Arc::new(run_pipeline(&layer.filters, &layer.cel)),
-            };
-            &filtered
-        };
+    for (layer, cel) in s.layers.iter().zip(cels) {
         for (row, &y) in ys.iter().enumerate() {
             for (col, &x) in xs.iter().enumerate() {
                 let sp = cel.pixel((y * w + x) as usize);
@@ -1006,7 +1032,6 @@ pub(crate) fn shade_at(
             }
         }
     }
-    let mut out = Vec::with_capacity(comp.len());
     for (row, &y) in ys.iter().enumerate() {
         for (col, &x) in xs.iter().enumerate() {
             let i = (y * w + x) as usize;
@@ -1042,10 +1067,9 @@ pub(crate) fn shade_at(
             if s.ghosts_in_front {
                 col_value = ghosts_over(col_value);
             }
-            out.push(col_value);
+            out[row * nx + col] = col_value;
         }
     }
-    out
 }
 
 /// The onion skin ghosts combined into one, for the merged mode. Each ghost's alpha is scaled by its
@@ -1148,6 +1172,56 @@ mod tests {
             }
             assert_eq!(part, expected, "the rectangle {rect:?} matches");
         }
+    }
+
+    #[test]
+    fn a_large_region_shaded_in_bands_matches_one_thread() {
+        use crate::core::BlendMode;
+        use crate::doc::BlendedLayer;
+        // 400 × 300 pixels is over the threshold, so `shade_at` splits the rows across threads.
+        let (w, h) = (400, 300);
+        let mut bottom = Image::new(w, h);
+        let mut top = Image::new(w, h);
+        for y in 0..h as i32 {
+            for x in 0..w as i32 {
+                if (x + 2 * y) % 5 != 0 {
+                    bottom.set(x, y, [(x % 251) as u8, (y % 241) as u8, 90, 255]);
+                }
+                if x % 3 == 1 {
+                    top.set(x, y, [200, (y % 200) as u8, 30, 140]);
+                }
+            }
+        }
+        let scene = SpriteLayers {
+            w,
+            h,
+            layers: vec![
+                BlendedLayer {
+                    index: 0,
+                    cel: Arc::new(bottom),
+                    filters: Vec::new(),
+                    opacity: 255,
+                    mode: BlendMode::Normal,
+                },
+                BlendedLayer {
+                    index: 1,
+                    cel: Arc::new(top),
+                    filters: vec![Filter::Sharpen],
+                    opacity: 200,
+                    mode: BlendMode::Multiply,
+                },
+            ],
+            checker: Some((4, 0xcccccc, 0x999999)),
+            background: Some([10, 20, 30, 200]),
+            ghosts: Vec::new(),
+            ghosts_in_front: false,
+        };
+        let xs: Vec<i32> = (0..w as i32).collect();
+        let ys: Vec<i32> = (0..h as i32).collect();
+        let cels: Vec<Arc<Image>> = scene.layers.iter().map(|l| Arc::new(run_pipeline(&l.filters, &l.cel))).collect();
+        let mut one_thread = vec![0; xs.len() * ys.len()];
+        shade_rows(&scene, &cels, &xs, &ys, &mut one_thread);
+        assert_eq!(shade_at(&scene, &xs, &ys, None), one_thread, "the bands give the same pixels");
     }
 
     #[test]
