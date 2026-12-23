@@ -648,7 +648,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] wgpu backend — window presentation through Vulkan, Metal or DX12
 - [~] Hardware acceleration — each frame's draw list is replayed on the GPU; the CPU framebuffer is only built for the software fallback and screenshots. Layers and effects now run on the GPU for the sprite too; the zoomed-out view and the tiling preview still build their colours on the CPU
 - [x] Software fallback — uses softbuffer when no hardware adapter is available or the GPU fails; set SPRIXEL_RENDERER=software to force it
-- [~] Texture atlas rendering — icon masks at each size are packed into one texture that the GPU draws from; text glyphs are not in the atlas yet
+- [x] Texture atlas rendering — icon masks at each size and the interface's pixel-font glyphs are packed into one texture that the GPU draws from. The text tool and outline fonts draw into the document's pixels, not each frame, so they stay on the CPU
 - [~] GPU canvas compositing — with a GPU, the sprite is drawn from its parts on the GPU (layer effects, layer blending, checker, background and onion skin) as one picture, not one draw per pixel. The zoomed-out view (below 100%) still works out its colours on the CPU each frame, and the tiling preview does too. Not yet checked in a live window
 - [~] GPU layer compositing — the GPU blends layers with all 15 blend modes, matching the CPU to within one colour level, and composites the sprite's layers when a GPU is present
 - [~] GPU effects — the GPU runs all nine effect filters, matching the CPU to within one colour level; the sprite's layer effects run on the GPU, and each cel's filtered result is kept until the cel changes

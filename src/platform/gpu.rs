@@ -405,6 +405,20 @@ fn vertices(
                 let [cr, cg, cb] = rgb(*color);
                 push_rect(&mut out, r, (w, h), Some(uv), [cr, cg, cb, 1.0]);
             }
+            Op::Glyph { ch, unit, x, y, color, clip } => {
+                let Some(place) = atlas.place_glyph(*ch, *unit) else { continue };
+                let unit = *unit as i32;
+                let r = Rect::new(*x, *y, 5 * unit, 7 * unit).intersect(clip);
+                if r.is_empty() {
+                    continue;
+                }
+                // The same texel mapping as an icon mask: the glyph's mask is sampled at each pixel's centre.
+                let (tw, th) = (atlas.width() as f32, atlas.height() as f32);
+                let (u0, v0) = ((place.x as i32 + r.x - x) as f32, (place.y as i32 + r.y - y) as f32);
+                let uv = [u0 / tw, v0 / th, (u0 + r.w as f32) / tw, (v0 + r.h as f32) / th];
+                let [cr, cg, cb] = rgb(*color);
+                push_rect(&mut out, r, (w, h), Some(uv), [cr, cg, cb, 1.0]);
+            }
             Op::Picture { .. } => unreachable!("handled above"),
         }
     }
@@ -1922,6 +1936,9 @@ mod replay_tests {
         // A larger UI scale needs a larger icon size, so the atlas is packed again in the middle of the frame.
         cv.scale = 1.5;
         cv.icon(Icon::Pencil, 6, 6, 16, 0xffd040);
+        // Pixel text at two scales, one of them over the panel and partly clipped.
+        cv.pixel_text(8, 52, "GPU TEXT 1", 1, 0xe0e0ff);
+        cv.pixel_text(50, 30, "Big", 2, 0xffe080);
         // A picture of blocks, clipped on one side, drawn over the panel.
         let pixels = vec![0xff0000, 0x00ff00, 0x0000ff, 0xffff00, 0x00ffff, 0xff00ff];
         let old = cv.push_clip(Rect::new(52, 0, 40, 40));

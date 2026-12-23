@@ -117,6 +117,16 @@ pub enum Op {
         color: u32,
         clip: Rect,
     },
+    /// One glyph of the pixel font at `unit` physical pixels per font pixel, with its top-left at (x, y). The glyph
+    /// is 5 by 7 font pixels, clipped like the rest. Its mask is looked up in the atlas when the list is drawn.
+    Glyph {
+        ch: char,
+        unit: u16,
+        x: i32,
+        y: i32,
+        color: u32,
+        clip: Rect,
+    },
 }
 
 /// Draws `ops` onto `buf`, a framebuffer `w` pixels wide, in order. Icon masks come from `atlas`.
@@ -153,6 +163,20 @@ fn replay(buf: &mut [u32], w: i32, ops: &[Op], atlas: &IconAtlas) {
                     for px in x0..x1 {
                         let i = ((px - x) / bw) as usize;
                         buf[(py * w + px) as usize] = pixels[j * picture.w + i];
+                    }
+                }
+            }
+            Op::Glyph { ch, unit, x, y, color, clip } => {
+                let unit = *unit as i32;
+                let r = Rect::new(*x, *y, 5 * unit, 7 * unit).intersect(clip);
+                let rows = bitmap_glyph(*ch);
+                for py in r.y..r.bottom() {
+                    let row = ((py - y) / unit) as usize;
+                    for px in r.x..r.right() {
+                        let col = (px - x) / unit;
+                        if rows[row] & (1 << (4 - col)) != 0 {
+                            buf[(py * w + px) as usize] = *color;
+                        }
                     }
                 }
             }
@@ -194,6 +218,8 @@ pub struct Canvas {
     atlas: IconAtlas,
     /// The icon sizes in `atlas`, so that it can be packed again when a new size is needed.
     atlas_sizes: Vec<u16>,
+    /// The glyphs of the pixel font in `atlas`, as (character, pixel unit), so that the atlas can be packed again.
+    glyph_keys: Vec<(char, u16)>,
     /// UI scale factor (1.0 = 100%).
     pub scale: f32,
 }
@@ -207,8 +233,9 @@ impl Canvas {
             clip: Rect::new(0, 0, w as i32, h as i32),
             ops: Vec::new(),
             applied: 0,
-            atlas: IconAtlas::build(&[], &[], ATLAS_MIN_WIDTH),
+            atlas: IconAtlas::build(&[], &[], &[], ATLAS_MIN_WIDTH),
             atlas_sizes: Vec::new(),
+            glyph_keys: Vec::new(),
             scale: 1.0,
         }
     }
@@ -441,12 +468,9 @@ impl Canvas {
         let (x0, y0) = (self.sv(x), self.sv(y));
         let mut cx = x0;
         for ch in s.chars() {
-            for (row, bits) in bitmap_glyph(ch).iter().enumerate() {
-                for col in 0..5 {
-                    if bits & (1 << (4 - col)) != 0 {
-                        self.fill_p(Rect::new(cx + col * u, y0 + row as i32 * u, u, u), color);
-                    }
-                }
+            // A space has no pixels, so it draws nothing.
+            if ch != ' ' {
+                self.glyph(ch, u, cx, y0, color);
             }
             cx += 6 * u;
         }
@@ -466,9 +490,7 @@ impl Canvas {
         let (px, py, ps) = (self.sv(x), self.sv(y), self.font_px(size));
         if self.atlas.place(icon, ps).is_none() {
             self.atlas_sizes.push(ps);
-            let widest = self.atlas_sizes.iter().copied().max().unwrap_or(0) as u32;
-            let width = widest.next_power_of_two().max(ATLAS_MIN_WIDTH);
-            self.atlas = IconAtlas::build(crate::icons::ALL, &self.atlas_sizes, width);
+            self.repack_atlas();
         }
         self.ops.push(Op::Icon { icon, size: ps, x: px, y: py, color, clip: self.clip });
     }
@@ -476,6 +498,29 @@ impl Canvas {
     pub fn icon_center(&mut self, icon: crate::icons::Icon, r: Rect, size: u16, color: u32) {
         let s = size as i32;
         self.icon(icon, r.x + (r.w - s) / 2, r.y + (r.h - s) / 2, size, color);
+    }
+
+    /// Packs the atlas again with every icon size and glyph the frame has used so far.
+    fn repack_atlas(&mut self) {
+        let widest = self
+            .atlas_sizes
+            .iter()
+            .map(|&s| s as u32)
+            .chain(self.glyph_keys.iter().map(|&(_, unit)| 5 * unit as u32))
+            .max()
+            .unwrap_or(0);
+        let width = widest.next_power_of_two().max(ATLAS_MIN_WIDTH);
+        self.atlas = IconAtlas::build(crate::icons::ALL, &self.atlas_sizes, &self.glyph_keys, width);
+    }
+
+    /// One glyph of the pixel font at `unit` physical pixels per font pixel, top-left at (x, y) physical.
+    fn glyph(&mut self, ch: char, unit: i32, x: i32, y: i32, color: u32) {
+        let unit = unit.max(1) as u16;
+        if self.atlas.place_glyph(ch, unit).is_none() {
+            self.glyph_keys.push((ch, unit));
+            self.repack_atlas();
+        }
+        self.ops.push(Op::Glyph { ch, unit, x, y, color, clip: self.clip });
     }
 }
 
@@ -602,12 +647,45 @@ pub(crate) fn text_glyph(ch: char) -> [u8; 7] {
 
 // --------------------------------------------------------------- icon atlas
 
-/// Where one icon mask sits in an `IconAtlas`, in texels. The mask is `size` by `size` texels.
+/// Where one mask sits in an `IconAtlas`, in texels: `w` across and `h` down.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AtlasRect {
     pub x: u32,
     pub y: u32,
-    pub size: u32,
+    pub w: u32,
+    pub h: u32,
+}
+
+/// What an atlas mask is drawn from: an icon at a size, or a glyph of the pixel font at a pixel unit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Source {
+    Icon(crate::icons::Icon, u16),
+    Glyph(char, u16),
+}
+
+impl Source {
+    /// The alpha of the mask, row by row, as wide and tall as its atlas rectangle.
+    fn mask(self) -> Vec<u8> {
+        match self {
+            Source::Icon(icon, size) => crate::icons::render(icon, size as usize),
+            Source::Glyph(ch, unit) => glyph_mask(ch, unit.max(1) as i32),
+        }
+    }
+}
+
+/// The alpha of a font glyph at `unit` pixels per font pixel: 5 × `unit` across and 7 × `unit` down. A font pixel
+/// that is set is fully opaque.
+fn glyph_mask(ch: char, unit: i32) -> Vec<u8> {
+    let rows = bitmap_glyph(ch);
+    let (w, h) = (5 * unit, 7 * unit);
+    let mut out = Vec::with_capacity((w * h) as usize);
+    for y in 0..h {
+        let bits = rows[(y / unit) as usize];
+        for x in 0..w {
+            out.push(if bits & (1 << (4 - x / unit)) != 0 { 255 } else { 0 });
+        }
+    }
+    out
 }
 
 /// The alpha masks of icons at several sizes, packed into one texture, so the GPU can draw every icon from a single
@@ -617,7 +695,7 @@ pub struct IconAtlas {
     width: u32,
     height: u32,
     alpha: Vec<u8>,
-    places: HashMap<(u8, u16), AtlasRect>,
+    places: HashMap<Source, AtlasRect>,
     /// Differs for every atlas built, so the GPU knows when to upload again.
     version: u64,
 }
@@ -625,38 +703,42 @@ pub struct IconAtlas {
 static NEXT_ATLAS_VERSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 impl IconAtlas {
-    /// Packs every icon in `icons` at every size in `sizes`, `width` texels across.
-    pub fn build(icons: &[crate::icons::Icon], sizes: &[u16], width: u32) -> Self {
-        let mut jobs: Vec<(crate::icons::Icon, u16)> =
-            icons.iter().flat_map(|&icon| sizes.iter().map(move |&size| (icon, size))).collect();
-        jobs.sort_by_key(|&(_, size)| std::cmp::Reverse(size));
+    /// Packs every icon in `icons` at every size in `sizes`, and every glyph in `glyphs` at its pixel unit, `width`
+    /// texels across. A mask wider than the texture is left out.
+    pub fn build(icons: &[crate::icons::Icon], sizes: &[u16], glyphs: &[(char, u16)], width: u32) -> Self {
+        let mut jobs: Vec<(Source, u32, u32)> = icons
+            .iter()
+            .flat_map(|&icon| sizes.iter().map(move |&size| (Source::Icon(icon, size), size as u32, size as u32)))
+            .chain(glyphs.iter().map(|&(ch, unit)| (Source::Glyph(ch, unit), 5 * unit as u32, 7 * unit as u32)))
+            .collect();
+        // Tallest first, so that each shelf is as tall as its first mask.
+        jobs.sort_by_key(|&(_, _, h)| std::cmp::Reverse(h));
 
         let mut places = HashMap::new();
         let (mut x, mut y, mut shelf) = (0u32, 0u32, 0u32);
-        for &(icon, size) in &jobs {
-            let s = size as u32;
-            if s == 0 || s > width {
+        for &(source, w, h) in &jobs {
+            if w == 0 || h == 0 || w > width {
                 continue;
             }
-            if x + s > width {
+            if x + w > width {
                 x = 0;
                 y += shelf;
                 shelf = 0;
             }
-            places.insert((icon as u8, size), AtlasRect { x, y, size: s });
-            x += s;
-            shelf = shelf.max(s);
+            places.insert(source, AtlasRect { x, y, w, h });
+            x += w;
+            shelf = shelf.max(h);
         }
         let height = (y + shelf).max(1);
 
         let mut alpha = vec![0u8; (width * height) as usize];
-        for &(icon, size) in &jobs {
-            let Some(r) = places.get(&(icon as u8, size)) else { continue };
-            let mask = crate::icons::render(icon, size as usize);
-            for row in 0..r.size as usize {
+        for &(source, _, _) in &jobs {
+            let Some(r) = places.get(&source).copied() else { continue };
+            let mask = source.mask();
+            for row in 0..r.h as usize {
                 let dst = (r.y as usize + row) * width as usize + r.x as usize;
-                let src = row * r.size as usize;
-                alpha[dst..dst + r.size as usize].copy_from_slice(&mask[src..src + r.size as usize]);
+                let src = row * r.w as usize;
+                alpha[dst..dst + r.w as usize].copy_from_slice(&mask[src..src + r.w as usize]);
             }
         }
         let version = NEXT_ATLAS_VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -685,7 +767,12 @@ impl IconAtlas {
 
     /// Where `icon` at `size` px is in the texture, or None if it was not packed.
     pub fn place(&self, icon: crate::icons::Icon, size: u16) -> Option<AtlasRect> {
-        self.places.get(&(icon as u8, size)).copied()
+        self.places.get(&Source::Icon(icon, size)).copied()
+    }
+
+    /// Where the glyph `ch` at `unit` pixels per font pixel is in the texture, or None if it was not packed.
+    pub fn place_glyph(&self, ch: char, unit: u16) -> Option<AtlasRect> {
+        self.places.get(&Source::Glyph(ch, unit)).copied()
     }
 }
 
@@ -698,19 +785,19 @@ mod atlas_tests {
 
     #[test]
     fn every_icon_at_every_size_is_packed_inside_the_texture_without_overlap() {
-        let atlas = IconAtlas::build(icons::ALL, &SIZES, 128);
+        let atlas = IconAtlas::build(icons::ALL, &SIZES, &[], 128);
         let mut rects = Vec::new();
         for &icon in icons::ALL {
             for &size in &SIZES {
                 let r = atlas.place(icon, size).expect("fits the texture");
-                assert_eq!(r.size, size as u32);
-                assert!(r.x + r.size <= atlas.width() && r.y + r.size <= atlas.height());
+                assert_eq!((r.w, r.h), (size as u32, size as u32));
+                assert!(r.x + r.w <= atlas.width() && r.y + r.h <= atlas.height());
                 rects.push(r);
             }
         }
         for (i, a) in rects.iter().enumerate() {
             for b in &rects[i + 1..] {
-                let apart = a.x + a.size <= b.x || b.x + b.size <= a.x || a.y + a.size <= b.y || b.y + b.size <= a.y;
+                let apart = a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
                 assert!(apart, "{a:?} overlaps {b:?}");
             }
         }
@@ -719,7 +806,7 @@ mod atlas_tests {
 
     #[test]
     fn a_packed_mask_is_the_icon_drawn_at_that_size() {
-        let atlas = IconAtlas::build(icons::ALL, &SIZES, 128);
+        let atlas = IconAtlas::build(icons::ALL, &SIZES, &[], 128);
         for icon in [Icon::Lasso, Icon::MagicWand, Icon::Pencil] {
             for &size in &SIZES {
                 let r = atlas.place(icon, size).unwrap();
@@ -734,8 +821,27 @@ mod atlas_tests {
     }
 
     #[test]
+    fn a_packed_glyph_is_the_font_drawn_at_that_unit() {
+        let atlas = IconAtlas::build(&[], &[], &[('H', 2), ('q', 3)], 64);
+        for (ch, unit) in [('H', 2u16), ('q', 3)] {
+            let r = atlas.place_glyph(ch, unit).expect("fits the texture");
+            assert_eq!((r.w, r.h), (5 * unit as u32, 7 * unit as u32));
+            let mask = glyph_mask(ch, unit as i32);
+            for row in 0..r.h as usize {
+                let start = (r.y as usize + row) * atlas.width() as usize + r.x as usize;
+                let texels = &atlas.alpha()[start..start + r.w as usize];
+                assert_eq!(texels, &mask[row * r.w as usize..(row + 1) * r.w as usize], "{ch} at {unit}");
+            }
+        }
+        // Set font pixels are opaque, and the H's top-left corner is an upright stroke.
+        let h = glyph_mask('H', 1);
+        assert_eq!(h[0], 255, "the top-left pixel of an H is set");
+        assert_eq!(h[2], 0, "the gap between the strokes is clear");
+    }
+
+    #[test]
     fn a_mask_wider_than_the_texture_is_not_packed() {
-        let atlas = IconAtlas::build(&[Icon::Lasso], &[16, 4], 8);
+        let atlas = IconAtlas::build(&[Icon::Lasso], &[16, 4], &[], 8);
         assert_eq!(atlas.place(Icon::Lasso, 16), None, "the caller draws it on the CPU instead");
         assert!(atlas.place(Icon::Lasso, 4).is_some());
     }
@@ -745,6 +851,37 @@ mod atlas_tests {
 mod display_list_tests {
     use super::*;
     use crate::icons::Icon;
+
+    #[test]
+    fn text_draws_the_same_pixels_as_one_fill_per_font_pixel() {
+        let (text, color) = ("Hi 2×, q", 0xffe080);
+        let mut drawn = Canvas::new(120, 44);
+        drawn.clear(0x102030);
+        let old = drawn.push_clip(Rect::new(5, 2, 70, 30));
+        drawn.pixel_text(4, 4, text, 2, color);
+        drawn.pop_clip(old);
+
+        // The same text as one fill per set font pixel, in the same place, with the same clip.
+        let mut fills = Canvas::new(120, 44);
+        fills.clear(0x102030);
+        let old = fills.push_clip(Rect::new(5, 2, 70, 30));
+        let unit = 2;
+        for (i, ch) in text.chars().enumerate() {
+            if ch == ' ' {
+                continue;
+            }
+            for (row, bits) in bitmap_glyph(ch).iter().enumerate() {
+                for col in 0..5 {
+                    if bits & (1 << (4 - col)) != 0 {
+                        let r = Rect::new(4 + i as i32 * 6 * unit + col * unit, 4 + row as i32 * unit, unit, unit);
+                        fills.fill_p(r, color);
+                    }
+                }
+            }
+        }
+        fills.pop_clip(old);
+        assert_eq!(drawn.buffer(), fills.buffer());
+    }
 
     #[test]
     fn a_clear_starts_the_frame_and_drops_what_came_before() {

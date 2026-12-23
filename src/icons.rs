@@ -1,7 +1,7 @@
 //! UI icons described as tiny vector drawings on a 16×16 grid and
 //! rasterised (4×4 supersampled) into alpha masks at any pixel size.
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[repr(u8)]
 pub enum Icon {
     EllipseSelect,
