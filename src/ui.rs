@@ -1,7 +1,7 @@
 //! Immediate-mode UI: lays out and draws every frame, and turns mouse input
 //! into commands (queued in `Ctx::cmds`) or direct state changes.
 
-use crate::app::{App, Cmd, ModalKind, PaletteDrag, Pending, Popup, PopupKind, Reorder, TransformScope};
+use crate::app::{App, Cmd, ModalKind, PaletteDrag, Pending, Popup, PopupKind, PrefField, Reorder, TransformScope};
 use crate::canvas::{canvas_view, zoom_label, ZOOM_LEVELS};
 use crate::core::{rgba_to_u32, Rect, Rgba};
 use crate::doc::{FrameMode, Image, Sprite, Tag, TagDirection};
@@ -5752,6 +5752,7 @@ struct Prefs {
     back_button: crate::tools::ButtonAction,
     forward_button: crate::tools::ButtonAction,
     side_buttons: bool,
+    pref_menu: Option<PrefField>,
 }
 
 /// Theme, interface size and startup choices at the top of Preferences.
@@ -5768,82 +5769,136 @@ fn side_buttons_shown(app: &App) -> bool {
     }
 }
 
-/// The width of the name column in the mouse rows of Preferences.
+/// The width of the name column in the rows of Preferences, and of the dropdowns after it.
 const PREF_LABEL_W: i32 = 150;
+const PREF_CONTROL_W: i32 = 240;
+/// The height of one choice in an open Preferences list.
+const PREF_OPTION_H: i32 = 28;
 
-fn prefs_section(c: &mut Ctx, p: &Prefs, r: Rect, y0: i32, draw: bool) -> i32 {
+/// One Preferences choice: a dropdown with the current choice, after its name.
+struct PrefChoice<'a> {
+    field: PrefField,
+    name: &'a str,
+    labels: &'a [String],
+    /// The index of the current choice, or None when none is set.
+    selected: Option<usize>,
+}
+
+/// An open Preferences list. It floats over the rows below its dropdown, so it takes no room in the layout.
+struct PrefOverlay {
+    x: i32,
+    y: i32,
+    labels: Vec<String>,
+    selected: Option<usize>,
+}
+
+impl PrefOverlay {
+    fn rect(&self) -> Rect {
+        Rect::new(self.x, self.y, PREF_CONTROL_W, self.labels.len() as i32 * (PREF_OPTION_H + 2) + 6)
+    }
+}
+
+/// The rectangle of choice `i` in an open list drawn at `list`.
+fn pref_list_row(list: Rect, i: usize) -> Rect {
+    Rect::new(list.x + 4, list.y + 3 + i as i32 * (PREF_OPTION_H + 2), PREF_CONTROL_W - 8, PREF_OPTION_H)
+}
+
+/// Draws an open Preferences list. Called after the rest of the dialog, so it lies on top of it.
+fn draw_pref_list(c: &mut Ctx, o: &PrefOverlay) {
+    let th = c.th;
+    let list = o.rect();
+    c.cv.panel(list, 6, th.popup, th.border);
+    for (i, label) in o.labels.iter().enumerate() {
+        let row = pref_list_row(list, i);
+        if c.hover(row) {
+            c.cv.fill_round(row, 5, th.button_hover);
+        }
+        c.cv.text_mid(row.x + 10, row, label, FS, th.text);
+        if o.selected == Some(i) {
+            c.cv.icon(Icon::Check, row.right() - 24, row.y + (row.h - 16) / 2, 16, th.text);
+        }
+    }
+}
+
+/// Draws one Preferences choice at `x`, moving `y` down past it. The dropdown shows the current choice. If its list
+/// is open, the list is stored in `overlay` to be drawn later, and presses on it are taken here, before the rows
+/// beneath it. Returns the index picked from the list.
+fn pref_choice(
+    c: &mut Ctx,
+    x: i32,
+    y: &mut i32,
+    open: Option<PrefField>,
+    draw: bool,
+    choice: PrefChoice,
+    overlay: &mut Option<PrefOverlay>,
+) -> Option<usize> {
+    if draw {
+        c.cv.text_mid(x, Rect::new(x, *y, PREF_LABEL_W, 30), choice.name, FS_SMALL, c.th.dim);
+    }
+    let dd = Rect::new(x + PREF_LABEL_W, *y, PREF_CONTROL_W, 30);
+    let is_open = open == Some(choice.field);
+    let shown = choice.selected.and_then(|i| choice.labels.get(i)).map_or("Not set", |s| s.as_str());
+    if draw && dropdown(c, dd, shown, "") {
+        c.cmds.push(Cmd::OpenPrefMenu(if is_open { None } else { Some(choice.field) }));
+    }
+    *y += 38;
+    let mut picked = None;
+    if is_open && draw {
+        let list =
+            PrefOverlay { x: dd.x, y: dd.bottom() + 4, labels: choice.labels.to_vec(), selected: choice.selected };
+        let rect = list.rect();
+        for i in 0..list.labels.len() {
+            if c.click(pref_list_row(rect, i)) {
+                picked = Some(i);
+                c.cmds.push(Cmd::OpenPrefMenu(None));
+            }
+        }
+        // Presses on the list's padding are taken too, so they don't reach the rows under it.
+        c.click(rect);
+        *overlay = Some(list);
+    }
+    picked
+}
+
+fn prefs_section(c: &mut Ctx, p: &Prefs, r: Rect, y0: i32, draw: bool, overlay: &mut Option<PrefOverlay>) -> i32 {
+    use crate::tools::ButtonAction;
     let th = c.th;
     let mut y = y0;
     let (left, right) = (r.x + 20, r.right() - 20);
+    let open = p.pref_menu;
 
-    // Buttons laid out in rows; returns the clicked index.
-    // One row: a name in the left column, then its choices. Returns the clicked choice.
-    let grid_row =
-        |c: &mut Ctx, y: &mut i32, name: &str, labels: &[String], selected: Option<usize>| -> Option<usize> {
-            if draw {
-                c.cv.text_mid(left, Rect::new(left, *y, PREF_LABEL_W, 30), name, FS_SMALL, th.dim);
-            }
-            let mut x = left + PREF_LABEL_W;
-            let mut clicked = None;
-            for (i, label) in labels.iter().enumerate() {
-                let w = (c.cv.measure(label, FS) + 32).max(84);
-                if draw && text_button(c, Rect::new(x, *y, w, 30), label, selected == Some(i)) {
-                    clicked = Some(i);
-                }
-                x += w + 8;
-            }
-            *y += 38;
-            clicked
-        };
-
-    let button_rows = |c: &mut Ctx, y: &mut i32, labels: &[String], selected: Option<usize>| -> Option<usize> {
-        let mut x = left;
-        let mut clicked = None;
-        for (i, label) in labels.iter().enumerate() {
-            let w = (c.cv.measure(label, FS) + 32).max(84);
-            if x + w > right && x > left {
-                x = left;
-                *y += 38;
-            }
-            if draw && text_button(c, Rect::new(x, *y, w, 30), label, selected == Some(i)) {
-                clicked = Some(i);
-            }
-            x += w + 8;
-        }
-        *y += 38 + 6;
-        clicked
-    };
-
-    if draw {
-        c.cv.text(left, y + 12, "Theme", FS_SMALL, th.dim);
-    }
-    y += 20;
     let current = p.themes.iter().position(|n| *n == p.theme);
-    if let Some(i) = button_rows(c, &mut y, &p.themes, current) {
+    let theme = PrefChoice { field: PrefField::Theme, name: "Theme", labels: &p.themes, selected: current };
+    if let Some(i) = pref_choice(c, left, &mut y, open, draw, theme, overlay) {
         c.cmds.push(Cmd::SetTheme(i));
     }
 
-    if draw {
-        c.cv.text(left, y + 12, "Interface size", FS_SMALL, th.dim);
-    }
-    y += 20;
     let scales = [1.0, 1.25, 1.5, 2.0];
     let labels: Vec<String> = scales.iter().map(|s| format!("{}%", (s * 100.0) as i32)).collect();
-    if let Some(i) = button_rows(c, &mut y, &labels, scales.iter().position(|&s| s == p.ui_scale)) {
+    let scale = PrefChoice {
+        field: PrefField::InterfaceSize,
+        name: "Interface size",
+        labels: &labels,
+        selected: scales.iter().position(|&s| s == p.ui_scale),
+    };
+    if let Some(i) = pref_choice(c, left, &mut y, open, draw, scale, overlay) {
         c.cmds.push(Cmd::SetUiScale(scales[i]));
     }
 
-    if draw {
-        c.cv.text(left, y + 12, "Frame rate", FS_SMALL, th.dim);
-    }
-    y += 20;
     // 0 draws as often as the loop allows; the software path ignores VSync.
     let rates = [30u32, 60, 120, 0];
     let labels: Vec<String> =
         rates.iter().map(|&r| if r == 0 { "Unlimited".to_string() } else { format!("{r} fps") }).collect();
-    if let Some(i) = button_rows(c, &mut y, &labels, rates.iter().position(|&r| r == p.frame_rate)) {
+    let rate = PrefChoice {
+        field: PrefField::FrameRate,
+        name: "Frame rate",
+        labels: &labels,
+        selected: rates.iter().position(|&r| r == p.frame_rate),
+    };
+    if let Some(i) = pref_choice(c, left, &mut y, open, draw, rate, overlay) {
         c.cmds.push(Cmd::SetFrameRate(rates[i]));
     }
+
     if draw {
         let row = Rect::new(left, y, right - left, 30);
         if checkbox(c, left, row, "Wait for the display's refresh (VSync)", p.vsync).0 {
@@ -5890,31 +5945,56 @@ fn prefs_section(c: &mut Ctx, p: &Prefs, r: Rect, y0: i32, draw: bool) -> i32 {
     }
     y += 38;
 
-    // The mouse on the canvas: each control is one row, its name on the left and its choices after it.
-    use crate::tools::ButtonAction;
+    // The mouse on the canvas: one dropdown per control.
     let wheel = ["Zooms (Ctrl scrolls)".to_string(), "Scrolls (Ctrl zooms)".to_string()];
-    if let Some(i) = grid_row(c, &mut y, "Mouse wheel", &wheel, Some(p.wheel_scrolls as usize)) {
+    let wheel_choice = PrefChoice {
+        field: PrefField::MouseWheel,
+        name: "Mouse wheel",
+        labels: &wheel,
+        selected: Some(p.wheel_scrolls as usize),
+    };
+    if let Some(i) = pref_choice(c, left, &mut y, open, draw, wheel_choice, overlay) {
         c.cmds.push(Cmd::SetWheelScrolls(i == 1));
     }
     let names: Vec<String> = ButtonAction::MIDDLE.iter().map(|a| a.name().to_string()).collect();
-    let at = ButtonAction::MIDDLE.iter().position(|&a| a == p.middle_button);
-    if let Some(i) = grid_row(c, &mut y, "Middle button", &names, at) {
+    let middle = PrefChoice {
+        field: PrefField::MiddleButton,
+        name: "Middle button",
+        labels: &names,
+        selected: ButtonAction::MIDDLE.iter().position(|&a| a == p.middle_button),
+    };
+    if let Some(i) = pref_choice(c, left, &mut y, open, draw, middle, overlay) {
         c.cmds.push(Cmd::SetMiddleButton(ButtonAction::MIDDLE[i]));
     }
     let names: Vec<String> = ButtonAction::RIGHT.iter().map(|a| a.name().to_string()).collect();
-    let at = ButtonAction::RIGHT.iter().position(|&a| a == p.right_button);
-    if let Some(i) = grid_row(c, &mut y, "Right, paint tools", &names, at) {
+    let right_choice = PrefChoice {
+        field: PrefField::RightButton,
+        name: "Right, paint tools",
+        labels: &names,
+        selected: ButtonAction::RIGHT.iter().position(|&a| a == p.right_button),
+    };
+    if let Some(i) = pref_choice(c, left, &mut y, open, draw, right_choice, overlay) {
         c.cmds.push(Cmd::SetRightButton(ButtonAction::RIGHT[i]));
     }
     // The back and forward rows show only once a mouse with those buttons has been used.
     if p.side_buttons {
         let names: Vec<String> = ButtonAction::SIDE.iter().map(|a| a.name().to_string()).collect();
-        let at = ButtonAction::SIDE.iter().position(|&a| a == p.back_button);
-        if let Some(i) = grid_row(c, &mut y, "Back button", &names, at) {
+        let back = PrefChoice {
+            field: PrefField::BackButton,
+            name: "Back button",
+            labels: &names,
+            selected: ButtonAction::SIDE.iter().position(|&a| a == p.back_button),
+        };
+        if let Some(i) = pref_choice(c, left, &mut y, open, draw, back, overlay) {
             c.cmds.push(Cmd::SetBackButton(ButtonAction::SIDE[i]));
         }
-        let at = ButtonAction::SIDE.iter().position(|&a| a == p.forward_button);
-        if let Some(i) = grid_row(c, &mut y, "Forward button", &names, at) {
+        let forward = PrefChoice {
+            field: PrefField::ForwardButton,
+            name: "Forward button",
+            labels: &names,
+            selected: ButtonAction::SIDE.iter().position(|&a| a == p.forward_button),
+        };
+        if let Some(i) = pref_choice(c, left, &mut y, open, draw, forward, overlay) {
             c.cmds.push(Cmd::SetForwardButton(ButtonAction::SIDE[i]));
         }
     }
@@ -5942,14 +6022,30 @@ fn prefs_section(c: &mut Ctx, p: &Prefs, r: Rect, y0: i32, draw: bool) -> i32 {
     y += 38;
     // The pen's barrel button, with the same choices as the side buttons. Until one is picked, the tip paints as usual
     // and no choice is lit.
-    let barrel_names: Vec<String> = crate::tools::ButtonAction::SIDE.iter().map(|a| a.name().to_string()).collect();
-    let barrel_pick = p.pen_barrel.and_then(|b| crate::tools::ButtonAction::SIDE.iter().position(|a| *a == b));
-    if let Some(i) = grid_row(c, &mut y, "Pen barrel button", &barrel_names, barrel_pick) {
-        c.cmds.push(Cmd::SetPenBarrel(crate::tools::ButtonAction::SIDE[i]));
+    let barrel_names: Vec<String> = ButtonAction::SIDE.iter().map(|a| a.name().to_string()).collect();
+    let barrel = PrefChoice {
+        field: PrefField::PenBarrel,
+        name: "Pen barrel button",
+        labels: &barrel_names,
+        selected: p.pen_barrel.and_then(|b| ButtonAction::SIDE.iter().position(|a| *a == b)),
+    };
+    if let Some(i) = pref_choice(c, left, &mut y, open, draw, barrel, overlay) {
+        c.cmds.push(Cmd::SetPenBarrel(ButtonAction::SIDE[i]));
     }
-    let barrel2_pick = p.pen_barrel2.and_then(|b| crate::tools::ButtonAction::SIDE.iter().position(|a| *a == b));
-    if let Some(i) = grid_row(c, &mut y, "Second pen barrel button", &barrel_names, barrel2_pick) {
-        c.cmds.push(Cmd::SetPenBarrel2(crate::tools::ButtonAction::SIDE[i]));
+    let barrel2 = PrefChoice {
+        field: PrefField::PenBarrel2,
+        name: "Second pen barrel button",
+        labels: &barrel_names,
+        selected: p.pen_barrel2.and_then(|b| ButtonAction::SIDE.iter().position(|a| *a == b)),
+    };
+    if let Some(i) = pref_choice(c, left, &mut y, open, draw, barrel2, overlay) {
+        c.cmds.push(Cmd::SetPenBarrel2(ButtonAction::SIDE[i]));
+    }
+
+    // A press that no control took closes an open list.
+    if draw && open.is_some() && c.inp.any_press() && !c.inp.used {
+        c.cmds.push(Cmd::OpenPrefMenu(None));
+        c.inp.used = true;
     }
 
     if draw {
@@ -6223,6 +6319,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         back_button: app.back_button,
         forward_button: app.forward_button,
         side_buttons: side_buttons_shown(app),
+        pref_menu: app.pref_menu,
     };
     // A plugin's settings dialog is named after the plugin and lists its own settings.
     let (plugin_title, plugin_labels, plugin_notes) = match app.modal.as_ref().map(|m| &m.kind) {
@@ -6568,7 +6665,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         height += CHANGE_BODY_H + 8;
     }
     if m.kind == ModalKind::Preferences {
-        height += prefs_section(c, &prefs, Rect::new(0, 0, width, 0), 0, false);
+        height += prefs_section(c, &prefs, Rect::new(0, 0, width, 0), 0, false, &mut None);
     }
     if m.kind == ModalKind::About {
         height += ABOUT_BUTTONS_H + if update_line.is_some() { ABOUT_NOTE_H } else { 0 };
@@ -6641,8 +6738,9 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         }
     }
 
+    let mut pref_overlay = None;
     if m.kind == ModalKind::Preferences {
-        y += prefs_section(c, &prefs, r, y, true);
+        y += prefs_section(c, &prefs, r, y, true, &mut pref_overlay);
     }
 
     if m.kind == ModalKind::About {
@@ -6863,6 +6961,10 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         } else {
             app.modal_accept(i);
         }
+    }
+    // An open Preferences list is drawn last, over the buttons as well.
+    if let Some(o) = &pref_overlay {
+        draw_pref_list(c, o);
     }
     // Swallow clicks outside the dialog.
     c.inp.used = true;

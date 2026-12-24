@@ -40,6 +40,21 @@ pub(crate) struct SaveJob {
 
 pub const MAX_SIDE: usize = 2048;
 
+/// The choices in the Preferences dialog that open a list.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum PrefField {
+    Theme,
+    InterfaceSize,
+    FrameRate,
+    MouseWheel,
+    MiddleButton,
+    RightButton,
+    BackButton,
+    ForwardButton,
+    PenBarrel,
+    PenBarrel2,
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Cmd {
     /// Writes the slices as JSON.
@@ -332,6 +347,8 @@ pub enum Cmd {
     SetPixelAspect(u32),
     SetUiScale(f32),
     SetTheme(usize),
+    /// Opens the list of one Preferences choice, or closes the open list when None.
+    OpenPrefMenu(Option<PrefField>),
     Preferences,
     /// Opens the onion skin settings dialog.
     OnionSkinSettings,
@@ -1617,6 +1634,8 @@ pub struct App {
     pub themes: Vec<(String, Theme)>,
     /// Name of the theme in use.
     pub theme: String,
+    /// The Preferences choice whose list is open, if any.
+    pub pref_menu: Option<PrefField>,
     /// Seconds between recovery autosaves; 0 turns the timer off.
     pub autosave_secs: f64,
     /// Most undo steps kept.
@@ -1832,6 +1851,7 @@ impl App {
             autosave_age: 0.0,
             themes: vec![("Dark".into(), Theme::DARK), ("Light".into(), Theme::LIGHT)],
             theme: "Dark".into(),
+            pref_menu: None,
             autosave_secs: 30.0,
             undo_limit: 200,
             step_label: "Edit",
@@ -4881,6 +4901,7 @@ impl App {
                 self.ui_scale = s.clamp(1.0, 3.0);
                 self.settings_dirty = true;
             }
+            OpenPrefMenu(field) => self.pref_menu = field,
             SetTheme(i) => {
                 if let Some((name, _)) = self.themes.get(i) {
                     self.theme = name.clone();
@@ -4893,6 +4914,7 @@ impl App {
             }
             OnionSkinSettings => self.modal = Some(Modal::new(ModalKind::OnionSkin, Vec::new())),
             Preferences => {
+                self.pref_menu = None;
                 let f = vec![(self.autosave_secs as u32).to_string(), self.undo_limit.to_string()];
                 self.modal = Some(Modal::new(ModalKind::Preferences, f));
             }
@@ -7101,6 +7123,20 @@ pub(crate) fn modal_filter(kind: &ModalKind, fields: &[String]) -> Option<Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preference_lists_open_and_close() {
+        let mut app = App::new();
+        assert_eq!(app.pref_menu, None);
+        app.run(Cmd::OpenPrefMenu(Some(PrefField::FrameRate)));
+        assert_eq!(app.pref_menu, Some(PrefField::FrameRate));
+        app.run(Cmd::OpenPrefMenu(None));
+        assert_eq!(app.pref_menu, None);
+        // Opening the Preferences dialog starts with every list closed.
+        app.run(Cmd::OpenPrefMenu(Some(PrefField::Theme)));
+        app.run(Cmd::Preferences);
+        assert_eq!(app.pref_menu, None);
+    }
 
     /// Marks the active document as edited.
     fn edit(app: &mut App, x: i32) {
