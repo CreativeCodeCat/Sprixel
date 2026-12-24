@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* add Arctic, Autumn, Cherry Blossom and Coffee built-in themes ([76161be](https://github.com/Sprixel-Org/Sprixel/commit/76161be))
 * run large filters and colour changes on a worker thread ([5e32d5e](https://github.com/Sprixel-Org/Sprixel/commit/5e32d5e))
 * blend thumbnail pixels in runs of one colour ([d0e4502](https://github.com/Sprixel-Org/Sprixel/commit/d0e4502))
 * draw neighbouring tiling cells of one colour as one block ([640c618](https://github.com/Sprixel-Org/Sprixel/commit/640c618))
@@ -25,7 +26,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 * list 0.4.4 for the update check ([ccd2c42](https://github.com/Sprixel-Org/Sprixel/commit/ccd2c42))
 
-## [v0.4.4](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.4) - (23, December 2026)
+## [Sprixel 0.4.4](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.4) - (23, December 2026)
 
 ### :sparkles: Enhancements:
 
@@ -100,7 +101,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 * publish the release list for the update check ([dd1959b](https://github.com/Sprixel-Org/Sprixel/commit/dd1959b))
 
-## [v0.4.3](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.3) - (22, December 2026)
+## [Sprixel 0.4.3](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.3) - (22, December 2026)
 
 ### :sparkles: Enhancements:
 
@@ -184,7 +185,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 * bump to 0.4.3 ([07442de](https://github.com/Sprixel-Org/Sprixel/commit/07442de))
 
-## [v0.4.2](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.2) - (21, December 2026)
+## [Sprixel 0.4.2](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.2) - (21, December 2026)
 
 ### :sparkles: Enhancements:
 
@@ -253,7 +254,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 * point repository links at Sprixel-Org ([466c05c](https://github.com/Sprixel-Org/Sprixel/commit/466c05c))
 
-## [v0.4.1](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.1) - (20, December 2026)
+## [Sprixel 0.4.1](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.1) - (20, December 2026)
 
 ### :sparkles: Enhancements:
 
@@ -294,7 +295,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 * bump to 0.4.1 ([43ed5db](https://github.com/Sprixel-Org/Sprixel/commit/43ed5db))
 
-## [v0.4.0](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.0) - (18, December 2026)
+## [Sprixel 0.4.0](https://github.com/Sprixel-Org/Sprixel/tree/v0.4.0) - (18, December 2026)
 
 ### :sparkles: Enhancements:
 
