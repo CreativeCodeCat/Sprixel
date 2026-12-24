@@ -440,8 +440,11 @@ fn draw_tiling(app: &App, c: &mut Ctx, view: Rect) {
     };
     let layers = sprite_layers(app);
     let region = composite_region(&layers, app.doc.w, shown, &app.filter_cache);
+    // Neighbouring cells of one colour in a row are drawn as one block. Their pixels are the same as cell by cell.
+    let mut runs: Vec<(Rect, u32, u32)> = Vec::new();
     for (bx, by, sprite_part) in copies {
         for y in sprite_part.y..sprite_part.bottom() {
+            let row_start = runs.len();
             for x in sprite_part.x..sprite_part.right() {
                 let p = region[((y - shown.y) * shown.w + (x - shown.x)) as usize];
                 if p[3] == 0 {
@@ -449,10 +452,29 @@ fn draw_tiling(app: &App, c: &mut Ctx, view: Rect) {
                 }
                 let (l, r) = (bx + sx(x) - x0, bx + sx(x + 1) - x0);
                 let (t, b) = (by + sy(y) - y0, by + sy(y + 1) - y0);
-                let cell = Rect::new(x0 + l, y0 + t, (r - l).max(1), (b - t).max(1)).intersect(&view);
-                c.cv.blend_fill_p(cell, rgba_to_u32(p), (p[3] as u32 * 110 / 255).max(1));
+                let cell = Rect::new(x0 + l, y0 + t, (r - l).max(1), (b - t).max(1));
+                push_run(&mut runs, row_start, cell, rgba_to_u32(p), (p[3] as u32 * 110 / 255).max(1));
             }
         }
+    }
+    for (rect, color, alpha) in runs {
+        c.cv.blend_fill_p(rect.intersect(&view), color, alpha);
+    }
+}
+
+/// Adds the cell `cell`, blended with `color` at `alpha`, to `runs`. It extends the last run when that run is in the
+/// same row (it starts at or after `row_start`), touches the cell on its right, and has the same colour and alpha.
+fn push_run(runs: &mut Vec<(Rect, u32, u32)>, row_start: usize, cell: Rect, color: u32, alpha: u32) {
+    let merge = runs.len() > row_start
+        && runs.last().is_some_and(|(rect, c, a)| {
+            rect.right() == cell.x && rect.y == cell.y && rect.h == cell.h && *c == color && *a == alpha
+        });
+    if merge {
+        if let Some(last) = runs.last_mut() {
+            last.0.w += cell.w;
+        }
+    } else {
+        runs.push((cell, color, alpha));
     }
 }
 
@@ -1466,6 +1488,39 @@ mod tests {
                 assert_eq!(got, whole[(sy * w as i32 + sx) as usize], "screen pixel ({px}, {py})");
             }
         }
+    }
+
+    #[test]
+    fn merged_tiling_cells_draw_the_same_pixels_as_cell_by_cell() {
+        use crate::renderer::Canvas;
+        let (red, blue) = (0xff0000, 0x0000ff);
+        // Cells in two rows: three red in a row, a blue, red again (a gap of colour), and a red on the next row.
+        let cells = [
+            (Rect::new(0, 0, 3, 1), red),
+            (Rect::new(3, 0, 3, 1), red),
+            (Rect::new(6, 0, 2, 1), blue),
+            (Rect::new(8, 0, 2, 1), red),
+            (Rect::new(0, 1, 2, 1), red),
+            (Rect::new(2, 1, 2, 1), red),
+        ];
+        let mut per_cell = Canvas::new(12, 3);
+        for (rect, color) in cells {
+            per_cell.blend_fill_p(rect, color, 110);
+        }
+        let mut runs = Vec::new();
+        let mut row_start = 0;
+        for (i, (rect, color)) in cells.into_iter().enumerate() {
+            if i == 4 {
+                row_start = runs.len();
+            }
+            push_run(&mut runs, row_start, rect, color, 110);
+        }
+        assert_eq!(runs.len(), 4, "the first row's red cells become one run, and the second row's cells another");
+        let mut merged = Canvas::new(12, 3);
+        for (rect, color, alpha) in runs {
+            merged.blend_fill_p(rect, color, alpha);
+        }
+        assert_eq!(merged.buffer(), per_cell.buffer());
     }
 
     #[test]
