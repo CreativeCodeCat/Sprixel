@@ -77,7 +77,7 @@ fn category(key: &str) -> &'static str {
         | "pen_barrel_button"
         | "pen_barrel_button_2"
         | "wheel" => "mouse",
-        "custom_title_bar" | "frame_rate" | "theme" | "ui_scale" | "vsync" | "window" => "interface",
+        "custom_title_bar" | "file_dialogs" | "frame_rate" | "theme" | "ui_scale" | "vsync" | "window" => "interface",
         "layout" | "saved_layout" => "layout",
         "shortcut" => "keys",
         "onion_after" | "onion_before" | "onion_current_only" | "onion_in_front" | "onion_mode" | "onion_opacity"
@@ -516,6 +516,8 @@ pub struct Settings {
     pub window: (usize, usize),
     pub recent: Vec<PathBuf>,
     pub theme: String,
+    /// Open and Save use Sprixel's own file selector (`file_dialogs = sprixel`) rather than the system's.
+    pub file_dialogs: bool,
     /// Seconds between recovery autosaves; 0 turns the timer off.
     pub autosave_secs: u32,
     pub undo_limit: usize,
@@ -581,6 +583,7 @@ impl Default for Settings {
             window: (1280, 820),
             recent: Vec::new(),
             theme: "Dark".into(),
+            file_dialogs: false,
             autosave_secs: 30,
             undo_limit: 200,
             restore_session: true,
@@ -684,6 +687,7 @@ impl Settings {
                         s.theme = v.to_string();
                     }
                 }
+                "file_dialogs" => s.file_dialogs = v == "sprixel",
                 "autosave_seconds" => {
                     if let Ok(n) = v.parse::<u32>() {
                         s.autosave_secs = n.min(3600);
@@ -786,6 +790,7 @@ impl Settings {
         kv("ui_scale", self.ui_scale.to_string());
         kv("window", format!("{}x{}", self.window.0, self.window.1));
         kv("theme", self.theme.clone());
+        kv("file_dialogs", if self.file_dialogs { "sprixel" } else { "system" }.to_string());
         kv("autosave_seconds", self.autosave_secs.to_string());
         kv("undo_steps", self.undo_limit.to_string());
         kv("restore_session", self.restore_session.to_string());
@@ -930,6 +935,8 @@ impl App {
         self.ui_scale = s.ui_scale;
         self.recent = s.recent.clone();
         self.theme = s.theme.clone();
+        self.file_dialogs = s.file_dialogs;
+        crate::platform::use_sprixel_file_dialogs(s.file_dialogs);
         self.autosave_secs = s.autosave_secs as f64;
         self.undo_limit = s.undo_limit;
         self.restore_session = s.restore_session;
@@ -978,6 +985,7 @@ impl App {
             window,
             recent: self.recent.clone(),
             theme: self.theme.clone(),
+            file_dialogs: self.file_dialogs,
             autosave_secs: self.autosave_secs as u32,
             undo_limit: self.undo_limit,
             restore_session: self.restore_session,
@@ -1655,6 +1663,14 @@ mod tests {
         assert!(Settings::parse("frames_collapsed = true").layout.frames_collapsed);
         assert!(Settings::parse("frames_advanced = true").frames_advanced);
         assert!(!Settings::parse("").frames_advanced, "the Basic frames view is the default");
+    }
+
+    #[test]
+    fn the_file_dialog_choice_is_saved() {
+        let back = Settings::parse(&Settings { file_dialogs: true, ..Settings::default() }.to_text());
+        assert!(back.file_dialogs);
+        assert!(!Settings::parse(&Settings::default().to_text()).file_dialogs, "system dialogs are the default");
+        assert!(!Settings::parse("file_dialogs = native").file_dialogs, "only sprixel switches them");
     }
 
     #[test]

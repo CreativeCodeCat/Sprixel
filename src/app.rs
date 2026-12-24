@@ -44,6 +44,7 @@ pub const MAX_SIDE: usize = 2048;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum PrefField {
     Theme,
+    FileDialogs,
     InterfaceSize,
     FrameRate,
     MouseWheel,
@@ -480,6 +481,8 @@ pub enum Cmd {
     PreviousTool,
     /// Sets whether the mouse wheel scrolls (true) or zooms (false).
     SetWheelScrolls(bool),
+    /// Sets whether dialogs are Sprixel's own file selector (true) or the system's (false).
+    SetFileDialogs(bool),
     SetPressureSize(bool),
     SetPenNibAngle(bool),
     /// Sets what the middle and right mouse buttons do on the canvas.
@@ -716,6 +719,8 @@ impl TransformScope {
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum ModalKind {
+    /// Sprixel's own file selector (see `platform::FileSelector`); its name field, in a save, is field 0.
+    FileSelector,
     /// The amount dialog for a colour adjustment.
     AdjustColours(crate::adjust::Kind),
     /// The tile width and height for a sheet being imported as a tileset.
@@ -1366,6 +1371,8 @@ pub struct App {
     pub(crate) recent_brushes: Vec<String>,
     /// The mouse settings: whether the wheel scrolls rather than zooms, and the middle and right buttons.
     pub wheel_scrolls: bool,
+    /// Whether Open and Save use Sprixel's own file selector rather than the system's dialogs.
+    pub file_dialogs: bool,
     /// Whether pen pressure sets the Brush's size, and the pressure of the contact now (1 for a mouse).
     pub pressure_size: bool,
     pub pen_pressure: f32,
@@ -1696,6 +1703,7 @@ impl App {
             recent_presets: Vec::new(),
             recent_brushes: Vec::new(),
             wheel_scrolls: false,
+            file_dialogs: false,
             pressure_size: false,
             pen_pressure: 1.0,
             pen_nib_angle: false,
@@ -2616,13 +2624,29 @@ impl App {
             self.set_status("A file dialog is already open");
             return false;
         }
-        self.file_dialog = Some((purpose, open()));
+        let dialog = open();
+        if let platform::FileDialog::Sprixel(selector) = &dialog {
+            let fields = if selector.save { vec![selector.suggested.clone()] } else { Vec::new() };
+            // The selector is a dialog of its own: whatever was open comes back when it closes.
+            if let Some(behind) = self.modal.take() {
+                self.modal_behind = Some(behind);
+            }
+            self.modal = Some(Modal::new(ModalKind::FileSelector, fields));
+        }
+        self.file_dialog = Some((purpose, dialog));
         true
     }
 
     /// Deals with the file dialog once it has closed.
     pub(crate) fn poll_file_dialog(&mut self) {
-        let Some(paths) = self.file_dialog.as_ref().and_then(|(_, d)| d.poll_all()) else { return };
+        // Escape closes Sprixel's selector without choosing: that is a cancel.
+        let selector_open = matches!(self.modal, Some(ref m) if m.kind == ModalKind::FileSelector);
+        if let Some((_, platform::FileDialog::Sprixel(selector))) = self.file_dialog.as_mut() {
+            if !selector_open && selector.done.is_none() {
+                selector.cancel();
+            }
+        }
+        let Some(paths) = self.file_dialog.as_mut().and_then(|(_, d)| d.poll_all()) else { return };
         let Some((purpose, _)) = self.file_dialog.take() else { return };
         // Only an image sequence takes several files; every other dialog uses the first one chosen.
         if purpose == DialogFor::ImportSequence {
@@ -5164,6 +5188,11 @@ impl App {
                 self.wheel_scrolls = on;
                 self.settings_dirty = true;
             }
+            SetFileDialogs(on) => {
+                self.file_dialogs = on;
+                platform::use_sprixel_file_dialogs(on);
+                self.settings_dirty = true;
+            }
             SetPressureSize(on) => {
                 self.pressure_size = on;
                 self.settings_dirty = true;
@@ -6475,6 +6504,7 @@ impl App {
                 return;
             }
             ModalKind::CommandSearch
+            | ModalKind::FileSelector
             | ModalKind::Shortcuts
             | ModalKind::ChangeShortcuts
             | ModalKind::About
@@ -6548,7 +6578,9 @@ impl App {
                         m.fresh = true;
                     }
                     // Command search handles Enter itself (it knows the list).
-                    Key::Enter | Key::NumPadEnter if m.kind != ModalKind::CommandSearch => {
+                    Key::Enter | Key::NumPadEnter
+                        if m.kind != ModalKind::CommandSearch && m.kind != ModalKind::FileSelector =>
+                    {
                         self.modal_accept(0);
                         return;
                     }

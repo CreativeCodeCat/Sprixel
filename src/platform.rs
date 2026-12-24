@@ -12,7 +12,7 @@ use crate::core::Rect;
 use crate::renderer::Canvas;
 use std::collections::HashSet;
 use std::num::NonZeroU32;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 mod gpu;
@@ -1450,21 +1450,37 @@ pub fn run(opts: WindowOptions, program: impl Program) -> Result<(), String> {
     runner.error.map_or(Ok(()), Err)
 }
 
-/// A native file dialog running on a thread of its own. The window keeps drawing and answering the
-/// system while it is open; a dialog that blocked the main thread would make the desktop report the
-/// program as not responding.
-pub struct FileDialog {
-    /// The files chosen, in the order the dialog gives them: none when it was cancelled.
-    reply: std::sync::mpsc::Receiver<Vec<PathBuf>>,
+/// The folder the last file dialog ended in, where the next one starts. Kept for the session.
+static LAST_FOLDER: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+/// Whether dialogs use Sprixel's own file selector instead of the system's. Set from the preferences.
+static SPRIXEL_DIALOGS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Makes the dialogs opened from now on Sprixel's own file selector (true) or the system's (false).
+pub fn use_sprixel_file_dialogs(on: bool) {
+    SPRIXEL_DIALOGS.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// A file dialog, polled by the program for the files chosen: the system's, which runs on a thread
+/// of its own, or Sprixel's, which the UI draws over the window until it closes.
+pub enum FileDialog {
+    /// The system dialog's reply: the files chosen, none when it was cancelled. The window keeps
+    /// drawing and answering the system while it is open; a dialog that blocked the main thread
+    /// would make the desktop report the program as not responding.
+    Native(std::sync::mpsc::Receiver<Vec<PathBuf>>),
+    /// Sprixel's own selector.
+    Sprixel(Box<FileSelector>),
 }
 
 impl FileDialog {
     /// None while the dialog is still open; then the files chosen (empty when it was cancelled).
-    pub fn poll_all(&self) -> Option<Vec<PathBuf>> {
-        match self.reply.try_recv() {
-            Ok(paths) => Some(paths),
-            Err(std::sync::mpsc::TryRecvError::Empty) => None,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(Vec::new()),
+    pub fn poll_all(&mut self) -> Option<Vec<PathBuf>> {
+        match self {
+            FileDialog::Native(reply) => match reply.try_recv() {
+                Ok(paths) => Some(paths),
+                Err(std::sync::mpsc::TryRecvError::Empty) => None,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(Vec::new()),
+            },
+            FileDialog::Sprixel(selector) => selector.done.take(),
         }
     }
 
@@ -1473,26 +1489,29 @@ impl FileDialog {
     pub fn closed(path: Option<PathBuf>) -> Self {
         let (tx, reply) = std::sync::mpsc::channel();
         let _ = tx.send(path.into_iter().collect());
-        Self { reply }
+        FileDialog::Native(reply)
     }
 }
 
-/// Native "open file" dialog; `filters` are (name, extensions) pairs.
+/// Open file dialog; `filters` are (name, extensions) pairs.
 pub fn open_file_dialog(title: &str, filters: &[(&str, &[&str])]) -> FileDialog {
     file_dialog(title, filters, None, false)
 }
 
-/// Native "open files" dialog, where several files can be chosen at once.
+/// Open files dialog, where several files can be chosen at once.
 pub fn open_files_dialog(title: &str, filters: &[(&str, &[&str])]) -> FileDialog {
     file_dialog(title, filters, None, true)
 }
 
-/// Native "save file" dialog, suggesting `file_name`.
+/// Save file dialog, suggesting `file_name`.
 pub fn save_file_dialog(title: &str, filters: &[(&str, &[&str])], file_name: &str) -> FileDialog {
     file_dialog(title, filters, Some(file_name), false)
 }
 
 fn file_dialog(title: &str, filters: &[(&str, &[&str])], save_as: Option<&str>, many: bool) -> FileDialog {
+    if SPRIXEL_DIALOGS.load(std::sync::atomic::Ordering::Relaxed) {
+        return FileDialog::Sprixel(Box::new(FileSelector::new(title, filters, save_as, many)));
+    }
     let title = title.to_string();
     let filters: Vec<(String, Vec<String>)> =
         filters.iter().map(|(n, e)| (n.to_string(), e.iter().map(|x| x.to_string()).collect())).collect();
@@ -1510,7 +1529,231 @@ fn file_dialog(title: &str, filters: &[(&str, &[&str])], save_as: Option<&str>, 
         };
         let _ = tx.send(paths.unwrap_or_default());
     });
-    FileDialog { reply }
+    FileDialog::Native(reply)
+}
+
+/// One file or folder in a [`FileSelector`]'s list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub name: String,
+    pub path: PathBuf,
+    pub is_dir: bool,
+}
+
+/// Sprixel's own file dialog for Open and Save. It browses folders, shows the files that match the
+/// filter in use, and remembers where it was. The UI draws it and changes it through these methods;
+/// `done` is set when it closes.
+pub struct FileSelector {
+    pub title: String,
+    /// The filters the caller gave, as (name, extensions).
+    filters: Vec<(String, Vec<String>)>,
+    /// The filter in use: an index into `filters`, or `filters.len()` for all files.
+    filter: usize,
+    /// Whether this is a save dialog, which has a name field.
+    pub save: bool,
+    /// The name the name field starts with.
+    pub suggested: String,
+    /// Whether several files can be chosen at once.
+    pub many: bool,
+    pub dir: PathBuf,
+    /// Folders first, then the files that match the filter, each sorted by name. Hidden names are left out.
+    pub entries: Vec<Entry>,
+    /// Why the folder could not be read, when it could not.
+    pub error: Option<String>,
+    /// The highlighted entry.
+    pub choice: usize,
+    /// The first entry shown at the top of the list.
+    pub first: usize,
+    /// The files marked when several can be chosen.
+    pub marked: Vec<PathBuf>,
+    /// The file a save last found already there: the next save to it replaces it.
+    pub replace: Option<PathBuf>,
+    /// The files chosen, set when the dialog closes: none when it was cancelled.
+    pub done: Option<Vec<PathBuf>>,
+}
+
+impl FileSelector {
+    /// A selector that starts in the folder the last dialog used, or in the home folder.
+    pub fn new(title: &str, filters: &[(&str, &[&str])], save_as: Option<&str>, many: bool) -> Self {
+        let remembered = LAST_FOLDER.lock().ok().and_then(|d| d.clone()).filter(|d| d.is_dir());
+        let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from);
+        let dir = remembered.or(home).unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+        let filters = filters.iter().map(|(n, e)| (n.to_string(), e.iter().map(|x| x.to_string()).collect())).collect();
+        let mut selector = Self {
+            title: title.to_string(),
+            filters,
+            filter: 0,
+            save: save_as.is_some(),
+            suggested: save_as.unwrap_or_default().to_string(),
+            many,
+            dir,
+            entries: Vec::new(),
+            error: None,
+            choice: 0,
+            first: 0,
+            marked: Vec::new(),
+            replace: None,
+            done: None,
+        };
+        selector.reload();
+        selector
+    }
+
+    /// The name of the filter in use, for its button.
+    pub fn filter_name(&self) -> &str {
+        self.filters.get(self.filter).map_or("All files", |(n, _)| n.as_str())
+    }
+
+    /// The extensions of the filter in use; None for all files.
+    fn extensions(&self) -> Option<&[String]> {
+        self.filters.get(self.filter).map(|(_, e)| e.as_slice())
+    }
+
+    /// Whether a file at `path` is shown under the filter in use.
+    fn matches(&self, path: &Path) -> bool {
+        let Some(exts) = self.extensions() else { return true };
+        let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        exts.iter().any(|e| e.eq_ignore_ascii_case(&ext))
+    }
+
+    /// Reads the folder again. A folder that cannot be read leaves the list empty and says why.
+    pub fn reload(&mut self) {
+        self.entries.clear();
+        self.error = None;
+        let read = match std::fs::read_dir(&self.dir) {
+            Ok(read) => read,
+            Err(e) => {
+                self.error = Some(format!("This folder can't be opened: {e}"));
+                return;
+            }
+        };
+        for item in read.flatten() {
+            let name = item.file_name().to_string_lossy().into_owned();
+            let path = item.path();
+            if name.starts_with('.') {
+                continue;
+            }
+            let is_dir = path.is_dir();
+            if is_dir || self.matches(&path) {
+                self.entries.push(Entry { name, path, is_dir });
+            }
+        }
+        self.entries
+            .sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+        self.choice = self.choice.min(self.entries.len().saturating_sub(1));
+    }
+
+    /// Opens `dir`, with its first entry highlighted.
+    pub fn go_to(&mut self, dir: PathBuf) {
+        self.dir = dir;
+        self.choice = 0;
+        self.first = 0;
+        self.reload();
+    }
+
+    /// Opens the folder above this one, if there is one.
+    pub fn up(&mut self) {
+        if let Some(parent) = self.dir.parent().map(Path::to_path_buf) {
+            self.go_to(parent);
+        }
+    }
+
+    /// Moves to the next filter, after the last one comes all files.
+    pub fn cycle_filter(&mut self) {
+        self.filter = (self.filter + 1) % (self.filters.len() + 1);
+        self.choice = 0;
+        self.first = 0;
+        self.reload();
+    }
+
+    /// Marks or unmarks the file at `path`.
+    pub fn toggle_mark(&mut self, path: &Path) {
+        match self.marked.iter().position(|p| p == path) {
+            Some(i) => {
+                self.marked.remove(i);
+            }
+            None => self.marked.push(path.to_path_buf()),
+        }
+    }
+
+    /// Whether the file at `path` is marked.
+    pub fn is_marked(&self, path: &Path) -> bool {
+        self.marked.iter().any(|p| p == path)
+    }
+
+    /// Scrolls the list so that the highlighted entry shows, with `rows` rows on screen.
+    pub fn show_choice(&mut self, rows: usize) {
+        if self.choice < self.first {
+            self.first = self.choice;
+        } else if self.choice >= self.first + rows {
+            self.first = self.choice + 1 - rows;
+        }
+    }
+
+    /// Ends the dialog with `paths`, and remembers this folder for the next dialog.
+    fn finish(&mut self, paths: Vec<PathBuf>) {
+        if let Ok(mut last) = LAST_FOLDER.lock() {
+            *last = Some(self.dir.clone());
+        }
+        self.done = Some(paths);
+    }
+
+    /// Ends the dialog without a file.
+    pub fn cancel(&mut self) {
+        self.done = Some(Vec::new());
+    }
+
+    /// Opens the marked files, or else the highlighted file. Returns false when no file is chosen.
+    pub fn open(&mut self) -> bool {
+        let mut paths = self.marked.clone();
+        if paths.is_empty() {
+            match self.entries.get(self.choice) {
+                Some(e) if !e.is_dir => paths.push(e.path.clone()),
+                _ => return false,
+            }
+        }
+        self.finish(paths);
+        true
+    }
+
+    /// The path a save under `name` writes: in this folder, with the filter's extension when `name`
+    /// has none. Errors with a message when the name can't be used.
+    pub fn save_path(&self, name: &str) -> Result<PathBuf, String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("Type a file name".into());
+        }
+        if name.contains(['/', '\\']) {
+            return Err("A file name can't contain / or \\".into());
+        }
+        let mut path = self.dir.join(name);
+        if path.extension().is_none() {
+            if let Some(ext) = self.extensions().and_then(|e| e.first()) {
+                path.set_extension(ext);
+            }
+        }
+        Ok(path)
+    }
+
+    /// Saves under `name` in this folder. A file that is already there is not replaced by the first
+    /// save: that returns a message, and the next save to the same file replaces it. Returns the
+    /// message to show when the dialog stays open, or None when it has closed.
+    pub fn save(&mut self, name: &str) -> Option<String> {
+        let path = match self.save_path(name) {
+            Ok(path) => path,
+            Err(message) => return Some(message),
+        };
+        if path.is_dir() {
+            return Some(format!("{} is a folder", path.display()));
+        }
+        if path.exists() && self.replace.as_ref() != Some(&path) {
+            let shown = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            self.replace = Some(path);
+            return Some(format!("{shown} already exists. Save again to replace it"));
+        }
+        self.finish(vec![path]);
+        None
+    }
 }
 
 /// Runs `future` to completion on this thread, sleeping while it waits.
@@ -1691,5 +1934,111 @@ mod pacing_tests {
         assert_eq!(Pacing { frames_per_second: 0, vsync: false }.interval(), None);
         let fast = Pacing { frames_per_second: 120, vsync: true }.interval().unwrap();
         assert!((fast.as_secs_f64() - 1.0 / 120.0).abs() < 1e-9);
+    }
+
+    /// A folder under the system's temporary folder, made for one test and removed at its end.
+    struct TempFolder(PathBuf);
+
+    impl TempFolder {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("sprixel-selector-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join("sub")).unwrap();
+            for file in ["a.png", "c.PNG", "b.txt", ".hidden.png"] {
+                std::fs::write(dir.join(file), b"x").unwrap();
+            }
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempFolder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn names(sel: &FileSelector) -> Vec<&str> {
+        sel.entries.iter().map(|e| e.name.as_str()).collect()
+    }
+
+    #[test]
+    fn the_selector_lists_folders_then_the_files_of_the_filter() {
+        let folder = TempFolder::new("list");
+        let png: &[(&str, &[&str])] = &[("PNG image", &["png"])];
+        let mut sel = FileSelector::new("Open", png, None, false);
+        sel.go_to(folder.0.clone());
+        assert_eq!(names(&sel), ["sub", "a.png", "c.PNG"], "folders first, matching files only, no hidden files");
+        assert_eq!(sel.filter_name(), "PNG image");
+        sel.cycle_filter();
+        assert_eq!(sel.filter_name(), "All files", "after the last filter comes all files");
+        assert_eq!(names(&sel), ["sub", "a.png", "b.txt", "c.PNG"]);
+        sel.cycle_filter();
+        assert_eq!(sel.filter_name(), "PNG image", "the filters wrap round");
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_read_says_so() {
+        let folder = TempFolder::new("missing");
+        let mut sel = FileSelector::new("Open", &[], None, false);
+        sel.go_to(folder.0.join("nothing-here"));
+        assert!(sel.entries.is_empty());
+        assert!(sel.error.as_deref().is_some_and(|e| e.starts_with("This folder can't be opened")));
+    }
+
+    #[test]
+    fn open_chooses_the_highlighted_file_or_the_marked_ones_and_cancel_chooses_none() {
+        let folder = TempFolder::new("open");
+        let png: &[(&str, &[&str])] = &[("PNG image", &["png"])];
+        let mut sel = FileSelector::new("Open", png, None, true);
+        sel.go_to(folder.0.clone());
+        assert!(!sel.open(), "the highlighted entry is a folder, so nothing is chosen");
+        sel.choice = 1;
+        assert!(sel.open());
+        assert_eq!(sel.done, Some(vec![folder.0.join("a.png")]));
+
+        let mut sel = FileSelector::new("Open", png, None, true);
+        sel.go_to(folder.0.clone());
+        sel.toggle_mark(&folder.0.join("a.png"));
+        sel.toggle_mark(&folder.0.join("c.PNG"));
+        sel.toggle_mark(&folder.0.join("a.png"));
+        assert!(sel.open());
+        assert_eq!(sel.done, Some(vec![folder.0.join("c.PNG")]), "marking again unmarks");
+
+        let mut sel = FileSelector::new("Open", png, None, false);
+        sel.go_to(folder.0.clone());
+        sel.cancel();
+        assert_eq!(sel.done, Some(Vec::new()));
+    }
+
+    #[test]
+    fn save_adds_the_filter_extension_and_asks_before_replacing() {
+        let folder = TempFolder::new("save");
+        let sprixel: &[(&str, &[&str])] = &[("Sprixel project", &["sprixel"])];
+        let mut sel = FileSelector::new("Save As", sprixel, Some("untitled.sprixel"), false);
+        sel.go_to(folder.0.clone());
+        assert_eq!(sel.suggested, "untitled.sprixel");
+        assert!(sel.save("  ").is_some_and(|m| m.contains("Type a file name")));
+        assert!(sel.save("sub/x").is_some_and(|m| m.contains("can't contain")));
+        assert_eq!(sel.save_path("castle").unwrap(), folder.0.join("castle.sprixel"));
+        assert_eq!(sel.save_path("castle.png").unwrap(), folder.0.join("castle.png"), "a given extension is kept");
+
+        let mut sel = FileSelector::new("Export Image", &[("PNG image", &["png"])], Some("a.png"), false);
+        sel.go_to(folder.0.clone());
+        let message = sel.save("a.png").expect("the file exists, so the first save asks");
+        assert!(message.contains("already exists"));
+        assert!(sel.done.is_none());
+        assert_eq!(sel.save("a.png"), None, "the second save replaces it");
+        assert_eq!(sel.done, Some(vec![folder.0.join("a.png")]));
+    }
+
+    #[test]
+    fn a_dialog_reports_its_files_once_when_it_closes() {
+        let mut dialog = FileDialog::Sprixel(Box::new(FileSelector::new("Open", &[], None, false)));
+        assert_eq!(dialog.poll_all(), None);
+        if let FileDialog::Sprixel(sel) = &mut dialog {
+            sel.done = Some(vec![PathBuf::from("/x/y.png")]);
+        }
+        assert_eq!(dialog.poll_all(), Some(vec![PathBuf::from("/x/y.png")]));
+        assert_eq!(dialog.poll_all(), None, "the files are handed over once");
     }
 }

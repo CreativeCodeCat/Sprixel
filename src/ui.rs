@@ -7,7 +7,7 @@ use crate::core::{rgba_to_u32, Rect, Rgba};
 use crate::doc::{FrameMode, Image, Sprite, Tag, TagDirection};
 use crate::icons::Icon;
 use crate::palette::{hex, Picker};
-use crate::platform::{CursorStyle, Edge, Input, Key, WindowRequest};
+use crate::platform::{CursorStyle, Edge, FileDialog, Input, Key, WindowRequest};
 use crate::renderer::Canvas;
 use crate::sheet::{Layout as SheetLayout, MAX_COLUMNS, MAX_GAP};
 use crate::tools::Tool;
@@ -5883,6 +5883,7 @@ struct Prefs {
     frame_rate: u32,
     custom_title_bar: bool,
     wheel_scrolls: bool,
+    file_dialogs: bool,
     pressure_size: bool,
     pen_nib_angle: bool,
     pen_barrel: Option<crate::tools::ButtonAction>,
@@ -6011,6 +6012,16 @@ fn prefs_section(c: &mut Ctx, p: &Prefs, r: Rect, y0: i32, draw: bool, overlay: 
     let theme = PrefChoice { field: PrefField::Theme, name: "Theme", labels: &p.themes, selected: current };
     if let Some(i) = pref_choice(c, left, &mut y, open, draw, theme, overlay) {
         c.cmds.push(Cmd::SetTheme(i));
+    }
+    let dialogs = ["System".to_string(), "Sprixel".to_string()];
+    let file_dialogs = PrefChoice {
+        field: PrefField::FileDialogs,
+        name: "File dialogs",
+        labels: &dialogs,
+        selected: Some(p.file_dialogs as usize),
+    };
+    if let Some(i) = pref_choice(c, left, &mut y, open, draw, file_dialogs, overlay) {
+        c.cmds.push(Cmd::SetFileDialogs(i == 1));
     }
 
     let scales = [1.0, 1.25, 1.5, 2.0];
@@ -6300,6 +6311,200 @@ fn adjust_text(kind: crate::adjust::Kind) -> (&'static str, &'static str, &'stat
     }
 }
 
+/// Rows of files the file selector shows at once.
+const SELECTOR_ROWS: usize = 10;
+const SELECTOR_ROW_H: i32 = 26;
+
+/// Sprixel's own Open or Save dialog, drawn over the window in the theme. A click highlights a row and
+/// a double-click opens its folder or file. Arrows move the highlight, Enter opens the highlighted
+/// folder or file, Backspace goes up a folder, and Escape cancels. A save takes its name from the name field.
+fn file_selector(app: &mut App, c: &mut Ctx) {
+    let th = c.th;
+    let full = c.cv.bounds();
+    c.cv.blend_fill(full, 0x000000, 110);
+    let Some(m) = app.modal.as_mut() else { return };
+    let Some((_, FileDialog::Sprixel(sel))) = app.file_dialog.as_mut() else {
+        app.modal = None;
+        return;
+    };
+    let save = sel.save;
+    let rows = SELECTOR_ROWS;
+    let count = sel.entries.len();
+
+    // Keys: the highlight moves, and Enter, Backspace (in an open dialog, which has no name field) act.
+    let mut act_enter = false;
+    for &k in &c.inp.keys {
+        match k {
+            Key::Down => sel.choice = (sel.choice + 1).min(count.saturating_sub(1)),
+            Key::Up => sel.choice = sel.choice.saturating_sub(1),
+            Key::Enter | Key::NumPadEnter => act_enter = true,
+            Key::Backspace if !save => sel.up(),
+            _ => {}
+        }
+        // Only a move of the highlight scrolls the list to it; the wheel scrolls the list by itself.
+        if matches!(k, Key::Down | Key::Up) {
+            sel.show_choice(rows);
+        }
+    }
+
+    let w = 620.min(full.w - 40);
+    let list_h = rows as i32 * SELECTOR_ROW_H;
+    let footer_h = if save { 44 + 12 } else { 0 } + 40;
+    let h = 52 + 36 + 12 + list_h + 12 + footer_h + 14;
+    let r = Rect::new((full.w - w) / 2, 60.min(full.h - h - 10).max(10), w, h);
+    c.cv.blend_fill(Rect::new(r.x + 4, r.y + 6, r.w, r.h), 0, 100);
+    c.cv.panel(r, 8, th.popup, th.border);
+
+    // The title and the folder row: a button up one folder, then the folder's path.
+    c.cv.text(r.x + 16, r.y + 30, &sel.title, FS_TITLE, th.strong);
+    let up = Rect::new(r.x + 12, r.y + 52, 52, 36);
+    if text_button(c, up, "Up", false) {
+        sel.up();
+    }
+    let path_box = Rect::new(up.right() + 8, up.y, r.w - 24 - 60, 36);
+    c.cv.panel(path_box, 6, th.field, th.border);
+    let mut shown = sel.dir.display().to_string();
+    while c.cv.measure(&shown, FS_SMALL) > path_box.w - 16 && shown.chars().count() > 1 {
+        shown = shown.chars().skip(1).collect();
+    }
+    c.cv.text_mid(path_box.x + 8, path_box, &shown, FS_SMALL, th.dim);
+
+    // The list of folders and files.
+    let list = Rect::new(r.x + 12, up.bottom() + 12, r.w - 24, list_h);
+    c.cv.panel(list, 6, th.field, th.border);
+    let wheel = c.take_wheel(list);
+    if wheel != 0.0 {
+        let step = if wheel > 0.0 { -3 } else { 3 };
+        sel.first = (sel.first as i64 + step).clamp(0, count.saturating_sub(rows) as i64) as usize;
+    }
+    if let Some(err) = sel.error.clone() {
+        c.cv.text_mid(list.x + 12, list, &err, FS, th.danger);
+    } else if count == 0 {
+        c.cv.text_mid(list.x + 12, list, "Nothing matches here", FS, th.dim);
+    }
+    // A click highlights its row; a double-click opens it.
+    let mut clicked = None;
+    for (i, e) in sel.entries.iter().enumerate().skip(sel.first).take(rows) {
+        let row = i - sel.first;
+        let rr = Rect::new(list.x + 4, list.y + 4 + row as i32 * SELECTOR_ROW_H, list.w - 8, SELECTOR_ROW_H - 2);
+        let highlighted = i == sel.choice;
+        if highlighted {
+            c.cv.fill_round(rr, 5, th.accent);
+        }
+        let fg = if highlighted { th.on_accent } else { th.text };
+        let mark = match (sel.many, e.is_dir) {
+            (true, false) if sel.is_marked(&e.path) => "[x]  ",
+            (true, false) => "[ ]  ",
+            _ => "",
+        };
+        let label = if e.is_dir { format!("{mark}{}/", e.name) } else { format!("{mark}{}", e.name) };
+        c.cv.text_mid(rr.x + 10, rr, &label, FS, fg);
+        if c.click(rr) {
+            clicked = Some((i, c.inp.double));
+        }
+    }
+    let mut open_now = false;
+    if let Some((i, double)) = clicked {
+        let (dir, name) = (sel.entries[i].is_dir, sel.entries[i].name.clone());
+        let path = sel.entries[i].path.clone();
+        sel.choice = i;
+        if dir {
+            if double {
+                sel.go_to(path);
+            }
+        } else {
+            if save {
+                m.fields[0] = name;
+                m.caret = m.fields[0].chars().count();
+                m.focus = 0;
+            }
+            if double {
+                // A double-click opens this file alone, whatever was marked.
+                sel.marked.clear();
+                open_now = true;
+            } else if sel.many {
+                sel.toggle_mark(&path);
+            }
+        }
+    }
+
+    // The footer: in a save, the name field; then the filter button, and Cancel and the action.
+    let mut y = list.bottom() + 12;
+    if save {
+        let label_w = 52;
+        c.cv.text_mid(r.x + 16, Rect::new(r.x + 16, y, label_w, 36), "Name", FS_SMALL, th.dim);
+        let field = Rect::new(r.x + 16 + label_w, y, r.w - 32 - label_w, 36);
+        c.cv.panel(field, 6, th.field, th.accent);
+        let old = c.cv.push_clip(field.inset(2));
+        let text = m.fields.first().cloned().unwrap_or_default();
+        let left = field.x + 10;
+        c.cv.text_mid(left, field, &text, FS, th.text);
+        if (c.time * 2.0) as i64 % 2 == 0 {
+            let tw = c.cv.measure(&text.chars().take(m.caret_pos()).collect::<String>(), FS);
+            c.cv.fill(Rect::new(left + tw, field.y + 8, 1, field.h - 16), th.text);
+        }
+        c.cv.pop_clip(old);
+        c.cursor_in(field, CursorStyle::Ibeam, false);
+        if c.click(field) {
+            m.focus = 0;
+        }
+        y += 48;
+    }
+    let row = Rect::new(r.x + 12, y, r.w - 24, 40);
+    let filter = Rect::new(row.x, row.y + 2, 200, 36);
+    let label = format!("Type: {}", sel.filter_name());
+    if text_button(c, filter, &label, false) {
+        sel.cycle_filter();
+    }
+    let action = Rect::new(row.right() - 130, row.y + 2, 130, 36);
+    let cancel = Rect::new(action.x - 110, row.y + 2, 100, 36);
+    if let Some(e) = &m.error {
+        c.cv.text_mid(filter.right() + 12, row, e, FS_SMALL, th.danger);
+    }
+    let verb = if save { "Save" } else { "Open" };
+    if text_button(c, cancel, "Cancel", false) {
+        sel.cancel();
+    }
+    if text_button(c, action, verb, true) {
+        open_now = true;
+        act_enter = false;
+    }
+    let mut close = false;
+    if act_enter {
+        let highlighted_dir = sel.entries.get(sel.choice).filter(|e| e.is_dir).map(|e| e.path.clone());
+        if let Some(dir) = highlighted_dir {
+            sel.go_to(dir);
+        } else if save {
+            let name = m.fields.first().cloned().unwrap_or_default();
+            match sel.save(&name) {
+                Some(message) => m.error = Some(message),
+                None => close = true,
+            }
+        } else if sel.open() {
+            close = true;
+        }
+    } else if open_now {
+        if save {
+            let name = m.fields.first().cloned().unwrap_or_default();
+            match sel.save(&name) {
+                Some(message) => m.error = Some(message),
+                None => close = true,
+            }
+        } else if sel.open() {
+            close = true;
+        } else {
+            m.error = Some("Choose a file first".into());
+        }
+    }
+    if sel.done.is_some() {
+        close = true;
+    }
+    if close {
+        app.modal = None;
+    }
+    c.inp.used = true;
+}
+
 /// The command search box (Ctrl+K): type to filter, arrows to move, Enter
 /// or click to run.
 fn command_search(app: &mut App, c: &mut Ctx) {
@@ -6418,6 +6623,11 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         command_search(app, c);
         return;
     }
+    if matches!(app.modal, Some(ref m) if m.kind == ModalKind::FileSelector) {
+        c.active = true;
+        file_selector(app, c);
+        return;
+    }
     let th = c.th;
     c.active = true;
     let full = c.cv.bounds();
@@ -6450,6 +6660,7 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         frame_rate: app.frame_rate,
         custom_title_bar: app.custom_title_bar,
         wheel_scrolls: app.wheel_scrolls,
+        file_dialogs: app.file_dialogs,
         pressure_size: app.pressure_size,
         pen_nib_angle: app.pen_nib_angle,
         pen_barrel: app.pen_barrel,
@@ -6648,6 +6859,8 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
         ModalKind::SaveLayout => ("Save Layout", vec!["Layout name"], vec!["Save", "Cancel"]),
         // Drawn by `command_search` instead.
         ModalKind::CommandSearch => ("Search Commands", vec![], vec!["Close"]),
+        // Drawn by `file_selector` instead.
+        ModalKind::FileSelector => ("File", vec![], vec![]),
         ModalKind::Shortcuts => ("Keyboard Shortcuts", vec![], vec!["Close"]),
         ModalKind::ChangeShortcuts => ("Change a Shortcut", vec![], vec!["Done"]),
         ModalKind::About => ("About Sprixel", vec![], vec!["Close"]),
@@ -7888,5 +8101,77 @@ mod pen_barrel_row_tests {
         assert_eq!(app.pen_barrel2, Some(ButtonAction::Erase));
         assert_eq!(app.pen_barrel, Some(ButtonAction::Pick), "setting the second button leaves the first alone");
         assert!(app.settings_dirty, "the choice is saved with the other settings");
+    }
+}
+
+#[cfg(test)]
+mod file_selector_tests {
+    use super::*;
+    use crate::app::{DialogFor, Modal, ModalKind};
+    use crate::platform::{FileDialog, FileSelector};
+
+    #[test]
+    fn the_wheel_scrolls_the_file_list_and_the_list_stays_scrolled() {
+        let dir = std::env::temp_dir().join(format!("sprixel-wheel-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for i in 0..30 {
+            std::fs::write(dir.join(format!("f{i:02}.txt")), b"x").unwrap();
+        }
+        let mut sel = FileSelector::new("Open", &[("Text", &["txt"])], None, false);
+        sel.go_to(dir.clone());
+        let mut app = crate::app::App::new();
+        app.file_dialog = Some((DialogFor::Open, FileDialog::Sprixel(Box::new(sel))));
+        app.modal = Some(Modal::new(ModalKind::FileSelector, vec![]));
+
+        let mut ctx = Ctx::new(crate::renderer::Canvas::new(1280, 820));
+        // Over the list, which the dialog draws at (342, 160) to (938, 420) in a 1280 × 820 window.
+        ctx.inp.mx = 640;
+        ctx.inp.my = 300;
+        ctx.inp.wheel = -1.0;
+        draw(&mut app, &mut ctx);
+        let first = |app: &App| match &app.file_dialog {
+            Some((_, FileDialog::Sprixel(sel))) => sel.first,
+            _ => usize::MAX,
+        };
+        assert_eq!(first(&app), 3, "one notch of the wheel scrolls three rows");
+        // The next frames bring no wheel, and the list stays where it was scrolled.
+        ctx.inp.wheel = 0.0;
+        draw(&mut app, &mut ctx);
+        draw(&mut app, &mut ctx);
+        assert_eq!(first(&app), 3);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn a_click_highlights_a_folder_and_a_double_click_opens_it() {
+        let dir = std::env::temp_dir().join(format!("sprixel-dblclick-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("inner")).unwrap();
+        let mut sel = FileSelector::new("Open", &[], None, false);
+        sel.go_to(dir.clone());
+        let mut app = crate::app::App::new();
+        app.file_dialog = Some((DialogFor::Open, FileDialog::Sprixel(Box::new(sel))));
+        app.modal = Some(Modal::new(ModalKind::FileSelector, vec![]));
+        let mut ctx = Ctx::new(crate::renderer::Canvas::new(1280, 820));
+        // The first row of the list, where the folder "inner" is.
+        ctx.inp.mx = 640;
+        ctx.inp.my = 176;
+        let dir_now = |app: &App| match &app.file_dialog {
+            Some((_, FileDialog::Sprixel(sel))) => sel.dir.clone(),
+            _ => std::path::PathBuf::new(),
+        };
+
+        ctx.inp.pressed[0] = true;
+        ctx.inp.down[0] = true;
+        draw(&mut app, &mut ctx);
+        assert_eq!(dir_now(&app), dir, "one click only highlights the folder");
+
+        // A new frame's input: nothing used yet, and the press is a double-click.
+        ctx.inp.used = false;
+        ctx.inp.pressed[0] = true;
+        ctx.inp.double = true;
+        draw(&mut app, &mut ctx);
+        assert_eq!(dir_now(&app), dir.join("inner"), "a double-click opens the folder");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
