@@ -7,6 +7,58 @@ use crate::core::{IRect, Rgba};
 use crate::doc::{Image, Layer};
 use crate::tools::{polygon_fill, Tool};
 
+/// Changes over at least this many pixels run on a worker thread. Smaller ones run at once.
+pub(crate) const BACKGROUND_CHANGE_PIXELS: usize = 256 * 256;
+
+/// A pixel change that a worker thread is still working out. Its changes go in, as one undo step, once it finishes.
+pub(crate) struct PendingChange {
+    done: std::sync::mpsc::Receiver<Vec<(i32, i32, Rgba)>>,
+    frame: usize,
+    layer: usize,
+}
+
+/// Whether the selection `selection`, with its `mask`, picks (x, y). A mask counts only with its own rectangle.
+fn allows_at(selection: Option<IRect>, mask: Option<&SelectionMask>, x: i32, y: i32) -> bool {
+    match selection {
+        None => true,
+        Some(sel) => sel.contains(x, y) && mask.is_none_or(|m| m.rect != sel || m.get(x, y)),
+    }
+}
+
+/// How much of a change the selection lets through at (x, y), from 0 to 255.
+fn weight_at(selection: Option<IRect>, mask: Option<&SelectionMask>, x: i32, y: i32) -> u8 {
+    match mask {
+        Some(m) if Some(m.rect) == selection => m.weight(x, y),
+        _ => 255,
+    }
+}
+
+/// The pixels of `cel` inside the selection (or all of `bounds` with none), as `(x, y, new)`. `f` gives each pixel's
+/// new colour, blended by its weight in the mask. Pixels that would not change are left out. Reads only.
+fn changes_in(
+    cel: &Image,
+    bounds: IRect,
+    selection: Option<IRect>,
+    mask: Option<&SelectionMask>,
+    f: impl Fn(i32, i32, Rgba) -> Rgba,
+) -> Vec<(i32, i32, Rgba)> {
+    let area = selection.unwrap_or(bounds).intersect(&bounds);
+    let mut changes = Vec::new();
+    for y in area.y..area.y + area.h {
+        for x in area.x..area.x + area.w {
+            if !allows_at(selection, mask, x, y) {
+                continue;
+            }
+            let old = cel.get(x, y);
+            let new = crate::adjust::blend(old, f(x, y, old), weight_at(selection, mask, x, y));
+            if new != old {
+                changes.push((x, y, new));
+            }
+        }
+    }
+    changes
+}
+
 /// What a drag with a selection tool makes of its path.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SelectKind {
@@ -112,16 +164,7 @@ pub struct Floating {
 impl App {
     /// Whether drawing may touch (x, y): inside the selection, and inside its mask if it has one.
     pub(crate) fn selection_allows(&self, x: i32, y: i32) -> bool {
-        match self.selection {
-            None => true,
-            Some(sel) => {
-                sel.contains(x, y)
-                    && match &self.selection_mask {
-                        Some(m) if m.rect == sel => m.get(x, y),
-                        _ => true,
-                    }
-            }
-        }
+        allows_at(self.selection, self.selection_mask.as_ref(), x, y)
     }
 
     /// Selects the cluster of connected pixels that have the colour at `p`, found 4- or 8-way
@@ -477,26 +520,17 @@ impl App {
         &self,
         f: impl Fn(i32, i32, crate::core::Rgba) -> crate::core::Rgba,
     ) -> Vec<(i32, i32, crate::core::Rgba)> {
-        let b = self.doc.bounds();
-        let area = self.selection.unwrap_or(b).intersect(&b);
-        let mut changes = Vec::new();
-        for y in area.y..area.y + area.h {
-            for x in area.x..area.x + area.w {
-                if !self.is_selected(x, y) {
-                    continue;
-                }
-                let old = self.cel().get(x, y);
-                let new = crate::adjust::blend(old, f(x, y, old), self.selection_weight(x, y));
-                if new != old {
-                    changes.push((x, y, new));
-                }
-            }
-        }
-        changes
+        changes_in(self.cel(), self.doc.bounds(), self.selection, self.selection_mask.as_ref(), f)
     }
 
     /// Runs a colour command on the selection and reports how many pixels it changed.
     pub(crate) fn colours_command(&mut self, f: fn(crate::core::Rgba) -> crate::core::Rgba) {
+        if self.change_is_large() {
+            self.start_background_change(move |cel, bounds, selection, mask| {
+                changes_in(&cel, bounds, selection, mask.as_ref(), |_, _, old| f(old))
+            });
+            return;
+        }
         match self.adjust_colours(f) {
             Ok(0) => self.set_status("No pixels to change"),
             Ok(n) => self.set_status(format!("Changed {n} pixels")),
@@ -506,7 +540,19 @@ impl App {
 
     /// Runs a filter that reads the pixels around each one. It works on the whole cel, and only the
     /// selected pixels take the result, so a filter near the selection's edge can read outside it.
-    pub(crate) fn filter_command(&mut self, f: impl Fn(&Image) -> Image) {
+    pub(crate) fn filter_command(&mut self, f: impl Fn(&Image) -> Image + Send + 'static) {
+        if self.change_is_large() {
+            self.start_background_change(move |cel, bounds, selection, mask| {
+                let filtered = f(&cel);
+                changes_in(&cel, bounds, selection, mask.as_ref(), |x, y, _| filtered.get(x, y))
+            });
+        } else {
+            self.filter_command_now(f);
+        }
+    }
+
+    /// Runs a filter now, on the calling thread. See `filter_command`.
+    pub(crate) fn filter_command_now(&mut self, f: impl Fn(&Image) -> Image) {
         self.commit_floating();
         let filtered = f(self.cel());
         match self.change_selected_pixels(|x, y, _| filtered.get(x, y)) {
@@ -514,6 +560,78 @@ impl App {
             Ok(n) => self.set_status(format!("Changed {n} pixels")),
             Err(e) => self.set_status(e),
         }
+    }
+
+    /// Whether a change over the selection (or the whole cel) is large enough for a worker thread.
+    fn change_is_large(&self) -> bool {
+        let bounds = self.doc.bounds();
+        let area = self.selection.unwrap_or(bounds).intersect(&bounds);
+        (area.w.max(0) as usize) * (area.h.max(0) as usize) >= BACKGROUND_CHANGE_PIXELS
+    }
+
+    /// Runs a large change on a worker thread, so the editor stays responsive. `work` gets copies of the cel, the
+    /// canvas bounds, the selection and its mask, and returns the changes. While the change is pending, edits are
+    /// refused. Only call this when `change_is_large` says so.
+    fn start_background_change(
+        &mut self,
+        work: impl FnOnce(Image, IRect, Option<IRect>, Option<SelectionMask>) -> Vec<(i32, i32, Rgba)> + Send + 'static,
+    ) {
+        let bounds = self.doc.bounds();
+        self.commit_floating();
+        if self.pending_change.is_some() {
+            self.set_status("Still working on the last change");
+            return;
+        }
+        if self.drag.is_some() {
+            self.set_status("Finish the stroke first");
+            return;
+        }
+        let selection = self.selection;
+        let mask = self.selection_mask.clone().filter(|m| Some(m.rect) == selection);
+        let cel = self.cel().clone();
+        let (tx, done) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            // If the change was abandoned, nobody is waiting for the result, so a failed send is fine.
+            let _ = tx.send(work(cel, bounds, selection, mask));
+        });
+        self.pending_change = Some(PendingChange { done, frame: self.frame, layer: self.layer });
+        self.set_status("Working on the change");
+    }
+
+    /// Applies the change a worker thread has finished, as one undo step. With `wait`, waits for it first. A change
+    /// that is not finished yet is kept for the next poll.
+    pub(crate) fn finish_pending_change(&mut self, wait: bool) {
+        let Some(pending) = self.pending_change.take() else { return };
+        let changes = if wait {
+            pending.done.recv().ok()
+        } else {
+            match pending.done.try_recv() {
+                Ok(changes) => Some(changes),
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    self.pending_change = Some(pending);
+                    return;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
+            }
+        };
+        let Some(changes) = changes else {
+            self.set_status("The change stopped before it finished");
+            return;
+        };
+        if changes.is_empty() {
+            self.set_status("No pixels to change");
+            return;
+        }
+        if pending.frame >= self.doc.frames.len() || pending.layer >= self.doc.layers.len() {
+            self.set_status("The change no longer has a cel to go on");
+            return;
+        }
+        self.push_undo();
+        let cel = self.doc.cel_mut(pending.frame, pending.layer);
+        for &(x, y, c) in &changes {
+            cel.set(x, y, c);
+        }
+        self.set_status(format!("Changed {} pixels", changes.len()));
     }
 
     /// Flips or turns the selected pixels in place. A turned block keeps its top-left corner, so
@@ -683,10 +801,7 @@ impl App {
 
     /// How strongly the selection paints (x, y): 255 unless the selection is feathered there.
     pub(crate) fn selection_weight(&self, x: i32, y: i32) -> u8 {
-        match &self.selection_mask {
-            Some(m) if Some(m.rect) == self.selection => m.weight(x, y),
-            _ => 255,
-        }
+        weight_at(self.selection, self.selection_mask.as_ref(), x, y)
     }
 
     /// The selection's rectangle on the canvas, the pixels it selects, and its mask. Commits any
@@ -2068,5 +2183,76 @@ mod palette_move_tests {
         app.run(Cmd::PaletteMove(1, 1));
         app.run(Cmd::PaletteMove(9, 0));
         assert_eq!(app.palette.len(), 4, "out-of-range moves are ignored");
+    }
+}
+
+#[cfg(test)]
+mod background_change_tests {
+    use super::*;
+    use crate::app::Cmd;
+
+    /// A 256 by 256 sprite with a pattern on it: a large enough area for a worker thread.
+    fn large_app() -> App {
+        let mut app = App::new();
+        app.autosave = false;
+        app.reset_document(crate::doc::Sprite::new(256, 256), None, "Large".into());
+        for y in 0..256 {
+            for x in 0..256 {
+                if (x + y) % 3 == 0 {
+                    app.cel_mut().set(x, y, [200, 30, 30, 255]);
+                }
+            }
+        }
+        app
+    }
+
+    #[test]
+    fn a_large_blur_is_worked_out_on_a_worker_and_lands_as_one_undo_step() {
+        let mut app = large_app();
+        let before = app.cel().clone();
+        let expected = crate::effects::convolve(&before, &crate::effects::BLUR);
+        app.run(Cmd::Blur);
+        assert!(app.pending_change.is_some(), "a 256 by 256 blur runs in the background");
+        assert_eq!(app.cel().get(3, 3), before.get(3, 3), "nothing changes until the worker finishes");
+        // Another edit is refused while the first one is pending.
+        app.run(Cmd::Desaturate);
+        app.finish_pending_change(true);
+        assert!(app.pending_change.is_none());
+        for y in 0..256 {
+            for x in 0..256 {
+                assert_eq!(app.cel().get(x, y), expected.get(x, y), "pixel ({x}, {y})");
+            }
+        }
+        app.run(Cmd::Undo);
+        for y in 0..256 {
+            for x in 0..256 {
+                assert_eq!(app.cel().get(x, y), before.get(x, y), "undo restores ({x}, {y})");
+            }
+        }
+    }
+
+    #[test]
+    fn a_large_colour_change_matches_the_same_change_made_at_once() {
+        let mut app = large_app();
+        let mut at_once = large_app();
+        app.run(Cmd::InvertColours);
+        app.finish_pending_change(true);
+        // The same change made on this thread, without the worker, gives the same pixels.
+        at_once.adjust_colours(crate::adjust::invert).expect("the change applies");
+        for y in 0..256 {
+            for x in 0..256 {
+                assert_eq!(app.cel().get(x, y), at_once.cel().get(x, y), "pixel ({x}, {y})");
+            }
+        }
+    }
+
+    #[test]
+    fn a_small_change_still_runs_at_once() {
+        let mut app = App::new();
+        app.autosave = false;
+        app.cel_mut().set(1, 1, [10, 200, 30, 255]);
+        app.run(Cmd::InvertColours);
+        assert!(app.pending_change.is_none());
+        assert_eq!(app.cel().get(1, 1), [245, 55, 225, 255]);
     }
 }

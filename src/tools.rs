@@ -1034,6 +1034,9 @@ impl App {
 
     /// Mouse button pressed over the canvas. `button`: 0 left, 1 right, 2 middle, 3 back, 4 forward.
     pub fn canvas_press(&mut self, button: usize, p: (i32, i32), mouse: (i32, i32), inp: &Input) {
+        if self.pending_change.is_some() {
+            return;
+        }
         self.step_label = self.tool.label();
         // The pen's barrel button, held with the tip, does what Preferences sets instead of painting. The middle
         // and side buttons, and the right button on a painting tool, do what Preferences sets.

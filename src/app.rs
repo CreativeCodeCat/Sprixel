@@ -1566,6 +1566,8 @@ pub struct App {
     pub(crate) clipboard: Option<(Image, i32, i32)>,
     pub(crate) history: crate::history::History,
     pub drag: Option<Drag>,
+    /// A slow change that a worker thread is still working out; see `selection.rs`.
+    pub(crate) pending_change: Option<crate::selection::PendingChange>,
     pub(crate) last_paint: Option<(i32, i32)>,
     pub path: Option<PathBuf>,
     pub name: String,
@@ -1811,6 +1813,7 @@ impl App {
             clipboard: None,
             history: Default::default(),
             drag: None,
+            pending_change: None,
             last_paint: None,
             path: None,
             name: "Untitled".into(),
@@ -2325,6 +2328,7 @@ impl App {
 
     pub fn tick(&mut self, dt_ms: f64) {
         self.poll_save(false);
+        self.finish_pending_change(false);
         self.poll_exports();
         self.poll_file_dialog();
         if let Some((outcome, manual)) = self.updates.poll() {
@@ -2358,6 +2362,7 @@ impl App {
     /// until another document is loaded. The palette is copied, so a new
     /// document starts with the current colours.
     fn stash(&mut self) -> Document {
+        self.finish_pending_change(true);
         self.poll_save(true);
         self.finish_polygon();
         self.finish_curve();
@@ -2551,6 +2556,7 @@ impl App {
     // ------------------------------------------------------------ documents
 
     pub(crate) fn reset_document(&mut self, doc: Sprite, path: Option<PathBuf>, name: String) {
+        self.finish_pending_change(true);
         self.poll_save(true);
         self.doc = doc;
         self.start_page = false;
@@ -2957,6 +2963,7 @@ impl App {
     /// Waits for every save and export still running, and records each one. Called before the window closes, so
     /// no file is left half written.
     pub(crate) fn finish_background(&mut self) {
+        self.finish_pending_change(true);
         self.poll_save(true);
         self.poll_recovery(true);
         for job in std::mem::take(&mut self.export_jobs) {
@@ -3786,6 +3793,10 @@ impl App {
     }
 
     pub fn run(&mut self, cmd: Cmd) {
+        if self.pending_change.is_some() {
+            self.set_status("Still working on the last change");
+            return;
+        }
         self.step_label = crate::history::step_name(cmd);
         let tool_before = self.tool;
         self.run_command(cmd);
@@ -5991,7 +6002,7 @@ impl App {
             | ModalKind::Convolve
             | ModalKind::ColourBalance) => match modal_filter(&kind, &m.fields) {
                 Some(Ok(filter)) => {
-                    self.filter_command(filter);
+                    self.filter_command_now(filter);
                     Ok(())
                 }
                 Some(Err(e)) => Err(e),
