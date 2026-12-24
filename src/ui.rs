@@ -303,6 +303,22 @@ fn text_button(c: &mut Ctx, r: Rect, label: &str, primary: bool) -> bool {
     c.click(r)
 }
 
+/// Blends one row of thumbnail pixels, starting at physical (`x`, `y`). `None` is a pixel that is not drawn. Runs of
+/// one colour and alpha are a single blend, which gives the same pixels as one blend per pixel, with far fewer
+/// draw operations for pixel art.
+fn blend_row(c: &mut Ctx, x: i32, y: i32, row: &[Option<Rgba>]) {
+    let mut start = 0;
+    while start < row.len() {
+        let Some(p) = row[start] else {
+            start += 1;
+            continue;
+        };
+        let end = start + row[start..].iter().take_while(|q| **q == Some(p)).count();
+        c.cv.blend_fill_p(Rect::new(x + start as i32, y, (end - start) as i32, 1), rgba_to_u32(p), p[3] as u32);
+        start = end;
+    }
+}
+
 fn checker(c: &mut Ctx, r: Rect, cell: i32) {
     let th = c.th;
     c.cv.fill(r, th.checker_light);
@@ -333,13 +349,14 @@ fn swatch(c: &mut Ctx, r: Rect, col: Rgba) {
 fn image_thumb(c: &mut Ctx, r: Rect, img: &crate::doc::Image) {
     checker(c, r, 4);
     let pt = c.cv.sr(r);
+    let mut row = Vec::with_capacity(pt.w.max(0) as usize);
     for y in 0..pt.h {
+        row.clear();
         for x in 0..pt.w {
             let p = img.get(x * img.w as i32 / pt.w.max(1), y * img.h as i32 / pt.h.max(1));
-            if p[3] > 0 {
-                c.cv.blend_px(pt.x + x, pt.y + y, rgba_to_u32(p), p[3] as u32);
-            }
+            row.push((p[3] > 0).then_some(p));
         }
+        blend_row(c, pt.x, pt.y + y, &row);
     }
 }
 
@@ -372,17 +389,19 @@ fn draw_image_fit(c: &mut Ctx, r: Rect, img: &crate::doc::Image) {
     let scale = (pt.w / img.w as i32).min(pt.h / img.h as i32).max(1);
     let (w, h) = (img.w as i32 * scale, img.h as i32 * scale);
     let (ox, oy) = (pt.x + (pt.w - w) / 2, pt.y + (pt.h - h) / 2);
+    let mut row = Vec::with_capacity(w.max(0) as usize);
     for y in 0..h {
-        for x in 0..w {
-            let (px, py) = (ox + x, oy + y);
-            if px < pt.x || py < pt.y || px >= pt.x + pt.w || py >= pt.y + pt.h {
-                continue;
-            }
-            let p = img.get(x / scale, y / scale);
-            if p[3] > 0 {
-                c.cv.blend_px(px, py, rgba_to_u32(p), p[3] as u32);
-            }
+        let py = oy + y;
+        if py < pt.y || py >= pt.y + pt.h {
+            continue;
         }
+        row.clear();
+        for x in 0..w {
+            let px = ox + x;
+            let p = img.get(x / scale, y / scale);
+            row.push((px >= pt.x && px < pt.x + pt.w && p[3] > 0).then_some(p));
+        }
+        blend_row(c, ox, py, &row);
     }
 }
 
@@ -409,7 +428,9 @@ fn thumbnail_mapped(
     // Sample at physical resolution so thumbnails stay sharp when scaled.
     let pt = c.cv.sr(t);
     let (sx, sy) = (pt.w as f32 / doc.w as f32, pt.h as f32 / doc.h as f32);
+    let mut row = Vec::with_capacity(pt.w.max(0) as usize);
     for y in 0..pt.h {
+        row.clear();
         for x in 0..pt.w {
             let dx = ((x as f32 + 0.5) / sx) as i32;
             let dy = ((y as f32 + 0.5) / sy) as i32;
@@ -420,10 +441,9 @@ fn thumbnail_mapped(
             if let Some(&q) = map.and_then(|m| m.get(&p)) {
                 p = q;
             }
-            if p[3] > 0 {
-                c.cv.blend_px(pt.x + x, pt.y + y, rgba_to_u32(p), p[3] as u32);
-            }
+            row.push((p[3] > 0).then_some(p));
         }
+        blend_row(c, pt.x, pt.y + y, &row);
     }
 }
 
@@ -4404,15 +4424,16 @@ fn draw_sheet_preview(c: &mut Ctx, r: Rect, img: &Image) {
     checker(c, t, 4);
     let pt = c.cv.sr(t);
     let (sx, sy) = (pt.w as f32 / img.w as f32, pt.h as f32 / img.h as f32);
+    let mut row = Vec::with_capacity(pt.w.max(0) as usize);
     for y in 0..pt.h {
+        row.clear();
         for x in 0..pt.w {
             let dx = ((x as f32 + 0.5) / sx) as i32;
             let dy = ((y as f32 + 0.5) / sy) as i32;
             let p = img.get(dx, dy);
-            if p[3] > 0 {
-                c.cv.blend_px(pt.x + x, pt.y + y, rgba_to_u32(p), p[3] as u32);
-            }
+            row.push((p[3] > 0).then_some(p));
         }
+        blend_row(c, pt.x, pt.y + y, &row);
     }
 }
 
@@ -6976,6 +6997,31 @@ fn modal_dialog(app: &mut App, c: &mut Ctx) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn blended_thumbnail_runs_draw_the_same_pixels_as_one_pixel_at_a_time() {
+        use crate::renderer::Canvas;
+        let row = [
+            Some([200, 10, 10, 255]),
+            Some([200, 10, 10, 255]),
+            None,
+            Some([10, 200, 10, 128]),
+            Some([10, 200, 10, 128]),
+            Some([200, 10, 10, 255]),
+            None,
+        ];
+        let mut runs = Ctx::new(Canvas::new(9, 2));
+        runs.cv.clear(0x404040);
+        super::blend_row(&mut runs, 1, 0, &row);
+        let mut single = Canvas::new(9, 2);
+        single.clear(0x404040);
+        for (i, p) in row.iter().enumerate() {
+            if let Some(p) = p {
+                single.blend_px(1 + i as i32, 0, rgba_to_u32(*p), p[3] as u32);
+            }
+        }
+        assert_eq!(runs.cv.buffer(), single.buffer());
+    }
+
     #[test]
     fn a_preview_window_draws_the_source_sprite() {
         let mut src = editing_app();
