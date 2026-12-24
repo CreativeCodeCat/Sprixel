@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. See [conven
 
 ### :sparkles: Enhancements:
 
+* add Sprixel's own file selector for Open and Save ([674e409](https://github.com/Sprixel-Org/Sprixel/commit/674e409))
 * add Arctic, Autumn, Cherry Blossom and Coffee built-in themes ([76161be](https://github.com/Sprixel-Org/Sprixel/commit/76161be))
 * run large filters and colour changes on a worker thread ([5e32d5e](https://github.com/Sprixel-Org/Sprixel/commit/5e32d5e))
 * blend thumbnail pixels in runs of one colour ([d0e4502](https://github.com/Sprixel-Org/Sprixel/commit/d0e4502))
