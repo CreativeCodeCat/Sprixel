@@ -97,6 +97,121 @@ impl Theme {
         checker_dark: 0xdfe2e7,
     };
 
+    /// A pale blue theme with ice-blue panels and deep navy text.
+    pub const ARCTIC: Theme = Theme {
+        background: 0xd6ecf8,
+        panel: 0xf0f8ff,
+        popup: 0xffffff,
+        button: 0xa8d6ed,
+        button_hover: 0x74b3d6,
+        border: 0x74b3d6,
+        accent: 0x4586b0,
+        accent_hover: 0x295880,
+        on_accent: 0xffffff,
+        text: 0x1a3654,
+        dim: 0x295880,
+        faint: 0xa8d6ed,
+        strong: 0x0f1d2e,
+        danger: 0xb33a3a,
+        success: 0x2e8b6e,
+        canvas: 0xa8d6ed,
+        field: 0xffffff,
+        selection: 0x74b3d6,
+        menu_text: 0x1a3654,
+        checker_light: 0xf0f8ff,
+        checker_dark: 0xd6ecf8,
+    };
+
+    /// A dark theme in rust, orange and ochre tones.
+    pub const AUTUMN: Theme = Theme {
+        background: 0x3d1c0e,
+        panel: 0x52250f,
+        popup: 0x622b14,
+        button: 0x7a3312,
+        button_hover: 0xb34d19,
+        border: 0x5e5a2b,
+        accent: 0xd97b24,
+        accent_hover: 0xe8b04b,
+        on_accent: 0x3d1c0e,
+        text: 0xf5e6cc,
+        dim: 0xe8b04b,
+        faint: 0xa38a2e,
+        strong: 0xffffff,
+        danger: 0xe0503a,
+        success: 0x8fa33a,
+        canvas: 0x2a1209,
+        field: 0x2a1209,
+        selection: 0x7a3312,
+        menu_text: 0xf5e6cc,
+        checker_light: 0xf5e6cc,
+        checker_dark: 0x5e5a2b,
+    };
+
+    /// A soft pink theme with blossom tones and dark bark-brown text.
+    pub const CHERRY_BLOSSOM: Theme = Theme {
+        background: 0xffd6e0,
+        panel: 0xfff5f7,
+        popup: 0xffffff,
+        button: 0xfaabc1,
+        button_hover: 0xeb7698,
+        border: 0xb84f6c,
+        accent: 0xeb7698,
+        accent_hover: 0xb84f6c,
+        on_accent: 0xfff5f7,
+        text: 0x402a2a,
+        dim: 0x6e4a48,
+        faint: 0xfaabc1,
+        strong: 0xb84f6c,
+        danger: 0xc0304f,
+        success: 0x6e8b5a,
+        canvas: 0xfaabc1,
+        field: 0xffffff,
+        selection: 0xfaabc1,
+        menu_text: 0x402a2a,
+        checker_light: 0xfff5f7,
+        checker_dark: 0xffd6e0,
+    };
+
+    /// A warm cream theme with coffee browns.
+    pub const COFFEE: Theme = Theme {
+        background: 0xddc2a2,
+        panel: 0xf5ebdc,
+        popup: 0xfbf6ee,
+        button: 0xb88b62,
+        button_hover: 0x8a5c3a,
+        border: 0x8a5c3a,
+        accent: 0x8a5c3a,
+        accent_hover: 0x543422,
+        on_accent: 0xf5ebdc,
+        text: 0x2b1911,
+        dim: 0x543422,
+        faint: 0xb88b62,
+        strong: 0x2b1911,
+        danger: 0xa63a2a,
+        success: 0x5f7a3a,
+        canvas: 0xb88b62,
+        field: 0xffffff,
+        selection: 0xddc2a2,
+        menu_text: 0x2b1911,
+        checker_light: 0xf5ebdc,
+        checker_dark: 0xddc2a2,
+    };
+
+    /// The themes built into Sprixel, in the order they are listed: Dark, Light, then the rest.
+    pub fn built_in() -> Vec<(String, Theme)> {
+        [
+            ("Dark", Theme::DARK),
+            ("Light", Theme::LIGHT),
+            ("Arctic", Theme::ARCTIC),
+            ("Autumn", Theme::AUTUMN),
+            ("Cherry Blossom", Theme::CHERRY_BLOSSOM),
+            ("Coffee", Theme::COFFEE),
+        ]
+        .into_iter()
+        .map(|(name, theme)| (name.to_string(), theme))
+        .collect()
+    }
+
     /// Sets the colour named `key`; returns false for an unknown key.
     pub fn set(&mut self, key: &str, color: u32) -> bool {
         let slot = match key {

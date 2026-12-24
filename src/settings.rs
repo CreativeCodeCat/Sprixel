@@ -1143,7 +1143,7 @@ impl App {
 /// `themes/` directory (sorted by file name). Broken files are skipped with
 /// a warning on stderr.
 pub fn load_themes() -> Vec<(String, Theme)> {
-    let mut themes = vec![("Dark".to_string(), Theme::DARK), ("Light".to_string(), Theme::LIGHT)];
+    let mut themes = Theme::built_in();
     let Some(dir) = config_dir().map(|d| d.join("themes")) else { return themes };
     let Ok(entries) = std::fs::read_dir(&dir) else { return themes };
     let mut paths: Vec<PathBuf> = entries
@@ -1673,6 +1673,19 @@ mod tests {
             "# Warm paper\nname = Paper\nbase = light\naccent = #c0602a\naccent_hover = #d4733a\ncanvas = #d9cfc0\n";
         let (name, t) = parse_theme(readme, "x").unwrap();
         assert_eq!((name.as_str(), t.canvas, t.text), ("Paper", 0xd9cfc0, Theme::LIGHT.text));
+    }
+
+    #[test]
+    fn built_in_themes_are_listed_once_in_order() {
+        let themes = Theme::built_in();
+        let names: Vec<&str> = themes.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["Dark", "Light", "Arctic", "Autumn", "Cherry Blossom", "Coffee"]);
+        assert_eq!(themes[2].1.canvas, Theme::ARCTIC.canvas);
+        // Each built-in theme's text must differ from its background, or it would be unreadable.
+        for (name, t) in &themes {
+            assert_ne!(t.text, t.background, "{name}");
+            assert_ne!(t.text, t.panel, "{name}");
+        }
     }
 
     #[test]

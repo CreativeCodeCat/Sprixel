@@ -91,7 +91,7 @@ Website: [sprixel.org](https://sprixel.org/)
 
 ### Interface and settings
 
-- **Themes:** Dark and Light built in, plus your own theme files (see [Themes](#themes)).
+- **Themes:** Dark, Light, Arctic, Autumn, Cherry Blossom and Coffee built in, plus your own theme files (see [Themes](#themes)).
 - **Workspace:**
   - Drag the gaps between the canvas and the panels to resize the panel columns and the Layers, Frames, Palette, Preview and Tiles panels. Double-click a gap to reset it.
   - Drag a panel's header to the left or right column, or to the row under the canvas, to dock it, or out over the canvas to float it. The row under the canvas holds panels side by side; drag its top edge to make it taller or shorter. Floating panels are resized from their corner. Click a header to collapse the panel.
@@ -259,7 +259,7 @@ On Windows these are in `%APPDATA%\Sprixel`, and presets are also read from a `p
 
 ## Themes
 
-Sprixel comes with a Dark and a Light theme. To add your own, put a `.theme` file in the themes folder above, then restart Sprixel. The theme appears in Edit › Preferences and the View menu.
+Sprixel comes with Dark, Light, Arctic, Autumn, Cherry Blossom and Coffee themes. To add your own, put a `.theme` file in the themes folder above, then restart Sprixel. The theme appears in Edit › Preferences and the View menu.
 
 A theme file has `key = value` lines; lines starting with `#` are comments:
 

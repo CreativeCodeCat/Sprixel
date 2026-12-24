@@ -21,6 +21,7 @@ Sprixel is a pixel-art and animation editor written in Rust. It is an independen
 - [x] Custom status bar
 - [x] Dark theme
 - [x] Light theme
+- [x] Built-in themes — Arctic, Autumn, Cherry Blossom and Coffee, alongside Dark and Light
 - [x] Custom themes — `.theme` files in the config folder
 - [x] Configurable interface — themes, interface scale, resizable and collapsible panels
 - [x] Dockable panels — drag a panel header to the left or right column, or to a row under the canvas, in any order

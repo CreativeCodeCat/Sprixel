@@ -1852,7 +1852,7 @@ impl App {
             recovery_write: None,
             autosave: false,
             autosave_age: 0.0,
-            themes: vec![("Dark".into(), Theme::DARK), ("Light".into(), Theme::LIGHT)],
+            themes: Theme::built_in(),
             theme: "Dark".into(),
             pref_menu: None,
             autosave_secs: 30.0,
