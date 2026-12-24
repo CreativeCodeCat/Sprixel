@@ -67,6 +67,12 @@ impl Picture {
         }
     }
 
+    /// A picture of `w` by `h` colours that `cpu` works out, with no sprite behind it: the GPU uploads the colours
+    /// as it does for `from_pixels`. `cpu` is called at most once, and only if the colours are needed.
+    pub fn computed(w: usize, h: usize, cpu: impl Fn() -> Vec<u32> + 'static) -> Self {
+        Self { w, h, origin: (0, 0), source: (w, h), scene: None, pixels: OnceCell::new(), cpu: Some(Box::new(cpu)) }
+    }
+
     /// The colours of the drawn part, row by row.
     pub fn pixels(&self) -> &[u32] {
         self.pixels.get_or_init(|| self.cpu.as_ref().map(|cpu| cpu()).unwrap_or_default())

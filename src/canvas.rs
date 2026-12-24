@@ -456,6 +456,37 @@ fn draw_tiling(app: &App, c: &mut Ctx, view: Rect) {
     }
 }
 
+/// The colours of the screen pixels `vis` of a zoomed-out sprite. Each screen pixel takes the sprite pixel that
+/// `map_x` and `map_y` give for its column and row. Only the sprite pixels the screen shows are worked out, each once,
+/// and only when the colours are first needed.
+fn zoomed_out_picture(
+    scene: Rc<SpriteLayers>,
+    cache: Rc<std::cell::RefCell<FilterCache>>,
+    vis: Rect,
+    map_x: impl Fn(i32) -> i32,
+    map_y: impl Fn(i32) -> i32,
+) -> Picture {
+    let sprite_x: Vec<i32> = (vis.x..vis.right()).map(&map_x).collect();
+    let sprite_y: Vec<i32> = (vis.y..vis.bottom()).map(&map_y).collect();
+    let mut xs = sprite_x.clone();
+    xs.sort_unstable();
+    xs.dedup();
+    let mut ys = sprite_y.clone();
+    ys.sort_unstable();
+    ys.dedup();
+    let cols: Vec<usize> = sprite_x.iter().map(|x| xs.binary_search(x).unwrap_or(0)).collect();
+    let rows: Vec<usize> = sprite_y.iter().map(|y| ys.binary_search(y).unwrap_or(0)).collect();
+    let (w, h) = (vis.w.max(0) as usize, vis.h.max(0) as usize);
+    Picture::computed(w, h, move || {
+        let picked = shade_at(&scene, &xs, &ys, Some(&cache));
+        let mut out = Vec::with_capacity(cols.len() * rows.len());
+        for &row in &rows {
+            out.extend(cols.iter().map(|&col| picked[row * xs.len() + col]));
+        }
+        out
+    })
+}
+
 /// The smallest rectangle holding both `a` and `b`.
 fn union_rect(a: Rect, b: Rect) -> Rect {
     let (x, y) = (a.x.min(b.x), a.y.min(b.y));
@@ -647,33 +678,9 @@ fn draw_sprite(app: &App, c: &mut Ctx, view: Rect) {
         let step = (1.0 / z).round() as i32;
         let dx_of = |px: i32| (((px - ox) as f32 / app.pixel_scale_x()).floor() as i32).min(w - 1);
         let dy_of = |py: i32| ((py - oy) * step).min(h - 1);
-        // Only the sprite pixels the screen shows are worked out, each once.
-        let mut used_x = vec![false; w as usize];
-        for px in vis.x..vis.right() {
-            used_x[dx_of(px) as usize] = true;
-        }
-        let mut used_y = vec![false; h as usize];
-        for py in vis.y..vis.bottom() {
-            used_y[dy_of(py) as usize] = true;
-        }
-        let xs: Vec<i32> = (0..w).filter(|&x| used_x[x as usize]).collect();
-        let ys: Vec<i32> = (0..h).filter(|&y| used_y[y as usize]).collect();
-        let mut col_of = vec![0usize; w as usize];
-        for (i, &x) in xs.iter().enumerate() {
-            col_of[x as usize] = i;
-        }
-        let mut row_of = vec![0usize; h as usize];
-        for (i, &y) in ys.iter().enumerate() {
-            row_of[y as usize] = i;
-        }
-        let picked = shade_at(&scene, &xs, &ys, Some(&app.filter_cache));
-        for py in vis.y..vis.bottom() {
-            let row = row_of[dy_of(py) as usize];
-            for px in vis.x..vis.right() {
-                let col = col_of[dx_of(px) as usize];
-                c.cv.fill_p(Rect::new(px, py, 1, 1), picked[row * xs.len() + col]);
-            }
-        }
+        // The visible screen pixels are one picture, drawn 1:1, so the GPU draws them in one step.
+        let picture = zoomed_out_picture(scene.clone(), app.filter_cache.clone(), vis, dx_of, dy_of);
+        c.cv.picture(Rc::new(picture), vis.x, vis.y, 1, 1);
     }
 
     // Guides: one-pixel lines across the whole sprite.
@@ -1415,6 +1422,50 @@ mod tests {
         assert_eq!(merged.pixel(0), [0, 0, 255, 255], "the nearest frame is on top");
         assert_eq!(merged.pixel(1)[3], 127, "the far frame shows at half strength where nothing covers it");
         assert!(merged_ghost(&[]).is_none(), "no frames, no ghost");
+    }
+
+    #[test]
+    fn a_zoomed_out_view_shows_the_colours_of_the_sprite_pixels_it_maps_to() {
+        use crate::core::BlendMode;
+        let (w, h) = (9usize, 6usize);
+        let mut img = Image::new(w, h);
+        for y in 0..h as i32 {
+            for x in 0..w as i32 {
+                if (x + 2 * y) % 3 != 0 {
+                    img.set(x, y, [(x * 25) as u8, (y * 40) as u8, 90, 180]);
+                }
+            }
+        }
+        let scene = SpriteLayers {
+            w,
+            h,
+            layers: vec![BlendedLayer {
+                index: 0,
+                cel: Arc::new(img),
+                filters: vec![Filter::Sharpen],
+                opacity: 255,
+                mode: BlendMode::Normal,
+            }],
+            checker: Some((2, 0xcccccc, 0x999999)),
+            background: None,
+            ghosts: Vec::new(),
+            ghosts_in_front: false,
+        };
+        let whole = shade(&scene, 0, 0, w as i32, h as i32);
+        // Screen pixels three to a sprite column and two to a row, the view starting at (5, 7).
+        let vis = Rect::new(5, 7, 13, 9);
+        let (map_x, map_y) = (|px: i32| ((px - 5) / 3).min(w as i32 - 1), |py: i32| ((py - 7) / 2).min(h as i32 - 1));
+        let cache = Rc::new(std::cell::RefCell::new(FilterCache::default()));
+        let picture = zoomed_out_picture(Rc::new(scene), cache, vis, map_x, map_y);
+        assert_eq!((picture.w, picture.h), (13, 9));
+        let pixels = picture.pixels();
+        for py in vis.y..vis.bottom() {
+            for px in vis.x..vis.right() {
+                let (sx, sy) = (map_x(px), map_y(py));
+                let got = pixels[((py - vis.y) * vis.w + (px - vis.x)) as usize];
+                assert_eq!(got, whole[(sy * w as i32 + sx) as usize], "screen pixel ({px}, {py})");
+            }
+        }
     }
 
     #[test]
