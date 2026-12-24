@@ -3277,10 +3277,14 @@ fn draw_menu(app: &mut App, c: &mut Ctx, p: Popup, parent: Option<Rect>, level: 
                 let row = Rect::new(r.x + 4, yy, r.w - 8, 28);
                 let hov = c.hover(row);
                 let open = app.submenus.get(level).is_some_and(|s| s.at.kind == kind);
-                if hov || open {
+                // An open submenu stays lit only while the pointer is not on another row of this menu. The
+                // submenu closes after a short pause, so for that moment it would otherwise light two rows.
+                let on_other_row = r.contains(c.inp.mx, c.inp.my) && !hov;
+                let lit = hov || (open && !on_other_row);
+                if lit {
                     c.cv.fill_round(row, 4, th.accent);
                 }
-                let fg = if hov || open { th.on_accent } else { th.text };
+                let fg = if lit { th.on_accent } else { th.text };
                 c.cv.text_mid(row.x + 30, row, label, FS, fg);
                 c.cv.icon(Icon::ArrowRight, row.right() - 22, row.y + 7, 14, fg);
                 if hov {
